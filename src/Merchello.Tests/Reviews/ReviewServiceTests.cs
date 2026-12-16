@@ -172,7 +172,17 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
             SortBy = ReviewSortOrder.MostHelpful
         });
         verifiedOnlyPage.TotalItems.ShouldBe(1);
+        verifiedOnlyPage.SortBy.ShouldBe(ReviewSortOrder.MostHelpful);
         verifiedOnlyPage.Items.Single().MerchantReply.ShouldBe("Oss! Thanks for training in our Pearl Weave Gi.");
+
+        var lowestFirstPage = await reviewService.GetProductReviewsAsync(new StorefrontReviewQueryParameters
+        {
+            ProductRootId = productRoot.Id,
+            SortBy = ReviewSortOrder.LowestRated
+        });
+        lowestFirstPage.TotalItems.ShouldBe(2);
+        lowestFirstPage.SortBy.ShouldBe(ReviewSortOrder.LowestRated);
+        lowestFirstPage.Items.First().Rating.ShouldBe(4);
 
         // 8. Featured carousel surfaces approved >=4 star reviews
         var carousel = await reviewService.GetStoreReviewsCarouselAsync(count: 6, minRating: 4);

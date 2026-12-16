@@ -5,6 +5,7 @@ import type {
   ProductReviewPageDto,
   ReviewPhotoDto,
   ReviewPhotoUploadResultDto,
+  ReviewSortOrderValue,
   ReviewSummaryDto,
   ReviewVoteResultDto,
 } from "./review-types.js";
@@ -19,6 +20,50 @@ import {
   resolveWidgetDirection,
   shouldFetchWidgetLocalization,
 } from "./widget-utils.js";
+
+const REVIEW_SORT_BY_NAME: Record<string, ReviewSortOrderValue> = {
+  mostrecent: "MostRecent",
+  highestrated: "HighestRated",
+  lowestrated: "LowestRated",
+  mosthelpful: "MostHelpful",
+};
+
+const REVIEW_SORT_BY_NUMBER: Record<number, ReviewSortOrderValue> = {
+  0: "MostRecent",
+  1: "HighestRated",
+  2: "LowestRated",
+  3: "MostHelpful",
+};
+
+/**
+ * Parses the optional HTML `sort` attribute (case-insensitive ReviewSortOrder enum names only).
+ * Unrecognised values return null so the store's Default Review Sort Order applies.
+ */
+export function parseReviewSortAttribute(value: string | null | undefined): ReviewSortOrderValue | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return normalized ? (REVIEW_SORT_BY_NAME[normalized] ?? null) : null;
+}
+
+/**
+ * Normalises a `sortBy` value returned by the storefront API (handles both string enum names
+ * and numeric ReviewSortOrder values 0..3).
+ */
+export function normalizeReviewSortResponse(value: unknown): ReviewSortOrderValue | null {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return REVIEW_SORT_BY_NUMBER[value] ?? null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const byName = REVIEW_SORT_BY_NAME[trimmed.toLowerCase()];
+    if (byName) return byName;
+    if (/^\d+$/.test(trimmed)) {
+      return REVIEW_SORT_BY_NUMBER[Number(trimmed)] ?? null;
+    }
+  }
+  return null;
+}
 
 /**
  * Full Judge.me-caliber drop-in Product Reviews widget:
@@ -41,6 +86,9 @@ export class MerchelloProductReviewsElement extends LitElement {
   @property({ type: Number, attribute: "page-size" })
   pageSize = 10;
 
+  @property({ type: String })
+  sort = "";
+
   @property({ type: String, attribute: "store-key" })
   storeKey = "";
 
@@ -61,7 +109,8 @@ export class MerchelloProductReviewsElement extends LitElement {
   @state() private _selectedRating: number | null = null;
   @state() private _verifiedOnly = false;
   @state() private _withPhotosOnly = false;
-  @state() private _sortBy = "MostRecent";
+  @state() private _explicitSortBy: ReviewSortOrderValue | null = null;
+  @state() private _appliedSortBy: ReviewSortOrderValue = "MostRecent";
   @state() private _currentPage = 1;
 
   // Lightbox
@@ -595,7 +644,6 @@ export class MerchelloProductReviewsElement extends LitElement {
     this._dir = resolveWidgetDirection(this.culture);
     window.addEventListener("keydown", this._handleKeyDown);
     void this._loadLocalization();
-    void this._loadAll();
   }
 
   override disconnectedCallback(): void {
@@ -603,14 +651,39 @@ export class MerchelloProductReviewsElement extends LitElement {
     window.removeEventListener("keydown", this._handleKeyDown);
   }
 
-  override updated(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has("culture")) {
+  override willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("culture") && changed.get("culture") !== undefined) {
       this._dir = resolveWidgetDirection(this.culture);
       void this._loadLocalization();
     }
-    if (changed.has("productRootId") || changed.has("apiBase") || changed.has("storeKey")) {
+    const reloadKeyChanged =
+      changed.has("productRootId") || changed.has("apiBase") || changed.has("storeKey");
+    if (reloadKeyChanged || changed.has("sort")) {
+      this._syncSortFromAttribute(reloadKeyChanged);
       this._currentPage = 1;
+    }
+    if (reloadKeyChanged) {
       void this._loadAll();
+    } else if (changed.has("sort")) {
+      void this._loadPageOnly();
+    }
+  }
+
+  private _syncSortFromAttribute(resetAppliedWhenUnset = false): void {
+    const parsed = parseReviewSortAttribute(this.sort);
+    this._explicitSortBy = parsed;
+    if (parsed) {
+      this._appliedSortBy = parsed;
+    } else if (resetAppliedWhenUnset) {
+      this._appliedSortBy = "MostRecent";
+    }
+  }
+
+  private _applyPageResponse(page: ProductReviewPageDto): void {
+    this._page = page;
+    const resolvedSort = normalizeReviewSortResponse(page.sortBy);
+    if (resolvedSort) {
+      this._appliedSortBy = resolvedSort;
     }
   }
 
@@ -666,7 +739,7 @@ export class MerchelloProductReviewsElement extends LitElement {
         this._summary = (await sumRes.json()) as ReviewSummaryDto;
       }
       if (listRes.ok) {
-        this._page = (await listRes.json()) as ProductReviewPageDto;
+        this._applyPageResponse((await listRes.json()) as ProductReviewPageDto);
       }
     } catch {
       if (seq === this._loadSeq) {
@@ -693,7 +766,7 @@ export class MerchelloProductReviewsElement extends LitElement {
       );
       if (seq !== this._loadSeq) return;
       if (res.ok) {
-        this._page = (await res.json()) as ProductReviewPageDto;
+        this._applyPageResponse((await res.json()) as ProductReviewPageDto);
       }
     } catch {
       if (seq === this._loadSeq) {
@@ -710,7 +783,9 @@ export class MerchelloProductReviewsElement extends LitElement {
     const params = new URLSearchParams();
     params.set("page", String(this._currentPage));
     params.set("pageSize", String(Math.max(1, Math.min(50, this.pageSize || 10))));
-    params.set("sortBy", this._sortBy);
+    if (this._explicitSortBy) {
+      params.set("sortBy", this._explicitSortBy);
+    }
     if (this._selectedRating !== null) {
       params.set("rating", String(this._selectedRating));
     }
@@ -742,7 +817,10 @@ export class MerchelloProductReviewsElement extends LitElement {
   }
 
   private _changeSort(e: Event): void {
-    this._sortBy = (e.target as HTMLSelectElement).value;
+    const selected = parseReviewSortAttribute((e.target as HTMLSelectElement).value);
+    if (!selected) return;
+    this._explicitSortBy = selected;
+    this._appliedSortBy = selected;
     this._currentPage = 1;
     void this._loadPageOnly();
   }
@@ -1075,12 +1153,20 @@ export class MerchelloProductReviewsElement extends LitElement {
           <select
             class="sort-select"
             aria-label=${this._t("reviews.sortBy", "Sort reviews")}
-            .value=${this._sortBy}
+            .value=${this._appliedSortBy}
             @change=${this._changeSort}>
-            <option value="MostRecent">${this._t("reviews.sortMostRecent", "Most Recent")}</option>
-            <option value="HighestRated">${this._t("reviews.sortHighestRated", "Highest Rated")}</option>
-            <option value="LowestRated">${this._t("reviews.sortLowestRated", "Lowest Rated")}</option>
-            <option value="MostHelpful">${this._t("reviews.sortMostHelpful", "Most Helpful")}</option>
+            <option value="MostRecent" ?selected=${this._appliedSortBy === "MostRecent"}>
+              ${this._t("reviews.sortMostRecent", "Most Recent")}
+            </option>
+            <option value="HighestRated" ?selected=${this._appliedSortBy === "HighestRated"}>
+              ${this._t("reviews.sortHighestRated", "Highest Rated")}
+            </option>
+            <option value="LowestRated" ?selected=${this._appliedSortBy === "LowestRated"}>
+              ${this._t("reviews.sortLowestRated", "Lowest Rated")}
+            </option>
+            <option value="MostHelpful" ?selected=${this._appliedSortBy === "MostHelpful"}>
+              ${this._t("reviews.sortMostHelpful", "Most Helpful")}
+            </option>
           </select>
         </div>
 

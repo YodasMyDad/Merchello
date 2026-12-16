@@ -40,7 +40,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## Storefront & Checkout - Drop-In Widgets
 
 - [Widgets Overview](https://YodasMyDad.github.io/Merchello/widgets/): Drop-in Web Components and customizable Razor ViewComponents to add carts, search, product grids, pricing, upsells, gift cards, and account portals to any Umbraco or headless site.
-- [Web Components Reference](https://YodasMyDad.github.io/Merchello/widgets/web-components/): Copy-paste HTML reference for all 9 self-hosted Merchello storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
+- [Web Components Reference](https://YodasMyDad.github.io/Merchello/widgets/web-components/): Copy-paste HTML reference for Merchello's self-hosted storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
 - [Customizable Razor Widgets](https://YodasMyDad.github.io/Merchello/widgets/razor-widgets/): Built-in RCL Razor ViewComponents and TagHelpers in Umbraco.Community.Merchello with zero-friction template overrides in ~/Views/Shared/Merchello/Widgets/.
 - [Styling & Copy-Paste Recipes](https://YodasMyDad.github.io/Merchello/widgets/recipes-and-styling/): Theme Merchello widgets with CSS custom properties and Shadow DOM ::part() selectors, plus copy-paste recipes for headers, landing pages, accounts, and gift cards.
 - [Customer Account Portal](https://YodasMyDad.github.io/Merchello/storefront/drop-in-widgets/): Drop-in Umbraco Member self-service Customer Account Portal (<merchello-account-portal>) and authenticated REST API (/api/merchello/account/*) for orders, reorders, subscriptions, addresses, gift cards, saved cards, and digital downloads.

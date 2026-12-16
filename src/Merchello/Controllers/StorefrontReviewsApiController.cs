@@ -1,6 +1,7 @@
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
+using Merchello.Core.Reviews.Models;
 using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Reviews.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -52,13 +53,20 @@ public class StorefrontReviewsApiController(
         CancellationToken cancellationToken = default)
     {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var defaultSort = Enum.IsDefined(runtimeSettings.Reviews.DefaultSort)
+            ? runtimeSettings.Reviews.DefaultSort
+            : ReviewSortOrder.MostRecent;
+        var sortBy = query.SortBy is { } requestedSort && Enum.IsDefined(requestedSort)
+            ? requestedSort
+            : defaultSort;
+
         var page = await reviewService.GetProductReviewsAsync(new StorefrontReviewQueryParameters
         {
             ProductRootId = productRootId,
             Rating = query.Rating,
             VerifiedOnly = query.VerifiedOnly ?? false,
             WithPhotosOnly = query.WithPhotosOnly ?? false,
-            SortBy = query.SortBy ?? runtimeSettings.Reviews.DefaultSort,
+            SortBy = sortBy,
             Page = query.Page,
             PageSize = query.PageSize
         }, cancellationToken);

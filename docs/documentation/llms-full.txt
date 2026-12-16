@@ -1252,7 +1252,7 @@ Merchello's drop-in web components are self-hosted, zero-CDN ES modules publishe
 
 ## Loading Scripts
 
-Load **all 9 widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
+Load **all widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
 
 ```html
 <script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
@@ -1271,6 +1271,7 @@ Or load **only the widgets you use**:
 | `<merchello-product-availability>` | `/App_Plugins/Merchello/js/storefront/product-availability.js` |
 | `<merchello-gift-card-balance>` | `/App_Plugins/Merchello/js/storefront/gift-card-balance.js` |
 | `<merchello-account-portal>` | `/App_Plugins/Merchello/js/storefront/account-portal.js` |
+| `<merchello-product-reviews>` | `/App_Plugins/Merchello/js/storefront/product-reviews.js` |
 
 ### Common Attributes (All Widgets)
 
@@ -1513,6 +1514,40 @@ Full Umbraco Member self-service portal backed by `/api/merchello/account/*`: Or
 
 **CSS Parts:** `portal`, `header`, `tabs`, `tab`, `panel`, `banner`, `button`.
 
+---
+
+## `<merchello-product-reviews>`
+
+Full product reviews section backed by `/api/merchello/storefront/reviews/products/{productRootId}`: overall rating score, interactive 5★–1★ distribution histogram, customer photo gallery with lightbox, filter chips (`All`, `With Photos`, `Verified Buyers`), sort dropdown, verified buyer badges, merchant replies, helpfulness voting, pagination, and a collapsible review submission form.
+
+```html
+<!-- Uses the store's "Default Review Sort Order" setting -->
+<merchello-product-reviews
+  product-root-id="00000000-0000-0000-0000-000000000000"
+  page-size="10">
+</merchello-product-reviews>
+
+<!-- Override the initial sort order for a specific placement -->
+<merchello-product-reviews
+  product-root-id="00000000-0000-0000-0000-000000000000"
+  sort="MostHelpful">
+</merchello-product-reviews>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-root-id` | *(required)* | Merchello `ProductRoot.Id` GUID |
+| `product-id` | `""` | Optional active variant `Product.Id` GUID attached to newly submitted reviews |
+| `api-base` | `"/api/merchello/storefront/reviews"` | Storefront reviews API root |
+| `page-size` | `10` | Reviews per page (1–50) |
+| `sort` | Store default | Optional initial sort override for this placement. Accepts `ReviewSortOrder` enum names (case-insensitive): `MostRecent`, `HighestRated`, `LowestRated`, `MostHelpful`. Wins over the store's **Default Review Sort Order** setting; omitted or unrecognised values fall back to the store default |
+| `credentials` | `"include"` | Fetch credentials mode (`"include"` by default) |
+
+!!! note "Store Default Sort Order & Dropdown Sync"
+    When `sort` is omitted (or unrecognised), `<merchello-product-reviews>` omits `sortBy` from its request so the storefront API applies the store's **Default Review Sort Order** (**Merchello > Store Settings > Reviews**). The API returns the applied `sortBy` on `ProductReviewPageDto` and the widget syncs its sort dropdown automatically—so it works identically in plain HTML / headless SPAs and custom Razor overrides without passing any server-rendered attribute. Once a shopper picks a sort from the dropdown, that choice is sent explicitly and persists across pagination and filter changes.
+
+**CSS Parts:** `container`, `review`, `merchant-reply`.
+
 ================================================================================
 TITLE: Customizable Razor Widgets
 SECTION: Storefront & Checkout - Drop-In Widgets
@@ -1643,9 +1678,20 @@ Invoke any of the 8 interactive storefront ViewComponents via `@await Component.
 @await Component.InvokeAsync("MerchelloProductAvailability", new { product = Model.SelectedVariant })
 @await Component.InvokeAsync("MerchelloGiftCardBalance", new { heading = "Check Gift Card Balance" })
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
+@await Component.InvokeAsync("MerchelloProductReviews", new { productRootId = Model.ProductRoot.Id, sort = "MostHelpful" })
 ```
 
-Pass `includeScript = true` on any wrapper if you are **not** using `<merchello-storefront-head />` and want that component to emit its own `<script type="module">` tag inline.
+`<merchello-product-reviews />` is also available as a TagHelper:
+
+```razor
+<!-- Uses Store Settings > Reviews > Default Review Sort Order -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" product-id="Model.SelectedVariant.Id" />
+
+<!-- Override initial sort for this placement (case-insensitive: MostRecent, HighestRated, LowestRated, MostHelpful) -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" sort="MostHelpful" />
+```
+
+Pass `includeScript = true` on any wrapper if you are **not** using `<merchello-storefront-head />` and want that component to emit its own `<script type="module">` tag inline. Existing site overrides at `~/Views/Shared/Merchello/Widgets/ProductReviews.cshtml` that do not forward `sort="@Model.Sort"` continue to work and automatically honour the store's **Default Review Sort Order**.
 
 ---
 
@@ -1672,6 +1718,7 @@ Every Merchello Razor widget resolves its `.cshtml` view in this exact priority 
 | `AccountPortal` | `MerchelloAccountPortalViewModel` |
 | `GiftCardBalance` | `MerchelloGiftCardBalanceViewModel` |
 | `ProductAvailability` | `MerchelloProductAvailabilityViewModel` |
+| `ProductReviews` | `MerchelloProductReviewsViewModel` |
 
 ### Starter Site Example
 
@@ -1825,6 +1872,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | **Order Statuses** | Manage custom merchant order sub-statuses (`CustomOrderStatus`) mapped onto core lifecycle states with colors, badges, and sort order. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
 | **Document Templates** | Manage print/PDF/CSV/XML document templates (`DocumentTemplate`) for invoices, packing slips, and custom exports. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
 | **Search Providers** | Select and rebuild the active storefront `ISearchProvider` (`DatabaseSearchProvider` or `LuceneSearchProvider`) and configure search provider settings. See [Headless Catalog & Search](../products/product-search.md). |
+| **Reviews** | Enable/disable product reviews (`Enabled`), auto-approval for verified/unverified submissions, guest/verified submission rules, **Default Review Sort Order** (`DefaultSort`: `MostRecent`, `HighestRated`, `LowestRated`, `MostHelpful` — applied by `<merchello-product-reviews>` whenever no `sort` attribute is set), customer photo upload limits, and post-purchase review invitation schedules. |
 | **Config Sync** | Export, diff-preview, and import zero-PII/zero-secret store configuration snapshots (`IStoreConfigSyncService`) across environments (`Dev → Staging → Prod`). See [Config Sync, uSync & Deploy](../extending/config-sync-and-devops.md). |
 
 !!! note "Configuration hygiene diagnostics"

@@ -87,6 +87,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | **Order Statuses** | Manage custom merchant order sub-statuses (`CustomOrderStatus`) mapped onto core lifecycle states with colors, badges, and sort order. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
 | **Document Templates** | Manage print/PDF/CSV/XML document templates (`DocumentTemplate`) for invoices, packing slips, and custom exports. See [Custom Order Statuses & Document Templates](../orders/custom-statuses-and-documents.md). |
 | **Search Providers** | Select and rebuild the active storefront `ISearchProvider` (`DatabaseSearchProvider` or `LuceneSearchProvider`) and configure search provider settings. See [Headless Catalog & Search](../products/product-search.md). |
+| **Reviews** | Enable/disable product reviews (`Enabled`), auto-approval for verified/unverified submissions, guest/verified submission rules, **Default Review Sort Order** (`DefaultSort`: `MostRecent`, `HighestRated`, `LowestRated`, `MostHelpful` — applied by `<merchello-product-reviews>` whenever no `sort` attribute is set), customer photo upload limits, and post-purchase review invitation schedules. |
 | **Config Sync** | Export, diff-preview, and import zero-PII/zero-secret store configuration snapshots (`IStoreConfigSyncService`) across environments (`Dev → Staging → Prod`). See [Config Sync, uSync & Deploy](../extending/config-sync-and-devops.md). |
 
 !!! note "Configuration hygiene diagnostics"

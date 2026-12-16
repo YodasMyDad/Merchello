@@ -126,9 +126,20 @@ Invoke any of the 8 interactive storefront ViewComponents via `@await Component.
 @await Component.InvokeAsync("MerchelloProductAvailability", new { product = Model.SelectedVariant })
 @await Component.InvokeAsync("MerchelloGiftCardBalance", new { heading = "Check Gift Card Balance" })
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
+@await Component.InvokeAsync("MerchelloProductReviews", new { productRootId = Model.ProductRoot.Id, sort = "MostHelpful" })
 ```
 
-Pass `includeScript = true` on any wrapper if you are **not** using `<merchello-storefront-head />` and want that component to emit its own `<script type="module">` tag inline.
+`<merchello-product-reviews />` is also available as a TagHelper:
+
+```razor
+<!-- Uses Store Settings > Reviews > Default Review Sort Order -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" product-id="Model.SelectedVariant.Id" />
+
+<!-- Override initial sort for this placement (case-insensitive: MostRecent, HighestRated, LowestRated, MostHelpful) -->
+<merchello-product-reviews product-root-id="Model.ProductRoot.Id" sort="MostHelpful" />
+```
+
+Pass `includeScript = true` on any wrapper if you are **not** using `<merchello-storefront-head />` and want that component to emit its own `<script type="module">` tag inline. Existing site overrides at `~/Views/Shared/Merchello/Widgets/ProductReviews.cshtml` that do not forward `sort="@Model.Sort"` continue to work and automatically honour the store's **Default Review Sort Order**.
 
 ---
 
@@ -155,6 +166,7 @@ Every Merchello Razor widget resolves its `.cshtml` view in this exact priority 
 | `AccountPortal` | `MerchelloAccountPortalViewModel` |
 | `GiftCardBalance` | `MerchelloGiftCardBalanceViewModel` |
 | `ProductAvailability` | `MerchelloProductAvailabilityViewModel` |
+| `ProductReviews` | `MerchelloProductReviewsViewModel` |
 
 ### Starter Site Example
 

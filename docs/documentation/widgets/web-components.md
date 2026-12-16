@@ -1,6 +1,6 @@
 ---
 title: Web Components Reference
-description: Copy-paste HTML reference for all 9 self-hosted Merchello storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
+description: Copy-paste HTML reference for Merchello's self-hosted storefront web components (<merchello-*>), script URLs, attributes, and Shadow DOM parts.
 ---
 
 # Web Components Reference
@@ -9,7 +9,7 @@ Merchello's drop-in web components are self-hosted, zero-CDN ES modules publishe
 
 ## Loading Scripts
 
-Load **all 9 widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
+Load **all widgets in one tag** (custom-element registration is idempotent, so mixing `widgets.js` with individual widget scripts is safe):
 
 ```html
 <script type="module" src="/App_Plugins/Merchello/js/storefront/widgets.js"></script>
@@ -28,6 +28,7 @@ Or load **only the widgets you use**:
 | `<merchello-product-availability>` | `/App_Plugins/Merchello/js/storefront/product-availability.js` |
 | `<merchello-gift-card-balance>` | `/App_Plugins/Merchello/js/storefront/gift-card-balance.js` |
 | `<merchello-account-portal>` | `/App_Plugins/Merchello/js/storefront/account-portal.js` |
+| `<merchello-product-reviews>` | `/App_Plugins/Merchello/js/storefront/product-reviews.js` |
 
 ### Common Attributes (All Widgets)
 
@@ -269,6 +270,40 @@ Full Umbraco Member self-service portal backed by `/api/merchello/account/*`: Or
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |
 
 **CSS Parts:** `portal`, `header`, `tabs`, `tab`, `panel`, `banner`, `button`.
+
+---
+
+## `<merchello-product-reviews>`
+
+Full product reviews section backed by `/api/merchello/storefront/reviews/products/{productRootId}`: overall rating score, interactive 5★–1★ distribution histogram, customer photo gallery with lightbox, filter chips (`All`, `With Photos`, `Verified Buyers`), sort dropdown, verified buyer badges, merchant replies, helpfulness voting, pagination, and a collapsible review submission form.
+
+```html
+<!-- Uses the store's "Default Review Sort Order" setting -->
+<merchello-product-reviews
+  product-root-id="00000000-0000-0000-0000-000000000000"
+  page-size="10">
+</merchello-product-reviews>
+
+<!-- Override the initial sort order for a specific placement -->
+<merchello-product-reviews
+  product-root-id="00000000-0000-0000-0000-000000000000"
+  sort="MostHelpful">
+</merchello-product-reviews>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-root-id` | *(required)* | Merchello `ProductRoot.Id` GUID |
+| `product-id` | `""` | Optional active variant `Product.Id` GUID attached to newly submitted reviews |
+| `api-base` | `"/api/merchello/storefront/reviews"` | Storefront reviews API root |
+| `page-size` | `10` | Reviews per page (1–50) |
+| `sort` | Store default | Optional initial sort override for this placement. Accepts `ReviewSortOrder` enum names (case-insensitive): `MostRecent`, `HighestRated`, `LowestRated`, `MostHelpful`. Wins over the store's **Default Review Sort Order** setting; omitted or unrecognised values fall back to the store default |
+| `credentials` | `"include"` | Fetch credentials mode (`"include"` by default) |
+
+!!! note "Store Default Sort Order & Dropdown Sync"
+    When `sort` is omitted (or unrecognised), `<merchello-product-reviews>` omits `sortBy` from its request so the storefront API applies the store's **Default Review Sort Order** (**Merchello > Store Settings > Reviews**). The API returns the applied `sortBy` on `ProductReviewPageDto` and the widget syncs its sort dropdown automatically—so it works identically in plain HTML / headless SPAs and custom Razor overrides without passing any server-rendered attribute. Once a shopper picks a sort from the dropdown, that choice is sent explicitly and persists across pagination and filter changes.
+
+**CSS Parts:** `container`, `review`, `merchant-reply`.
 
 ## Related Guides
 

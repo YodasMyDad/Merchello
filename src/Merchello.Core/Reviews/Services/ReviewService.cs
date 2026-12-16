@@ -138,25 +138,27 @@ public class ReviewService(
         StorefrontReviewQueryParameters parameters,
         CancellationToken cancellationToken = default)
     {
+        var page = Math.Max(1, parameters.Page);
+        var pageSize = Math.Clamp(parameters.PageSize, 1, 50);
+        var effectiveSort = Enum.IsDefined(parameters.SortBy) ? parameters.SortBy : ReviewSortOrder.MostRecent;
+
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         if (!runtimeSettings.Reviews.Enabled)
         {
-            return new ProductReviewPageDto([], 0, Math.Max(1, parameters.Page), Math.Clamp(parameters.PageSize, 1, 50));
+            return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
         }
 
         var active = await reviewProviderManager.GetActiveProviderAsync(cancellationToken);
         if (active == null)
         {
-            return new ProductReviewPageDto([], 0, Math.Max(1, parameters.Page), Math.Clamp(parameters.PageSize, 1, 50));
+            return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
         }
 
-        var page = Math.Max(1, parameters.Page);
-        var pageSize = Math.Clamp(parameters.PageSize, 1, 50);
         var storeId = ResolveCacheStoreId();
         var cacheKey = StoreCacheKeyHelper.BuildKey(
             storeId,
             "reviews",
-            $"product:{active.Metadata.Alias}:{parameters.ProductRootId:N}:r{parameters.Rating?.ToString() ?? "all"}:v{(parameters.VerifiedOnly ? 1 : 0)}:p{(parameters.WithPhotosOnly ? 1 : 0)}:s{(int)parameters.SortBy}:pg{page}:sz{pageSize}");
+            $"product:{active.Metadata.Alias}:{parameters.ProductRootId:N}:r{parameters.Rating?.ToString() ?? "all"}:v{(parameters.VerifiedOnly ? 1 : 0)}:p{(parameters.WithPhotosOnly ? 1 : 0)}:s{(int)effectiveSort}:pg{page}:sz{pageSize}");
         var ttl = ResolveProviderCacheTtl(active);
 
         return await cacheService.GetOrCreateAsync(
@@ -166,11 +168,15 @@ public class ReviewService(
                 try
                 {
                     var effectiveParams = parameters;
-                    if (!active.Metadata.SupportsNativeReviews &&
-                        string.IsNullOrWhiteSpace(parameters.ProductSku) &&
-                        string.IsNullOrWhiteSpace(parameters.ProductSlug))
+                    var needsLookup = !active.Metadata.SupportsNativeReviews &&
+                                      string.IsNullOrWhiteSpace(parameters.ProductSku) &&
+                                      string.IsNullOrWhiteSpace(parameters.ProductSlug);
+
+                    if (needsLookup || parameters.SortBy != effectiveSort)
                     {
-                        var (sku, slug) = await ResolveProductLookupAsync(parameters.ProductRootId, ct);
+                        var (sku, slug) = needsLookup
+                            ? await ResolveProductLookupAsync(parameters.ProductRootId, ct)
+                            : (parameters.ProductSku, parameters.ProductSlug);
                         effectiveParams = new StorefrontReviewQueryParameters
                         {
                             ProductRootId = parameters.ProductRootId,
@@ -179,13 +185,15 @@ public class ReviewService(
                             Rating = parameters.Rating,
                             VerifiedOnly = parameters.VerifiedOnly,
                             WithPhotosOnly = parameters.WithPhotosOnly,
-                            SortBy = parameters.SortBy,
+                            SortBy = effectiveSort,
                             Page = page,
                             PageSize = pageSize
                         };
                     }
 
-                    return await active.Provider.GetProductReviewsAsync(effectiveParams, ct);
+                    var result = await active.Provider.GetProductReviewsAsync(effectiveParams, ct);
+                    result.SortBy = effectiveSort;
+                    return result;
                 }
                 catch (Exception ex)
                 {
@@ -194,7 +202,7 @@ public class ReviewService(
                         "Review provider '{Alias}' failed fetching product reviews for {ProductRootId}; returning empty page.",
                         active.Metadata.Alias,
                         parameters.ProductRootId);
-                    return new ProductReviewPageDto([], 0, page, pageSize);
+                    return new ProductReviewPageDto([], 0, page, pageSize, effectiveSort);
                 }
             },
             ttl,
