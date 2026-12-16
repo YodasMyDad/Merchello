@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "פרוטוקול המסחר האוניברסלי (UCP)",
     "settingsUcpFlowTesterHeadline": "בודק תהליכי UCP",
     "reviews": "ביקורות",
-    "returns": "החזרות"
+    "returns": "החזרות",
+    "inventory": "מלאי"
   },
   "user": {
     "permissionsEntityGroup_merchello": "הרשאות Merchello"
@@ -343,7 +344,8 @@
     "weight": "משקל",
     "workspaceComingSoon": "סביבת עבודה זו נמצאת בבנייה.",
     "yes": "כן",
-    "yesterdayAt": "אתמול בשעה %0%"
+    "yesterdayAt": "אתמול בשעה %0%",
+    "discard": "השלך"
   },
   "merchelloStatus": {
     "paid": "שולם",
@@ -403,6 +405,7 @@
     "requested": "התבקש",
     "approved": "אושר",
     "rejected": "נדחה",
-    "received": "התקבל"
+    "received": "התקבל",
+    "untracked": "ללא מעקב"
   }
 }

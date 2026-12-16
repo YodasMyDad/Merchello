@@ -459,7 +459,10 @@ public class StorefrontDtoMapper(
             HasStock = availability.HasStock,
             AvailableStock = availability.AvailableStock,
             Message = availability.StatusMessage,
-            ShowStockLevels = availability.ShowStockLevels
+            ShowStockLevels = availability.ShowStockLevels,
+            IsBackorder = availability.IsBackorder,
+            IsPreOrder = availability.IsPreOrder,
+            ExpectedReleaseDateUtc = availability.ExpectedReleaseDateUtc
         };
     }
 

@@ -2378,8 +2378,17 @@ var results = await productService.QueryProducts(new ProductQueryParameters
 ```
 
 - **Collapsing:** `AllVariants = false` (default) returns one row per `ProductRoot` (default variant); with `FilterKeys`, collapses to one matching variant per root. Use `QueryProductsSummary()` for lightweight listing DTOs without navigation graphs.
-- **Additional filters:** `ProductTypeAlias`, `StockStatusFilter` (`LowStock` uses Store `LowStockThreshold`, default `5`, when unspecified).
+- **Additional filters:** `ProductTypeAlias`, `Vendor`, `Tag`, `StockStatusFilter` (`LowStock` uses Store `LowStockThreshold`, default `5`, when unspecified).
 - **Headless / Content Delivery API:** All five catalog pickers (`ProductPicker`, `CollectionPicker`, `ProductTypePicker`, `FilterGroupPicker`, `FilterValuePicker`) implement `IDeliveryApiPropertyValueConverter`, emitting cycle-free, public-safe DTOs (`DeliveryApiProductDto`, etc.) excluding merchant-private fields (`CostOfGoods`, `SupplierSku`). See [Headless & SPA Guide](../getting-started/headless-spa-guide.md).
+
+## Catalog Operations: Vendors, Tags, Cloning & Bulk Editing
+
+Merchello provides built-in merchant catalog operations across both Backoffice and Admin API (`/umbraco/api/v1`):
+
+- **First-class Vendor & Normalized Product Tags:** `ProductRoot.Vendor` (`nvarchar(200)`, indexed) and normalized `ProductTag` / `ProductRootTag` tables power autocomplete inputs, Products list filtering (`GET /products?vendor=&tag=`), `GET /products/vendors`, `GET /products/tags`, reporting breakdowns, headless catalog DTOs, and Shopify/CSV DataSync. Legacy `ExtendedData` vendor/tag entries are automatically and idempotently backfilled at startup.
+- **Product Cloning (`POST /products/{id}/clone`):** Deep-clones a `ProductRoot`, its options/values (remapping `VariantOptionsKey` to fresh option value IDs), variants, packages, warehouse links (defaulting stock to `0`, or copying current stock with movement ledger entries when `zeroStock = false`), collections, tags, filters, bundle components, shipping restrictions, and media into `ProductStatus.Draft` with guaranteed-unique SKUs and URL slugs. Available from both the Products list toolbar and the Product Detail footer.
+- **Cross-Product Bulk Edit (`POST /products/bulk-edit`):** Updates up to 200 selected products in a single batch—changing publishing `Status`, `TaxGroupId`, setting/clearing `Vendor`, adjusting variant `Price` and compare-at `PreviousPrice`/`OnSale` (fixed, amount, percentage, or copy current price), and adding/removing tags, collections, and warehouses (with active-store isolation).
+- **Inline Variants Grid:** On multi-variant products, edit SKU, Price, and per-warehouse Stock directly in the **Variants** tab with batch Save/Discard without opening each variant individually.
 
 ## Creating Products, Classification & Media
 
@@ -2415,10 +2424,10 @@ var createResult = await productService.CreateProductRoot(new CreateProductRootD
 
 | Concern | `ProductRoot` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/ProductRoot.cs)) | `Product` ([source](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/Product.cs)) |
 | --- | --- | --- |
-| **Identity &amp; Lifecycle** | `Id`, `RootName`, `RootUrl`, `Status`, `PublishAtUtc`, `UnpublishAtUtc` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku` |
+| **Identity &amp; Lifecycle** | `Id`, `RootName`, `RootUrl`, `Status`, `PublishAtUtc`, `UnpublishAtUtc`, `Vendor` | `Id`, `ProductRootId`, `Default`, `Name`, `Url`, `Sku`, `Gtin`, `SupplierSku`, `IsPreOrder`, `ExpectedReleaseDateUtc` |
 | **Pricing** | - | `Price` (net store currency), `CostOfGoods`, `PreviousPrice`, `OnSale` |
-| **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses`, `TotalStock` |
-| **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections` | Inherited from root; `Filters` per variant |
+| **Availability & Stock** | `ProductRootWarehouses` (priority) | `AvailableForPurchase`, `CanPurchase`, `ProductWarehouses` (incl. `AllowBackorder`, `BackorderLimit`), `TotalStock` |
+| **Tax & Classification** | `TaxGroupId`, `ProductTypeId`, `Collections`, `ProductRootTags` | Inherited from root; `Filters` per variant |
 | **Options** | `ProductOptions` (variant + add-on) | `VariantOptionsKey` (comma-separated option value IDs) |
 | **Media & Content** | `RootImages`, `Description`, `ViewAlias`, `ElementTypeAlias`, `ElementPropertyData` | `Images`, `ExcludeRootProductImages` |
 | **SEO & Feeds** | `PageTitle`, `MetaDescription`, `CanonicalUrl`, `OpenGraphImage`, `NoIndex`, `GoogleShoppingFeedCategory`, `ShoppingFeedBrand`, `ShoppingFeedCondition` | `RemoveFromFeed`, variant feed overrides (`ShoppingFeed*`) |

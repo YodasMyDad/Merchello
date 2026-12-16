@@ -9,6 +9,7 @@ import {
   MERCHELLO_EMAILS_ENTITY_TYPE,
   MERCHELLO_FILTERS_ENTITY_TYPE,
   MERCHELLO_GIFT_CARDS_ENTITY_TYPE,
+  MERCHELLO_INVENTORY_ENTITY_TYPE,
   MERCHELLO_MARKETS_ENTITY_TYPE,
   MERCHELLO_NOTIFICATIONS_ENTITY_TYPE,
   MERCHELLO_ORDERS_ENTITY_TYPE,
@@ -262,6 +263,7 @@ export const manifests: Array<UmbExtensionManifest> = [
           MERCHELLO_PERMISSIONS.ordersWrite,
           MERCHELLO_PERMISSIONS.reviewsRead,
           MERCHELLO_PERMISSIONS.reviewsWrite,
+          MERCHELLO_PERMISSIONS.settingsRead,
         ],
       },
     ],
@@ -279,6 +281,27 @@ export const manifests: Array<UmbExtensionManifest> = [
     },
     conditions: [
       { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.catalogRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Inventory",
+    name: "Inventory Menu Item",
+    weight: 750,
+    meta: {
+      label: "#merchello_inventory",
+      icon: "icon-layers",
+      entityType: MERCHELLO_INVENTORY_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CATALOG_ALIAS],
+    },
+    conditions: [
+      {
+        alias: "Merchello.Condition.Permission",
+        matchAny: [
+          MERCHELLO_PERMISSIONS.catalogRead,
+          MERCHELLO_PERMISSIONS.settingsRead,
+        ],
+      },
     ],
   },
   {

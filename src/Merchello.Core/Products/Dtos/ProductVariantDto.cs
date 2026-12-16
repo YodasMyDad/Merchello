@@ -69,6 +69,26 @@ public class ProductVariantDto
     public int TotalReservedStock { get; set; }
 
     /// <summary>
+    /// Total units currently backordered across all tracked warehouses (sum of max(0, ReservedStock - Stock)).
+    /// </summary>
+    public int TotalBackorderedStock { get; set; }
+
+    /// <summary>
+    /// True when at least one tracked warehouse allows backorders for this variant.
+    /// </summary>
+    public bool AllowsBackorder { get; set; }
+
+    /// <summary>
+    /// Indicates whether this variant is sold as a pre-order item.
+    /// </summary>
+    public bool IsPreOrder { get; set; }
+
+    /// <summary>
+    /// Optional expected release or restock date (UTC).
+    /// </summary>
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
+
+    /// <summary>
     /// Overall stock status for the variant across all warehouses.
     /// Calculated by backend to ensure consistency - frontend should use this
     /// instead of comparing totalStock to threshold locally.

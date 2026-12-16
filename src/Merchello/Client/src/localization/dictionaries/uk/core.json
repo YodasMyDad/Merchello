@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Тестер потоків UCP",
     "reviews": "Відгуки",
-    "returns": "Повернення"
+    "returns": "Повернення",
+    "inventory": "Запаси"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Дозволи Merchello"
@@ -343,7 +344,8 @@
     "weight": "Вага",
     "workspaceComingSoon": "Ця робоча область перебуває в розробці.",
     "yes": "Так",
-    "yesterdayAt": "Учора о %0%"
+    "yesterdayAt": "Учора о %0%",
+    "discard": "Відхилити"
   },
   "merchelloStatus": {
     "paid": "Оплачено",
@@ -403,6 +405,7 @@
     "requested": "Запитано",
     "approved": "Схвалено",
     "rejected": "Відхилено",
-    "received": "Отримано"
+    "received": "Отримано",
+    "untracked": "Без обліку"
   }
 }

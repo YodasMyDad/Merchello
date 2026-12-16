@@ -396,7 +396,7 @@ public class FinancialReportingService(
 
                     foreach (var p in products)
                     {
-                        var vendor = ResolveProductVendor(p.ShoppingFeedBrand, p.ProductRoot?.ShoppingFeedBrand, p.ProductRoot?.ExtendedData);
+                        var vendor = ResolveProductVendor(p.ProductRoot?.Vendor, p.ShoppingFeedBrand, p.ProductRoot?.ShoppingFeedBrand, p.ProductRoot?.ExtendedData);
                         var collections = p.ProductRoot?.Collections?
                             .Select(c => (c.Id, c.Name ?? "Unnamed Collection"))
                             .ToList() ?? [];
@@ -949,6 +949,7 @@ public class FinancialReportingService(
                         pw.Product.Sku ?? string.Empty,
                         pw.Product.ProductRoot.RootName ?? pw.Product.Name ?? string.Empty,
                         pw.Product.Name,
+                        pw.Product.ProductRoot.Vendor,
                         pw.Product.ShoppingFeedBrand,
                         pw.Product.ProductRoot.ShoppingFeedBrand,
                         pw.Product.ProductRoot.ExtendedData,
@@ -2477,7 +2478,7 @@ public class FinancialReportingService(
             var onHandForValuation = Math.Max(0, s.Stock);
             var costValue = RoundCurrency(onHandForValuation * s.CostOfGoods, reportingCurrency);
             var retailValue = RoundCurrency(onHandForValuation * s.Price, reportingCurrency);
-            var vendor = ResolveProductVendor(s.VariantBrand, s.RootBrand, s.RootExtendedData);
+            var vendor = ResolveProductVendor(s.RootVendor, s.VariantBrand, s.RootBrand, s.RootExtendedData);
 
             rows.Add(new InventoryValuationRowDto
             {
@@ -2980,10 +2981,16 @@ public class FinancialReportingService(
     }
 
     private static string? ResolveProductVendor(
+        string? rootVendor,
         string? variantBrand,
         string? rootBrand,
         Dictionary<string, object>? rootExtendedData)
     {
+        if (!string.IsNullOrWhiteSpace(rootVendor))
+        {
+            return rootVendor.Trim();
+        }
+
         if (!string.IsNullOrWhiteSpace(variantBrand))
         {
             return variantBrand.Trim();
@@ -3371,6 +3378,7 @@ public class FinancialReportingService(
         string Sku,
         string RootName,
         string? VariantName,
+        string? RootVendor,
         string? VariantBrand,
         string? RootBrand,
         Dictionary<string, object>? RootExtendedData,

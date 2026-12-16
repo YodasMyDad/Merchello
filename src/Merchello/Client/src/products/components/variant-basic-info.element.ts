@@ -64,6 +64,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
       { alias: "previousPrice", value: this.formData.previousPrice ?? 0 },
       { alias: "availableForPurchase", value: this.formData.availableForPurchase ?? true },
       { alias: "canPurchase", value: this.formData.canPurchase ?? true },
+      { alias: "isPreOrder", value: this.formData.isPreOrder ?? false },
     ];
 
     if (this.showVariantName) {
@@ -90,6 +91,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
       onSale: this._getBooleanFromPropertyValue(values.onSale, false),
       availableForPurchase: this._getBooleanFromPropertyValue(values.availableForPurchase, true),
       canPurchase: this._getBooleanFromPropertyValue(values.canPurchase, true),
+      isPreOrder: this._getBooleanFromPropertyValue(values.isPreOrder, false),
     };
 
     if (hasPreviousPrice) {
@@ -97,6 +99,30 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     }
 
     this._dispatchVariantChange(updated);
+  }
+
+  private _formatReleaseDateForInput(): string {
+    const raw = this.formData.expectedReleaseDateUtc;
+    if (!raw) return "";
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toISOString().slice(0, 10);
+  }
+
+  private _handleExpectedReleaseDateChange(e: Event): void {
+    const raw = (e.target as HTMLInputElement).value.trim();
+    const expectedReleaseDateUtc = raw ? `${raw}T00:00:00.000Z` : null;
+    this._dispatchVariantChange({
+      ...this.formData,
+      expectedReleaseDateUtc,
+    });
+  }
+
+  private _clearExpectedReleaseDate(): void {
+    this._dispatchVariantChange({
+      ...this.formData,
+      expectedReleaseDateUtc: null,
+    });
   }
 
   private _renderMarginSummary(): unknown {
@@ -277,6 +303,45 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>
+
+          <umb-property
+            alias="isPreOrder"
+            label=${localizeTerm(this, "merchelloProducts_preOrderToggle", "Pre-Order")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_preOrderDescription",
+              "Mark this variant as a pre-order item and display Pre-Order messaging on the storefront and order confirmations.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloProducts_expectedReleaseDate", "Expected Release / Restock Date")}
+            description=${localizeTerm(
+              this,
+              "merchelloProducts_expectedReleaseDateDescription",
+              "Optional expected ship date shown on product pages and confirmation emails for pre-orders and backordered items.",
+            )}>
+            <div slot="editor" class="release-date-row">
+              <uui-input
+                type="date"
+                label=${localizeTerm(this, "merchelloProducts_expectedReleaseDate", "Expected Release / Restock Date")}
+                .value=${this._formatReleaseDateForInput()}
+                @change=${this._handleExpectedReleaseDateChange}>
+              </uui-input>
+              ${this.formData.expectedReleaseDateUtc
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      @click=${this._clearExpectedReleaseDate}>
+                      ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                    </uui-button>
+                  `
+                : nothing}
+            </div>
+          </umb-property-layout>
         </uui-box>
       </umb-property-dataset>
     `;
@@ -325,6 +390,16 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
     .margin-divider {
       color: var(--uui-color-text-alt);
+    }
+
+    .release-date-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .release-date-row uui-input {
+      max-width: 220px;
     }
   `;
 }

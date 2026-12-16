@@ -16,6 +16,9 @@
     var ssrCanShipToLocation = (bool)(ViewData["SsrCanShipToLocation"] ?? false);
     var ssrIsLowStock = (bool)(ViewData["SsrIsLowStock"] ?? false);
     var ssrInStock = (bool)(ViewData["SsrInStock"] ?? false);
+    var ssrIsBackorder = (bool)(ViewData["SsrIsBackorder"] ?? false);
+    var ssrIsPreOrder = (bool)(ViewData["SsrIsPreOrder"] ?? false);
+    var ssrAvailabilityMessage = (string)(ViewData["SsrAvailabilityMessage"] ?? "");
     var ssrDisplayPrice = (decimal)(ViewData["SsrDisplayPrice"] ?? 0m);
     var ssrDisplayPreviousPrice = ViewData["SsrDisplayPreviousPrice"] is decimal price ? price : (decimal?)null;
     var priceFormat = (string)(ViewData["PriceFormat"] ?? "N2");
@@ -218,7 +221,11 @@
 
         <div class="stock-status" role="status" aria-live="polite">
             <noscript>
-                @if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
+                @if (ssrInStock && (ssrIsPreOrder || ssrIsBackorder))
+                {
+                    <span class="stock-pill stock-pill-warning">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? "Pre-Order" : "Available on Backorder"))</span>
+                }
+                else if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
                 {
                     <span class="stock-pill stock-pill-warning">Low Stock &mdash; Only @ssrTotalStock left</span>
                 }
@@ -237,8 +244,18 @@
             </noscript>
 
             <span class="stock-pill stock-pill-warning"
-                  x-show="inStock && trackStock && showStockLevels && stockCount <= lowStockThreshold"
-                  @(ssrInStock && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
+                  x-show="inStock && (isPreOrder || isBackorder)"
+                  @(ssrInStock && (ssrIsPreOrder || ssrIsBackorder) ? "" : "x-cloak")>
+                <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+                </svg>
+                <span x-text="availabilityMessage || (isPreOrder ? 'Pre-Order' : 'Available on Backorder')">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? "Pre-Order" : "Available on Backorder"))</span>
+            </span>
+
+            <span class="stock-pill stock-pill-warning"
+                  x-show="inStock && !isPreOrder && !isBackorder && trackStock && showStockLevels && stockCount <= lowStockThreshold"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.8 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z" />
                 </svg>
@@ -246,8 +263,8 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && trackStock && showStockLevels && stockCount > lowStockThreshold"
-                  @(ssrInStock && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
+                  x-show="inStock && !isPreOrder && !isBackorder && trackStock && showStockLevels && stockCount > lowStockThreshold"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
                 </svg>
@@ -255,8 +272,8 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && (!trackStock || !showStockLevels)"
-                  @(ssrInStock && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
+                  x-show="inStock && !isPreOrder && !isBackorder && (!trackStock || !showStockLevels)"
+                  @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
                 </svg>
@@ -351,7 +368,7 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
                             </svg>
-                            <span>Add to Basket</span>
+                            <span x-text="addToCartCtaLabel">@(ssrIsPreOrder ? "Pre-Order" : (ssrIsBackorder ? "Backorder" : "Add to Basket"))</span>
                         </span>
                         <span class="add-to-cart-btn-state"
                               x-show="!isLoading && !inStock && canShipToLocation"

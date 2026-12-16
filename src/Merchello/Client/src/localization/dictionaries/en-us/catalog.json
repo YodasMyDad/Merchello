@@ -29,7 +29,8 @@
     "payPalPlanId": "PayPal Plan ID (optional)",
     "payPalPlanIdDesc": "Leave blank to auto-create a PayPal Billing Plan.",
     "braintreePlanId": "Braintree Plan ID",
-    "braintreePlanIdDesc": "Required when accepting recurring subscriptions via Braintree."
+    "braintreePlanIdDesc": "Required when accepting recurring subscriptions via Braintree.",
+    "tagsDescription": "Add searchable tags to organize products and power filtering."
   },
   "merchelloCollections": {
     "emptyMessage": "Create collections to organize and group your products."

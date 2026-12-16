@@ -15,6 +15,17 @@ public class LineItemFactory(ICurrencyService currencyService)
     public LineItem CreateFromProduct(Product product, int quantity)
     {
         var taxRate = product.ProductRoot.TaxGroup?.TaxPercentage ?? 0m;
+        var extendedData = new Dictionary<string, object>();
+        if (product.IsPreOrder)
+        {
+            extendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
+        }
+        if (product.ExpectedReleaseDateUtc.HasValue)
+        {
+            extendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
+                product.ExpectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        }
+
         return new LineItem
         {
             Id = GuidExtensions.NewSequentialGuid,
@@ -27,7 +38,8 @@ public class LineItemFactory(ICurrencyService currencyService)
             LineItemType = LineItemType.Product,
             IsTaxable = product.ProductRoot.TaxGroupId != Guid.Empty,
             TaxRate = taxRate,
-            TaxGroupId = product.ProductRoot.TaxGroupId
+            TaxGroupId = product.ProductRoot.TaxGroupId,
+            ExtendedData = extendedData
         };
     }
 

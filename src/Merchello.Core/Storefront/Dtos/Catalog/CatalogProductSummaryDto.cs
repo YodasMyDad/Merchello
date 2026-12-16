@@ -27,6 +27,8 @@ public class CatalogProductSummaryDto
     public bool IsSubscriptionProduct { get; set; }
     public bool IsBundle { get; set; }
     public string? ProductTypeName { get; set; }
+    public string? Vendor { get; set; }
+    public List<string> Tags { get; set; } = [];
     public List<string> CollectionNames { get; set; } = [];
     public int VariantCount { get; set; }
 }

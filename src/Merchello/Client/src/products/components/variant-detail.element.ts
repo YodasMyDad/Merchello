@@ -405,11 +405,17 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         shoppingFeedWidth: this._formData.shoppingFeedWidth ?? undefined,
         shoppingFeedHeight: this._formData.shoppingFeedHeight ?? undefined,
         removeFromFeed: this._formData.removeFromFeed,
+        isPreOrder: this._formData.isPreOrder ?? false,
+        expectedReleaseDateUtc: this._formData.expectedReleaseDateUtc ?? null,
+        clearExpectedReleaseDateUtc: !this._formData.expectedReleaseDateUtc && Boolean(this._variant.expectedReleaseDateUtc),
         warehouseStock: this._formData.warehouseStock?.map((ws) => ({
           warehouseId: ws.warehouseId,
           stock: ws.stock,
           reorderPoint: ws.reorderPoint,
           trackStock: ws.trackStock,
+          allowBackorder: ws.allowBackorder ?? false,
+          backorderLimit: ws.backorderLimit ?? null,
+          clearBackorderLimit: ws.backorderLimit === null,
         })),
       };
 
@@ -746,7 +752,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleStockSettingsChange(e: CustomEvent<StockSettingsChangeDetail>): void {
-    const { warehouseId, stock, reorderPoint, trackStock } = e.detail;
+    const { warehouseId, stock, reorderPoint, trackStock, allowBackorder, backorderLimit, clearBackorderLimit } = e.detail;
     const updatedStock = (this._formData.warehouseStock ?? []).map((ws) => {
       if (ws.warehouseId !== warehouseId) return ws;
       return {
@@ -754,6 +760,8 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         ...(stock !== undefined && { stock }),
         ...(reorderPoint !== undefined && { reorderPoint }),
         ...(trackStock !== undefined && { trackStock }),
+        ...(allowBackorder !== undefined && { allowBackorder }),
+        ...(clearBackorderLimit ? { backorderLimit: null } : backorderLimit !== undefined ? { backorderLimit } : {}),
       };
     });
     this._formData = { ...this._formData, warehouseStock: updatedStock };

@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP フローテスター",
     "reviews": "レビュー",
-    "returns": "返品"
+    "returns": "返品",
+    "inventory": "在庫"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello の権限"
@@ -343,7 +344,8 @@
     "weight": "重量",
     "workspaceComingSoon": "このワークスペースは現在準備中です。",
     "yes": "はい",
-    "yesterdayAt": "昨日 %0%"
+    "yesterdayAt": "昨日 %0%",
+    "discard": "破棄"
   },
   "merchelloStatus": {
     "paid": "支払い済み",
@@ -403,6 +405,7 @@
     "requested": "申請済み",
     "approved": "承認済み",
     "rejected": "却下済み",
-    "received": "受領済み"
+    "received": "受領済み",
+    "untracked": "未追跡"
   }
 }

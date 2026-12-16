@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Shared.Extensions;
@@ -95,5 +96,65 @@ public static class LineItemDisplayExtensions
         }
 
         return $"{rootName}\n{options.FormatOptionsMultiLine()}";
+    }
+
+    /// <summary>
+    /// Formats a customer-facing backorder or pre-order note (including expected release date when set)
+    /// from line item <see cref="LineItem.ExtendedData"/>. Returns null if the line item is neither backordered nor a pre-order.
+    /// </summary>
+    public static string? GetBackorderOrPreOrderNote(this LineItem lineItem)
+    {
+        var isPreOrder = ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsPreOrder);
+        var isBackorder = ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsBackorder);
+        var releaseDate = ReadExtendedUtcDate(lineItem.ExtendedData, Constants.ExtendedDataKeys.ExpectedReleaseDateUtc);
+
+        if (!isPreOrder && !isBackorder)
+        {
+            return null;
+        }
+
+        var label = isPreOrder ? "Pre-Order" : "Backorder";
+        return releaseDate.HasValue
+            ? $"{label} — Expected {releaseDate.Value.ToString("MMM d, yyyy", CultureInfo.InvariantCulture)}"
+            : (isPreOrder ? "Pre-Order" : "Backorder — Ships when stock arrives");
+    }
+
+    private static bool ReadExtendedBool(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw) || raw == null)
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is bool b)
+        {
+            return b;
+        }
+
+        return bool.TryParse(unwrapped?.ToString(), out var parsed) && parsed;
+    }
+
+    private static DateTime? ReadExtendedUtcDate(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw) || raw == null)
+        {
+            return null;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is DateTime dt)
+        {
+            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+        }
+
+        var text = unwrapped?.ToString();
+        if (!string.IsNullOrWhiteSpace(text) &&
+            DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
     }
 }

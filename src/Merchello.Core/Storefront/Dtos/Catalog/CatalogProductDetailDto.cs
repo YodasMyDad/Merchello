@@ -28,6 +28,8 @@ public class CatalogProductDetailDto
     public bool PricesIncludeTax { get; set; }
     public string? ProductTypeName { get; set; }
     public string? ProductTypeAlias { get; set; }
+    public string? Vendor { get; set; }
+    public List<string> Tags { get; set; } = [];
     public List<string> RootImages { get; set; } = [];
     public List<string> CollectionNames { get; set; } = [];
     public List<CatalogProductOptionDto> Options { get; set; } = [];

@@ -33,6 +33,9 @@ public class UpdateVariantDto
 
     public bool? AvailableForPurchase { get; set; }
     public bool? CanPurchase { get; set; }
+    public bool? IsPreOrder { get; set; }
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
+    public bool ClearExpectedReleaseDateUtc { get; set; }
     public List<Guid>? Images { get; set; }
     public bool? ExcludeRootProductImages { get; set; }
 

@@ -119,6 +119,8 @@ export interface ProductListItemDto {
   purchaseStatusCssClass: string;
   variantCount: number;
   productTypeName: string;
+  vendor?: string | null;
+  tags?: string[];
   collectionNames: string[];
   imageUrl: string | null;
   hasWarehouse: boolean;
@@ -158,6 +160,8 @@ export interface ProductRootDetailDto {
   rootImages: string[];
   rootUrl: string | null;
   googleShoppingFeedCategory: string | null;
+  vendor?: string | null;
+  tags?: string[];
   shoppingFeedBrand: string | null;
   shoppingFeedCondition: string | null;
   isDigitalProduct: boolean;
@@ -302,6 +306,14 @@ export interface ProductVariantDto {
   totalStock: number;
   /** Total reserved stock across all warehouses (sum of ReservedStock per warehouse) */
   totalReservedStock: number;
+  /** Total backordered units across all warehouses */
+  totalBackorderedStock?: number;
+  /** True when at least one tracked warehouse allows backorders for this variant */
+  allowsBackorder?: boolean;
+  /** Marks this variant as a pre-order item */
+  isPreOrder?: boolean;
+  /** Optional expected release / ship date (ISO UTC string) */
+  expectedReleaseDateUtc?: string | null;
   /** Stock status classification calculated by backend - use this instead of comparing totalStock to threshold locally */
   stockStatus: StockStatus;
   /** Display label for stock status (backend source of truth) */
@@ -351,6 +363,9 @@ export interface VariantWarehouseStockDto {
   reorderPoint: number | null;
   reorderQuantity: number | null;
   trackStock: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  backorderedQuantity?: number;
   /** Stock status classification calculated by backend - use this instead of comparing availableStock to threshold locally */
   stockStatus: StockStatus;
   /** Display label for stock status (backend source of truth) */
@@ -375,6 +390,8 @@ export interface DescriptionEditorSettingsDto {
 export interface CreateProductRootDto {
   rootName: string;
   googleShoppingFeedCategory?: string;
+  vendor?: string | null;
+  tags?: string[];
   shoppingFeedBrand?: string;
   shoppingFeedCondition?: string;
   taxGroupId: string;
@@ -422,6 +439,9 @@ export interface UpdateProductRootDto {
   rootImages?: string[];
   rootUrl?: string;
   googleShoppingFeedCategory?: string;
+  vendor?: string | null;
+  clearVendor?: boolean;
+  tags?: string[];
   shoppingFeedBrand?: string;
   shoppingFeedCondition?: string;
   isDigitalProduct?: boolean;
@@ -500,6 +520,9 @@ export interface UpdateVariantDto {
   shoppingFeedWidth?: string;
   shoppingFeedHeight?: string;
   removeFromFeed?: boolean;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
+  clearExpectedReleaseDateUtc?: boolean;
   warehouseStock?: UpdateWarehouseStockDto[];
 }
 
@@ -508,6 +531,9 @@ export interface UpdateWarehouseStockDto {
   stock?: number;
   reorderPoint?: number | null;
   trackStock?: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  clearBackorderLimit?: boolean;
 }
 
 export interface SaveProductOptionDto {
@@ -553,6 +579,8 @@ export interface ProductListParams {
   page?: number;
   pageSize?: number;
   search?: string;
+  vendor?: string;
+  tag?: string;
   productTypeId?: string;
   productTypeIds?: string[];
   collectionId?: string;
@@ -639,4 +667,84 @@ export interface ProductSelectionChangeEventDetail {
 export interface ProductSortChangeEventDetail {
   sortBy: ProductSortBy;
   sortDir: ProductSortDir;
+}
+
+// ============================================
+// Catalog Ops DTOs (Tags, Cloning, Bulk Edit)
+// ============================================
+
+export interface ProductTagDto {
+  id: string;
+  name: string;
+  normalizedName: string;
+  productCount: number;
+}
+
+export interface CloneProductDto {
+  newRootName?: string | null;
+  skuSuffix?: string | null;
+  zeroStock?: boolean;
+  copyMedia?: boolean;
+  copyCollections?: boolean;
+  copyTags?: boolean;
+  copyFilters?: boolean;
+  copyPackages?: boolean;
+}
+
+/** Matches C# BulkPriceAdjustmentMode enum */
+export type BulkPriceAdjustmentMode = 0 | 10 | 20 | 30 | 40;
+
+export const BULK_PRICE_ADJUSTMENT_MODES = {
+  setFixed: 0 as BulkPriceAdjustmentMode,
+  increaseAmount: 10 as BulkPriceAdjustmentMode,
+  decreaseAmount: 20 as BulkPriceAdjustmentMode,
+  increasePercent: 30 as BulkPriceAdjustmentMode,
+  decreasePercent: 40 as BulkPriceAdjustmentMode,
+} as const;
+
+/** Matches C# BulkCompareAtPriceMode enum */
+export type BulkCompareAtPriceMode = 0 | 10 | 20 | 30 | 40 | 50 | 60;
+
+export const BULK_COMPARE_AT_MODES = {
+  clear: 0 as BulkCompareAtPriceMode,
+  setFixed: 10 as BulkCompareAtPriceMode,
+  increaseAmount: 20 as BulkCompareAtPriceMode,
+  decreaseAmount: 30 as BulkCompareAtPriceMode,
+  increasePercent: 40 as BulkCompareAtPriceMode,
+  decreasePercent: 50 as BulkCompareAtPriceMode,
+  setFromCurrentPrice: 60 as BulkCompareAtPriceMode,
+} as const;
+
+export interface BulkPriceAdjustmentDto {
+  mode: BulkPriceAdjustmentMode;
+  value: number;
+}
+
+export interface BulkCompareAtPriceAdjustmentDto {
+  mode: BulkCompareAtPriceMode;
+  value?: number | null;
+  setOnSale?: boolean | null;
+}
+
+export interface BulkEditProductsDto {
+  productRootIds: string[];
+  status?: ProductStatus | null;
+  taxGroupId?: string | null;
+  vendor?: string | null;
+  clearVendor?: boolean;
+  priceAdjustment?: BulkPriceAdjustmentDto | null;
+  compareAtPriceAdjustment?: BulkCompareAtPriceAdjustmentDto | null;
+  addTags?: string[] | null;
+  removeTags?: string[] | null;
+  addCollectionIds?: string[] | null;
+  removeCollectionIds?: string[] | null;
+  addWarehouseIds?: string[] | null;
+  removeWarehouseIds?: string[] | null;
+}
+
+export interface BulkEditProductsResultDto {
+  processedRootCount: number;
+  updatedVariantCount: number;
+  skippedCount: number;
+  errors: string[];
 }

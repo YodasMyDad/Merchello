@@ -758,6 +758,7 @@ public class InvoiceService(
             .ToList();
 
         var reservedStockItems = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
+        var backorderedStockKeys = new HashSet<(Guid ProductId, Guid WarehouseId)>();
         var earlySupersededForBasket = false;
 
         foreach (var req in stockReservationRequests)
@@ -768,16 +769,16 @@ public class InvoiceService(
                 continue;
             }
 
-            var reservationResult = await inventoryService.ReserveStockAsync(
+            var reservationResult = await inventoryService.ReserveStockDetailedAsync(
                 req.ProductId,
                 req.WarehouseId,
                 req.Quantity,
-                cancellationToken);
+                cancellationToken: cancellationToken);
 
             // If reservation failed because this customer's own stale unpaid invoice for the same basket
             // (or a prior unpaid checkout invoice for the same draft order) still holds the last unit(s),
             // supersede those stale unpaid invoices & release their stock cleanly outside any outer scope, then retry once.
-            if (!reservationResult.ResultObject && !earlySupersededForBasket &&
+            if (reservationResult.ResultObject?.Reserved != true && !earlySupersededForBasket &&
                 (basket.Id != Guid.Empty || priorUnpaidDraftInvoiceId.HasValue))
             {
                 earlySupersededForBasket = true;
@@ -787,15 +788,15 @@ public class InvoiceService(
                     cancellationToken);
                 if (releasedAny)
                 {
-                    reservationResult = await inventoryService.ReserveStockAsync(
+                    reservationResult = await inventoryService.ReserveStockDetailedAsync(
                         req.ProductId,
                         req.WarehouseId,
                         req.Quantity,
-                        cancellationToken);
+                        cancellationToken: cancellationToken);
                 }
             }
 
-            if (!reservationResult.ResultObject)
+            if (reservationResult.ResultObject?.Reserved != true)
             {
                 await ReleaseReservedStockCompensatingAsync(reservedStockItems, "checkout stock reservation rollback");
                 var errorMessage = reservationResult.Messages.FirstOrDefault()?.Message ?? "Unknown error";
@@ -804,6 +805,10 @@ public class InvoiceService(
             }
 
             reservedStockItems.Add((req.ProductId, req.WarehouseId, req.Quantity));
+            if (reservationResult.ResultObject.IsBackordered)
+            {
+                backorderedStockKeys.Add((req.ProductId, req.WarehouseId));
+            }
         }
 
         // Preload promotional discounts referenced by the basket and acquire deterministic sorted per-discount
@@ -1278,6 +1283,27 @@ public class InvoiceService(
                     {
                         orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
                             basketLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                    }
+
+                    if (orderLineItem.ProductId.HasValue)
+                    {
+                        if (backorderedStockKeys.Contains((orderLineItem.ProductId.Value, order.WarehouseId)))
+                        {
+                            orderLineItem.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+                        }
+
+                        if (products.TryGetValue(orderLineItem.ProductId.Value, out var productMeta))
+                        {
+                            if (productMeta.IsPreOrder)
+                            {
+                                orderLineItem.ExtendedData[Constants.ExtendedDataKeys.IsPreOrder] = true;
+                            }
+                            if (productMeta.ExpectedReleaseDateUtc.HasValue)
+                            {
+                                orderLineItem.ExtendedData[Constants.ExtendedDataKeys.ExpectedReleaseDateUtc] =
+                                    productMeta.ExpectedReleaseDateUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+                            }
+                        }
                     }
 
                     orderLineItems.Add(orderLineItem);
@@ -1872,7 +1898,14 @@ public class InvoiceService(
 
             foreach (var order in orders)
             {
-                order.Status = OrderStatus.ReadyToFulfill;
+                var hasBackorderedItem = order.LineItems?.Any(li =>
+                    li.LineItemType == LineItemType.Product &&
+                    li.ProductId.HasValue &&
+                    backorderedStockKeys.Contains((li.ProductId.Value, order.WarehouseId))) == true;
+
+                order.Status = hasBackorderedItem
+                    ? OrderStatus.AwaitingStock
+                    : OrderStatus.ReadyToFulfill;
             }
 
             // Publish OrderSavingNotification for each order before superseding or persisting

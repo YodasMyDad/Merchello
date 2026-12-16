@@ -6,6 +6,7 @@ using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Services.Interfaces;
 using Merchello.Core.Fulfilment.Services.Parameters;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services;
@@ -801,15 +802,21 @@ public class FulfilmentSyncService(
         string providerKey,
         CancellationToken cancellationToken)
     {
+        var stockAdjusted = false;
+        var stockBeforeAdjustment = 0;
+        var stockAfterAdjustment = 0;
+        var handled = false;
+
         var stockLock = InventoryService.GetStockLock(productId, warehouseId);
         await stockLock.WaitAsync(cancellationToken);
         try
         {
+            var succeededAttempt = false;
             for (var attempt = 1; attempt <= MaxInventoryRetryAttempts; attempt++)
             {
+                stockAdjusted = false;
                 try
                 {
-                    bool handled;
                     using (var scope = efCoreScopeProvider.CreateScope())
                     {
                         handled = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -858,6 +865,10 @@ public class FulfilmentSyncService(
 
                             if (productWarehouse.Stock != stockBefore)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = stockBefore;
+                                stockAfterAdjustment = productWarehouse.Stock;
+
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     productWarehouse.ProductId,
                                     productWarehouse.WarehouseId,
@@ -880,7 +891,8 @@ public class FulfilmentSyncService(
                         scope.Complete();
                     }
 
-                    return handled;
+                    succeededAttempt = true;
+                    break;
                 }
                 catch (DbUpdateConcurrencyException ex) when (attempt < MaxInventoryRetryAttempts)
                 {
@@ -895,12 +907,29 @@ public class FulfilmentSyncService(
                 }
             }
 
-            throw new DbUpdateConcurrencyException(
-                $"Failed to sync inventory for SKU {level.Sku} after {MaxInventoryRetryAttempts} attempts due to concurrent modifications.");
+            if (!succeededAttempt)
+            {
+                throw new DbUpdateConcurrencyException(
+                    $"Failed to sync inventory for SKU {level.Sku} after {MaxInventoryRetryAttempts} attempts due to concurrent modifications.");
+            }
         }
         finally
         {
             stockLock.Release();
         }
+
+        if (handled && stockAdjusted)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(
+                    productId,
+                    warehouseId,
+                    stockBeforeAdjustment,
+                    stockAfterAdjustment,
+                    $"Fulfilment {syncMode} inventory sync ({providerKey})"),
+                cancellationToken);
+        }
+
+        return handled;
     }
 }

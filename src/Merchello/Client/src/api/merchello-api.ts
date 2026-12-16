@@ -629,6 +629,10 @@ import type {
   ShippingOptionExclusionDto,
   UpdateShippingExclusionsDto,
   VariantLookupDto,
+  ProductTagDto,
+  CloneProductDto,
+  BulkEditProductsDto,
+  BulkEditProductsResultDto,
 } from '@products/types/product.types.js';
 
 // Import product feed types
@@ -678,6 +682,7 @@ import type {
   SetWarehouseStockDto,
   AdjustWarehouseStockDto,
   TransferWarehouseStockDto,
+  CrossLocationInventoryParams,
 } from '@warehouses/types/warehouses.types.js';
 
 // Import supplier types
@@ -2269,6 +2274,28 @@ export const MerchelloApi = {
   /** Delete product root and all variants */
   deleteProduct: (id: string) => apiDelete(`products/${id}`),
 
+  /** Deep-clone a product root into a new Draft product */
+  cloneProduct: (id: string, request?: CloneProductDto) =>
+    apiPost<ProductRootDetailDto>(`products/${id}/clone`, request ?? {}),
+
+  /** Apply bulk catalog edits across multiple product roots */
+  bulkEditProducts: (request: BulkEditProductsDto) =>
+    apiPost<BulkEditProductsResultDto>('products/bulk-edit', request),
+
+  /** Get normalized product tags with usage counts for autocomplete and filtering */
+  getProductTags: (search?: string, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (search) params.set('search', search);
+    return apiGet<ProductTagDto[]>(`products/tags?${params.toString()}`);
+  },
+
+  /** Get distinct product vendors for autocomplete and filtering */
+  getProductVendors: (search?: string, limit = 50) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (search) params.set('search', search);
+    return apiGet<string[]>(`products/vendors?${params.toString()}`);
+  },
+
   // Variant operations
   /** Get a specific variant */
   getVariant: (productRootId: string, variantId: string) => 
@@ -2769,6 +2796,39 @@ export const MerchelloApi = {
   // ============================================
   // Warehouse Stock & Inventory Ledger API
   // ============================================
+
+  /** Get paginated cross-location variant inventory levels (Simple Mode and Enterprise Mode) */
+  getCrossLocationInventory: (options?: CrossLocationInventoryParams) => {
+    const params = new URLSearchParams({
+      page: String(options?.page ?? 1),
+      pageSize: String(options?.pageSize ?? 25),
+    });
+    if (options?.warehouseId) params.set('warehouseId', options.warehouseId);
+    if (options?.search) params.set('search', options.search);
+    if (options?.stockStatus && options.stockStatus !== 'all') params.set('stockStatus', options.stockStatus);
+    if (options?.lowStockOnly) params.set('lowStockOnly', 'true');
+    return apiGet<WarehouseInventoryPageDto>(`inventory?${params.toString()}`);
+  },
+
+  /** Get paginated cross-location inventory movement history */
+  getCrossLocationInventoryMovements: (options?: {
+    warehouseId?: string;
+    productId?: string;
+    movementType?: number;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const params = new URLSearchParams({
+      page: String(options?.page ?? 1),
+      pageSize: String(options?.pageSize ?? 25),
+    });
+    if (options?.warehouseId) params.set('warehouseId', options.warehouseId);
+    if (options?.productId) params.set('productId', options.productId);
+    if (options?.movementType !== undefined) params.set('movementType', String(options.movementType));
+    if (options?.search) params.set('search', options.search);
+    return apiGet<InventoryMovementPageDto>(`inventory/movements?${params.toString()}`);
+  },
 
   /** Get paginated variant inventory levels for a warehouse */
   getWarehouseInventory: (warehouseId: string, page = 1, pageSize = 25, search?: string, lowStockOnly = false) => {

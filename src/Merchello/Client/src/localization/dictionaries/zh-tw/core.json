@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "通用商務協定 (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP 流程測試工具",
     "reviews": "評論",
-    "returns": "退貨"
+    "returns": "退貨",
+    "inventory": "庫存"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 權限"
@@ -343,7 +344,8 @@
     "weight": "重量",
     "workspaceComingSoon": "此工作區正在建置中。",
     "yes": "是",
-    "yesterdayAt": "昨天 %0%"
+    "yesterdayAt": "昨天 %0%",
+    "discard": "捨棄"
   },
   "merchelloStatus": {
     "paid": "已付款",
@@ -403,6 +405,7 @@
     "requested": "已申請",
     "approved": "已核准",
     "rejected": "已拒絕",
-    "received": "已收貨"
+    "received": "已收貨",
+    "untracked": "不追蹤"
   }
 }

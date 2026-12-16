@@ -299,6 +299,8 @@ public class ProductDataSyncProcessor(
                             .ThenInclude(p => p.ProductWarehouses)
                         .Include(r => r.ProductType)
                         .Include(r => r.Collections)
+                        .Include(r => r.ProductRootTags)
+                            .ThenInclude(prt => prt.ProductTag)
                         .Include(r => r.TaxGroup)
                         .AsSplitQuery();
 
@@ -367,8 +369,15 @@ public class ProductDataSyncProcessor(
             .ToList();
 
         var rowCount = Math.Max(1, Math.Max(variants.Count, rootImages.Count));
-        var vendor = root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
-        var tags = GetExtendedString(root.ExtendedData, ShopifyTagsKey);
+        var vendor = root.Vendor ?? root.ShoppingFeedBrand ?? GetExtendedString(root.ExtendedData, ShopifyVendorKey);
+        var normalizedTags = root.ProductRootTags
+            .Where(prt => prt.ProductTag != null && !string.IsNullOrWhiteSpace(prt.ProductTag.Name))
+            .Select(prt => prt.ProductTag.Name)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var tags = normalizedTags.Count > 0
+            ? string.Join(", ", normalizedTags)
+            : GetExtendedString(root.ExtendedData, ShopifyTagsKey);
         var collections = string.Join(", ", root.Collections.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
 
         for (var i = 0; i < rowCount; i++)
@@ -640,6 +649,10 @@ public class ProductDataSyncProcessor(
             var initialPrice = DataSyncHelpers.ConvertPriceToNetIfNeeded(
                 firstVariantRow.GetDecimal("VariantPrice") ?? 0m, effectiveTaxRate, opts, currencyService, storeCurrency);
 
+            var parsedTags = string.IsNullOrWhiteSpace(tags)
+                ? null
+                : tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
             var createDto = new CreateProductRootDto
             {
                 RootName = DataSyncHelpers.Truncate(title, 500) ?? handle,
@@ -650,6 +663,8 @@ public class ProductDataSyncProcessor(
                 RootImages = rootImageKeys.Count > 0 ? rootImageKeys : null,
                 IsDigitalProduct = allDigital,
                 GoogleShoppingFeedCategory = googleCategory,
+                Vendor = vendor,
+                Tags = parsedTags,
                 ShoppingFeedBrand = vendor,
                 ShoppingFeedCondition = googleCondition,
                 DefaultVariant = new CreateVariantDto
@@ -694,6 +709,9 @@ public class ProductDataSyncProcessor(
         }
 
         // Update root metadata (URL, description, SEO, collections, default packages, images)
+        var updateParsedTags = tags != null
+            ? tags.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+            : null;
         var updateRootDto = new UpdateProductRootDto
         {
             RootName = DataSyncHelpers.Truncate(title, 500) ?? handle,
@@ -708,6 +726,8 @@ public class ProductDataSyncProcessor(
             PageTitle = seoTitle,
             MetaDescription = seoDesc,
             GoogleShoppingFeedCategory = googleCategory,
+            Vendor = vendor,
+            Tags = updateParsedTags,
             ShoppingFeedBrand = vendor,
             ShoppingFeedCondition = googleCondition,
             IsDigitalProduct = allDigital

@@ -202,6 +202,28 @@ export function registerProductPage(Alpine) {
             return this.currentVariant?.canShipToLocation ?? true;
         },
 
+        get isBackorder() {
+            return this.currentVariant?.isBackorder || false;
+        },
+
+        get isPreOrder() {
+            return this.currentVariant?.isPreOrder || false;
+        },
+
+        get expectedReleaseDateUtc() {
+            return this.currentVariant?.expectedReleaseDateUtc || null;
+        },
+
+        get availabilityMessage() {
+            return this.currentVariant?.availabilityMessage || "";
+        },
+
+        get addToCartCtaLabel() {
+            if (this.isPreOrder) return "Pre-Order";
+            if (this.isBackorder) return "Backorder";
+            return "Add to Basket";
+        },
+
         get images() {
             const variantImages = this.currentVariant?.images || [];
             const selectedSwatchImage = this.getSelectedSwatchImage();
@@ -269,7 +291,7 @@ export function registerProductPage(Alpine) {
         },
 
         get maxQuantity() {
-            if (!this.trackStock) return 99;
+            if (!this.trackStock || this.isBackorder) return 99;
             return Math.max(1, Math.min(this.stockCount, 99));
         },
 

@@ -18,15 +18,19 @@ For a `Product` and destination, `IStorefrontContextService`: (1) resolves desti
 ```csharp
 public record ProductLocationAvailability(
     bool CanShipToLocation, bool HasStock, int AvailableStock,
-    string StatusMessage, bool ShowStockLevels);
+    string StatusMessage, bool ShowStockLevels,
+    bool IsBackorder = false, bool IsPreOrder = false,
+    DateTime? ExpectedReleaseDateUtc = null);
 ```
 
-| Condition | `CanShipToLocation` | `HasStock` | `StatusMessage` |
-|-----------|---------------------|------------|-----------------|
-| Cannot ship to destination | `false` | `false` | `"Not available in {countryName}"` |
-| Untracked stock or `availableStock >= quantity` | `true` | `true` | `"In Stock"` |
-| `availableStock <= 0` | `true` | `false` | `"Out of Stock"` |
-| `0 < availableStock < quantity` | `true` | `false` | `"Only {availableStock} available"` |
+| Condition | `CanShipToLocation` | `HasStock` | `IsBackorder` | `StatusMessage` |
+|-----------|---------------------|------------|---------------|-----------------|
+| Cannot ship to destination | `false` | `false` | `false` | `"Not available in {countryName}"` |
+| Untracked stock or `availableStock >= quantity` (non-pre-order) | `true` | `true` | `false` | `"In Stock"` |
+| Pre-order (`Product.IsPreOrder == true`) with stock or backorder capacity | `true` | `true` | `true`/`false` | `"Pre-Order — Expected {date}"` or `"Pre-Order"` |
+| Backorder-enabled (`AllowBackorder == true`) with remaining backorder capacity | `true` | `true` | `true` | `"Available on Backorder"` |
+| `availableStock <= 0` (and backorder not allowed/exhausted) | `true` | `false` | `false` | `"Out of Stock"` |
+| `0 < availableStock < quantity` (and backorder not allowed/exhausted) | `true` | `false` | `false` | `"Only {availableStock} available"` |
 
 ## Displaying Stock Badges in Razor
 
@@ -87,7 +91,7 @@ var basketAvail = await storefrontContext.GetBasketAvailabilityAsync(
 
 REST endpoints (full schemas in [Storefront & Basket REST API](../api/storefront-api.md)):
 
-- `GET /api/merchello/storefront/products/{productId}/availability?countryCode=DE&regionCode=&quantity=2` → `{ canShipToLocation, hasStock, availableStock, message, showStockLevels }` (`404` if missing)
+- `GET /api/merchello/storefront/products/{productId}/availability?countryCode=DE&regionCode=&quantity=2` → `{ canShipToLocation, hasStock, availableStock, message, showStockLevels, isBackorder, isPreOrder, expectedReleaseDateUtc }` (`404` if missing)
 - `GET /api/merchello/storefront/basket/availability?countryCode=GB`
 - `GET /api/merchello/storefront/basket?includeAvailability=true` *(recommended—bundles availability with basket totals)*
 

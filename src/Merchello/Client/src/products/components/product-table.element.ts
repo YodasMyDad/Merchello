@@ -310,9 +310,20 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
                     ? html`<merchello-warning-popover .warnings=${inlineWarnings}></merchello-warning-popover>`
                     : nothing}
                 </div>
-                ${collectionSummary
-                  ? html`<span class="product-meta">${collectionSummary}</span>`
-                  : nothing}
+                ${(() => {
+                  const metaParts: string[] = [];
+                  if (product.vendor) metaParts.push(product.vendor);
+                  if (collectionSummary) metaParts.push(collectionSummary);
+                  if (product.tags?.length) {
+                    const tagSummary =
+                      product.tags.slice(0, 3).map((t) => `#${t}`).join(" ") +
+                      (product.tags.length > 3 ? ` +${product.tags.length - 3}` : "");
+                    metaParts.push(tagSummary);
+                  }
+                  return metaParts.length > 0
+                    ? html`<span class="product-meta">${metaParts.join(" · ")}</span>`
+                    : nothing;
+                })()}
               </div>
             </div>
           </uui-table-cell>

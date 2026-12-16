@@ -25,6 +25,22 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@products/modals/variant-batch-update-modal.element.js"),
   },
 
+  // Clone product modal
+  {
+    type: "modal",
+    alias: "Merchello.CloneProduct.Modal",
+    name: "Merchello Clone Product Modal",
+    js: () => import("@products/modals/product-clone-modal.element.js"),
+  },
+
+  // Bulk edit products modal
+  {
+    type: "modal",
+    alias: "Merchello.BulkEditProducts.Modal",
+    name: "Merchello Bulk Edit Products Modal",
+    js: () => import("@products/modals/product-bulk-edit-modal.element.js"),
+  },
+
   // Workspace for products list (when clicking "Products" in tree)
   {
     type: "workspace",

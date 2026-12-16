@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "بروتوكول التجارة الشامل (UCP)",
     "settingsUcpFlowTesterHeadline": "أداة اختبار تدفق UCP",
     "reviews": "المراجعات",
-    "returns": "المرتجعات"
+    "returns": "المرتجعات",
+    "inventory": "المخزون"
   },
   "user": {
     "permissionsEntityGroup_merchello": "أذونات Merchello"
@@ -343,7 +344,8 @@
     "weight": "الوزن",
     "workspaceComingSoon": "مساحة العمل هذه قيد الإنشاء.",
     "yes": "نعم",
-    "yesterdayAt": "أمس الساعة %0%"
+    "yesterdayAt": "أمس الساعة %0%",
+    "discard": "تجاهل"
   },
   "merchelloStatus": {
     "paid": "مدفوع",
@@ -403,6 +405,7 @@
     "requested": "مطلوب",
     "approved": "موافق عليه",
     "rejected": "مرفوض",
-    "received": "تم الاستلام"
+    "received": "تم الاستلام",
+    "untracked": "غير متتبع"
   }
 }

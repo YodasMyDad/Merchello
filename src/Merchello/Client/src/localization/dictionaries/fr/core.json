@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Testeur de flux UCP",
     "reviews": "Avis",
-    "returns": "Retours"
+    "returns": "Retours",
+    "inventory": "Inventaire"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Autorisations Merchello"
@@ -343,7 +344,8 @@
     "weight": "Poids",
     "workspaceComingSoon": "Cet espace de travail est en cours de construction.",
     "yes": "Oui",
-    "yesterdayAt": "Hier à %0%"
+    "yesterdayAt": "Hier à %0%",
+    "discard": "Abandonner"
   },
   "merchelloStatus": {
     "paid": "Payé",
@@ -403,6 +405,7 @@
     "requested": "Demandé",
     "approved": "Approuvé",
     "rejected": "Refusé",
-    "received": "Reçu"
+    "received": "Reçu",
+    "untracked": "Non suivi"
   }
 }

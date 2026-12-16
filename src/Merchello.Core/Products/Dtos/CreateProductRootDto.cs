@@ -7,6 +7,9 @@ public class CreateProductRootDto
 {
     public string RootName { get; set; } = string.Empty;
     public string? GoogleShoppingFeedCategory { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(200)]
+    public string? Vendor { get; set; }
+    public List<string>? Tags { get; set; }
     public string? ShoppingFeedBrand { get; set; }
     public string? ShoppingFeedCondition { get; set; }
     public Guid TaxGroupId { get; set; }

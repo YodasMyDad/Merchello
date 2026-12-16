@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "범용 커머스 프로토콜 (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP 흐름 테스터",
     "reviews": "리뷰",
-    "returns": "반품"
+    "returns": "반품",
+    "inventory": "재고"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 권한"
@@ -343,7 +344,8 @@
     "weight": "무게",
     "workspaceComingSoon": "이 작업 공간은 현재 준비 중입니다.",
     "yes": "예",
-    "yesterdayAt": "어제 %0%"
+    "yesterdayAt": "어제 %0%",
+    "discard": "버리기"
   },
   "merchelloStatus": {
     "paid": "결제 완료",
@@ -403,6 +405,7 @@
     "requested": "요청됨",
     "approved": "승인됨",
     "rejected": "거절됨",
-    "received": "수령됨"
+    "received": "수령됨",
+    "untracked": "미추적"
   }
 }

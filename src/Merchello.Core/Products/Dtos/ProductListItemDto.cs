@@ -37,6 +37,10 @@ public class ProductListItemDto
 
     public string ProductTypeName { get; set; } = string.Empty;
 
+    public string? Vendor { get; set; }
+
+    public List<string> Tags { get; set; } = [];
+
     public List<string> CollectionNames { get; set; } = [];
 
     public string? ImageUrl { get; set; }

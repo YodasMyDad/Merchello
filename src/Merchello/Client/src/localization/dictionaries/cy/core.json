@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Protocol Masnach Cyffredinol (UCP)",
     "settingsUcpFlowTesterHeadline": "Profwr Llif UCP",
     "reviews": "Adolygiadau",
-    "returns": "Dychweliadau"
+    "returns": "Dychweliadau",
+    "inventory": "Stocrestr"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Caniatadau Merchello"
@@ -343,7 +344,8 @@
     "weight": "Pwysau",
     "workspaceComingSoon": "Mae'r man gwaith hwn wrthi'n cael ei adeiladu.",
     "yes": "Ie",
-    "yesterdayAt": "Ddoe am %0%"
+    "yesterdayAt": "Ddoe am %0%",
+    "discard": "Taflu"
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",
@@ -403,6 +405,7 @@
     "requested": "Wedi'i ofyn",
     "approved": "Wedi'i gymeradwyo",
     "rejected": "Wedi'i wrthod",
-    "received": "Wedi'i dderbyn"
+    "received": "Wedi'i dderbyn",
+    "untracked": "Heb ei Olrhain"
   }
 }

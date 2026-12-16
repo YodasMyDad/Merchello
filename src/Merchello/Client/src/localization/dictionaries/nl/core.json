@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP-flowtester",
     "reviews": "Beoordelingen",
-    "returns": "Retouren"
+    "returns": "Retouren",
+    "inventory": "Voorraad"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rechten"
@@ -343,7 +344,8 @@
     "weight": "Gewicht",
     "workspaceComingSoon": "Deze werkruimte is in aanbouw.",
     "yes": "Ja",
-    "yesterdayAt": "Gisteren om %0%"
+    "yesterdayAt": "Gisteren om %0%",
+    "discard": "Verwerpen"
   },
   "merchelloStatus": {
     "paid": "Betaald",
@@ -403,6 +405,7 @@
     "requested": "Aangevraagd",
     "approved": "Goedgekeurd",
     "rejected": "Afgewezen",
-    "received": "Ontvangen"
+    "received": "Ontvangen",
+    "untracked": "Niet bijgehouden"
   }
 }

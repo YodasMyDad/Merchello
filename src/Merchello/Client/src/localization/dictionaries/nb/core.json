@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP-flyttester",
     "reviews": "Anmeldelser",
-    "returns": "Returer"
+    "returns": "Returer",
+    "inventory": "Lagerbeholdning"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-tillatelser"
@@ -343,7 +344,8 @@
     "weight": "Vekt",
     "workspaceComingSoon": "Dette arbeidsområdet er under utvikling.",
     "yes": "Ja",
-    "yesterdayAt": "I går kl. %0%"
+    "yesterdayAt": "I går kl. %0%",
+    "discard": "Forkast"
   },
   "merchelloStatus": {
     "paid": "Betalt",
@@ -403,6 +405,7 @@
     "requested": "Forespurt",
     "approved": "Godkjent",
     "rejected": "Avvist",
-    "received": "Mottatt"
+    "received": "Mottatt",
+    "untracked": "Ikke sporet"
   }
 }

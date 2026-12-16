@@ -337,6 +337,7 @@ public class MjmlHelper : IMjmlHelper
                 }
 
                 var options = item.GetSelectedOptions();
+                var backorderNote = item.GetBackorderOrPreOrderNote();
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
                 sb.AppendLine("        <td style=\"padding: 10px 0;\">");
@@ -344,6 +345,10 @@ public class MjmlHelper : IMjmlHelper
                 if (options.Count > 0)
                 {
                     sb.AppendLine($"          <div style=\"font-size: 13px; color: #666;\">{HtmlEncode(options.FormatOptionsCommaSeparated())}</div>");
+                }
+                if (!string.IsNullOrWhiteSpace(backorderNote))
+                {
+                    sb.AppendLine($"          <div style=\"font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 3px;\">{HtmlEncode(backorderNote)}</div>");
                 }
                 foreach (var addon in itemAddons)
                 {
@@ -499,6 +504,7 @@ public class MjmlHelper : IMjmlHelper
             }
 
             var options = item.GetSelectedOptions();
+            var backorderNote = item.GetBackorderOrPreOrderNote();
 
             sb.AppendLine("  <tr style=\"border-bottom: 1px solid #ecedee;\">");
             sb.AppendLine("    <td style=\"padding: 10px 0;\">");
@@ -506,6 +512,10 @@ public class MjmlHelper : IMjmlHelper
             if (options.Count > 0)
             {
                 sb.AppendLine($"      <div style=\"font-size: 13px; color: #666;\">{HtmlEncode(options.FormatOptionsCommaSeparated())}</div>");
+            }
+            if (!string.IsNullOrWhiteSpace(backorderNote))
+            {
+                sb.AppendLine($"      <div style=\"font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 3px;\">{HtmlEncode(backorderNote)}</div>");
             }
             foreach (var addon in itemAddons)
             {

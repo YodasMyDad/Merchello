@@ -35,6 +35,7 @@ public static class Constants
         public const string Root = "merchello-root";
         public const string Orders = "merchello-orders";
         public const string Products = "merchello-products";
+        public const string Inventory = "merchello-inventory";
         public const string Customers = "merchello-customers";
         public const string Collections = "merchello-collections";
         public const string Filters = "merchello-filters";
@@ -220,6 +221,11 @@ public static class Constants
         // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
         public const string RawOrderShippingCost = "RawOrderShippingCost";
         public const string AdjustedOrderShippingCost = "AdjustedOrderShippingCost";
+
+        // Backorders & Pre-Orders
+        public const string IsBackorder = "IsBackorder";
+        public const string IsPreOrder = "IsPreOrder";
+        public const string ExpectedReleaseDateUtc = "ExpectedReleaseDateUtc";
     }
 
     /// <summary>

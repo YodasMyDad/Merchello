@@ -60,6 +60,8 @@ public class MerchelloDbContext : DbContext
     public DbSet<ProductFilter> ProductFilters => Set<ProductFilter>();
     public DbSet<ProductFilterGroup> ProductFilterGroups => Set<ProductFilterGroup>();
     public DbSet<ProductType> ProductTypes => Set<ProductType>();
+    public DbSet<ProductTag> ProductTags => Set<ProductTag>();
+    public DbSet<ProductRootTag> ProductRootTags => Set<ProductRootTag>();
     public DbSet<ProductWarehouse> ProductWarehouses => Set<ProductWarehouse>();
     public DbSet<InventoryMovement> InventoryMovements => Set<InventoryMovement>();
     public DbSet<ProductRootWarehouse> ProductRootWarehouses => Set<ProductRootWarehouse>();

@@ -16,6 +16,19 @@ public class UpdateProductRootDto
     [MaxLength(1000)]
     public string? GoogleShoppingFeedCategory { get; set; }
 
+    [MaxLength(200)]
+    public string? Vendor { get; set; }
+
+    /// <summary>
+    /// When true, clears <see cref="Vendor"/> back to null.
+    /// </summary>
+    public bool ClearVendor { get; set; }
+
+    /// <summary>
+    /// When provided (non-null), replaces the product's normalized tags with these values.
+    /// </summary>
+    public List<string>? Tags { get; set; }
+
     [MaxLength(150)]
     public string? ShoppingFeedBrand { get; set; }
 

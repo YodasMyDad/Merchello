@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Instrument de testare a fluxului UCP",
     "reviews": "Recenzii",
-    "returns": "Retururi"
+    "returns": "Retururi",
+    "inventory": "Stocuri"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permisiuni Merchello"
@@ -343,7 +344,8 @@
     "weight": "Greutate",
     "workspaceComingSoon": "Acest spațiu de lucru este în curs de dezvoltare.",
     "yes": "Da",
-    "yesterdayAt": "Ieri la %0%"
+    "yesterdayAt": "Ieri la %0%",
+    "discard": "Renunță"
   },
   "merchelloStatus": {
     "paid": "Plătit",
@@ -403,6 +405,7 @@
     "requested": "Solicitat",
     "approved": "Aprobat",
     "rejected": "Respins",
-    "received": "Recepționat"
+    "received": "Recepționat",
+    "untracked": "Neurmărit"
   }
 }

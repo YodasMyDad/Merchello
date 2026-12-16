@@ -17,4 +17,13 @@ public record ProductLocationAvailability(
     string StatusMessage,
 
     /// <summary>Whether to show stock counts (from MerchelloSettings.ShowStockLevels)</summary>
-    bool ShowStockLevels);
+    bool ShowStockLevels,
+
+    /// <summary>True when purchasable via backorder capacity rather than immediate on-hand stock</summary>
+    bool IsBackorder = false,
+
+    /// <summary>True when the variant is flagged as a pre-order item</summary>
+    bool IsPreOrder = false,
+
+    /// <summary>Optional expected release / ship date (UTC) for pre-order or backordered variants</summary>
+    DateTime? ExpectedReleaseDateUtc = null);

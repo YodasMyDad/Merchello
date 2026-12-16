@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Shared.Models;
 
@@ -68,5 +69,26 @@ public interface IInventoryService
         Guid? referenceLineItemId = null,
         CancellationToken cancellationToken = default) =>
         ReserveStockAsync(productId, warehouseId, quantity, cancellationToken);
+
+    /// <summary>
+    /// Reserves stock (including backorder capacity when <see cref="ProductWarehouse.AllowBackorder"/> is enabled)
+    /// and returns detailed metadata indicating whether the reservation entered backorder.
+    /// Default interface method preserves backward compatibility for custom implementations.
+    /// </summary>
+    async Task<CrudResult<StockReservationResult>> ReserveStockDetailedAsync(
+        Guid productId,
+        Guid warehouseId,
+        int quantity,
+        Guid? referenceLineItemId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var inner = await ReserveStockWithReferenceAsync(productId, warehouseId, quantity, referenceLineItemId, cancellationToken);
+        var detailed = new CrudResult<StockReservationResult>
+        {
+            ResultObject = new StockReservationResult(inner.ResultObject, false, 0)
+        };
+        detailed.Messages.AddRange(inner.Messages);
+        return detailed;
+    }
 }
 

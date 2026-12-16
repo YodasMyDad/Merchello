@@ -364,9 +364,16 @@ public class CustomEmailCopyRenderer(
                 {
                     displayName = item.Name ?? item.Sku ?? "Item";
                 }
+                var backorderNote = item.GetBackorderOrPreOrderNote();
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
-                sb.AppendLine($"        <td style=\"padding: 8px 0;\">{HtmlEncode(displayName)}</td>");
+                sb.AppendLine("        <td style=\"padding: 8px 0;\">");
+                sb.AppendLine($"          <div>{HtmlEncode(displayName)}</div>");
+                if (!string.IsNullOrWhiteSpace(backorderNote))
+                {
+                    sb.AppendLine($"          <div style=\"font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 2px;\">{HtmlEncode(backorderNote)}</div>");
+                }
+                sb.AppendLine("        </td>");
                 sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: center;\">{item.Quantity}</td>");
                 sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: right;\">{HtmlEncode(FormatMoney(lineTotal, currencyCode, symbol))}</td>");
                 sb.AppendLine("      </tr>");

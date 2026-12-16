@@ -327,10 +327,36 @@ public class StorefrontContextService(
 
         var availableStock = await GetAvailableStockForLocationInternalAsync(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds, ct);
         var hasUnlimitedStock = availableStock == int.MaxValue;
-        var hasStock = hasUnlimitedStock || availableStock >= quantity;
+        var hasImmediateStock = hasUnlimitedStock || availableStock >= quantity;
+        var isBackorder = false;
+        var hasStock = hasImmediateStock;
+
+        if (!hasImmediateStock && HasBackorderCapacityForLocation(product, countryCode, regionCode, quantity, providerCapabilities, allowedWarehouseIds))
+        {
+            hasStock = true;
+            isBackorder = true;
+        }
+
+        var isPreOrder = product.IsPreOrder;
+        var expectedReleaseUtc = product.ExpectedReleaseDateUtc;
+        var formattedRelease = expectedReleaseUtc.HasValue
+            ? expectedReleaseUtc.Value.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)
+            : null;
 
         string statusMessage;
-        if (hasUnlimitedStock)
+        if (isPreOrder && hasStock)
+        {
+            statusMessage = formattedRelease != null
+                ? $"Pre-Order — Expected {formattedRelease}"
+                : "Pre-Order";
+        }
+        else if (isBackorder)
+        {
+            statusMessage = formattedRelease != null
+                ? $"Backorder — Expected {formattedRelease}"
+                : "Available on Backorder";
+        }
+        else if (hasUnlimitedStock)
         {
             statusMessage = "In Stock";
         }
@@ -352,7 +378,10 @@ public class StorefrontContextService(
             HasStock: hasStock,
             AvailableStock: hasUnlimitedStock ? 0 : availableStock, // Don't expose int.MaxValue
             StatusMessage: statusMessage,
-            ShowStockLevels: await GetShowStockLevelsAsync(ct));
+            ShowStockLevels: await GetShowStockLevelsAsync(ct),
+            IsBackorder: isBackorder,
+            IsPreOrder: isPreOrder,
+            ExpectedReleaseDateUtc: expectedReleaseUtc);
     }
 
     private async Task<(IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider)>
@@ -497,6 +526,45 @@ public class StorefrontContextService(
         }
 
         return hasUnlimitedStock ? int.MaxValue : totalStock;
+    }
+
+    private bool HasBackorderCapacityForLocation(
+        Product product,
+        string countryCode,
+        string? regionCode,
+        int quantity,
+        (IReadOnlySet<string>? EnabledProviderKeys, IReadOnlyDictionary<string, bool>? UsesLiveRatesLookup, bool HasAnyLiveRateProvider) providerCapabilities,
+        IReadOnlySet<Guid>? allowedWarehouseIds)
+    {
+        if (product.ProductWarehouses == null || product.ProductWarehouses.Count == 0)
+        {
+            return false;
+        }
+
+        var rootWarehouseIds = product.ProductRoot?.ProductRootWarehouses is { Count: > 0 }
+            ? product.ProductRoot.ProductRootWarehouses.Select(prw => prw.WarehouseId).ToHashSet()
+            : null;
+
+        foreach (var pw in product.ProductWarehouses)
+        {
+            if (pw.Warehouse == null || !pw.TrackStock || !pw.AllowBackorder) continue;
+            if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(pw.WarehouseId)) continue;
+            if (rootWarehouseIds != null && !rootWarehouseIds.Contains(pw.WarehouseId)) continue;
+            if (!pw.Warehouse.CanServeRegion(countryCode, regionCode)) continue;
+            if (!CanWarehouseShipProductToLocation(product, pw.Warehouse, countryCode, regionCode, providerCapabilities)) continue;
+
+            if (!pw.BackorderLimit.HasValue)
+            {
+                return true;
+            }
+
+            if ((long)pw.Stock + pw.BackorderLimit.Value - pw.ReservedStock >= quantity)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool CanWarehouseShipProductToLocation(

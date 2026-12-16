@@ -24,6 +24,7 @@ using Merchello.Core.Notifications.Product;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Handlers;
+using Merchello.Core.Products.Handlers;
 using Merchello.Core.Protocols.UCP.Handlers;
 using Merchello.Core.Returns.Handlers;
 using Merchello.Core.Settings.Handlers;
@@ -102,6 +103,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<DiscountSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<DiscountDeletedNotification, WebhookNotificationHandler>();
         // Inventory
+        builder.AddNotificationAsyncHandler<StockAdjustedNotification, BackorderPromotionHandler>();
+        builder.AddNotificationAsyncHandler<StockReleasedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<LowStockNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockReservedNotification, WebhookNotificationHandler>();
@@ -308,6 +311,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureDefaultReturnReasonsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureProductVendorAndTagsBackfillHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();

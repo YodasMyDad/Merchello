@@ -58,7 +58,7 @@ public class FulfilmentSubmissionService(
         }
 
         if (order.Invoice?.IsCancelled == true ||
-            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Shipped or OrderStatus.Completed)
         {
             var reason = order.Invoice?.IsCancelled == true
                 ? "Invoice is cancelled and cannot be submitted to fulfilment."
@@ -160,7 +160,7 @@ public class FulfilmentSubmissionService(
         }
 
         if (order.Invoice?.IsCancelled == true ||
-            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.Shipped or OrderStatus.Completed)
+            order.Status is OrderStatus.Cancelled or OrderStatus.OnHold or OrderStatus.AwaitingStock or OrderStatus.Shipped or OrderStatus.Completed)
         {
             result.AddErrorMessage(order.Invoice?.IsCancelled == true
                 ? "Cannot retry fulfilment for a cancelled invoice."

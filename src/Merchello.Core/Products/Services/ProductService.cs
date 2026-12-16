@@ -6,6 +6,7 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.DigitalProducts.Extensions;
 using Merchello.Core.DigitalProducts.Models;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
@@ -48,7 +49,8 @@ public class ProductService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     InventoryMovementFactory? inventoryMovementFactory = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    IStoreContext? storeContext = null) : IProductService
+    IStoreContext? storeContext = null,
+    ProductTagFactory? productTagFactory = null) : IProductService
 {
     private const int MaxVariantsPerProduct = 500;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -58,6 +60,7 @@ public class ProductService(
     };
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
+    private readonly ProductTagFactory _tagFactory = productTagFactory ?? new ProductTagFactory();
 
     /// <summary>
     /// Updates stock levels for a variant at a specific warehouse.
@@ -72,6 +75,9 @@ public class ProductService(
         var result = new CrudResult<bool>();
         var shouldCheckDefaultReassignment = false;
         Guid? productRootId = null;
+        var stockAdjusted = false;
+        var stockBeforeAdjustment = 0;
+        var stockAfterAdjustment = 0;
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
         if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId))
         {
@@ -80,11 +86,20 @@ public class ProductService(
         }
         var allowedProductRootIds = await GetActiveStoreAllowedProductRootIdsAsync(cancellationToken);
 
+        if (parameters.BackorderLimit is < 0)
+        {
+            result.AddErrorMessage("Backorder limit cannot be negative.");
+            return result;
+        }
+
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
             result = new CrudResult<bool>();
             shouldCheckDefaultReassignment = false;
             productRootId = null;
+            stockAdjusted = false;
+            stockBeforeAdjustment = 0;
+            stockAfterAdjustment = 0;
 
             try
             {
@@ -114,12 +129,17 @@ public class ProductService(
                                 WarehouseId = parameters.WarehouseId,
                                 Stock = parameters.Stock,
                                 ReorderPoint = parameters.ReorderPoint,
-                                TrackStock = parameters.TrackStock
+                                TrackStock = parameters.TrackStock,
+                                AllowBackorder = parameters.AllowBackorder ?? false,
+                                BackorderLimit = parameters.ClearBackorderLimit ? null : parameters.BackorderLimit
                             };
                             db.ProductWarehouses.Add(productWarehouse);
 
                             if (parameters.TrackStock && parameters.Stock > 0)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = 0;
+                                stockAfterAdjustment = parameters.Stock;
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     parameters.VariantId,
                                     parameters.WarehouseId,
@@ -162,9 +182,24 @@ public class ProductService(
                             productWarehouse.Stock = parameters.Stock;
                             productWarehouse.ReorderPoint = parameters.ReorderPoint;
                             productWarehouse.TrackStock = parameters.TrackStock;
+                            if (parameters.AllowBackorder.HasValue)
+                            {
+                                productWarehouse.AllowBackorder = parameters.AllowBackorder.Value;
+                            }
+                            if (parameters.ClearBackorderLimit)
+                            {
+                                productWarehouse.BackorderLimit = null;
+                            }
+                            else if (parameters.BackorderLimit.HasValue)
+                            {
+                                productWarehouse.BackorderLimit = parameters.BackorderLimit.Value;
+                            }
 
                             if (parameters.TrackStock && oldStock != parameters.Stock)
                             {
+                                stockAdjusted = true;
+                                stockBeforeAdjustment = oldStock;
+                                stockAfterAdjustment = parameters.Stock;
                                 db.InventoryMovements.Add(_movementFactory.Create(
                                     parameters.VariantId,
                                     parameters.WarehouseId,
@@ -268,6 +303,18 @@ public class ProductService(
                 result.AddErrorMessage("The database is busy. Please try updating stock again.");
                 return result;
             }
+        }
+
+        if (result.Success && stockAdjusted)
+        {
+            await notificationPublisher.PublishAsync(
+                new StockAdjustedNotification(
+                    parameters.VariantId,
+                    parameters.WarehouseId,
+                    stockBeforeAdjustment,
+                    stockAfterAdjustment,
+                    "Variant stock updated"),
+                cancellationToken);
         }
 
         // After scope disposes, check if we need to reassign default
@@ -536,8 +583,11 @@ public class ProductService(
         IQueryable<ProductRoot> query = db.RootProducts
             .AsNoTracking()
             .Include(pr => pr.Collections)
+            .Include(pr => pr.ProductRootTags)
+                .ThenInclude(prt => prt.ProductTag)
             .Include(pr => pr.ProductType)
-            .Include(pr => pr.TaxGroup);
+            .Include(pr => pr.TaxGroup)
+            .AsSplitQuery();
 
         if (includeProducts && includeDetailIncludes)
         {
@@ -1267,7 +1317,23 @@ public class ProductService(
             var searchLower = parameters.Search.ToLower();
             baseQuery = baseQuery.Where(x =>
                 (x.ProductRoot.RootName != null && x.ProductRoot.RootName.ToLower().Contains(searchLower)) ||
-                (x.Sku != null && x.Sku.ToLower().Contains(searchLower)));
+                (x.Sku != null && x.Sku.ToLower().Contains(searchLower)) ||
+                (x.ProductRoot.Vendor != null && x.ProductRoot.Vendor.ToLower().Contains(searchLower)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Vendor))
+        {
+            var vendorLower = parameters.Vendor.Trim().ToLower();
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.Vendor != null &&
+                x.ProductRoot.Vendor.ToLower() == vendorLower);
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Tag))
+        {
+            var normalizedTag = ProductTagFactory.NormalizeTagName(parameters.Tag);
+            baseQuery = baseQuery.Where(x =>
+                x.ProductRoot.ProductRootTags.Any(prt => prt.ProductTag.NormalizedName == normalizedTag));
         }
 
         if (parameters.AvailabilityFilter == ProductAvailabilityFilter.Available)
@@ -1759,6 +1825,8 @@ public class ProductService(
                                 .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
                             Purchaseable = p.AvailableForPurchase && p.CanPurchase,
                             ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                            Vendor = p.ProductRoot.Vendor,
+                            Tags = p.ProductRoot.ProductRootTags.Select(prt => prt.ProductTag.Name).ToList(),
                             CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
                             ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
                             IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
@@ -1820,6 +1888,8 @@ public class ProductService(
                             .Any(prw => prw.Warehouse!.ShippingOptions.Any()),
                         Purchaseable = p.AvailableForPurchase && p.CanPurchase,
                         ProductTypeName = p.ProductRoot.ProductType.Name ?? "",
+                        Vendor = p.ProductRoot.Vendor,
+                        Tags = p.ProductRoot.ProductRootTags.Select(prt => prt.ProductTag.Name).ToList(),
                         CollectionNames = p.ProductRoot.Collections.Select(c => c.Name ?? "").ToList(),
                         ImageUrl = p.Images.FirstOrDefault() ?? p.ProductRoot.RootImages.FirstOrDefault(),
                         IsDigitalProduct = p.ProductRoot.IsDigitalProduct,
@@ -2019,6 +2089,11 @@ public class ProductService(
             {
                 productRoot.GoogleShoppingFeedCategory = request.GoogleShoppingFeedCategory.Trim();
             }
+            if (!string.IsNullOrWhiteSpace(request.Vendor))
+            {
+                var trimmedVendor = request.Vendor.Trim();
+                productRoot.Vendor = trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor;
+            }
             if (!string.IsNullOrWhiteSpace(request.ShoppingFeedBrand))
             {
                 productRoot.ShoppingFeedBrand = request.ShoppingFeedBrand.Trim();
@@ -2079,6 +2154,11 @@ public class ProductService(
             }
 
             db.RootProducts.Add(productRoot);
+
+            if (request.Tags is { Count: > 0 })
+            {
+                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
+            }
 
             // Create default variant
             var defaultVariant = productFactory.Create(
@@ -2272,6 +2352,8 @@ public class ProductService(
             {
                 productRoot = await db.RootProducts
                 .Include(pr => pr.Collections)
+                .Include(pr => pr.ProductRootTags)
+                    .ThenInclude(prt => prt.ProductTag)
                 .Include(pr => pr.ProductRootWarehouses)
                 .Include(pr => pr.Products)
                     .ThenInclude(p => p.ProductWarehouses)
@@ -2306,6 +2388,17 @@ public class ProductService(
             }
             if (request.RootUrl != null) productRoot.RootUrl = request.RootUrl;
             if (request.GoogleShoppingFeedCategory != null) productRoot.GoogleShoppingFeedCategory = request.GoogleShoppingFeedCategory;
+            if (request.ClearVendor)
+            {
+                productRoot.Vendor = null;
+            }
+            else if (request.Vendor != null)
+            {
+                var trimmedVendor = request.Vendor.Trim();
+                productRoot.Vendor = string.IsNullOrWhiteSpace(trimmedVendor)
+                    ? null
+                    : (trimmedVendor.Length > 200 ? trimmedVendor[..200].Trim() : trimmedVendor);
+            }
             if (request.ShoppingFeedBrand != null)
             {
                 var trimmedBrand = request.ShoppingFeedBrand.Trim();
@@ -2453,6 +2546,12 @@ public class ProductService(
                         productRoot.Collections.Add(collection);
                     }
                 }
+            }
+
+            // Update normalized tags when provided
+            if (request.Tags != null)
+            {
+                await ApplyProductRootTagsAsync(db, productRoot, request.Tags, cancellationToken);
             }
 
             // Update warehouses by diffing in place (avoids EF Core composite PK tracking conflicts)
@@ -2736,6 +2835,7 @@ public class ProductService(
             var result = new CrudResult<Product>();
             Product? variant = null;
             var shouldCheckDefaultReassignment = false;
+            var stockAdjustments = new List<(Guid WarehouseId, int PreviousStock, int NewStock)>();
 
             try
             {
@@ -2782,6 +2882,12 @@ public class ProductService(
                                 result.AddErrorMessage("Stock cannot be negative");
                                 return false;
                             }
+
+                            if (stockRequest.BackorderLimit is < 0)
+                            {
+                                result.AddErrorMessage("Backorder limit cannot be negative");
+                                return false;
+                            }
                         }
                     }
 
@@ -2806,6 +2912,15 @@ public class ProductService(
                     }
                     if (request.AvailableForPurchase.HasValue) variant.AvailableForPurchase = request.AvailableForPurchase.Value;
                     if (request.CanPurchase.HasValue) variant.CanPurchase = request.CanPurchase.Value;
+                    if (request.IsPreOrder.HasValue) variant.IsPreOrder = request.IsPreOrder.Value;
+                    if (request.ClearExpectedReleaseDateUtc)
+                    {
+                        variant.ExpectedReleaseDateUtc = null;
+                    }
+                    else if (request.ExpectedReleaseDateUtc.HasValue)
+                    {
+                        variant.ExpectedReleaseDateUtc = DateTime.SpecifyKind(request.ExpectedReleaseDateUtc.Value, DateTimeKind.Utc);
+                    }
                     if (request.ExcludeRootProductImages.HasValue) variant.ExcludeRootProductImages = request.ExcludeRootProductImages.Value;
                     if (request.Url != null) variant.Url = request.Url;
                     if (request.Images != null) variant.Images = request.Images.Select(g => g.ToString()).ToList();
@@ -2875,9 +2990,22 @@ public class ProductService(
                                 existingStock.ReorderPoint = stockRequest.ReorderPoint;
                                 existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
                                 existingStock.TrackStock = stockRequest.TrackStock;
+                                if (stockRequest.AllowBackorder.HasValue)
+                                {
+                                    existingStock.AllowBackorder = stockRequest.AllowBackorder.Value;
+                                }
+                                if (stockRequest.ClearBackorderLimit)
+                                {
+                                    existingStock.BackorderLimit = null;
+                                }
+                                else if (stockRequest.BackorderLimit.HasValue)
+                                {
+                                    existingStock.BackorderLimit = stockRequest.BackorderLimit.Value;
+                                }
 
                                 if (stockRequest.TrackStock && previousStock != stockRequest.Stock)
                                 {
+                                    stockAdjustments.Add((stockRequest.WarehouseId, previousStock, stockRequest.Stock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
@@ -2899,11 +3027,14 @@ public class ProductService(
                                     Stock = stockRequest.Stock,
                                     ReorderPoint = stockRequest.ReorderPoint,
                                     ReorderQuantity = stockRequest.ReorderQuantity,
-                                    TrackStock = stockRequest.TrackStock
+                                    TrackStock = stockRequest.TrackStock,
+                                    AllowBackorder = stockRequest.AllowBackorder ?? false,
+                                    BackorderLimit = stockRequest.ClearBackorderLimit ? null : stockRequest.BackorderLimit
                                 });
 
                                 if (stockRequest.TrackStock && stockRequest.Stock > 0)
                                 {
+                                    stockAdjustments.Add((stockRequest.WarehouseId, 0, stockRequest.Stock));
                                     db.InventoryMovements.Add(_movementFactory.Create(
                                         variantId,
                                         stockRequest.WarehouseId,
@@ -2936,6 +3067,18 @@ public class ProductService(
                 if (!saveCompleted || !result.Success)
                 {
                     return result;
+                }
+
+                foreach (var adj in stockAdjustments)
+                {
+                    await notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(
+                            variantId,
+                            adj.WarehouseId,
+                            adj.PreviousStock,
+                            adj.NewStock,
+                            "Variant stock updated"),
+                        cancellationToken);
                 }
 
                 if (shouldCheckDefaultReassignment)
@@ -3707,7 +3850,9 @@ public class ProductService(
                             Stock = 0,
                             ReorderPoint = templateStock.ReorderPoint,
                             ReorderQuantity = templateStock.ReorderQuantity,
-                            TrackStock = templateStock.TrackStock
+                            TrackStock = templateStock.TrackStock,
+                            AllowBackorder = templateStock.AllowBackorder,
+                            BackorderLimit = templateStock.BackorderLimit
                         });
                     }
                 }
@@ -3746,6 +3891,12 @@ public class ProductService(
             RootImages = productRoot.RootImages.Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList(),
             RootUrl = productRoot.RootUrl,
             GoogleShoppingFeedCategory = productRoot.GoogleShoppingFeedCategory,
+            Vendor = productRoot.Vendor,
+            Tags = productRoot.ProductRootTags
+                .Where(prt => prt.ProductTag != null)
+                .Select(prt => prt.ProductTag.Name)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             ShoppingFeedBrand = productRoot.ShoppingFeedBrand,
             ShoppingFeedCondition = productRoot.ShoppingFeedCondition,
             IsDigitalProduct = productRoot.IsDigitalProduct,
@@ -4090,6 +4241,9 @@ public class ProductService(
                     var reservedStock = existingStock?.ReservedStock ?? 0;
                     var availableStock = Math.Max(0, stock - reservedStock);
                     var trackStock = existingStock?.TrackStock ?? false;
+                    var allowBackorder = existingStock?.AllowBackorder ?? false;
+                    var backorderLimit = existingStock?.BackorderLimit;
+                    var backorderedQuantity = trackStock ? Math.Max(0, reservedStock - stock) : 0;
                     var stockStatus = CalculateStockStatus(availableStock, trackStock, lowStockThreshold);
                     return new VariantWarehouseStockDto
                     {
@@ -4101,6 +4255,9 @@ public class ProductService(
                         ReorderPoint = existingStock?.ReorderPoint,
                         ReorderQuantity = existingStock?.ReorderQuantity,
                         TrackStock = trackStock,
+                        AllowBackorder = allowBackorder,
+                        BackorderLimit = backorderLimit,
+                        BackorderedQuantity = backorderedQuantity,
                         StockStatus = stockStatus,
                         StockStatusLabel = stockStatus.ToLabel(),
                         StockStatusCssClass = stockStatus.ToCssClass()
@@ -4113,6 +4270,7 @@ public class ProductService(
                 .Select(pw =>
                 {
                     var availableStock = Math.Max(0, pw.Stock - pw.ReservedStock);
+                    var backorderedQuantity = pw.TrackStock ? Math.Max(0, pw.ReservedStock - pw.Stock) : 0;
                     var stockStatus = CalculateStockStatus(availableStock, pw.TrackStock, lowStockThreshold);
                     return new VariantWarehouseStockDto
                     {
@@ -4124,6 +4282,9 @@ public class ProductService(
                         ReorderPoint = pw.ReorderPoint,
                         ReorderQuantity = pw.ReorderQuantity,
                         TrackStock = pw.TrackStock,
+                        AllowBackorder = pw.AllowBackorder,
+                        BackorderLimit = pw.BackorderLimit,
+                        BackorderedQuantity = backorderedQuantity,
                         StockStatus = stockStatus,
                         StockStatusLabel = stockStatus.ToLabel(),
                         StockStatusCssClass = stockStatus.ToCssClass()
@@ -4131,9 +4292,12 @@ public class ProductService(
                 }).ToList();
         }
 
-        // Calculate CanBeDefault: must be purchaseable and have stock (if tracked)
+        // Calculate CanBeDefault: must be purchaseable and have stock or backorder capacity (if tracked)
         var canBeDefault = product.AvailableForPurchase && product.CanPurchase &&
-            (warehouseStock.All(ws => !ws.TrackStock) || warehouseStock.Any(ws => ws.TrackStock && ws.AvailableStock > 0));
+            (warehouseStock.All(ws => !ws.TrackStock) || warehouseStock.Any(ws =>
+                ws.TrackStock &&
+                (ws.AvailableStock > 0 ||
+                 (ws.AllowBackorder && (!ws.BackorderLimit.HasValue || (ws.Stock + ws.BackorderLimit.Value - ws.ReservedStock) > 0)))));
 
         var aggregateStockStatus = CalculateAggregateStockStatus(warehouseStock);
 
@@ -4177,6 +4341,10 @@ public class ProductService(
             RemoveFromFeed = product.RemoveFromFeed,
             TotalStock = warehouseStock.Sum(ws => ws.AvailableStock),
             TotalReservedStock = warehouseStock.Sum(ws => ws.ReservedStock),
+            TotalBackorderedStock = warehouseStock.Sum(ws => ws.BackorderedQuantity),
+            AllowsBackorder = warehouseStock.Any(ws => ws.TrackStock && ws.AllowBackorder),
+            IsPreOrder = product.IsPreOrder,
+            ExpectedReleaseDateUtc = product.ExpectedReleaseDateUtc,
             StockStatus = aggregateStockStatus,
             StockStatusLabel = aggregateStockStatus.ToLabel(),
             StockStatusCssClass = aggregateStockStatus.ToCssClass(),
@@ -4736,6 +4904,59 @@ public class ProductService(
 
         scope.Complete();
         return result;
+    }
+
+    private async Task ApplyProductRootTagsAsync(
+        MerchelloDbContext db,
+        ProductRoot productRoot,
+        List<string> rawTags,
+        CancellationToken cancellationToken)
+    {
+        var desired = ProductCatalogOpsService.NormalizeDistinctTags(rawTags);
+        var desiredNormalizedSet = desired
+            .Select(t => t.Normalized)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Remove links no longer desired
+        var linksToRemove = productRoot.ProductRootTags
+            .Where(prt => prt.ProductTag == null || !desiredNormalizedSet.Contains(prt.ProductTag.NormalizedName))
+            .ToList();
+        foreach (var link in linksToRemove)
+        {
+            productRoot.ProductRootTags.Remove(link);
+            db.ProductRootTags.Remove(link);
+        }
+
+        if (desired.Count == 0)
+        {
+            return;
+        }
+
+        var normalizedKeys = desired.Select(t => t.Normalized).ToList();
+        var existingTags = await db.ProductTags
+            .Where(t => normalizedKeys.Contains(t.NormalizedName))
+            .ToListAsync(cancellationToken);
+
+        var tagsByNormalized = existingTags.ToDictionary(t => t.NormalizedName, StringComparer.OrdinalIgnoreCase);
+        var currentTagIds = productRoot.ProductRootTags.Select(prt => prt.ProductTagId).ToHashSet();
+
+        foreach (var (display, normalized) in desired)
+        {
+            if (!tagsByNormalized.TryGetValue(normalized, out var tag))
+            {
+                tag = _tagFactory.Create(display);
+                db.ProductTags.Add(tag);
+                tagsByNormalized[normalized] = tag;
+            }
+
+            if (currentTagIds.Add(tag.Id))
+            {
+                var link = _tagFactory.CreateLink(productRoot.Id, tag.Id);
+                link.ProductTag = tag;
+                productRoot.ProductRootTags.Add(link);
+                db.ProductRootTags.Add(link);
+            }
+        }
     }
 
     private Task<HashSet<Guid>?> GetActiveStoreAllowedProductRootIdsAsync(CancellationToken cancellationToken) =>

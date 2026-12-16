@@ -226,6 +226,17 @@ public class Product
     public virtual ICollection<ProductBundleComponent> BundleComponents { get; set; } = [];
 
     /// <summary>
+    /// Indicates whether this variant is sold as a pre-order item.
+    /// </summary>
+    public bool IsPreOrder { get; set; }
+
+    /// <summary>
+    /// Optional expected release / restock date (UTC) surfaced on storefronts and order confirmation emails
+    /// for pre-order or backorder items.
+    /// </summary>
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
+
+    /// <summary>
     /// Total stock across all warehouses.
     /// </summary>
     public int TotalStock => ProductWarehouses?.Sum(pw => pw.Stock) ?? 0;

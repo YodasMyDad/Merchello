@@ -82,6 +82,16 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
             .IsRequired()
             .HasDefaultValue(BundleFulfilmentMode.PrePacked);
 
+        // Pre-order / expected release date (Phase 8)
+        builder.Property(x => x.IsPreOrder)
+            .IsRequired()
+            .HasDefaultValue(false);
+        builder.Property(x => x.ExpectedReleaseDateUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
         // Configure many-to-many relationship for AllowedShippingOptions
         builder.HasMany(p => p.AllowedShippingOptions)
             .WithMany()

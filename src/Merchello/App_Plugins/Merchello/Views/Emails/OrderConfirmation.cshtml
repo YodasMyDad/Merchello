@@ -1,3 +1,4 @@
+@using Merchello.Core.Accounting.Models
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Invoice
 @using Merchello.Email.Extensions
@@ -8,6 +9,7 @@
         ? invoice.BillingAddress.Name
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var hasAwaitingStockOrder = invoice.Orders?.Any(o => o.Status == OrderStatus.AwaitingStock) == true;
 }
 
 @Html.Mjml().EmailStart(
@@ -28,6 +30,12 @@
     @if (!string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
     {
       @Html.Mjml().Text($"Purchase Order: {invoice.PurchaseOrder}", bold: true)
+    }
+    @if (hasAwaitingStockOrder)
+    {
+      <mj-text color="#8a6500" font-size="13px">
+        One or more items in your order are on backorder or pre-order and are currently awaiting stock. We will automatically move your order to fulfilment as soon as stock arrives.
+      </mj-text>
     }
   </mj-column>
 </mj-section>

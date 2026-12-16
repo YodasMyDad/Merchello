@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP tester tijeka",
     "reviews": "Recenzije",
-    "returns": "Povrati"
+    "returns": "Povrati",
+    "inventory": "Zalihe"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Dozvole za Merchello"
@@ -343,7 +344,8 @@
     "weight": "Težina",
     "workspaceComingSoon": "Ovaj radni prostor je u izradi.",
     "yes": "Da",
-    "yesterdayAt": "Jučer u %0%"
+    "yesterdayAt": "Jučer u %0%",
+    "discard": "Odbaci"
   },
   "merchelloStatus": {
     "paid": "Plaćeno",
@@ -403,6 +405,7 @@
     "requested": "Zatraženo",
     "approved": "Odobreno",
     "rejected": "Odbijeno",
-    "received": "Zaprimljeno"
+    "received": "Zaprimljeno",
+    "untracked": "Ne prati se"
   }
 }

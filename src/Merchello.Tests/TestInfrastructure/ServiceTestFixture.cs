@@ -104,6 +104,7 @@ using Merchello.Core.Notifications.Handlers;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
+using Merchello.Core.Products.Handlers;
 using Merchello.Core.Products.Models;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.Products.Services;
@@ -318,6 +319,7 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<ProductRootFactory>();
         services.AddSingleton<ProductFactory>();
         services.AddSingleton<ProductOptionFactory>();
+        services.AddSingleton<ProductTagFactory>();
         services.AddSingleton<ProductCollectionFactory>();
         services.AddSingleton<ShippingOptionFactory>();
         services.AddSingleton<ShipmentFactory>();
@@ -388,8 +390,10 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IPriceFreezerService, PriceFreezerService>();
         services.AddSingleton<IInvoiceNumberGenerator, SequentialInvoiceNumberGenerator>();
         services.AddScoped<IInventoryService, InventoryService>();
+        services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();
         services.AddScoped<IWarehouseService, WarehouseService>();
         services.AddScoped<IProductService, ProductService>();
+        services.AddScoped<IProductCatalogOpsService, ProductCatalogOpsService>();
         services.AddScoped<IProductTypeService, ProductTypeService>();
         services.AddScoped<IProductCollectionService, ProductCollectionService>();
 
@@ -421,6 +425,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<AutoAddRemovalTracker>(services);
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
+        RegisterNotificationHandler<BackorderPromotionHandler>(services);
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();

@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Evrensel Ticaret Protokolü (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP Akış Test Aracı",
     "reviews": "Yorumlar",
-    "returns": "İadeler"
+    "returns": "İadeler",
+    "inventory": "Stok"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello izinleri"
@@ -343,7 +344,8 @@
     "weight": "Ağırlık",
     "workspaceComingSoon": "Bu çalışma alanı yapım aşamasındadır.",
     "yes": "Evet",
-    "yesterdayAt": "Dün %0%"
+    "yesterdayAt": "Dün %0%",
+    "discard": "Vazgeç"
   },
   "merchelloStatus": {
     "paid": "Ödendi",
@@ -403,6 +405,7 @@
     "requested": "Talep Edildi",
     "approved": "Onaylandı",
     "rejected": "Reddedildi",
-    "received": "Teslim Alındı"
+    "received": "Teslim Alındı",
+    "untracked": "Takip edilmiyor"
   }
 }

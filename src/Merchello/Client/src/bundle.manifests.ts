@@ -11,6 +11,7 @@ import { manifests as returns } from "@returns/manifest.js";
 import { manifests as outstanding } from "@outstanding/manifest.js";
 import { manifests as abandonedCheckouts } from "@abandoned-checkouts/manifest.js";
 import { manifests as products } from "@products/manifest.js";
+import { manifests as inventory } from "@inventory/manifest.js";
 import { manifests as customers } from "@customers/manifest.js";
 import { manifests as collections } from "@collections/manifest.js";
 import { manifests as filters } from "@filters/manifest.js";
@@ -66,6 +67,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...outstanding,
   ...abandonedCheckouts,
   ...products,
+  ...inventory,
   ...customers,
   ...collections,
   ...filters,

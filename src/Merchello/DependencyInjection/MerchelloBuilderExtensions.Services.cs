@@ -207,6 +207,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ProductFilterGroupFactory>();
         builder.Services.AddSingleton<ProductFilterFactory>();
         builder.Services.AddSingleton<ProductOptionFactory>();
+        builder.Services.AddSingleton<ProductTagFactory>();
         builder.Services.AddSingleton<InventoryMovementFactory>();
         builder.Services.AddSingleton<ProductFeedFactory>();
         builder.Services.AddSingleton<ProductSyncRunFactory>();
@@ -313,11 +314,13 @@ internal static partial class MerchelloBuilderExtensions
 
         // Products & Inventory
         builder.Services.AddScoped<IProductService, ProductService>();
+        builder.Services.AddScoped<IProductCatalogOpsService, ProductCatalogOpsService>();
         builder.Services.AddScoped<IProductFilterService, ProductFilterService>();
         builder.Services.AddScoped<IProductTypeService, ProductTypeService>();
         builder.Services.AddScoped<IProductCollectionService, ProductCollectionService>();
         builder.Services.AddScoped<IGoogleShoppingCategoryService, GoogleShoppingCategoryService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
+        builder.Services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();
         builder.Services.AddScoped<IProductFeedService, ProductFeedService>();
         builder.Services.AddScoped<IGoogleProductFeedGenerator, GoogleProductFeedGenerator>();
         builder.Services.AddScoped<IOpenAiProductFeedGenerator, OpenAiProductFeedGenerator>();

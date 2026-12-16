@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Tester toku UCP",
     "reviews": "Recenze",
-    "returns": "Vrácení zboží"
+    "returns": "Vrácení zboží",
+    "inventory": "Zásoby"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Oprávnění Merchello"
@@ -343,7 +344,8 @@
     "weight": "Hmotnost",
     "workspaceComingSoon": "Tento pracovní prostor se připravuje.",
     "yes": "Ano",
-    "yesterdayAt": "Včera v %0%"
+    "yesterdayAt": "Včera v %0%",
+    "discard": "Zahodit"
   },
   "merchelloStatus": {
     "paid": "Zaplaceno",
@@ -403,6 +405,7 @@
     "requested": "Vyžádáno",
     "approved": "Schváleno",
     "rejected": "Zamítnuto",
-    "received": "Přijato"
+    "received": "Přijato",
+    "untracked": "Nesledováno"
   }
 }

@@ -645,6 +645,8 @@ public class StorefrontCatalogService(
             .Where(pr => rootIds.Contains(pr.Id))
             .Include(pr => pr.ProductType)
             .Include(pr => pr.Collections)
+            .Include(pr => pr.ProductRootTags)
+                .ThenInclude(prt => prt.ProductTag)
             .Include(pr => pr.ProductRootWarehouses)
             .Include(pr => pr.Products)
                 .ThenInclude(p => p.ProductWarehouses)
@@ -841,7 +843,7 @@ public class StorefrontCatalogService(
             variantIncludesTax.Add(resolved.IncludesTax);
             detailCurrencyCode ??= resolved.CurrencyCode;
             var variantCurrency = ResolveCurrencyMetadata(resolved.CurrencyCode, pricingCtx);
-            var (inStock, availableStock) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+            var (inStock, availableStock, allowBackorder, isBackorderAvailable) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
             var priceTiers = await ResolvePriceTiersAsync(variant, root.TaxGroupId, resolved.Price, pricingCtx, ct);
 
             List<CatalogBundleComponentDto> bundleComponents = [];
@@ -885,6 +887,10 @@ public class StorefrontCatalogService(
                 AvailableForPurchase = variant.AvailableForPurchase && variant.CanPurchase,
                 InStock = inStock,
                 AvailableStock = pricingCtx.ShowStockLevels ? availableStock : null,
+                AllowBackorder = allowBackorder,
+                IsBackorderAvailable = isBackorderAvailable,
+                IsPreOrder = variant.IsPreOrder,
+                ExpectedReleaseDateUtc = variant.ExpectedReleaseDateUtc,
                 IsBundle = variant.IsBundle,
                 Images = variant.Images.ToList(),
                 VariantOptionsKey = variant.VariantOptionsKey,
@@ -933,6 +939,12 @@ public class StorefrontCatalogService(
             PricesIncludeTax = detailPricesIncludeTax,
             ProductTypeName = root.ProductType?.Name,
             ProductTypeAlias = root.ProductType?.Alias,
+            Vendor = root.Vendor,
+            Tags = root.ProductRootTags
+                .Where(prt => prt.ProductTag != null)
+                .Select(prt => prt.ProductTag.Name)
+                .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             RootImages = root.RootImages.ToList(),
             CollectionNames = root.Collections
                 .Select(c => translatedCollectionNames.TryGetValue(c.Id, out var tName) ? tName : (c.Name ?? string.Empty))
@@ -1663,7 +1675,7 @@ public class StorefrontCatalogService(
         {
             foreach (var variant in root.Products)
             {
-                var (variantInStock, _) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+                var (variantInStock, _, _, _) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
                 if (variantInStock)
                 {
                     inStock = true;
@@ -1698,6 +1710,12 @@ public class StorefrontCatalogService(
             IsSubscriptionProduct = root.IsSubscriptionProduct,
             IsBundle = root.Products.Any(p => p.IsBundle),
             ProductTypeName = root.ProductType?.Name,
+            Vendor = root.Vendor,
+            Tags = root.ProductRootTags
+                .Where(prt => prt.ProductTag != null)
+                .Select(prt => prt.ProductTag.Name)
+                .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             CollectionNames = root.Collections
                 .Select(c => translatedCollectionNames.TryGetValue(c.Id, out var tName) ? tName : (c.Name ?? string.Empty))
                 .Where(n => !string.IsNullOrEmpty(n))
@@ -1706,7 +1724,7 @@ public class StorefrontCatalogService(
         };
     }
 
-    private async Task<(bool InStock, int? AvailableStock)> ComputeVariantStockAsync(
+    private async Task<(bool InStock, int? AvailableStock, bool AllowBackorder, bool IsBackorderAvailable)> ComputeVariantStockAsync(
         ProductRoot root,
         Product variant,
         HashSet<Guid>? allowedWarehouseIds,
@@ -1714,12 +1732,12 @@ public class StorefrontCatalogService(
     {
         if (root.IsDigitalProduct)
         {
-            return (true, null);
+            return (true, null, false, false);
         }
 
         if (!variant.AvailableForPurchase || !variant.CanPurchase)
         {
-            return (false, 0);
+            return (false, 0, false, false);
         }
 
         if (variant.IsBundle &&
@@ -1735,7 +1753,7 @@ public class StorefrontCatalogService(
 
             if (warehouseIds.Count == 0)
             {
-                return (false, 0);
+                return (false, 0, false, false);
             }
 
             var totalBundleStock = 0;
@@ -1752,7 +1770,7 @@ public class StorefrontCatalogService(
                 totalBundleStock += Math.Max(0, avail);
             }
 
-            return hasUnlimited ? (true, null) : (totalBundleStock > 0, totalBundleStock);
+            return hasUnlimited ? (true, null, false, false) : (totalBundleStock > 0, totalBundleStock, false, false);
         }
 
         var scopedWarehouses = allowedWarehouseIds == null
@@ -1761,7 +1779,7 @@ public class StorefrontCatalogService(
 
         if (allowedWarehouseIds != null && scopedWarehouses.Count == 0)
         {
-            return (false, 0);
+            return (false, 0, false, false);
         }
 
         var trackedStock = scopedWarehouses.Where(pw => pw.TrackStock).ToList();
@@ -1769,7 +1787,11 @@ public class StorefrontCatalogService(
             ? trackedStock.Sum(pw => Math.Max(0, pw.Stock - pw.ReservedStock))
             : (int?)null;
         var inStock = !availableStock.HasValue || availableStock.Value > 0;
-        return (inStock, availableStock);
+        var allowBackorder = trackedStock.Any(pw => pw.AllowBackorder);
+        var isBackorderAvailable = !inStock && trackedStock.Any(pw =>
+            pw.AllowBackorder &&
+            (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock));
+        return (inStock, availableStock, allowBackorder, isBackorderAvailable);
     }
 
     private decimal ConvertOptionPriceAdjustment(

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
-import { manifests, MERCHELLO_MENU_LOGISTICS_ALIAS } from "@section/manifest.js";
+import {
+  manifests,
+  MERCHELLO_MENU_CATALOG_ALIAS,
+  MERCHELLO_MENU_LOGISTICS_ALIAS,
+} from "@section/manifest.js";
 
 interface PermissionCondition {
   alias: string;
@@ -112,5 +116,18 @@ describe("section grouped sidebar RBAC invariants", () => {
     const verbs = getPermissionVerbs(importExportItem?.conditions);
     expect(verbs.has(MERCHELLO_PERMISSIONS.ordersRead)).toBe(true);
     expect(verbs.has(MERCHELLO_PERMISSIONS.ordersWrite)).toBe(true);
+  });
+
+  it("Phase 8: places Inventory in Catalog & Marketing without a StoreMode gate so Simple and Enterprise stores both see it", () => {
+    const inventoryItem = menuItems.find((m) => m.alias === "Merchello.MenuItem.Inventory");
+    expect(inventoryItem).toBeDefined();
+    expect(inventoryItem?.meta?.menus).toContain(MERCHELLO_MENU_CATALOG_ALIAS);
+    const storeModeCondition = inventoryItem?.conditions?.find(
+      (c) => c.alias === "Merchello.Condition.StoreMode",
+    );
+    expect(storeModeCondition).toBeUndefined();
+    const verbs = getPermissionVerbs(inventoryItem?.conditions);
+    expect(verbs.has(MERCHELLO_PERMISSIONS.catalogRead)).toBe(true);
+    expect(verbs.has(MERCHELLO_PERMISSIONS.settingsRead)).toBe(true);
   });
 });

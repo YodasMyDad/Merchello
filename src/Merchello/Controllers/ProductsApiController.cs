@@ -36,7 +36,8 @@ public class ProductsApiController(
     IProductBundleService? productBundleService = null,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IProductCatalogOpsService? productCatalogOpsService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -126,6 +127,117 @@ public class ProductsApiController(
         var result = await productService.DeleteProductRoot(id, ct);
         if (CrudError(result) is { } error) return error;
         return NoContent();
+    }
+
+    /// <summary>
+    /// Deep-clones a product root (options, variants, packages, warehouse links, collections, tags, filters, media)
+    /// into a new Draft product with unique SKUs and URL slugs.
+    /// </summary>
+    [HttpPost("products/{id:guid}/clone")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<ProductRootDetailDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CloneProduct(Guid id, [FromBody] CloneProductDto? request, CancellationToken ct)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return BadRequest("Product catalog operations service is unavailable.");
+        }
+
+        var cloneRequest = request ?? new CloneProductDto();
+        var result = await productCatalogOpsService.CloneProductAsync(
+            new CloneProductParameters
+            {
+                SourceProductRootId = id,
+                NewRootName = cloneRequest.NewRootName,
+                SkuSuffix = cloneRequest.SkuSuffix,
+                ZeroStock = cloneRequest.ZeroStock,
+                CopyMedia = cloneRequest.CopyMedia,
+                CopyCollections = cloneRequest.CopyCollections,
+                CopyTags = cloneRequest.CopyTags,
+                CopyFilters = cloneRequest.CopyFilters,
+                CopyPackages = cloneRequest.CopyPackages
+            },
+            ct);
+
+        if (CrudErrors(result) is { } error) return error;
+
+        var detail = await productService.GetProductRootWithDetails(result.ResultObject!.Id, ct);
+        return CreatedAtAction(nameof(GetProductDetail), new { id = result.ResultObject!.Id }, detail);
+    }
+
+    /// <summary>
+    /// Applies bulk changes (status, vendor, tax group, price/compare-at adjustments, tags, collections, warehouses)
+    /// across multiple products in a single operation.
+    /// </summary>
+    [HttpPost("products/bulk-edit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
+    [ProducesResponseType<BulkEditProductsResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkEditProducts([FromBody] BulkEditProductsDto request, CancellationToken ct)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return BadRequest("Product catalog operations service is unavailable.");
+        }
+
+        var result = await productCatalogOpsService.BulkEditProductsAsync(
+            new BulkEditProductsParameters { Request = request },
+            ct);
+
+        if (CrudErrors(result) is { } error) return error;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Returns product tags with usage counts for autocomplete and filtering.
+    /// </summary>
+    [HttpGet("products/tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<List<ProductTagDto>>(StatusCodes.Status200OK)]
+    public async Task<List<ProductTagDto>> GetProductTags(
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return [];
+        }
+
+        return await productCatalogOpsService.GetTagsAsync(
+            new GetProductTagsParameters
+            {
+                Search = search,
+                Limit = Math.Clamp(limit, 1, 200)
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Returns distinct product vendors for autocomplete and filtering.
+    /// </summary>
+    [HttpGet("products/vendors")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogRead)]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    public async Task<List<string>> GetProductVendors(
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (productCatalogOpsService == null)
+        {
+            return [];
+        }
+
+        return await productCatalogOpsService.GetVendorsAsync(
+            new GetProductVendorsParameters
+            {
+                Search = search,
+                Limit = Math.Clamp(limit, 1, 200)
+            },
+            ct);
     }
 
     #endregion
@@ -353,6 +465,8 @@ public class ProductsApiController(
             AmountPerPage = pageSize,
             ProductTypeKey = query.ProductTypeId,
             Search = query.Search,
+            Vendor = query.Vendor,
+            Tag = query.Tag,
             AvailabilityFilter = MapAvailabilityFilter(query.Availability),
             StockStatusFilter = MapStockStatusFilter(query.StockStatus),
             Status = MapStatusFilter(query.Status),

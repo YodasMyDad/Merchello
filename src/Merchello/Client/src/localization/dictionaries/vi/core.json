@@ -48,7 +48,8 @@
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Trình kiểm tra luồng UCP",
     "reviews": "Đánh giá",
-    "returns": "Trả hàng"
+    "returns": "Trả hàng",
+    "inventory": "Tồn kho"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Quyền Merchello"
@@ -343,7 +344,8 @@
     "weight": "Trọng lượng",
     "workspaceComingSoon": "Không gian làm việc này đang được xây dựng.",
     "yes": "Có",
-    "yesterdayAt": "Hôm qua lúc %0%"
+    "yesterdayAt": "Hôm qua lúc %0%",
+    "discard": "Hủy bỏ"
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",
@@ -403,6 +405,7 @@
     "requested": "Đã yêu cầu",
     "approved": "Đã phê duyệt",
     "rejected": "Đã từ chối",
-    "received": "Đã nhận hàng"
+    "received": "Đã nhận hàng",
+    "untracked": "Không theo dõi"
   }
 }

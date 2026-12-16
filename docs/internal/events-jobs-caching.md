@@ -18,7 +18,8 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | Priority | Handler | Subscribed Notifications / Role |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default / startup)* | Business logic + startup/security/cache (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureDefaultReturnReasonsHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
+| 1000 | *(default / startup)* | Business logic + startup/security/cache (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
+| 1500 | `BackorderPromotionHandler` | `StockAdjustedNotification`, `StockReleasedNotification` (strict FIFO promotion of `OrderStatus.AwaitingStock` orders to `ReadyToFulfill` via `IBackorderPromotionService`; catches/logs, never rethrows) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
 | 1500 | `DraftOrderCheckoutCompletionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (completes `DraftOrder` & revokes payment link token) |
@@ -27,7 +28,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 1600 | `PaymentDisputeOrderHoldHandler` | `PaymentDisputeOpenedNotification` (places unshipped orders `Pending`/`ReadyToFulfill`/`Processing` into `OnHold`) |
 | 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment; ignores `"Post-purchase upsell"`) |
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
-| 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill`) |
+| 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill` and `AwaitingStock → ReadyToFulfill`) |
 | 1800 | `FulfilmentCancellationHandler` | `OrderStatusChangedNotification` (best-effort 3PL cancel) |
 | 1850 | `TaxTransactionLifecycleHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceCancelledNotification`, `PaymentRefundedNotification` (opt-in commit/record, void, and refund sync for `ITaxTransactionLifecycleProvider`s) |
 | 1900 | `FulfilmentAutoShipmentHandler` | `FulfilmentSubmittedNotification` (creates `Preparing` shipment for internal/Supplier Direct) |

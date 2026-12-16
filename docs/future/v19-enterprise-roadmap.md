@@ -14,9 +14,9 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 | --- | --- | --- | --- |
 | **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | **Shipped in `2.x` (Phase 7):** `IFinancialReportingService`, `IReportExportService`, 7-tab Analytics UI, streaming CSV/OpenXML XLSX *(scheduled email digest optional future follow-up)* |
 | **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([audit-trail.md](audit-trail.md)) | `merchelloAuditTrailEntries` & `AuditTrailEntryFactory` active for MCP/GDPR/Merge |
-| **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | Tags/Vendor only in `ExtendedData`; no clone/bulk APIs |
+| **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | **Shipped in `2.x` (Phase 8):** Indexed `ProductRoot.Vendor`, normalized `ProductTag`/`ProductRootTag` (+ startup backfill), `IProductCatalogOpsService`, `/products/{tags,vendors,{id}/clone,bulk-edit}`, Backoffice Clone/Bulk Edit modals & inline Variants grid |
 | **Wave 1** | Catalog | Automatic 301 URL Redirects & Virtual Product Sitemap (§2.2) | `ProductContentFinder` virtual routing; no redirect table or sitemap |
-| **Wave 1** | Inventory | Backorders & Pre-Orders (§3.1) | `OrderStatus.AwaitingStock` exists; no `AllowBackorder`/FIFO promotion |
+| **Wave 1** | Inventory | Backorders & Pre-Orders (§3.1) | **Shipped in `2.x` (Phase 8):** `ProductWarehouse.{AllowBackorder,BackorderLimit}`, `Product.{IsPreOrder,ExpectedReleaseDateUtc}`, negative reservation up to limit, `OrderStatus.AwaitingStock` routing + 3PL block, storefront/email expected dates, `IBackorderPromotionService` strict FIFO promotion, and dedicated Inventory workspace for both Simple & Enterprise modes |
 | **Wave 1** | Orders | Order Tags, Archiving, Bulk Ops, Structured Holds & Warehouse Reassignment (§4.1) | Dispute hold exists; no tags/archive/bulk/rerouting |
 | **Wave 1** | Orders | Checkout Order Notes, Delivery Instructions & Gift Mode (§4.2) | Custom line-item inputs shipped (`P5.3`); checkout note/gift fields unbuilt |
 | **Wave 2** | Catalog | Automated / Smart Collections (§2.3) | `ProductCollection` is manual only |
@@ -45,7 +45,7 @@ Implemented via companion services `IFinancialReportingService` & `IReportExport
 5. **Customer LTV, Cohort Retention & Dimensional Breakdowns:** First-time vs returning, monthly cohort retention matrix, LTV percentiles (P50/P75/P90), plus 8-dimension sales breakdown (`Channel`, `Store`, `Market`, `Country`, `Currency`, `PaymentProvider`, `DiscountCode`, `Vendor`).
 - Streaming `format=csv|xlsx` export on all report endpoints + unified `/reporting/export/{reportType}` with UTF-8 BOM & formula-injection sanitization *(optional scheduled email digest delivery remains a future follow-up)*.
 
-### 2.1 First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit
+### 2.1 First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit *(Shipped in `2.x` Phase 8)*
 - Promote indexed `Vendor` (`string(200)?`) onto `ProductRoot` (backfilling from `ExtendedData["Vendor"|"VendorId"]`) and add normalized `ProductTag` + `ProductRootTag` tables.
 - **Clone (`POST /umbraco/api/v1/products/{id}/clone`):** Deep-clones `ProductRoot`, options/values, variants, packages, warehouse links (optional zeroed stock), collections, and media refs into `Draft` with unique SKUs/slug.
 - **Bulk Edit (`POST /umbraco/api/v1/products/bulk-edit`):** Sync batch (≤200) or background job for larger sets: price/compare-at adjustments, status, tax group, vendor, add/remove tags/collections, warehouse assignment.
@@ -55,7 +55,7 @@ Implemented via companion services `IFinancialReportingService` & `IReportExport
 - On `ProductSavedNotification`, auto-create `301` redirect when `RootUrl` or localized slug changes, flatten chains (`A→B→C` ⇒ `A→C`), prevent loops. Check cached redirects in middleware/`ProductContentFinder`; provide Backoffice CRUD + CSV import/export.
 - Add `IProductSitemapService` & `/sitemap-products.xml` (50k-URL index pagination, `hreflang` alternates, excludes `Draft`/`Archived`/`NoIndex`).
 
-### 3.1 Backorders & Pre-Orders
+### 3.1 Backorders & Pre-Orders *(Shipped in `2.x` Phase 8)*
 - Add `AllowBackorder` (`false`), `BackorderLimit` (`int?`) on `ProductWarehouse` (with product defaults), plus `IsPreOrder` (`bool`) and `ExpectedReleaseDateUtc` (`DateTime?`) on `Product`.
 - Allow `IInventoryService.ReserveStockAsync()` to reserve below zero up to `BackorderLimit` (with `InventoryMovement` records), route orders to `OrderStatus.AwaitingStock`, surface expected dates in availability/emails, and promote oldest `AwaitingStock` orders (FIFO) to `ReadyToFulfill` on replenishment.
 

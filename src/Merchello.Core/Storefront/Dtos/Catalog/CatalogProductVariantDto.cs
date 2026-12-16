@@ -19,6 +19,10 @@ public class CatalogProductVariantDto
     public bool AvailableForPurchase { get; set; }
     public bool InStock { get; set; }
     public int? AvailableStock { get; set; }
+    public bool AllowBackorder { get; set; }
+    public bool IsBackorderAvailable { get; set; }
+    public bool IsPreOrder { get; set; }
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
     public bool IsBundle { get; set; }
     public List<string> Images { get; set; } = [];
     public string? VariantOptionsKey { get; set; }

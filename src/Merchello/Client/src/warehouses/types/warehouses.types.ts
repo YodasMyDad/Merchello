@@ -171,6 +171,8 @@ export enum InventoryMovementType {
 export interface WarehouseInventoryItemDto {
   productId: string;
   productRootId: string;
+  warehouseId?: string;
+  warehouseName?: string | null;
   productName?: string | null;
   sku?: string | null;
   stock: number;
@@ -180,6 +182,23 @@ export interface WarehouseInventoryItemDto {
   reorderPoint?: number | null;
   reorderQuantity?: number | null;
   isLowStock: boolean;
+  allowBackorder?: boolean;
+  backorderLimit?: number | null;
+  backorderedQuantity?: number;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
+  stockStatus?: string;
+  stockStatusLabel?: string;
+  stockStatusCssClass?: string;
+}
+
+export interface CrossLocationInventoryParams {
+  warehouseId?: string;
+  search?: string;
+  stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock" | "backordered" | "untracked";
+  lowStockOnly?: boolean;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface WarehouseInventoryPageDto {

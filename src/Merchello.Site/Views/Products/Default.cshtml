@@ -167,7 +167,10 @@
     var ssrTrackStock = viewModel.SelectedVariant.ProductWarehouses.Any(pw => pw.TrackStock);
     var ssrTotalStock = selectedAvailability?.AvailableStock ?? 0;
     var ssrCanShipToLocation = selectedAvailability?.CanShipToLocation ?? false;
-    var ssrIsLowStock = ssrTrackStock && ssrTotalStock > 0 && ssrTotalStock <= settings.LowStockThreshold;
+    var ssrIsBackorder = selectedAvailability?.IsBackorder ?? false;
+    var ssrIsPreOrder = selectedAvailability?.IsPreOrder ?? viewModel.SelectedVariant.IsPreOrder;
+    var ssrAvailabilityMessage = selectedAvailability?.StatusMessage ?? "";
+    var ssrIsLowStock = ssrTrackStock && !ssrIsBackorder && !ssrIsPreOrder && ssrTotalStock > 0 && ssrTotalStock <= settings.LowStockThreshold;
     var ssrInStock = ssrCanShipToLocation && (selectedAvailability?.HasStock ?? false);
 
     var selectedOptions = new Dictionary<string, string>();
@@ -296,6 +299,10 @@
                 trackStock = v.ProductWarehouses.Any(pw => pw.TrackStock),
                 totalStock = avail?.AvailableStock ?? 0,
                 showStockLevels = avail?.ShowStockLevels ?? false,
+                isBackorder = avail?.IsBackorder ?? false,
+                isPreOrder = avail?.IsPreOrder ?? v.IsPreOrder,
+                expectedReleaseDateUtc = (avail?.ExpectedReleaseDateUtc ?? v.ExpectedReleaseDateUtc)?.ToString("o"),
+                availabilityMessage = avail?.StatusMessage ?? "",
                 sku = v.Sku,
                 variantOptionsKey = v.VariantOptionsKey,
                 url = viewModel.GetVariantUrl(v),
@@ -426,7 +433,7 @@
     <meta property="og:type" content="product" />
     <meta property="product:price:amount" content="@ssrEffectivePrice.ToString($"F{selectedDisplayPrice.DecimalPlaces}", CultureInfo.InvariantCulture)" />
     <meta property="product:price:currency" content="@selectedDisplayPrice.CurrencyCode" />
-    <meta property="product:availability" content="@(ssrInStock ? "in stock" : "out of stock")" />
+    <meta property="product:availability" content="@(ssrIsPreOrder && ssrInStock ? "preorder" : (ssrIsBackorder && ssrInStock ? "backorder" : (ssrInStock ? "in stock" : "out of stock")))" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="@Model.MetaTitle" />
@@ -437,7 +444,9 @@
     }
 
     @{
-        var schemaAvailability = ssrInStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+        var schemaAvailability = ssrInStock
+            ? (ssrIsPreOrder ? "https://schema.org/PreOrder" : (ssrIsBackorder ? "https://schema.org/BackOrder" : "https://schema.org/InStock"))
+            : "https://schema.org/OutOfStock";
         var rawCondition = !string.IsNullOrWhiteSpace(viewModel.SelectedVariant.ShoppingFeedCondition)
             ? viewModel.SelectedVariant.ShoppingFeedCondition
             : productRoot.ShoppingFeedCondition;
@@ -451,7 +460,9 @@
             ? viewModel.SelectedVariant.ShoppingFeedBrand.Trim()
             : (!string.IsNullOrWhiteSpace(productRoot.ShoppingFeedBrand)
                 ? productRoot.ShoppingFeedBrand.Trim()
-                : (!string.IsNullOrWhiteSpace(settings.Store.Name) ? settings.Store.Name.Trim() : null));
+                : (!string.IsNullOrWhiteSpace(productRoot.Vendor)
+                    ? productRoot.Vendor.Trim()
+                    : (!string.IsNullOrWhiteSpace(settings.Store.Name) ? settings.Store.Name.Trim() : null)));
         var resolvedGtin = !string.IsNullOrWhiteSpace(viewModel.SelectedVariant.Gtin)
             ? viewModel.SelectedVariant.Gtin.Trim()
             : null;
@@ -552,6 +563,9 @@
                 ["SsrCanShipToLocation"] = ssrCanShipToLocation,
                 ["SsrIsLowStock"] = ssrIsLowStock,
                 ["SsrInStock"] = ssrInStock,
+                ["SsrIsBackorder"] = ssrIsBackorder,
+                ["SsrIsPreOrder"] = ssrIsPreOrder,
+                ["SsrAvailabilityMessage"] = ssrAvailabilityMessage,
                 ["SsrDisplayPrice"] = ssrDisplayPrice,
                 ["SsrDisplayPreviousPrice"] = ssrDisplayPreviousPrice,
                 ["SsrEffectivePrice"] = ssrEffectivePrice,

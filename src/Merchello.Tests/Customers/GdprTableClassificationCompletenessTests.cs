@@ -90,6 +90,8 @@ public class GdprTableClassificationCompletenessTests
     {
         nameof(MerchelloDbContext.RootProducts),
         nameof(MerchelloDbContext.Products),
+        nameof(MerchelloDbContext.ProductTags),
+        nameof(MerchelloDbContext.ProductRootTags),
         nameof(MerchelloDbContext.ProductCollections),
         nameof(MerchelloDbContext.ProductFilters),
         nameof(MerchelloDbContext.ProductFilterGroups),

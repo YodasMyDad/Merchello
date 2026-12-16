@@ -26,6 +26,7 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         builder.Property(x => x.ProductOptions).ToJsonConversion(null);
         builder.Property(x => x.RootImages).ToJsonConversion(null);
         builder.Property(x => x.GoogleShoppingFeedCategory).HasMaxLength(1000);
+        builder.Property(x => x.Vendor).HasMaxLength(200);
         builder.Property(x => x.ShoppingFeedBrand).HasMaxLength(150);
         builder.Property(x => x.ShoppingFeedCondition).HasMaxLength(20).HasDefaultValue("new");
         // Max 850 nvarchar chars (1,700 bytes) to stay within SQL Server's nonclustered index key limit
@@ -75,5 +76,6 @@ public class ProductRootDbMapping : IEntityTypeConfiguration<ProductRoot>
         builder.HasIndex(x => x.RootUrl);
         builder.HasIndex(x => x.ProductTypeId);
         builder.HasIndex(x => x.Status);
+        builder.HasIndex(x => x.Vendor);
     }
 }

@@ -167,6 +167,19 @@ export function navigateToProductsList(): void {
   navigateToMerchelloWorkspace(PRODUCTS_ENTITY_TYPE, "edit/products");
 }
 
+/** Entity type for dedicated cross-location inventory workspace */
+export const INVENTORY_ENTITY_TYPE = "merchello-inventory";
+
+/** Generate the URL to the dedicated Inventory workspace */
+export function getInventoryListHref(): string {
+  return getMerchelloWorkspaceHref(INVENTORY_ENTITY_TYPE, "edit/inventory");
+}
+
+/** Navigate programmatically to the dedicated Inventory workspace */
+export function navigateToInventoryList(): void {
+  navigateToMerchelloWorkspace(INVENTORY_ENTITY_TYPE, "edit/inventory");
+}
+
 /** Entity type for filters workspace */
 export const FILTERS_ENTITY_TYPE = "merchello-filters";
 

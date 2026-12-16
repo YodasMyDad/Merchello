@@ -206,8 +206,9 @@ public class WarehouseService(
             candidateWarehouses = regionEligibleWarehouses;
         }
 
-        // Collect eligible warehouses with stock info for potential multi-warehouse allocation
+        // Collect eligible warehouses with stock info for potential multi-warehouse allocation or backorder fallback
         List<(Warehouse warehouse, int availableStock, bool trackStock)> warehousesWithStock = [];
+        List<Warehouse> backorderCapableWarehouses = [];
 
         var isExplodedBundle = product.IsBundle &&
             product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
@@ -326,6 +327,17 @@ public class WarehouseService(
                 };
             }
 
+            // Track backorder-capable warehouses for Phase 3 fallback (in priority order)
+            if (productWarehouse.AllowBackorder)
+            {
+                var backorderCapacityOk = !productWarehouse.BackorderLimit.HasValue ||
+                    ((long)productWarehouse.Stock + productWarehouse.BackorderLimit.Value - effectiveReservedStock - alreadyAllocated) >= quantity;
+                if (backorderCapacityOk)
+                {
+                    backorderCapableWarehouses.Add(warehouse);
+                }
+            }
+
             logger.LogDebug(
                 "Warehouse {WarehouseId} ({WarehouseName}) has insufficient available stock: {Available} < {Required} (Stock: {Stock}, Reserved: {Reserved}, AlreadyAllocated: {AlreadyAllocated})",
                 warehouse.Id,
@@ -385,7 +397,27 @@ public class WarehouseService(
             }
         }
 
-        // No suitable warehouse found (single or multi)
+        // PHASE 3: Backorder fallback — select the highest-priority eligible warehouse that permits backorders
+        // and has remaining backorder capacity for the requested quantity.
+        if (backorderCapableWarehouses.Count > 0)
+        {
+            var selectedBackorderWarehouse = backorderCapableWarehouses[0];
+            logger.LogInformation(
+                "Selected warehouse {WarehouseId} ({WarehouseName}) for backorder of product {ProductId} (quantity: {Quantity})",
+                selectedBackorderWarehouse.Id,
+                selectedBackorderWarehouse.Name,
+                product.Id,
+                quantity);
+
+            return new WarehouseSelectionResult
+            {
+                Warehouse = selectedBackorderWarehouse,
+                AvailableStock = 0,
+                IsBackorder = true
+            };
+        }
+
+        // No suitable warehouse found (single, multi, or backorder)
         var countryDisplay = !string.IsNullOrEmpty(shippingAddress.Country)
             ? shippingAddress.Country
             : shippingAddress.CountryCode;
@@ -2902,11 +2934,28 @@ public class WarehouseService(
     /// <inheritdoc />
     public async Task<WarehouseInventoryPageDto> GetWarehouseInventoryPagedAsync(
         WarehouseInventoryQueryParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        await GetCrossLocationInventoryPagedAsync(
+            new CrossLocationInventoryQueryParameters
+            {
+                WarehouseId = parameters.WarehouseId,
+                Search = parameters.Search,
+                LowStockOnly = parameters.LowStockOnly,
+                Page = parameters.Page,
+                PageSize = parameters.PageSize
+            },
+            cancellationToken);
+
+    public async Task<WarehouseInventoryPageDto> GetCrossLocationInventoryPagedAsync(
+        CrossLocationInventoryQueryParameters parameters,
         CancellationToken cancellationToken = default)
     {
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
-        if (!await IsWarehouseAllowedInActiveStoreAsync(parameters.WarehouseId, cancellationToken))
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
+        if (allowedWarehouseIds != null &&
+            (allowedWarehouseIds.Count == 0 ||
+             (parameters.WarehouseId.HasValue && !allowedWarehouseIds.Contains(parameters.WarehouseId.Value))))
         {
             return new WarehouseInventoryPageDto
             {
@@ -2932,6 +2981,7 @@ public class WarehouseService(
         }
 
         var fallbackThreshold = await ResolveFallbackLowStockThresholdAsync(cancellationToken);
+        var effectiveFallback = fallbackThreshold ?? 5;
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
@@ -2939,21 +2989,37 @@ public class WarehouseService(
             var query = db.ProductWarehouses
                 .AsNoTracking()
                 .Include(pw => pw.Product)
-                .Where(pw => pw.WarehouseId == parameters.WarehouseId);
+                    .ThenInclude(p => p.ProductRoot)
+                .Include(pw => pw.Warehouse)
+                .Where(pw => pw.Product != null && pw.Product.ProductRoot != null && !pw.Product.ProductRoot.IsDigitalProduct);
+
+            if (parameters.WarehouseId.HasValue)
+            {
+                var whId = parameters.WarehouseId.Value;
+                query = query.Where(pw => pw.WarehouseId == whId);
+            }
+            else if (allowedWarehouseIds != null)
+            {
+                query = query.Where(pw => allowedWarehouseIds.Contains(pw.WarehouseId));
+            }
 
             if (allowedProductRootIds != null)
             {
-                query = query.Where(pw => pw.Product != null && allowedProductRootIds.Contains(pw.Product.ProductRootId));
+                query = query.Where(pw => allowedProductRootIds.Contains(pw.Product.ProductRootId));
             }
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLower();
                 query = query.Where(pw =>
-                    (pw.Product != null && pw.Product.Name != null && pw.Product.Name.ToLower().Contains(term)) ||
-                    (pw.Product != null && pw.Product.Sku != null && pw.Product.Sku.ToLower().Contains(term)));
+                    (pw.Product.Name != null && pw.Product.Name.ToLower().Contains(term)) ||
+                    (pw.Product.ProductRoot.RootName != null && pw.Product.ProductRoot.RootName.ToLower().Contains(term)) ||
+                    (pw.Product.Sku != null && pw.Product.Sku.ToLower().Contains(term)) ||
+                    (pw.Product.ProductRoot.Vendor != null && pw.Product.ProductRoot.Vendor.ToLower().Contains(term)) ||
+                    (pw.Warehouse != null && pw.Warehouse.Name != null && pw.Warehouse.Name.ToLower().Contains(term)));
             }
 
+            var statusFilter = parameters.StockStatus?.Trim().ToLowerInvariant();
             if (parameters.LowStockOnly)
             {
                 query = query.Where(pw =>
@@ -2961,53 +3027,135 @@ public class WarehouseService(
                     ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value) ||
                      (!pw.ReorderPoint.HasValue && fallbackThreshold.HasValue && (pw.Stock - pw.ReservedStock) <= fallbackThreshold.Value)));
             }
+            else if (statusFilter == "low-stock")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    (pw.Stock - pw.ReservedStock) > 0 &&
+                    ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= pw.ReorderPoint.Value) ||
+                     (!pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) <= effectiveFallback)));
+            }
+            else if (statusFilter == "out-of-stock")
+            {
+                query = query.Where(pw => pw.TrackStock && (pw.Stock - pw.ReservedStock) <= 0);
+            }
+            else if (statusFilter == "backordered")
+            {
+                query = query.Where(pw => pw.TrackStock && (pw.ReservedStock > pw.Stock || pw.AllowBackorder));
+            }
+            else if (statusFilter == "in-stock")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    ((pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) > pw.ReorderPoint.Value) ||
+                     (!pw.ReorderPoint.HasValue && (pw.Stock - pw.ReservedStock) > effectiveFallback)));
+            }
+            else if (statusFilter == "untracked")
+            {
+                query = query.Where(pw => !pw.TrackStock);
+            }
 
             var totalItems = await query.CountAsync(cancellationToken);
             var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
 
             var rows = await query
-                .OrderBy(pw => pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : string.Empty)
-                .ThenBy(pw => pw.Product != null ? pw.Product.Name : string.Empty)
-                .ThenBy(pw => pw.Product != null ? pw.Product.Sku : string.Empty)
+                .OrderBy(pw => pw.Product.ProductRoot.RootName ?? string.Empty)
+                .ThenBy(pw => pw.Product.Name ?? string.Empty)
+                .ThenBy(pw => pw.Product.Sku ?? string.Empty)
+                .ThenBy(pw => pw.Warehouse != null && pw.Warehouse.Name != null ? pw.Warehouse.Name : string.Empty)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(pw => new
                 {
                     pw.ProductId,
-                    ProductRootId = pw.Product != null ? pw.Product.ProductRootId : Guid.Empty,
-                    ProductRootName = pw.Product != null && pw.Product.ProductRoot != null ? pw.Product.ProductRoot.RootName : null,
-                    ProductName = pw.Product != null ? pw.Product.Name : null,
-                    Sku = pw.Product != null ? pw.Product.Sku : null,
+                    ProductRootId = pw.Product.ProductRootId,
+                    pw.WarehouseId,
+                    WarehouseName = pw.Warehouse != null ? pw.Warehouse.Name : null,
+                    ProductRootName = pw.Product.ProductRoot.RootName,
+                    ProductName = pw.Product.Name,
+                    Sku = pw.Product.Sku,
                     pw.Stock,
                     pw.ReservedStock,
                     pw.TrackStock,
                     pw.ReorderPoint,
-                    pw.ReorderQuantity
+                    pw.ReorderQuantity,
+                    pw.AllowBackorder,
+                    pw.BackorderLimit,
+                    IsPreOrder = pw.Product.IsPreOrder,
+                    ExpectedReleaseDateUtc = pw.Product.ExpectedReleaseDateUtc
                 })
                 .ToListAsync(cancellationToken);
 
             var items = rows.Select(r =>
             {
-                var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : int.MaxValue;
-                var effectiveThreshold = r.ReorderPoint ?? fallbackThreshold;
+                var available = r.TrackStock ? Math.Max(0, r.Stock - r.ReservedStock) : 0;
+                var backorderedQty = r.TrackStock ? Math.Max(0, r.ReservedStock - r.Stock) : 0;
+                var effectiveThreshold = r.ReorderPoint ?? effectiveFallback;
+                var isLowStock = r.TrackStock && available > 0 && available <= effectiveThreshold;
+                var isOutOfStock = r.TrackStock && available <= 0;
                 var displayName = !string.IsNullOrWhiteSpace(r.ProductRootName) &&
                                   !string.IsNullOrWhiteSpace(r.ProductName) &&
                                   !string.Equals(r.ProductRootName, r.ProductName, StringComparison.OrdinalIgnoreCase)
                     ? $"{r.ProductRootName} — {r.ProductName}"
                     : r.ProductName ?? r.ProductRootName;
+
+                string stockStatus;
+                string stockStatusLabel;
+                string stockStatusCssClass;
+                if (!r.TrackStock)
+                {
+                    stockStatus = "Untracked";
+                    stockStatusLabel = "Untracked";
+                    stockStatusCssClass = "default";
+                }
+                else if (backorderedQty > 0)
+                {
+                    stockStatus = "Backordered";
+                    stockStatusLabel = "Backordered";
+                    stockStatusCssClass = "warning";
+                }
+                else if (isOutOfStock)
+                {
+                    stockStatus = "OutOfStock";
+                    stockStatusLabel = r.AllowBackorder ? "Backorder Open" : "Out of Stock";
+                    stockStatusCssClass = r.AllowBackorder ? "warning" : "danger";
+                }
+                else if (isLowStock)
+                {
+                    stockStatus = "LowStock";
+                    stockStatusLabel = "Low Stock";
+                    stockStatusCssClass = "warning";
+                }
+                else
+                {
+                    stockStatus = "InStock";
+                    stockStatusLabel = "In Stock";
+                    stockStatusCssClass = "positive";
+                }
+
                 return new WarehouseInventoryItemDto
                 {
                     ProductId = r.ProductId,
                     ProductRootId = r.ProductRootId,
+                    WarehouseId = r.WarehouseId,
+                    WarehouseName = r.WarehouseName,
                     ProductName = displayName,
                     Sku = r.Sku,
                     Stock = r.Stock,
                     ReservedStock = r.ReservedStock,
-                    AvailableStock = r.TrackStock ? available : 0,
+                    AvailableStock = available,
                     TrackStock = r.TrackStock,
                     ReorderPoint = r.ReorderPoint,
                     ReorderQuantity = r.ReorderQuantity,
-                    IsLowStock = r.TrackStock && effectiveThreshold.HasValue && available <= effectiveThreshold.Value
+                    IsLowStock = isLowStock || (r.TrackStock && available <= effectiveThreshold),
+                    AllowBackorder = r.AllowBackorder,
+                    BackorderLimit = r.BackorderLimit,
+                    BackorderedQuantity = backorderedQty,
+                    IsPreOrder = r.IsPreOrder,
+                    ExpectedReleaseDateUtc = r.ExpectedReleaseDateUtc,
+                    StockStatus = stockStatus,
+                    StockStatusLabel = stockStatusLabel,
+                    StockStatusCssClass = stockStatusCssClass
                 };
             }).ToList();
 

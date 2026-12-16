@@ -20,6 +20,7 @@ Each `ProductWarehouse` row stores:
 | `ReservedStock` | Units held by unshipped orders |
 | `TrackStock` | Defaults to `false`. When `false`, available stock is `int.MaxValue` and all stock mutations succeed as no-ops |
 | `ReorderPoint` / `ReorderQuantity` | Optional per-warehouse low-stock threshold and reorder quantity. When `ReorderPoint` is `null` on tracked items, `LowStockNotification`, `IWarehouseService.GetLowStockProducts`, `IWarehouseService.GetWarehouseInventory`, `IProductService.QueryProducts(StockStatusFilter = LowStock)`, and the AI `merchello_get_stock_alerts` tool automatically fall back to the Store's `LowStockThreshold` (**Merchello > Store Settings > Store**, default `5`) |
+| `AllowBackorder` / `BackorderLimit` | Opt-in backorder policy (`AllowBackorder` defaults to `false`). When `true`, tracked items may reserve beyond physical `Stock` up to `BackorderLimit` (`null` = unlimited), routing orders to `OrderStatus.AwaitingStock` |
 | `RowVersion` | Concurrency token for optimistic locking |
 
 **Available stock** is `Math.Max(0, Stock - ReservedStock)`. Never check `Stock` alone.
@@ -28,7 +29,7 @@ Each `ProductWarehouse` row stores:
 
 | Stage | Method (`IInventoryService`) | Mutation | Notes |
 |-------|------------------------------|----------|-------|
-| Order placed | `ReserveStockAsync(productId, warehouseId, qty, ct)` | `ReservedStock += qty` | Requires `Stock - ReservedStock >= qty` |
+| Order placed | `ReserveStockAsync(productId, warehouseId, qty, ct)` / `ReserveStockDetailedAsync(...)` | `ReservedStock += qty` | Requires `Stock - ReservedStock >= qty` unless `AllowBackorder == true` (in which case `(ReservedStock + qty) - Stock <= BackorderLimit`, or unlimited when `BackorderLimit == null`) |
 | Order shipped | `AllocateStockAsync(productId, warehouseId, qty, ct)` | `Stock -= qty`, `ReservedStock -= qty` (clamped at 0) | Fires `LowStockNotification` if `Stock <= (ReorderPoint ?? Store.LowStockThreshold)`; if default variant hits 0, calls `IProductService.EnsureDefaultVariantIsAvailableAsync()` (reassigns to cheapest available variant) |
 | Order cancelled | `ReleaseReservationAsync(productId, warehouseId, qty, ct)` | `ReservedStock -= qty` (clamped at 0) | Undoes reservation before shipment |
 | Shipment returned | `ReverseAllocationAsync(productId, warehouseId, qty, ct)` | `Stock += qty` | Restores physical stock; leaves `ReservedStock` untouched |
@@ -102,6 +103,22 @@ When a product is assigned to multiple warehouses, warehouse selection follows a
 
 Use [`IWarehouseService.SelectWarehouseForProduct()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Warehouses/Services/WarehouseService.cs#L35), as called by [`DefaultOrderGroupingStrategy`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Checkout/Strategies/DefaultOrderGroupingStrategy.cs#L84).
 
+## Backorders, Pre-Orders & Automatic FIFO Promotion
+
+Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder = true`, optional `BackorderLimit`) and optionally mark variants as pre-orders on `Product` (`IsPreOrder = true`, `ExpectedReleaseDateUtc`):
+
+1. **Checkout & Reservation:** When on-hand stock cannot cover the requested quantity, `IWarehouseService.SelectWarehouseForProduct` falls back to backorder-enabled warehouses and `IInventoryService.ReserveStockDetailedAsync()` reserves beyond zero up to `BackorderLimit` (atomic across exploded bundle components).
+2. **Awaiting Stock Routing & 3PL Guard:** `InvoiceService` routes any order containing a backordered item to `OrderStatus.AwaitingStock` and stamps `IsBackorder`, `IsPreOrder`, and `ExpectedReleaseDateUtc` onto `LineItem.ExtendedData` (surfaced in order confirmation emails and storefront/headless availability APIs). `FulfilmentSubmissionService` blocks premature 3PL submission while an order is `AwaitingStock`.
+3. **Strict FIFO Replenishment Promotion:** Whenever physical stock is increased (`StockAdjustedNotification` from manual adjustments, exact counts, transfers, or 3PL `FulfilmentSyncService`) or a reservation is released (`StockReleasedNotification`), `BackorderPromotionHandler` invokes `IBackorderPromotionService.PromoteAwaitingStockOrdersAsync()`. Under a per-warehouse lock, it protects reservations held by non-awaiting orders/draft holds and strictly promotes the oldest `AwaitingStock` orders (FIFO) to `OrderStatus.ReadyToFulfill` once their full quantities are covered—preventing younger smaller orders from leapfrogging older awaiting orders. For paid 3PL orders, `FulfilmentHoldReleaseHandler` automatically submits promoted orders to the configured fulfilment provider.
+
+## Dedicated Inventory Screen (Simple & Enterprise Modes)
+
+**Merchello > Catalog & Marketing > Inventory** is available in **both Simple Mode and Enterprise Mode**:
+
+- Search across all tracked & untracked physical SKUs by product name, SKU, vendor, or location, and filter by stock status (`In Stock`, `Low Stock`, `Out of Stock`, `Backordered / Backorder Open`, `Untracked`).
+- Apply inline **Adjust (+/-)** or **Set Exact** stock changes with preset or custom reasons (plus **Transfer** between locations in multi-warehouse Enterprise Mode).
+- Inspect the cross-location **Movement History** tab filtered by location, movement type, or search query.
+
 ## Immutable Inventory Movement Ledger
 
 Every tracked stock and reservation mutation records an immutable [`InventoryMovement`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Products/Models/InventoryMovement.cs) ledger row storing `MovementType`, `QuantityDelta`, `ReservedDelta`, `StockBefore` / `StockAfter`, `ReservedBefore` / `ReservedAfter`, optional `Reason`, `ReferenceId` / `ReferenceType` (e.g., paired `"Transfer"` correlation GUID, `"Order"`, or `"FulfilmentSync"`), `ActorName`, and `DateCreatedUtc`.
@@ -122,6 +139,8 @@ Every tracked stock and reservation mutation records an immutable [`InventoryMov
 
 | Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
+| `GET` | `/inventory` | `Settings.Read` / `Catalog.Read` / `Orders.Read` | Paginated cross-location variant stock levels (`?warehouseId=&search=&stockStatus=&lowStockOnly=true`) |
+| `GET` | `/inventory/movements` | `Settings.Read` / `Catalog.Read` / `Orders.Read` | Paginated cross-location immutable movement ledger (`?warehouseId=&productId=&movementType=&search=`) |
 | `GET` | `/warehouses/{warehouseId}/inventory` | `Settings.Read` / `Catalog.Read` / `Orders.Read` | Paginated variant stock levels (`?search=&lowStockOnly=true`) |
 | `POST` | `/warehouses/{warehouseId}/stock/set` | `Settings.Write` / `Catalog.Write` | Set exact stock quantity, reorder point/quantity, and reason |
 | `POST` | `/warehouses/{warehouseId}/stock/adjust` | `Settings.Write` / `Catalog.Write` | Apply a non-zero positive/negative stock adjustment with reason |
