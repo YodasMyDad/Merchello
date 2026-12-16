@@ -12,6 +12,8 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
@@ -52,7 +54,8 @@ public class CheckoutPaymentGuardService(
     IOptions<MerchelloSettings>? merchelloSettings = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutPaymentGuardService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    IProductService? productService = null) : ICheckoutPaymentGuardService
 {
     private static readonly TimeSpan ReturnProofLifetime = TimeSpan.FromHours(2);
     private const int MaxReturnProofEntries = 4096;
@@ -158,6 +161,66 @@ public class CheckoutPaymentGuardService(
         }
 
         return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> ValidateSubscriptionProviderForProductsAsync(
+        RegisteredPaymentProvider provider,
+        Basket? basket,
+        Invoice? invoice,
+        CancellationToken cancellationToken = default)
+    {
+        if (!((ICheckoutPaymentGuardService)this).ProviderSupportsSubscriptions(provider))
+        {
+            return "The selected payment method does not support recurring subscriptions. Please choose a supported payment method.";
+        }
+
+        // Braintree cannot dynamically create billing plans via API; every subscription product must have Braintree:PlanId configured
+        if (!string.Equals(provider.Metadata.Alias, Constants.PaymentProviders.Aliases.Braintree, StringComparison.OrdinalIgnoreCase) ||
+            productService == null)
+        {
+            return null;
+        }
+
+        var productIds = new HashSet<Guid>();
+        if (basket?.LineItems != null)
+        {
+            foreach (var li in basket.LineItems)
+            {
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li))
+                {
+                    productIds.Add(li.ProductId.Value);
+                }
+            }
+        }
+
+        if (invoice?.Orders != null)
+        {
+            foreach (var li in invoice.Orders.SelectMany(o => o.LineItems ?? []))
+            {
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li))
+                {
+                    productIds.Add(li.ProductId.Value);
+                }
+            }
+        }
+
+        foreach (var productId in productIds)
+        {
+            var product = await productService.GetProduct(
+                new GetProductParameters { ProductId = productId, IncludeProductRoot = true },
+                cancellationToken);
+            var ext = product?.ProductRoot?.ExtendedData;
+            var hasPlanId = ext != null &&
+                ext.TryGetValue(Constants.ExtendedDataKeys.BraintreePlanId, out var rawPlanId) &&
+                !string.IsNullOrWhiteSpace(rawPlanId.UnwrapJsonElement()?.ToString());
+            if (!hasPlanId)
+            {
+                return "One or more subscription products are not configured for Braintree recurring billing. Please choose another payment method.";
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />

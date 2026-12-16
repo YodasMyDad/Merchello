@@ -22,9 +22,11 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shipping.Models;
+using Merchello.Core.Subscriptions.Models;
 
 namespace Merchello.Core.Email.Services;
 
@@ -259,7 +261,54 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             [typeof(ReturnStatusChangedNotification)] = () => new ReturnStatusChangedNotification(
                 CreateSampleReturn(ReturnStatus.InTransit),
                 ReturnStatus.Approved,
-                ReturnStatus.InTransit)
+                ReturnStatus.InTransit),
+
+            // Subscription notifications
+            [typeof(SubscriptionCreatedNotification)] = () => new SubscriptionCreatedNotification(CreateSampleSubscription(SubscriptionStatus.Active)),
+            [typeof(SubscriptionRenewedNotification)] = () => new SubscriptionRenewedNotification(CreateSampleSubscription(SubscriptionStatus.Active), CreateSampleInvoice()),
+            [typeof(SubscriptionPaymentFailedNotification)] = () => new SubscriptionPaymentFailedNotification(CreateSampleSubscription(SubscriptionStatus.PastDue), "Card declined by issuing bank"),
+            [typeof(SubscriptionTrialEndingNotification)] = () => new SubscriptionTrialEndingNotification(CreateSampleSubscription(SubscriptionStatus.Trialing)),
+            [typeof(SubscriptionPausedNotification)] = () => new SubscriptionPausedNotification(CreateSampleSubscription(SubscriptionStatus.Paused)),
+            [typeof(SubscriptionResumedNotification)] = () => new SubscriptionResumedNotification(CreateSampleSubscription(SubscriptionStatus.Active)),
+            [typeof(SubscriptionCancelledNotification)] = () => new SubscriptionCancelledNotification(CreateSampleSubscription(SubscriptionStatus.Active, cancelAtPeriodEnd: true), cancelAtPeriodEnd: true, reason: "Customer requested cancellation"),
+            [typeof(SubscriptionEndedNotification)] = () => new SubscriptionEndedNotification(CreateSampleSubscription(SubscriptionStatus.Ended))
+        };
+    }
+
+    private Subscription CreateSampleSubscription(SubscriptionStatus status, bool cancelAtPeriodEnd = false)
+    {
+        var customer = CreateSampleCustomer();
+        var now = DateTime.UtcNow;
+        return new Subscription
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customer.Id,
+            Customer = customer,
+            ProductId = Guid.NewGuid(),
+            PlanName = "Monthly Coffee Roasters Club",
+            PaymentProviderAlias = "stripe",
+            ProviderSubscriptionId = "sub_sample_123456",
+            ProviderCustomerId = "cus_sample_123456",
+            Status = status,
+            BillingInterval = BillingInterval.Monthly,
+            BillingIntervalCount = 1,
+            Amount = 29.99m,
+            CurrencyCode = "USD",
+            AmountInStoreCurrency = 29.99m,
+            Quantity = 1,
+            HasTrial = status == SubscriptionStatus.Trialing,
+            TrialEndsAt = status == SubscriptionStatus.Trialing ? now.AddDays(3) : null,
+            CurrentPeriodStart = now.AddDays(-27),
+            CurrentPeriodEnd = now.AddDays(3),
+            NextBillingDate = status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended ? null : now.AddDays(3),
+            CancelAtPeriodEnd = cancelAtPeriodEnd,
+            CancelledAt = cancelAtPeriodEnd || status == SubscriptionStatus.Cancelled ? now : null,
+            EndedAt = status == SubscriptionStatus.Ended ? now : null,
+            IsPaused = status == SubscriptionStatus.Paused,
+            PausedAt = status == SubscriptionStatus.Paused ? now : null,
+            ResumeAt = status == SubscriptionStatus.Paused ? now.AddDays(14) : null,
+            DateCreated = now.AddMonths(-2),
+            DateUpdated = now
         };
     }
 

@@ -173,21 +173,53 @@ export interface PortalVaultSetupSession {
   sdkConfig?: Record<string, unknown> | null;
 }
 
+export interface PortalSubscriptionCapabilities {
+  supportsPause: boolean;
+  supportsQuantityChange: boolean;
+  supportsCustomerPortal: boolean;
+  supportsTrialPeriods: boolean;
+  supportsCancelAtPeriodEnd: boolean;
+}
+
+export interface PortalSubscriptionInvoice {
+  id: string;
+  invoiceId: string;
+  invoiceNumber?: string | null;
+  total?: number | null;
+  currencyCode?: string | null;
+  periodStart: string;
+  periodEnd: string;
+  dateCreated: string;
+}
+
 export interface PortalSubscription {
   id: string;
   planName: string;
   paymentProviderAlias: string;
   status: number | string;
   statusLabel?: string;
+  statusCssClass?: string;
   billingInterval: number | string;
   billingIntervalCount: number;
   amount: number;
   currencyCode: string;
   quantity: number;
+  hasTrial?: boolean;
+  trialEndsAt?: string | null;
   cancelAtPeriodEnd: boolean;
   isPaused: boolean;
+  isDigitalProduct?: boolean;
+  paymentFailureCount?: number;
+  approvalRedirectUrl?: string | null;
+  capabilities?: PortalSubscriptionCapabilities | null;
   nextBillingDate?: string | null;
   currentPeriodEnd?: string | null;
+}
+
+export interface PortalSubscriptionDetail extends PortalSubscription {
+  lastPaymentFailedAtUtc?: string | null;
+  lastPaymentFailureReason?: string | null;
+  invoices?: PortalSubscriptionInvoice[];
 }
 
 export interface PortalReturnLineItem {
@@ -511,6 +543,9 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _paymentMethods: PortalSavedMethod[] = [];
   @state() private _vaultProviders: PortalVaultProvider[] = [];
   @state() private _subscriptions: PortalSubscription[] = [];
+  @state() private _expandedSubscriptionId: string | null = null;
+  @state() private _subscriptionDetails: Record<string, PortalSubscriptionDetail> = {};
+  @state() private _loadingSubscriptionDetailId: string | null = null;
   @state() private _returns: PortalReturn[] = [];
   @state() private _returnReasons: PortalReturnReason[] = [];
   @state() private _returnEligibility: PortalReturnEligibility | null = null;
@@ -753,6 +788,9 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._paymentMethods = [];
     this._vaultProviders = [];
     this._subscriptions = [];
+    this._expandedSubscriptionId = null;
+    this._subscriptionDetails = {};
+    this._loadingSubscriptionDetailId = null;
     this._returns = [];
     this._returnReasons = [];
     this._returnEligibility = null;
@@ -1768,7 +1806,63 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
-  private async _subscriptionAction(id: string, action: "pause" | "resume" | "cancel"): Promise<void> {
+  private _formatSubscriptionCadence(interval: number | string, count: number): string {
+    const effectiveCount = Math.max(1, count || 1);
+    const raw = String(interval ?? "Monthly").trim().toLowerCase();
+    const unit =
+      raw === "1" || raw === "daily"
+        ? "daily"
+        : raw === "7" || raw === "weekly"
+          ? "weekly"
+          : raw === "365" || raw === "yearly"
+            ? "yearly"
+            : "monthly";
+    if (effectiveCount <= 1) {
+      if (unit === "daily") return this._t("checkout.cadenceDaily", "Daily");
+      if (unit === "weekly") return this._t("checkout.cadenceWeekly", "Weekly");
+      if (unit === "yearly") return this._t("checkout.cadenceYearly", "Yearly");
+      return this._t("checkout.cadenceMonthly", "Monthly");
+    }
+    if (unit === "daily") return this._t("checkout.cadenceEveryDays", "Every {0} days", effectiveCount);
+    if (unit === "weekly") return this._t("checkout.cadenceEveryWeeks", "Every {0} weeks", effectiveCount);
+    if (unit === "yearly") return this._t("checkout.cadenceEveryYears", "Every {0} years", effectiveCount);
+    return this._t("checkout.cadenceEveryMonths", "Every {0} months", effectiveCount);
+  }
+
+  private async _toggleSubscriptionDetail(id: string): Promise<void> {
+    if (this._expandedSubscriptionId === id) {
+      this._expandedSubscriptionId = null;
+      return;
+    }
+    this._expandedSubscriptionId = id;
+    if (this._subscriptionDetails[id]) {
+      return;
+    }
+    this._loadingSubscriptionDetailId = id;
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}`),
+        this._buildRequestInit({}),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (res.ok) {
+        const detail = (await res.json()) as PortalSubscriptionDetail;
+        this._subscriptionDetails = { ...this._subscriptionDetails, [id]: detail };
+      }
+    } catch {
+      // Non-fatal: keep card usable even if invoice history fails to load
+    } finally {
+      if (this._loadingSubscriptionDetailId === id) {
+        this._loadingSubscriptionDetailId = null;
+      }
+    }
+  }
+
+  private async _subscriptionAction(
+    id: string,
+    action: "pause" | "resume" | "cancel",
+    cancelAtPeriodEnd = true,
+  ): Promise<void> {
     if (this._busyAction) return;
     this._busyAction = `subscription:${action}:${id}`;
     this._statusMessage = "";
@@ -1782,7 +1876,7 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd: true }) : "{}",
+          body: action === "cancel" ? JSON.stringify({ cancelAtPeriodEnd }) : "{}",
         }),
       );
       if (this._handleUnauthorized(res)) {
@@ -1802,8 +1896,17 @@ export class MerchelloAccountPortalElement extends LitElement {
           ? this._t("account.subscriptionPaused", "Subscription paused.")
           : action === "resume"
             ? this._t("account.subscriptionResumed", "Subscription resumed.")
-            : this._t("account.subscriptionCancelScheduled", "Subscription scheduled to cancel at end of billing period.");
+            : cancelAtPeriodEnd
+              ? this._t("account.subscriptionCancelScheduled", "Subscription scheduled to cancel at end of billing period.")
+              : this._t("account.subscriptionCancelledImmediate", "Subscription cancelled.");
+      const nextDetails = { ...this._subscriptionDetails };
+      delete nextDetails[id];
+      this._subscriptionDetails = nextDetails;
       await this._loadSubscriptions();
+      if (this._expandedSubscriptionId === id) {
+        this._expandedSubscriptionId = null;
+        await this._toggleSubscriptionDetail(id);
+      }
     } catch {
       this._statusMessage = "";
       this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
@@ -3686,65 +3789,149 @@ export class MerchelloAccountPortalElement extends LitElement {
           (sub) => {
             const statusName = normalizeSubscriptionStatus(sub.status);
             const displayStatus = this._formatSubscriptionStatus(statusName, sub.statusLabel);
+            const cadence = this._formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount);
+            const qty = Math.max(1, sub.quantity || 1);
+            const recurringTotal = sub.amount * qty;
+            const supportsPause = sub.capabilities?.supportsPause ?? true;
+            const supportsPortal = sub.capabilities?.supportsCustomerPortal ?? true;
+            const supportsCancelAtPeriodEnd = sub.capabilities?.supportsCancelAtPeriodEnd ?? true;
+            const canPause = (statusName === "Active" || statusName === "Trialing") && supportsPause;
+            const canResume =
+              statusName === "Paused" ||
+              ((statusName === "Active" || statusName === "Trialing") && sub.cancelAtPeriodEnd);
+            const canCancel =
+              statusName !== "Cancelled" &&
+              statusName !== "Ended" &&
+              !(supportsCancelAtPeriodEnd && sub.cancelAtPeriodEnd);
+            const safeApprovalUrl = getSafeTrackingUrl(sub.approvalRedirectUrl ?? undefined);
             const isConfirmingCancel = this._confirmCancelSubscriptionId === sub.id;
+            const isExpanded = this._expandedSubscriptionId === sub.id;
+            const detail = this._subscriptionDetails[sub.id];
+            const isLoadingDetail = this._loadingSubscriptionDetailId === sub.id;
+
             return html`
               <article class="card">
                 <div class="card-row">
                   <strong>${sub.planName}</strong>
-                  <strong>${formatMoney(sub.amount, sub.currencyCode, locale)}</strong>
+                  <strong>
+                    ${formatMoney(recurringTotal, sub.currencyCode, locale)}
+                    <span class="muted small">(${cadence})</span>
+                  </strong>
                 </div>
                 <p class="muted">
-                  ${this._t("account.statusLabel", "Status: {0}", displayStatus)} • ${this._t("account.qtyShort", "Qty {0}", sub.quantity)}
+                  ${this._t("account.statusLabel", "Status: {0}", displayStatus)} • ${this._t("account.qtyShort", "Qty {0}", qty)}
+                  ${qty > 1 ? ` (${formatMoney(sub.amount, sub.currencyCode, locale)} ea)` : ""}
+                  ${sub.trialEndsAt ? ` • ${this._t("account.trialEnds", "Trial ends {0}", this._formatDate(sub.trialEndsAt))}` : ""}
                   ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDate(sub.nextBillingDate))}` : ""}
                   ${sub.cancelAtPeriodEnd ? ` • ${this._t("account.cancelsAtPeriodEnd", "Cancels at period end")}` : ""}
                 </p>
+                ${statusName === "PastDue" || (sub.paymentFailureCount ?? 0) > 0
+                  ? html`
+                      <p class="small" role="alert" style="color: #b91c1c; margin: 6px 0;">
+                        ${this._t(
+                          "account.subscriptionPaymentFailedNotice",
+                          "Your last recurring payment failed. Please update your payment method to keep your subscription active.",
+                        )}
+                      </p>
+                    `
+                  : nothing}
                 <div class="actions">
-                  ${statusName === "Active"
+                  ${safeApprovalUrl
+                    ? html`
+                        <a class="btn primary" href=${safeApprovalUrl} target="_blank" rel="noopener noreferrer">
+                          ${this._t("account.completeSubscriptionApproval", "Complete Recurring Approval")}
+                        </a>
+                      `
+                    : nothing}
+                  ${canPause
                     ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "pause")}>${this._t("account.pause", "Pause")}</button>`
                     : nothing}
-                  ${statusName === "Paused"
+                  ${canResume
                     ? html`<button type="button" class="btn primary" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "resume")}>${this._t("account.resume", "Resume")}</button>`
                     : nothing}
-                  ${statusName !== "Cancelled" && statusName !== "Ended"
+                  ${statusName !== "Cancelled" && statusName !== "Ended" && supportsPortal
                     ? html`
                         <button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._openBillingPortal(sub.id)}>
                           ${this._t("account.manageBilling", "Manage Billing")}
                         </button>
-                        ${isConfirmingCancel
-                          ? html`
-                              <span class="confirm-prompt" role="alert">
-                                ${this._t("account.cancelAtPeriodEndPrompt", "Cancel at end of billing period?")}
-                              </span>
-                              <button
-                                type="button"
-                                class="btn danger"
-                                ?disabled=${isBusy}
-                                @click=${() => void this._subscriptionAction(sub.id, "cancel")}
-                              >
-                                ${this._t("account.confirmCancel", "Confirm cancel")}
-                              </button>
-                              <button
-                                type="button"
-                                class="btn"
-                                ?disabled=${isBusy}
-                                @click=${() => (this._confirmCancelSubscriptionId = null)}
-                              >
-                                ${this._t("account.keepSubscription", "Keep subscription")}
-                              </button>
-                            `
-                          : html`
-                              <button
-                                type="button"
-                                class="btn danger"
-                                ?disabled=${isBusy}
-                                @click=${() => (this._confirmCancelSubscriptionId = sub.id)}
-                              >
-                                ${this._t("account.cancel", "Cancel")}
-                              </button>
-                            `}
                       `
                     : nothing}
+                  ${canCancel
+                    ? isConfirmingCancel
+                      ? html`
+                          <span class="confirm-prompt" role="alert">
+                            ${supportsCancelAtPeriodEnd
+                              ? this._t("account.cancelAtPeriodEndPrompt", "Cancel at end of billing period?")
+                              : this._t("account.cancelImmediatePrompt", "Cancel this subscription immediately? Recurring billing will stop right away.")}
+                          </span>
+                          <button
+                            type="button"
+                            class="btn danger"
+                            ?disabled=${isBusy}
+                            @click=${() => void this._subscriptionAction(sub.id, "cancel", supportsCancelAtPeriodEnd)}
+                          >
+                            ${this._t("account.confirmCancel", "Confirm cancel")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            ?disabled=${isBusy}
+                            @click=${() => (this._confirmCancelSubscriptionId = null)}
+                          >
+                            ${this._t("account.keepSubscription", "Keep subscription")}
+                          </button>
+                        `
+                      : html`
+                          <button
+                            type="button"
+                            class="btn danger"
+                            ?disabled=${isBusy}
+                            @click=${() => (this._confirmCancelSubscriptionId = sub.id)}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        `
+                    : nothing}
+                  <button
+                    type="button"
+                    class="btn"
+                    aria-expanded=${isExpanded ? "true" : "false"}
+                    @click=${() => void this._toggleSubscriptionDetail(sub.id)}
+                  >
+                    ${isExpanded
+                      ? this._t("account.hideBillingHistory", "Hide billing history")
+                      : this._t("account.billingHistory", "Billing history")}
+                  </button>
                 </div>
+                ${isExpanded
+                  ? html`
+                      <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--merchello-border, #e5e7eb);">
+                        ${isLoadingDetail
+                          ? html`<p class="muted small">${this._t("account.loadingBillingHistory", "Loading billing history...")}</p>`
+                          : detail?.invoices && detail.invoices.length > 0
+                            ? html`
+                                <ul style="list-style: none; padding: 0; margin: 0; display: grid; gap: 6px;">
+                                  ${detail.invoices.map(
+                                    (inv) => html`
+                                      <li class="card-row small">
+                                        <span>
+                                          <strong>${inv.invoiceNumber || inv.invoiceId}</strong>
+                                          <span class="muted">
+                                            (${this._formatDate(inv.periodStart)} – ${this._formatDate(inv.periodEnd)})
+                                          </span>
+                                        </span>
+                                        ${inv.total != null
+                                          ? html`<strong>${formatMoney(inv.total, inv.currencyCode || sub.currencyCode, locale)}</strong>`
+                                          : nothing}
+                                      </li>
+                                    `,
+                                  )}
+                                </ul>
+                              `
+                            : html`<p class="muted small">${this._t("account.noBillingHistory", "No invoices recorded yet.")}</p>`}
+                      </div>
+                    `
+                  : nothing}
               </article>
             `;
           },

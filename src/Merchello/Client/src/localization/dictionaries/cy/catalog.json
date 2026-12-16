@@ -579,7 +579,13 @@
     "sortNewest": "Diweddaraf",
     "sortRecentlyUpdated": "Diweddarwyd yn Ddiweddar",
     "sortPopularity": "Mwyaf Poblogaidd",
-    "sortBy": "Trefnu yn ôl"
+    "sortBy": "Trefnu yn ôl",
+    "stripePriceId": "ID Pris Stripe (dewisol)",
+    "stripePriceIdDesc": "Gadewch yn wag i greu prisio cylchol Stripe yn awtomatig.",
+    "payPalPlanId": "ID Cynllun PayPal (dewisol)",
+    "payPalPlanIdDesc": "Gadewch yn wag i greu Cynllun Bilio PayPal yn awtomatig.",
+    "braintreePlanId": "ID Cynllun Braintree",
+    "braintreePlanIdDesc": "Yn ofynnol wrth dderbyn tanysgrifiadau cylchol drwy Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Ychwanegu casgliad",

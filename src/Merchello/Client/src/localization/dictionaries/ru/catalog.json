@@ -579,7 +579,13 @@
     "sortNewest": "Новинки",
     "sortRecentlyUpdated": "Недавно обновлённые",
     "sortPopularity": "По популярности",
-    "sortBy": "Сортировка"
+    "sortBy": "Сортировка",
+    "stripePriceId": "ID цены Stripe (необязательно)",
+    "stripePriceIdDesc": "Оставьте пустым для автоматического создания регулярного тарифа Stripe.",
+    "payPalPlanId": "ID плана PayPal (необязательно)",
+    "payPalPlanIdDesc": "Оставьте пустым для автоматического создания биллинг-плана PayPal.",
+    "braintreePlanId": "ID плана Braintree",
+    "braintreePlanIdDesc": "Обязательно при приёме регулярных подписок через Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Добавить коллекцию",

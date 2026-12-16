@@ -23,6 +23,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Providers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -56,7 +57,8 @@ public class CheckoutPaymentsOrchestrationService(
     IStoreContext? storeContext = null,
     ICurrencyService? currencyService = null,
     IBasketCalculationService? basketCalculationService = null,
-    IStatementService? statementService = null) : ICheckoutPaymentsOrchestrationService
+    IStatementService? statementService = null,
+    ISubscriptionService? subscriptionService = null) : ICheckoutPaymentsOrchestrationService
 {
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
@@ -69,14 +71,35 @@ public class CheckoutPaymentsOrchestrationService(
     public async Task<IReadOnlyCollection<PaymentMethodDto>> GetPaymentMethodsAsync(CancellationToken cancellationToken = default)
     {
         var methods = await providerManager.GetCheckoutPaymentMethodsAsync(cancellationToken);
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        var hasSubscriptions = guardService.BasketHasSubscriptionProducts(currentBasket);
+
+        IReadOnlyCollection<PaymentMethodDto> effectiveMethods = methods;
+        if (hasSubscriptions)
+        {
+            var providers = await providerManager.GetEnabledProvidersAsync(cancellationToken);
+            var allowedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var provider in providers)
+            {
+                if (guardService.ProviderSupportsSubscriptions(provider) &&
+                    await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice: null, cancellationToken) == null)
+                {
+                    allowedAliases.Add(provider.Metadata.Alias);
+                }
+            }
+
+            effectiveMethods = methods
+                .Where(m => allowedAliases.Contains(m.ProviderAlias))
+                .ToList();
+        }
 
         // Resolve custom icon URLs for methods with IconMediaKey
-        foreach (var method in methods.Where(m => m.IconMediaKey.HasValue))
+        foreach (var method in effectiveMethods.Where(m => m.IconMediaKey.HasValue))
         {
             method.IconMediaUrl = guardService.ResolveMediaUrl(method.IconMediaKey!.Value);
         }
 
-        return methods;
+        return effectiveMethods;
     }
 
     /// <summary>
@@ -210,9 +233,18 @@ public class CheckoutPaymentsOrchestrationService(
 
         var isSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                   guardService.InvoiceHasSubscriptionProducts(invoice);
-        if (isSubscriptionOrder && !guardService.ProviderSupportsSubscriptions(provider))
+        if (isSubscriptionOrder)
         {
-            return CheckoutApiResult.BadRequest("The selected payment method does not support recurring subscriptions. Please choose a supported payment method.");
+            if (!guardService.ProviderSupportsSubscriptions(provider))
+            {
+                return CheckoutApiResult.BadRequest("The selected payment method does not support recurring subscriptions. Please choose a supported payment method.");
+            }
+
+            var subProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice, cancellationToken);
+            if (subProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(subProviderError);
+            }
         }
 
         var shouldSavePaymentMethod = (request.SavePaymentMethod || isSubscriptionOrder)
@@ -960,13 +992,26 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var isInitiateSubscriptionOrder = guardService.BasketHasSubscriptionProducts(basket);
-        if (isInitiateSubscriptionOrder && !guardService.ProviderSupportsSubscriptions(provider))
+        if (isInitiateSubscriptionOrder)
         {
-            return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+            if (!guardService.ProviderSupportsSubscriptions(provider))
             {
-                Success = false,
-                ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
-            });
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
+                });
+            }
+
+            var initSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, basket, invoice: null, cancellationToken);
+            if (initSubProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    ErrorMessage = initSubProviderError
+                });
+            }
         }
 
         var shouldSavePaymentMethod = (request.SavePaymentMethod || isInitiateSubscriptionOrder)
@@ -1479,14 +1524,28 @@ public class CheckoutPaymentsOrchestrationService(
             && provider.Setting?.IsVaultingEnabled == true;
         var isProcessSubscription = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                     guardService.InvoiceHasSubscriptionProducts(invoice);
-        if (isProcessSubscription && !guardService.ProviderSupportsSubscriptions(provider))
+        if (isProcessSubscription)
         {
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            if (!guardService.ProviderSupportsSubscriptions(provider))
             {
-                Success = false,
-                InvoiceId = request.InvoiceId,
-                ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
-            });
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = request.InvoiceId,
+                    ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
+                });
+            }
+
+            var procSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice, cancellationToken);
+            if (procSubProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = request.InvoiceId,
+                    ErrorMessage = procSubProviderError
+                });
+            }
         }
 
         var shouldSavePaymentMethod = (request.SavePaymentMethod || isProcessSubscription) && vaultingEnabled;
@@ -1907,6 +1966,26 @@ public class CheckoutPaymentsOrchestrationService(
                         "Payment method saved for customer {CustomerId} with provider {Provider}",
                         customerId.Value,
                         request.ProviderAlias);
+
+                    if (isProcessSubscription && savedPaymentMethodId.HasValue && subscriptionService != null)
+                    {
+                        try
+                        {
+                            await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                                request.InvoiceId,
+                                savedPaymentMethodId.Value,
+                                vaultDetails.ProviderCustomerId,
+                                postPaymentCt);
+                        }
+                        catch (Exception linkEx)
+                        {
+                            logger.LogWarning(
+                                linkEx,
+                                "Failed to backfill SavedPaymentMethodId {SavedPaymentMethodId} onto subscriptions for invoice {InvoiceId}.",
+                                savedPaymentMethodId.Value,
+                                request.InvoiceId);
+                        }
+                    }
                 }
                 else
                 {
@@ -2087,13 +2166,26 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Enforce subscription account login, recurring billing consent, and required store order terms on DirectForm path
         var isDirectSubscription = guardService.BasketHasSubscriptionProducts(currentBasket);
-        if (isDirectSubscription && !guardService.ProviderSupportsSubscriptions(provider))
+        if (isDirectSubscription)
         {
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            if (!guardService.ProviderSupportsSubscriptions(provider))
             {
-                Success = false,
-                ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
-            });
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
+                });
+            }
+
+            var directSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice: null, cancellationToken);
+            if (directSubProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = directSubProviderError
+                });
+            }
         }
 
         var directConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(

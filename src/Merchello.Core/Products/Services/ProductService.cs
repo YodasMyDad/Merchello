@@ -2044,6 +2044,9 @@ public class ProductService(
             productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
             productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
             productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
+            ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
 
             if (!string.IsNullOrWhiteSpace(elementTypeAlias))
             {
@@ -2406,6 +2409,9 @@ public class ProductService(
             if (request.SubscriptionBillingInterval.HasValue) productRoot.SubscriptionBillingInterval = request.SubscriptionBillingInterval;
             if (request.SubscriptionBillingIntervalCount.HasValue) productRoot.SubscriptionBillingIntervalCount = request.SubscriptionBillingIntervalCount;
             if (request.SubscriptionTrialDays.HasValue) productRoot.SubscriptionTrialDays = request.SubscriptionTrialDays;
+            if (request.StripePriceId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId, request.StripePriceId);
+            if (request.PayPalPlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId, request.PayPalPlanId);
+            if (request.BraintreePlanId != null) ApplySubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId, request.BraintreePlanId);
 
             // Update tax group
             if (request.TaxGroupId.HasValue && request.TaxGroupId.Value != productRoot.TaxGroupId)
@@ -3781,8 +3787,40 @@ public class ProductService(
             IsSubscriptionProduct = productRoot.IsSubscriptionProduct,
             SubscriptionBillingInterval = productRoot.SubscriptionBillingInterval,
             SubscriptionBillingIntervalCount = productRoot.SubscriptionBillingIntervalCount,
-            SubscriptionTrialDays = productRoot.SubscriptionTrialDays
+            SubscriptionTrialDays = productRoot.SubscriptionTrialDays,
+            StripePriceId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.StripePriceId),
+            PayPalPlanId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.PayPalPlanId),
+            BraintreePlanId = GetSubscriptionProviderPlanId(productRoot, Constants.ExtendedDataKeys.BraintreePlanId)
         };
+    }
+
+    private static void ApplySubscriptionProviderPlanId(ProductRoot productRoot, string key, string? value)
+    {
+        if (value == null)
+        {
+            return;
+        }
+
+        var trimmed = value.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            productRoot.ExtendedData.Remove(key);
+        }
+        else
+        {
+            productRoot.ExtendedData[key] = trimmed;
+        }
+    }
+
+    private static string? GetSubscriptionProviderPlanId(ProductRoot productRoot, string key)
+    {
+        if (productRoot.ExtendedData == null || !productRoot.ExtendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var str = raw.UnwrapJsonElement()?.ToString()?.Trim();
+        return string.IsNullOrEmpty(str) ? null : str;
     }
 
     private async Task<int> GetLowStockThresholdAsync(CancellationToken ct)

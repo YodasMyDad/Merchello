@@ -453,6 +453,14 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Category = "Subscriptions",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"PastDue","reason":"Card declined"}"""
         },
+        [Constants.WebhookTopics.SubscriptionTrialEnding] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.SubscriptionTrialEnding,
+            DisplayName = "Subscription Trial Ending",
+            Description = "Triggered shortly before a subscription free trial ends",
+            Category = "Subscriptions",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Trialing","trialEndsAt":"2026-01-18T12:00:00Z","customerId":"0194f2b0-0000-7000-8000-000000000020"}"""
+        },
         [Constants.WebhookTopics.SubscriptionCancelled] = new WebhookTopic
         {
             Key = Constants.WebhookTopics.SubscriptionCancelled,

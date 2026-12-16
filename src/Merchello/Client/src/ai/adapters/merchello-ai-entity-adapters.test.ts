@@ -8,6 +8,7 @@ import { MerchelloDiscountAiEntityAdapter } from "@ai/adapters/discount-entity.a
 import { MerchelloEmailAiEntityAdapter } from "@ai/adapters/email-entity.adapter.js";
 import { MerchelloUpsellAiEntityAdapter } from "@ai/adapters/upsell-entity.adapter.js";
 import { MerchelloReturnAiEntityAdapter } from "@ai/adapters/return-entity.adapter.js";
+import { MerchelloSubscriptionAiEntityAdapter } from "@ai/adapters/subscription-entity.adapter.js";
 import enLocalization from "@localization/en.js";
 import {
   MERCHELLO_CUSTOMERS_ENTITY_TYPE,
@@ -16,15 +17,16 @@ import {
   MERCHELLO_ORDERS_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
   MERCHELLO_RETURNS_ENTITY_TYPE,
+  MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
   MERCHELLO_UPSELLS_ENTITY_TYPE,
 } from "@tree/types/tree.types.js";
 
 describe("Umbraco.AI frontend manifests and localization", () => {
-  it("registers all 7 uaiEntityAdapter manifests with unique aliases", () => {
-    expect(aiManifests).toHaveLength(7);
+  it("registers all 8 uaiEntityAdapter manifests with unique aliases", () => {
+    expect(aiManifests).toHaveLength(8);
 
     const aliases = new Set(aiManifests.map((m) => m.alias));
-    expect(aliases.size).toBe(7);
+    expect(aliases.size).toBe(8);
 
     for (const manifest of aiManifests) {
       expect(manifest.type).toBe(UAI_ENTITY_ADAPTER_EXTENSION_TYPE);
@@ -36,12 +38,14 @@ describe("Umbraco.AI frontend manifests and localization", () => {
       MERCHELLO_PRODUCTS_ENTITY_TYPE,
       MERCHELLO_ORDERS_ENTITY_TYPE,
       MERCHELLO_RETURNS_ENTITY_TYPE,
+      MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE,
       MERCHELLO_CUSTOMERS_ENTITY_TYPE,
       MERCHELLO_DISCOUNTS_ENTITY_TYPE,
       MERCHELLO_EMAILS_ENTITY_TYPE,
       MERCHELLO_UPSELLS_ENTITY_TYPE,
     ]);
     expect(MerchelloReturnAiEntityAdapter).toBeDefined();
+    expect(MerchelloSubscriptionAiEntityAdapter).toBeDefined();
   });
 
   it("provides Umbraco.AI camelCase tool scope localization keys for all 7 Merchello scopes", () => {

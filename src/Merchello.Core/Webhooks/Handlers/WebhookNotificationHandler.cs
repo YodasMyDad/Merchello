@@ -106,6 +106,7 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<SubscriptionCreatedNotification>,
       INotificationAsyncHandler<SubscriptionRenewedNotification>,
       INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionTrialEndingNotification>,
       INotificationAsyncHandler<SubscriptionCancelledNotification>,
       INotificationAsyncHandler<SubscriptionPausedNotification>,
       INotificationAsyncHandler<SubscriptionResumedNotification>,
@@ -881,6 +882,17 @@ public class WebhookNotificationHandler(
             notification.Subscription.ProviderSubscriptionId,
             Status = notification.Subscription.Status.ToString(),
             Reason = notification.FailureReason
+        }, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionTrialEndingNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.SubscriptionTrialEnding, notification, new
+        {
+            notification.Subscription.Id,
+            notification.Subscription.PlanName,
+            notification.Subscription.ProviderSubscriptionId,
+            Status = notification.Subscription.Status.ToString(),
+            notification.Subscription.TrialEndsAt,
+            notification.Subscription.CustomerId
         }, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
 
     public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)

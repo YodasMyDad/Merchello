@@ -15,6 +15,7 @@ public class SubscriptionListItemDto
     public string ProviderSubscriptionId { get; set; } = string.Empty;
     public SubscriptionStatus Status { get; set; }
     public string StatusLabel { get; set; } = string.Empty;
+    public string StatusCssClass { get; set; } = "default";
     public BillingInterval BillingInterval { get; set; }
     public int BillingIntervalCount { get; set; }
     public decimal Amount { get; set; }
@@ -28,5 +29,9 @@ public class SubscriptionListItemDto
     public DateTime? NextBillingDate { get; set; }
     public bool CancelAtPeriodEnd { get; set; }
     public bool IsPaused { get; set; }
+    public bool IsDigitalProduct { get; set; }
+    public int PaymentFailureCount { get; set; }
+    public string? ApprovalRedirectUrl { get; set; }
+    public SubscriptionProviderCapabilitiesDto? Capabilities { get; set; }
     public DateTime DateCreated { get; set; }
 }

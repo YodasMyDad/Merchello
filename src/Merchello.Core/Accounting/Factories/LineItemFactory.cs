@@ -393,6 +393,54 @@ public class LineItemFactory(ICurrencyService currencyService)
     }
 
     /// <summary>
+    /// Creates a product line item for a recurring subscription renewal order.
+    /// Uses <see cref="LineItemType.Product"/> so fulfilment, inventory, RMA returns, digital delivery,
+    /// and product analytics treat renewals identically to standard product orders.
+    /// </summary>
+    public static LineItem CreateSubscriptionRenewalLineItem(
+        Guid orderId,
+        Guid productId,
+        string name,
+        string sku,
+        decimal unitAmount,
+        decimal cost,
+        int quantity,
+        bool isTaxable,
+        decimal taxRate,
+        Guid? taxGroupId,
+        bool isDigitalProduct,
+        decimal? amountInStoreCurrency = null)
+    {
+        var extendedData = new Dictionary<string, object>
+        {
+            [Constants.ExtendedDataKeys.IsSubscription] = true
+        };
+
+        if (isDigitalProduct)
+        {
+            extendedData[Constants.ExtendedDataKeys.IsDigital] = true;
+        }
+
+        return new LineItem
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            OrderId = orderId,
+            ProductId = productId,
+            LineItemType = LineItemType.Product,
+            Name = name,
+            Sku = sku,
+            Amount = unitAmount,
+            AmountInStoreCurrency = amountInStoreCurrency,
+            Cost = cost,
+            Quantity = Math.Max(1, quantity),
+            IsTaxable = isTaxable,
+            TaxRate = taxRate,
+            TaxGroupId = taxGroupId,
+            ExtendedData = extendedData
+        };
+    }
+
+    /// <summary>
     /// Creates a virtual line item for invoice edit preview calculations.
     /// </summary>
     public static LineItem CreateVirtualForEditPreview(

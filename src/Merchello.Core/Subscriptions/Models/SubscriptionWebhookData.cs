@@ -19,6 +19,8 @@ public class SubscriptionWebhookData
     public DateTime? CurrentPeriodEndUtc { get; init; }
     public DateTime? NextBillingDateUtc { get; init; }
     public DateTime? TrialEndsAtUtc { get; init; }
+    public DateTime? ResumeAtUtc { get; init; }
     public bool? CancelAtPeriodEnd { get; init; }
     public string? CancellationReason { get; init; }
+    public string? FailureReason { get; init; }
 }

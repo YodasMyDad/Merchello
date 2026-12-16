@@ -56,5 +56,7 @@
   "account.returnCancelled": "Return request canceled.",
   "account.cancelReturnReasonPlaceholder": "Optional reason for canceling...",
   "account.returnCancelledByCustomer": "Canceled by customer",
-  "account.returnStatusCancelled": "Canceled"
+  "account.returnStatusCancelled": "Canceled",
+  "checkout.noSubscriptionPaymentMethodsAvailable": "No subscription-capable payment methods are currently available for your cart. Please contact support.",
+  "account.subscriptionCancelledImmediate": "Subscription canceled."
 }

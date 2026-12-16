@@ -4033,6 +4033,9 @@ export const MerchelloApi = {
   updateSubscriptionQuantity: (id: string, quantity: number) =>
     apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/quantity`, { quantity }),
 
+  syncSubscription: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/sync`),
+
   getProductBundleConfig: (productId: string, warehouseId?: string) =>
     apiGet<ProductBundleConfigDto>(
       `products/${encodeURIComponent(productId)}/bundle-components${warehouseId ? `?warehouseId=${encodeURIComponent(warehouseId)}` : ''}`,

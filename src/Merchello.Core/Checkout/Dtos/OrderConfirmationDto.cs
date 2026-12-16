@@ -2,6 +2,7 @@ namespace Merchello.Core.Checkout.Dtos;
 
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.Locality.Dtos;
+using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Upsells.Dtos;
 
 /// <summary>
@@ -299,5 +300,10 @@ public class OrderConfirmationDto
     /// Confirmation-location upsell suggestions for the completed order.
     /// </summary>
     public List<UpsellSuggestionDto> ConfirmationUpsells { get; set; } = [];
+
+    /// <summary>
+    /// Recurring subscriptions provisioned from this order (including any pending provider approval URLs such as PayPal).
+    /// </summary>
+    public List<SubscriptionListItemDto> Subscriptions { get; set; } = [];
 }
 

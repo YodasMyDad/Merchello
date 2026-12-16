@@ -90,7 +90,9 @@ public sealed class SearchSubscriptionsTool(
                 metrics.PastDueCount,
                 metrics.PausedCount,
                 metrics.CancelledCount,
+                metrics.UnpaidCount,
                 metrics.MonthlyRecurringRevenueInStoreCurrency,
+                metrics.AnnualRecurringRevenueInStoreCurrency,
                 metrics.StoreCurrencyCode
             },
             items = page.Items.Select(s => new
@@ -106,7 +108,9 @@ public sealed class SearchSubscriptionsTool(
                 s.Quantity,
                 s.NextBillingDate,
                 s.CancelAtPeriodEnd,
-                s.IsPaused
+                s.IsPaused,
+                s.IsDigitalProduct,
+                s.PaymentFailureCount
             }).ToList()
         };
     }

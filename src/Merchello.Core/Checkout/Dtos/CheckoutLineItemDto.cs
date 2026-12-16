@@ -80,4 +80,7 @@ public class CheckoutLineItemDto
 
     /// <summary>Recurring billing interval count when IsSubscription is true (P5.1).</summary>
     public int? SubscriptionBillingIntervalCount { get; set; }
+
+    /// <summary>Optional free trial length in days when IsSubscription is true.</summary>
+    public int? SubscriptionTrialDays { get; set; }
 }

@@ -579,7 +579,13 @@
     "sortNewest": "Nieuwste",
     "sortRecentlyUpdated": "Recent bijgewerkt",
     "sortPopularity": "Meest populair",
-    "sortBy": "Sorteren op"
+    "sortBy": "Sorteren op",
+    "stripePriceId": "Stripe Price ID (optioneel)",
+    "stripePriceIdDesc": "Laat leeg om automatisch terugkerende Stripe-prijzen aan te maken.",
+    "payPalPlanId": "PayPal Plan ID (optioneel)",
+    "payPalPlanIdDesc": "Laat leeg om automatisch een PayPal-factureringsplan aan te maken.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Vereist bij het accepteren van terugkerende abonnementen via Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Collectie toevoegen",

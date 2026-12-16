@@ -579,7 +579,13 @@
     "sortNewest": "Nejnovější",
     "sortRecentlyUpdated": "Nedávno aktualizováno",
     "sortPopularity": "Nejpopulárnější",
-    "sortBy": "Řadit podle"
+    "sortBy": "Řadit podle",
+    "stripePriceId": "Stripe Price ID (volitelné)",
+    "stripePriceIdDesc": "Ponechte prázdné pro automatické vytvoření opakované ceny ve Stripe.",
+    "payPalPlanId": "PayPal Plan ID (volitelné)",
+    "payPalPlanIdDesc": "Ponechte prázdné pro automatické vytvoření fakturačního plánu PayPal.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Vyžadováno při přijímání opakovaných předplatných přes Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Přidat kolekci",

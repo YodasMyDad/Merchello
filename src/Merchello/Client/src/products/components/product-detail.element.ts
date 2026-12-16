@@ -1290,6 +1290,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       elementProperties: Object.keys(this._elementPropertyValues).length > 0
         ? this._elementPropertyValues
         : undefined,
+      isSubscriptionProduct: this._formData.isSubscriptionProduct ?? false,
+      subscriptionBillingInterval: this._formData.isSubscriptionProduct
+        ? (this._formData.subscriptionBillingInterval ?? 30)
+        : null,
+      subscriptionBillingIntervalCount: this._formData.isSubscriptionProduct
+        ? Math.max(1, this._formData.subscriptionBillingIntervalCount ?? 1)
+        : null,
+      subscriptionTrialDays: this._formData.isSubscriptionProduct
+        ? (this._formData.subscriptionTrialDays ?? 0)
+        : null,
+      stripePriceId: this._formData.isSubscriptionProduct
+        ? (this._formData.stripePriceId?.trim() || null)
+        : null,
+      payPalPlanId: this._formData.isSubscriptionProduct
+        ? (this._formData.payPalPlanId?.trim() || null)
+        : null,
+      braintreePlanId: this._formData.isSubscriptionProduct
+        ? (this._formData.braintreePlanId?.trim() || null)
+        : null,
       defaultVariant: {
         sku: this._variantFormData.sku ?? undefined,
         price: this._variantFormData.price ?? 0,
@@ -1378,6 +1397,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       subscriptionTrialDays: this._formData.isSubscriptionProduct
         ? (this._formData.subscriptionTrialDays ?? 0)
         : null,
+      stripePriceId: this._formData.isSubscriptionProduct
+        ? (this._formData.stripePriceId?.trim() ?? "")
+        : "",
+      payPalPlanId: this._formData.isSubscriptionProduct
+        ? (this._formData.payPalPlanId?.trim() ?? "")
+        : "",
+      braintreePlanId: this._formData.isSubscriptionProduct
+        ? (this._formData.braintreePlanId?.trim() ?? "")
+        : "",
     };
 
     const { data, error } = await MerchelloApi.updateProduct(this._product.id, request);
@@ -2103,19 +2131,35 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                     <uui-label slot="label">
                       ${localizeTerm(this, "merchelloProducts_billingInterval", "Billing Interval")}
                     </uui-label>
-                    <select
-                      class="native-select"
-                      .value=${String(this._formData.subscriptionBillingInterval ?? 30)}
+                    <uui-select
+                      label=${localizeTerm(this, "merchelloProducts_billingInterval", "Billing Interval")}
+                      .options=${[
+                        {
+                          name: localizeTerm(this, "merchelloProducts_intervalDaily", "Daily"),
+                          value: "1",
+                          selected: (this._formData.subscriptionBillingInterval ?? 30) === 1,
+                        },
+                        {
+                          name: localizeTerm(this, "merchelloProducts_intervalWeekly", "Weekly"),
+                          value: "7",
+                          selected: (this._formData.subscriptionBillingInterval ?? 30) === 7,
+                        },
+                        {
+                          name: localizeTerm(this, "merchelloProducts_intervalMonthly", "Monthly"),
+                          value: "30",
+                          selected: (this._formData.subscriptionBillingInterval ?? 30) === 30,
+                        },
+                        {
+                          name: localizeTerm(this, "merchelloProducts_intervalYearly", "Yearly"),
+                          value: "365",
+                          selected: (this._formData.subscriptionBillingInterval ?? 30) === 365,
+                        },
+                      ]}
                       @change=${(e: Event) => {
                         const val = Number((e.target as HTMLSelectElement).value) as 1 | 7 | 30 | 365;
                         this._formData = { ...this._formData, subscriptionBillingInterval: val };
                       }}
-                    >
-                      <option value="1">${localizeTerm(this, "merchelloProducts_intervalDaily", "Daily")}</option>
-                      <option value="7">${localizeTerm(this, "merchelloProducts_intervalWeekly", "Weekly")}</option>
-                      <option value="30">${localizeTerm(this, "merchelloProducts_intervalMonthly", "Monthly")}</option>
-                      <option value="365">${localizeTerm(this, "merchelloProducts_intervalYearly", "Yearly")}</option>
-                    </select>
+                    ></uui-select>
                   </uui-form-layout-item>
                   <uui-form-layout-item>
                     <uui-label slot="label">
@@ -2147,6 +2191,65 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                         this._formData = {
                           ...this._formData,
                           subscriptionTrialDays: Math.max(0, Number((e.target as HTMLInputElement).value) || 0),
+                        };
+                      }}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                </div>
+                <div class="lifecycle-grid" style="margin-top: var(--uui-size-space-4);">
+                  <uui-form-layout-item>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                    </uui-label>
+                    <span slot="description">
+                      ${localizeTerm(this, "merchelloProducts_stripePriceIdDesc", "Leave blank to auto-create Stripe recurring pricing.")}
+                    </span>
+                    <uui-input
+                      label=${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                      placeholder="price_..."
+                      .value=${this._formData.stripePriceId ?? ""}
+                      @input=${(e: Event) => {
+                        this._formData = {
+                          ...this._formData,
+                          stripePriceId: (e.target as HTMLInputElement).value,
+                        };
+                      }}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                    </uui-label>
+                    <span slot="description">
+                      ${localizeTerm(this, "merchelloProducts_payPalPlanIdDesc", "Leave blank to auto-create a PayPal Billing Plan.")}
+                    </span>
+                    <uui-input
+                      label=${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                      placeholder="P-..."
+                      .value=${this._formData.payPalPlanId ?? ""}
+                      @input=${(e: Event) => {
+                        this._formData = {
+                          ...this._formData,
+                          payPalPlanId: (e.target as HTMLInputElement).value,
+                        };
+                      }}
+                    ></uui-input>
+                  </uui-form-layout-item>
+                  <uui-form-layout-item>
+                    <uui-label slot="label">
+                      ${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                    </uui-label>
+                    <span slot="description">
+                      ${localizeTerm(this, "merchelloProducts_braintreePlanIdDesc", "Required when accepting recurring subscriptions via Braintree.")}
+                    </span>
+                    <uui-input
+                      label=${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                      placeholder="monthly_plan"
+                      .value=${this._formData.braintreePlanId ?? ""}
+                      @input=${(e: Event) => {
+                        this._formData = {
+                          ...this._formData,
+                          braintreePlanId: (e.target as HTMLInputElement).value,
                         };
                       }}
                     ></uui-input>

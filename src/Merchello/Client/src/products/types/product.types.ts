@@ -218,6 +218,12 @@ export interface ProductRootDetailDto {
   subscriptionBillingIntervalCount?: number | null;
   /** Subscription free trial days */
   subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
 }
 
 export interface ProductOptionDto {
@@ -385,6 +391,20 @@ export interface CreateProductRootDto {
   elementTypeAlias?: string | null;
   /** Element Type property values as { propertyAlias: value } */
   elementProperties?: Record<string, unknown>;
+  /** Whether this product is a recurring subscription product */
+  isSubscriptionProduct?: boolean;
+  /** Subscription billing interval (Daily=1, Weekly=7, Monthly=30, Yearly=365) */
+  subscriptionBillingInterval?: 1 | 7 | 30 | 365 | null;
+  /** Subscription billing interval count */
+  subscriptionBillingIntervalCount?: number | null;
+  /** Subscription free trial days */
+  subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
   defaultVariant: CreateVariantDto;
 }
 
@@ -444,6 +464,12 @@ export interface UpdateProductRootDto {
   subscriptionBillingIntervalCount?: number | null;
   /** Optional subscription free trial days */
   subscriptionTrialDays?: number | null;
+  /** Optional pre-configured Stripe Price ID override */
+  stripePriceId?: string | null;
+  /** Optional pre-configured PayPal Plan ID override */
+  payPalPlanId?: string | null;
+  /** Optional pre-configured Braintree Plan ID */
+  braintreePlanId?: string | null;
 }
 
 export interface UpdateVariantDto {

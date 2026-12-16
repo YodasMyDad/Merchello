@@ -66,6 +66,20 @@ public class CheckoutSavedPaymentService(
         var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
         var hasSubscriptions = guardService.BasketHasSubscriptionProducts(currentBasket);
 
+        HashSet<string>? eligibleSubscriptionProviders = null;
+        if (hasSubscriptions)
+        {
+            eligibleSubscriptionProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var provider in providers)
+            {
+                if (guardService.ProviderSupportsSubscriptions(provider) &&
+                    await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice: null, cancellationToken) == null)
+                {
+                    eligibleSubscriptionProviders.Add(provider.Metadata.Alias);
+                }
+            }
+        }
+
         var filteredMethods = methods.Where(m =>
         {
             if (!hasSubscriptions)
@@ -73,9 +87,7 @@ public class CheckoutSavedPaymentService(
                 return true;
             }
 
-            var provider = providers.FirstOrDefault(p =>
-                p.Metadata.Alias.Equals(m.ProviderAlias, StringComparison.OrdinalIgnoreCase));
-            return provider != null && guardService.ProviderSupportsSubscriptions(provider);
+            return eligibleSubscriptionProviders!.Contains(m.ProviderAlias);
         }).ToList();
 
         foreach (var method in filteredMethods.Where(m => m.IconMediaKey.HasValue))
@@ -107,7 +119,7 @@ public class CheckoutSavedPaymentService(
                         continue;
                     }
 
-                    if (hasSubscriptions && !guardService.ProviderSupportsSubscriptions(provider))
+                    if (hasSubscriptions && !eligibleSubscriptionProviders!.Contains(provider.Metadata.Alias))
                     {
                         continue;
                     }
@@ -541,14 +553,28 @@ public class CheckoutSavedPaymentService(
 
         var isSavedSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                        guardService.InvoiceHasSubscriptionProducts(invoice);
-        if (isSavedSubscriptionOrder && !guardService.ProviderSupportsSubscriptions(savedProvider))
+        if (isSavedSubscriptionOrder)
         {
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            if (!guardService.ProviderSupportsSubscriptions(savedProvider))
             {
-                Success = false,
-                InvoiceId = invoiceId,
-                ErrorMessage = "The selected saved payment method does not support recurring subscriptions. Please choose a supported payment method."
-            });
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = "The selected saved payment method does not support recurring subscriptions. Please choose a supported payment method."
+                });
+            }
+
+            var savedSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(savedProvider, currentBasket, invoice, cancellationToken);
+            if (savedSubProviderError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoiceId,
+                    ErrorMessage = savedSubProviderError
+                });
+            }
         }
 
         var savedConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(

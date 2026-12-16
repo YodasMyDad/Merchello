@@ -579,7 +579,13 @@
     "sortNewest": "Nyeste",
     "sortRecentlyUpdated": "Nylig oppdatert",
     "sortPopularity": "Mest populære",
-    "sortBy": "Sorter etter"
+    "sortBy": "Sorter etter",
+    "stripePriceId": "Stripe Price ID (valgfritt)",
+    "stripePriceIdDesc": "La feltet stå tomt for å opprette gjentakende Stripe-prising automatisk.",
+    "payPalPlanId": "PayPal Plan ID (valgfritt)",
+    "payPalPlanIdDesc": "La feltet stå tomt for å opprette en PayPal-faktureringsplan automatisk.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Påkrevd ved mottak av gjentakende abonnementer via Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Legg til samling",

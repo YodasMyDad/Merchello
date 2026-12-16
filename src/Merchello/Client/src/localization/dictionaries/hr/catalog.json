@@ -579,7 +579,13 @@
     "sortNewest": "Najnovije",
     "sortRecentlyUpdated": "Nedavno ažurirano",
     "sortPopularity": "Najpopularnije",
-    "sortBy": "Sortiraj po"
+    "sortBy": "Sortiraj po",
+    "stripePriceId": "Stripe Price ID (neobavezno)",
+    "stripePriceIdDesc": "Ostavite prazno za automatsko kreiranje ponavljajuće cijene na Stripeu.",
+    "payPalPlanId": "PayPal Plan ID (neobavezno)",
+    "payPalPlanIdDesc": "Ostavite prazno za automatsko kreiranje PayPal plana naplate.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Obavezno pri prihvaćanju ponavljajućih pretplata putem Braintreeja."
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",

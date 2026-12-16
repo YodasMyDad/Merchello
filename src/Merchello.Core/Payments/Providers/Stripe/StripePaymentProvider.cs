@@ -1614,6 +1614,7 @@ public class StripePaymentProvider(
                 "customer.subscription.paused" => WebhookEventType.SubscriptionPaused,
                 "customer.subscription.resumed" => WebhookEventType.SubscriptionResumed,
                 "customer.subscription.trial_will_end" => WebhookEventType.SubscriptionTrialEnding,
+                "customer.subscription.updated" => WebhookEventType.SubscriptionResumed,
                 _ => WebhookEventType.Unknown
             };
 
@@ -1642,12 +1643,22 @@ public class StripePaymentProvider(
 
                 if (!string.IsNullOrWhiteSpace(subId))
                 {
+                    bool? cancelAtPeriodEnd = subObj.TryGetProperty("cancel_at_period_end", out var capeEl) &&
+                                              capeEl.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False
+                        ? capeEl.GetBoolean()
+                        : null;
+                    DateTime? trialEndsAt = subObj.TryGetProperty("trial_end", out var trialEndEl) &&
+                                            trialEndEl.TryGetInt64(out var trialUnix) && trialUnix > 0
+                        ? DateTimeOffset.FromUnixTimeSeconds(trialUnix).UtcDateTime
+                        : null;
                     subData = new SubscriptionWebhookData
                     {
                         ProviderSubscriptionId = subId,
                         ProviderInvoiceId = invId,
                         Amount = paidAmt,
-                        CurrencyCode = curr?.ToUpperInvariant()
+                        CurrencyCode = curr?.ToUpperInvariant(),
+                        CancelAtPeriodEnd = cancelAtPeriodEnd,
+                        TrialEndsAtUtc = trialEndsAt
                     };
                 }
             }
@@ -1789,7 +1800,7 @@ public class StripePaymentProvider(
             reason: isFailed ? stripeInvoice.LastFinalizationError?.Message : null);
     }
 
-    private static WebhookProcessingResult HandleStripeSubscriptionLifecycleEvent(Event stripeEvent, WebhookEventType eventType)
+    private WebhookProcessingResult HandleStripeSubscriptionLifecycleEvent(Event stripeEvent, WebhookEventType eventType)
     {
         if (stripeEvent.Data.Object is not global::Stripe.Subscription sub)
         {
@@ -1797,19 +1808,26 @@ public class StripePaymentProvider(
         }
 
         var firstItem = sub.Items?.Data?.FirstOrDefault();
+        var itemCurrency = (firstItem?.Price?.Currency ?? sub.Currency)?.Trim().ToUpperInvariant();
+        decimal? unitAmount = firstItem?.Price?.UnitAmount is long minorUnitAmount && minorUnitAmount > 0
+            ? ConvertFromStripeAmount(minorUnitAmount, itemCurrency ?? "usd")
+            : null;
         var subData = new SubscriptionWebhookData
         {
             ProviderSubscriptionId = sub.Id,
             ProviderCustomerId = sub.CustomerId,
             ProviderPlanId = firstItem?.Price?.Id,
             Status = sub.PauseCollection != null ? SubscriptionStatus.Paused : MapStripeSubscriptionStatus(sub.Status),
+            Amount = unitAmount,
+            CurrencyCode = itemCurrency,
             Quantity = firstItem?.Quantity is > 0 ? (int)firstItem.Quantity : null,
             CurrentPeriodStartUtc = firstItem?.CurrentPeriodStart ?? sub.StartDate,
             CurrentPeriodEndUtc = firstItem?.CurrentPeriodEnd,
-            NextBillingDateUtc = firstItem?.CurrentPeriodEnd,
+            NextBillingDateUtc = sub.TrialEnd ?? firstItem?.CurrentPeriodEnd,
             TrialEndsAtUtc = sub.TrialEnd,
             CancelAtPeriodEnd = sub.CancelAtPeriodEnd,
-            CancellationReason = sub.CancellationDetails?.Comment ?? sub.CancellationDetails?.Reason
+            CancellationReason = sub.CancellationDetails?.Comment ?? sub.CancellationDetails?.Reason,
+            ResumeAtUtc = sub.PauseCollection?.ResumesAt
         };
 
         return WebhookProcessingResult.Successful(
@@ -1819,7 +1837,7 @@ public class StripePaymentProvider(
             eventId: stripeEvent.Id);
     }
 
-    private static WebhookProcessingResult HandleStripeSubscriptionUpdatedEvent(Event stripeEvent)
+    private WebhookProcessingResult HandleStripeSubscriptionUpdatedEvent(Event stripeEvent)
     {
         if (stripeEvent.Data.Object is not global::Stripe.Subscription sub)
         {
@@ -3482,6 +3500,12 @@ public class StripePaymentProvider(
                 };
             }
 
+            // Resolve a default payment method for Stripe Redirect checkouts where SetupFutureUsage attached a card
+            // to the Stripe Customer without passing an explicit ProviderPaymentMethodId on the request.
+            var effectiveDefaultPaymentMethodId = string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId)
+                ? await TryResolveCustomerDefaultPaymentMethodAsync(client, customerId, ct)
+                : request.ProviderPaymentMethodId;
+
             var normalizedFirstBillingUtc = request.FirstBillingDateUtc.HasValue
                 ? NormalizeToUtc(request.FirstBillingDateUtc.Value)
                 : (DateTime?)null;
@@ -3490,7 +3514,7 @@ public class StripePaymentProvider(
             var options = new SubscriptionCreateOptions
             {
                 Customer = customerId,
-                DefaultPaymentMethod = string.IsNullOrWhiteSpace(request.ProviderPaymentMethodId) ? null : request.ProviderPaymentMethodId,
+                DefaultPaymentMethod = effectiveDefaultPaymentMethodId,
                 Items = [itemOption],
                 TrialPeriodDays = !hasDeferredFirstBilling && request.TrialDays is > 0 ? request.TrialDays : null,
                 TrialEnd = hasDeferredFirstBilling
@@ -3776,6 +3800,43 @@ public class StripePaymentProvider(
         catch (Exception ex)
         {
             return ProviderPortalSessionResult.Failed(ex.Message);
+        }
+    }
+
+    private async Task<string?> TryResolveCustomerDefaultPaymentMethodAsync(
+        StripeClient client,
+        string stripeCustomerId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(stripeCustomerId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var customerSvc = new global::Stripe.CustomerService(client);
+            var customer = await customerSvc.GetAsync(stripeCustomerId, cancellationToken: ct);
+            if (!string.IsNullOrWhiteSpace(customer?.InvoiceSettings?.DefaultPaymentMethodId))
+            {
+                return customer.InvoiceSettings.DefaultPaymentMethodId;
+            }
+
+            var pmSvc = new global::Stripe.PaymentMethodService(client);
+            var pmList = await pmSvc.ListAsync(
+                new PaymentMethodListOptions
+                {
+                    Customer = stripeCustomerId,
+                    Type = "card",
+                    Limit = 5
+                },
+                cancellationToken: ct);
+            return pmList?.Data?.FirstOrDefault()?.Id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "Unable to resolve default payment method for Stripe customer {StripeCustomerId}.", stripeCustomerId);
+            return null;
         }
     }
 

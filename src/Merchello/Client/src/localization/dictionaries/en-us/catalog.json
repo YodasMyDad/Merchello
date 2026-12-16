@@ -23,7 +23,13 @@
     "statusArchivedOption": "Archived (Retired from catalog)",
     "storeAvailabilityHint": "Select which stores include this product when catalog restriction is enabled on a store.",
     "variantMediaIntro": "Add variant-specific images (such as color or material shots).",
-    "visibleOnWebsiteDescription": "Show on storefront and allow adding to cart"
+    "visibleOnWebsiteDescription": "Show on storefront and allow adding to cart",
+    "stripePriceId": "Stripe Price ID (optional)",
+    "stripePriceIdDesc": "Leave blank to auto-create Stripe recurring pricing.",
+    "payPalPlanId": "PayPal Plan ID (optional)",
+    "payPalPlanIdDesc": "Leave blank to auto-create a PayPal Billing Plan.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Required when accepting recurring subscriptions via Braintree."
   },
   "merchelloCollections": {
     "emptyMessage": "Create collections to organize and group your products."

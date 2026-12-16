@@ -579,7 +579,13 @@
     "sortNewest": "最新",
     "sortRecentlyUpdated": "最近更新",
     "sortPopularity": "最受歡迎",
-    "sortBy": "排序方式"
+    "sortBy": "排序方式",
+    "stripePriceId": "Stripe 價格 ID（選填）",
+    "stripePriceIdDesc": "留空將自動建立 Stripe 定期定價。",
+    "payPalPlanId": "PayPal 方案 ID（選填）",
+    "payPalPlanIdDesc": "留空將自動建立 PayPal 訂閱計費方案。",
+    "braintreePlanId": "Braintree 方案 ID",
+    "braintreePlanIdDesc": "透過 Braintree 接受定期訂閱時為必填。"
   },
   "merchelloCollections": {
     "addCollection": "新增商品系列",

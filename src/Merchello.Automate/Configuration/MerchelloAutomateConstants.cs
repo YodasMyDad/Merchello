@@ -187,7 +187,12 @@ public static class MerchelloAutomateConstants
         public const string DraftOrderConverted = "merchello.draftOrderConverted";
         public const string SubscriptionCreated = "merchello.subscriptionCreated";
         public const string SubscriptionRenewed = "merchello.subscriptionRenewed";
+        public const string SubscriptionPaymentFailed = "merchello.subscriptionPaymentFailed";
+        public const string SubscriptionTrialEnding = "merchello.subscriptionTrialEnding";
+        public const string SubscriptionPaused = "merchello.subscriptionPaused";
+        public const string SubscriptionResumed = "merchello.subscriptionResumed";
         public const string SubscriptionCancelled = "merchello.subscriptionCancelled";
+        public const string SubscriptionEnded = "merchello.subscriptionEnded";
         public const string ReturnRequested = "merchello.returnRequested";
         public const string ReturnApproved = "merchello.returnApproved";
         public const string ReturnReceived = "merchello.returnReceived";
@@ -226,5 +231,7 @@ public static class MerchelloAutomateConstants
         public const string CreateDraftOrderPaymentLink = "merchello.createDraftOrderPaymentLink";
         public const string CancelSubscription = "merchello.cancelSubscription";
         public const string PauseSubscription = "merchello.pauseSubscription";
+        public const string ResumeSubscription = "merchello.resumeSubscription";
+        public const string UpdateSubscriptionQuantity = "merchello.updateSubscriptionQuantity";
     }
 }

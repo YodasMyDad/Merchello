@@ -579,7 +579,13 @@
     "sortNewest": "Cele mai noi",
     "sortRecentlyUpdated": "Actualizate recent",
     "sortPopularity": "Cele mai populare",
-    "sortBy": "Sortează după"
+    "sortBy": "Sortează după",
+    "stripePriceId": "ID preț Stripe (opțional)",
+    "stripePriceIdDesc": "Lasă gol pentru a crea automat tariful recurent Stripe.",
+    "payPalPlanId": "ID plan PayPal (opțional)",
+    "payPalPlanIdDesc": "Lasă gol pentru a crea automat un plan de facturare PayPal.",
+    "braintreePlanId": "ID plan Braintree",
+    "braintreePlanIdDesc": "Necesar la acceptarea abonamentelor recurente prin Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Adaugă colecție",

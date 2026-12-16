@@ -192,6 +192,12 @@ public class CheckoutDtoMapper(
                                         int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt)
                     ? parsedSubCnt
                     : null;
+                int? subTrialDays = isSubscription &&
+                                    li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionTrialDays, out var subTrialObj) &&
+                                    int.TryParse(subTrialObj.UnwrapJsonElement()?.ToString(), out var parsedTrialDays) &&
+                                    parsedTrialDays > 0
+                    ? parsedTrialDays
+                    : null;
 
                 return new CheckoutLineItemDto
                 {
@@ -230,7 +236,8 @@ public class CheckoutDtoMapper(
                     CustomProperties = customProps.Count > 0 ? customProps : null,
                     IsSubscription = isSubscription,
                     SubscriptionBillingInterval = subInterval,
-                    SubscriptionBillingIntervalCount = subIntervalCount
+                    SubscriptionBillingIntervalCount = subIntervalCount,
+                    SubscriptionTrialDays = subTrialDays
                 };
             })
             .ToList();

@@ -579,7 +579,13 @@
     "sortNewest": "最新",
     "sortRecentlyUpdated": "最近更新",
     "sortPopularity": "最受欢迎",
-    "sortBy": "排序方式"
+    "sortBy": "排序方式",
+    "stripePriceId": "Stripe 价格 ID（可选）",
+    "stripePriceIdDesc": "留空将自动创建 Stripe 周期性定价。",
+    "payPalPlanId": "PayPal 计划 ID（可选）",
+    "payPalPlanIdDesc": "留空将自动创建 PayPal 订阅计费计划。",
+    "braintreePlanId": "Braintree 计划 ID",
+    "braintreePlanIdDesc": "通过 Braintree 接受周期订阅时必填。"
   },
   "merchelloCollections": {
     "addCollection": "添加集合",

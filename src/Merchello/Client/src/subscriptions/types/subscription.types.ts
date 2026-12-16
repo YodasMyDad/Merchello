@@ -94,6 +94,14 @@ export function normalizeBillingInterval(interval: BillingInterval | number | st
   return "Monthly";
 }
 
+export interface SubscriptionProviderCapabilitiesDto {
+  supportsPause: boolean;
+  supportsQuantityChange: boolean;
+  supportsCustomerPortal: boolean;
+  supportsTrialPeriods: boolean;
+  supportsCancelAtPeriodEnd: boolean;
+}
+
 export interface SubscriptionListItemDto {
   id: string;
   storeId?: string | null;
@@ -106,6 +114,7 @@ export interface SubscriptionListItemDto {
   providerSubscriptionId: string;
   status: SubscriptionStatus;
   statusLabel?: string;
+  statusCssClass?: string;
   billingInterval: BillingInterval;
   billingIntervalCount: number;
   amount: number;
@@ -116,6 +125,10 @@ export interface SubscriptionListItemDto {
   trialEndsAt?: string | null;
   cancelAtPeriodEnd: boolean;
   isPaused: boolean;
+  isDigitalProduct?: boolean;
+  paymentFailureCount?: number;
+  approvalRedirectUrl?: string | null;
+  capabilities?: SubscriptionProviderCapabilitiesDto | null;
   currentPeriodStart?: string | null;
   currentPeriodEnd?: string | null;
   nextBillingDate?: string | null;
@@ -135,6 +148,8 @@ export interface SubscriptionInvoiceDto {
 }
 
 export interface SubscriptionDetailDto extends SubscriptionListItemDto {
+  productName?: string | null;
+  productSku?: string | null;
   providerCustomerId?: string | null;
   providerPlanId?: string | null;
   savedPaymentMethodId?: string | null;
@@ -143,6 +158,8 @@ export interface SubscriptionDetailDto extends SubscriptionListItemDto {
   cancellationReason?: string | null;
   pausedAt?: string | null;
   resumeAt?: string | null;
+  lastPaymentFailedAtUtc?: string | null;
+  lastPaymentFailureReason?: string | null;
   dateUpdated?: string;
   invoices: SubscriptionInvoiceDto[];
 }
@@ -162,7 +179,9 @@ export interface SubscriptionMetricsDto {
   pastDueCount: number;
   pausedCount: number;
   cancelledCount: number;
+  unpaidCount?: number;
   monthlyRecurringRevenueInStoreCurrency: number;
+  annualRecurringRevenueInStoreCurrency?: number;
   storeCurrencyCode: string;
 }
 

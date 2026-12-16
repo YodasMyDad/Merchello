@@ -1866,18 +1866,49 @@ public class PayPalPaymentProvider(
             qty = parsedQty;
         }
 
+        DateTime? nextBillingUtc = null;
+        if (!string.IsNullOrWhiteSpace(resource?.BillingInfo?.NextBillingTime) &&
+            DateTime.TryParse(
+                resource.BillingInfo.NextBillingTime,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out var parsedNext))
+        {
+            nextBillingUtc = parsedNext;
+        }
+
+        var noteOrReason = !string.IsNullOrWhiteSpace(resource?.StatusChangeNote)
+            ? resource.StatusChangeNote
+            : resource?.Reason;
+
+        Merchello.Core.Subscriptions.Models.SubscriptionStatus? mappedStatus = eventType switch
+        {
+            WebhookEventType.SubscriptionPaymentFailed => Merchello.Core.Subscriptions.Models.SubscriptionStatus.PastDue,
+            WebhookEventType.SubscriptionCancelled => Merchello.Core.Subscriptions.Models.SubscriptionStatus.Cancelled,
+            WebhookEventType.SubscriptionPaused => Merchello.Core.Subscriptions.Models.SubscriptionStatus.Paused,
+            WebhookEventType.SubscriptionResumed => Merchello.Core.Subscriptions.Models.SubscriptionStatus.Active,
+            WebhookEventType.SubscriptionEnded => Merchello.Core.Subscriptions.Models.SubscriptionStatus.Ended,
+            _ => null
+        };
+
         var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
         {
             ProviderSubscriptionId = subId,
             ProviderPlanId = resource?.PlanId,
-            Quantity = qty
+            Status = mappedStatus,
+            Quantity = qty,
+            CurrentPeriodEndUtc = nextBillingUtc,
+            NextBillingDateUtc = nextBillingUtc,
+            CancellationReason = eventType == WebhookEventType.SubscriptionCancelled ? noteOrReason : null,
+            FailureReason = eventType == WebhookEventType.SubscriptionPaymentFailed ? noteOrReason : null
         };
 
         return WebhookProcessingResult.Successful(
             eventType: eventType,
             transactionId: subId,
             subscriptionData: subData,
-            eventId: webhookEvent.Id);
+            eventId: webhookEvent.Id,
+            reason: noteOrReason);
     }
 
     private WebhookProcessingResult HandleOrderApproved(PayPalWebhookEvent webhookEvent)
@@ -4251,16 +4282,24 @@ public class PayPalPaymentProvider(
         CreateProviderSubscriptionRequest request,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.ProviderPlanId))
-        {
-            return ProviderSubscriptionResult.Failed("PayPal PlanId (ProductRoot.ExtendedData['PayPal:PlanId']) is required to create a PayPal subscription.");
-        }
-
         try
         {
+            var effectivePlanId = request.ProviderPlanId;
+            if (string.IsNullOrWhiteSpace(effectivePlanId))
+            {
+                var (planId, planErr) = await EnsureDynamicPayPalPlanAsync(request, ct);
+                if (planErr != null || string.IsNullOrWhiteSpace(planId))
+                {
+                    return ProviderSubscriptionResult.Failed(
+                        planErr ?? "Unable to provision a PayPal Billing Plan for this subscription product.");
+                }
+
+                effectivePlanId = planId;
+            }
+
             var payloadObj = new Dictionary<string, object?>
             {
-                ["plan_id"] = request.ProviderPlanId,
+                ["plan_id"] = effectivePlanId,
                 ["quantity"] = Math.Max(1, request.Quantity).ToString(CultureInfo.InvariantCulture),
                 ["subscriber"] = new { email_address = request.CustomerEmail },
                 ["custom_id"] = request.CustomerId.ToString()
@@ -4294,13 +4333,19 @@ public class PayPalPaymentProvider(
 
             var payload = JsonSerializer.Serialize(payloadObj);
 
+            var subRequestId = request.Metadata.TryGetValue("idempotencyKey", out var explicitKey) && !string.IsNullOrWhiteSpace(explicitKey)
+                ? TruncateRequestId(explicitKey)
+                : request.Metadata.TryGetValue("invoiceId", out var invoiceKey) && !string.IsNullOrWhiteSpace(invoiceKey)
+                    ? TruncateRequestId($"sub-{invoiceKey}-{request.ProductId:N}")
+                    : TruncateRequestId($"sub-{request.CustomerId:N}-{Guid.NewGuid():N}");
+
             var (ok, statusCode, body, authErr) = await SendPayPalRestRequestAsync(
                 HttpMethod.Post,
                 "/v1/billing/subscriptions",
                 jsonBody: payload,
                 extraHeaders: new Dictionary<string, string>
                 {
-                    ["PayPal-Request-Id"] = TruncateRequestId($"sub-{request.CustomerId:N}-{Guid.NewGuid():N}")
+                    ["PayPal-Request-Id"] = subRequestId
                 },
                 cancellationToken: ct);
 
@@ -4344,7 +4389,7 @@ public class PayPalPaymentProvider(
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId: id,
                 status: mappedStatus,
-                providerPlanId: request.ProviderPlanId,
+                providerPlanId: effectivePlanId,
                 nextBillingDateUtc: effectiveStartUtc,
                 trialEndsAtUtc: hasTrial ? effectiveStartUtc : null,
                 approvalRedirectUrl: approveUrl);
@@ -4354,6 +4399,142 @@ public class PayPalPaymentProvider(
             _logger?.LogWarning(ex, "PayPal subscription creation failed with exception.");
             return ProviderSubscriptionResult.Failed("Unable to create PayPal subscription.");
         }
+    }
+
+    /// <summary>
+    /// Dynamically ensures a PayPal Catalog Product and Billing Plan exist when the merchant has not configured
+    /// an explicit <c>PayPal:PlanId</c> on the product root (mirroring Stripe's dynamic PriceData provisioning).
+    /// </summary>
+    private async Task<(string? PlanId, string? Error)> EnsureDynamicPayPalPlanAsync(
+        CreateProviderSubscriptionRequest request,
+        CancellationToken ct)
+    {
+        var currency = string.IsNullOrWhiteSpace(request.CurrencyCode)
+            ? "USD"
+            : request.CurrencyCode.Trim().ToUpperInvariant();
+        if (request.UnitAmount <= 0m)
+        {
+            return (null, "PayPal billing plan creation requires a positive recurring unit amount.");
+        }
+
+        var deterministicProductId = $"merchello_prod_{request.ProductId:N}";
+        var planName = string.IsNullOrWhiteSpace(request.PlanName) ? "Subscription Plan" : request.PlanName.Trim();
+        var truncatedName = planName.Length <= 127 ? planName : planName[..127];
+
+        // Step 1: Ensure Catalog Product exists (idempotent via deterministic ID; 422 DUPLICATE_RESOURCE_IDENTIFIER means it already exists)
+        var productPayload = JsonSerializer.Serialize(new
+        {
+            id = deterministicProductId,
+            name = truncatedName,
+            type = "SERVICE"
+        });
+        var (prodOk, prodStatus, prodBody, prodAuthErr) = await SendPayPalRestRequestAsync(
+            HttpMethod.Post,
+            "/v1/catalogs/products",
+            jsonBody: productPayload,
+            extraHeaders: new Dictionary<string, string>
+            {
+                ["PayPal-Request-Id"] = TruncateRequestId($"prod-{deterministicProductId}")
+            },
+            cancellationToken: ct);
+        if (prodAuthErr != null)
+        {
+            return (null, prodAuthErr);
+        }
+
+        var productAlreadyExists = !prodOk &&
+            ((int)prodStatus == 422 || (int)prodStatus == 409) &&
+            !string.IsNullOrWhiteSpace(prodBody) &&
+            prodBody.Contains("DUPLICATE", StringComparison.OrdinalIgnoreCase);
+
+        if (!prodOk && !productAlreadyExists)
+        {
+            _logger?.LogWarning(
+                "PayPal catalog product creation failed ({StatusCode}): {Body}",
+                (int)prodStatus,
+                prodBody);
+            return (null, $"PayPal catalog product creation failed ({(int)prodStatus}).");
+        }
+
+        // Step 2: Create Billing Plan for this product, price, currency, and cadence
+        var intervalUnit = request.BillingInterval switch
+        {
+            Merchello.Core.Subscriptions.Models.BillingInterval.Daily => "DAY",
+            Merchello.Core.Subscriptions.Models.BillingInterval.Weekly => "WEEK",
+            Merchello.Core.Subscriptions.Models.BillingInterval.Yearly => "YEAR",
+            _ => "MONTH"
+        };
+        var intervalCount = Math.Max(1, request.BillingIntervalCount);
+        var formattedAmount = FormatPayPalAmount(request.UnitAmount, currency);
+
+        var planPayload = JsonSerializer.Serialize(new
+        {
+            product_id = deterministicProductId,
+            name = truncatedName,
+            status = "ACTIVE",
+            quantity_supported = true,
+            billing_cycles = new[]
+            {
+                new
+                {
+                    frequency = new
+                    {
+                        interval_unit = intervalUnit,
+                        interval_count = intervalCount
+                    },
+                    tenure_type = "REGULAR",
+                    sequence = 1,
+                    total_cycles = 0,
+                    pricing_scheme = new
+                    {
+                        fixed_price = new
+                        {
+                            value = formattedAmount,
+                            currency_code = currency
+                        }
+                    }
+                }
+            },
+            payment_preferences = new
+            {
+                auto_bill_outstanding = true,
+                payment_failure_threshold = 3
+            }
+        });
+
+        var planRequestId = TruncateRequestId(
+            $"plan-{request.ProductId:N}-{currency}-{formattedAmount.Replace('.', '_')}-{intervalUnit}-{intervalCount}");
+        var (planOk, planStatus, planBody, planAuthErr) = await SendPayPalRestRequestAsync(
+            HttpMethod.Post,
+            "/v1/billing/plans",
+            jsonBody: planPayload,
+            extraHeaders: new Dictionary<string, string>
+            {
+                ["PayPal-Request-Id"] = planRequestId
+            },
+            cancellationToken: ct);
+        if (planAuthErr != null)
+        {
+            return (null, planAuthErr);
+        }
+
+        if (!planOk || string.IsNullOrWhiteSpace(planBody))
+        {
+            _logger?.LogWarning(
+                "PayPal billing plan creation failed ({StatusCode}): {Body}",
+                (int)planStatus,
+                planBody);
+            return (null, $"PayPal billing plan creation failed ({(int)planStatus}).");
+        }
+
+        using var planDoc = JsonDocument.Parse(planBody);
+        var createdPlanId = planDoc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+        if (string.IsNullOrWhiteSpace(createdPlanId))
+        {
+            return (null, "PayPal did not return a valid billing plan identifier.");
+        }
+
+        return (createdPlanId, null);
     }
 
     public async Task<ProviderSubscriptionResult> CancelSubscriptionAsync(

@@ -1446,6 +1446,7 @@ public class BraintreePaymentProvider(
                 "subscription_went_active" => WebhookEventType.SubscriptionResumed,
                 "subscription_canceled" => WebhookEventType.SubscriptionCancelled,
                 "subscription_expired" => WebhookEventType.SubscriptionEnded,
+                "subscription_trial_ended" => WebhookEventType.SubscriptionTrialEnding,
                 "refund_failed" => WebhookEventType.Unknown,
                 _ => WebhookEventType.Unknown
             };
@@ -1512,7 +1513,8 @@ public class BraintreePaymentProvider(
 
             Merchello.Core.Subscriptions.Models.SubscriptionWebhookData? subData = null;
             if (merchelloEventType is WebhookEventType.SubscriptionRenewed or WebhookEventType.SubscriptionPaymentFailed or
-                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded or WebhookEventType.SubscriptionResumed)
+                WebhookEventType.SubscriptionCancelled or WebhookEventType.SubscriptionEnded or WebhookEventType.SubscriptionResumed or
+                WebhookEventType.SubscriptionTrialEnding)
             {
                 var subEl = doc.Descendants("subscription").FirstOrDefault();
                 var subId = subEl?.Element("id")?.Value ?? transactionId;
@@ -1614,6 +1616,9 @@ public class BraintreePaymentProvider(
             case WebhookKind.SUBSCRIPTION_EXPIRED:
                 return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionEnded);
 
+            case WebhookKind.SUBSCRIPTION_TRIAL_ENDED:
+                return HandleBraintreeSubscriptionNotification(notification, WebhookEventType.SubscriptionTrialEnding);
+
             default:
                 // Acknowledge but don't process unknown events
                 var unknownId = $"bt_{DateTime.UtcNow:yyyyMMddHHmmss}";
@@ -1653,8 +1658,15 @@ public class BraintreePaymentProvider(
             return WebhookProcessingResult.Successful(WebhookEventType.Unknown, transactionId: fallbackId, eventId: BuildNotificationEventId(notification, fallbackId));
         }
 
-        var latestTx = sub.Transactions?.FirstOrDefault();
+        var latestTx = sub.Transactions?
+            .OrderByDescending(t => t.CreatedAt)
+            .FirstOrDefault();
         var txId = latestTx?.Id ?? sub.Id;
+        var failureReason = eventType == WebhookEventType.SubscriptionPaymentFailed
+            ? (!string.IsNullOrWhiteSpace(latestTx?.ProcessorResponseText)
+                ? latestTx.ProcessorResponseText
+                : latestTx?.GatewayRejectionReason.ToString())
+            : null;
         var subData = new Merchello.Core.Subscriptions.Models.SubscriptionWebhookData
         {
             ProviderSubscriptionId = sub.Id,
@@ -1665,7 +1677,9 @@ public class BraintreePaymentProvider(
             CurrencyCode = latestTx?.CurrencyIsoCode,
             CurrentPeriodStartUtc = sub.BillingPeriodStartDate,
             CurrentPeriodEndUtc = sub.BillingPeriodEndDate,
-            NextBillingDateUtc = sub.NextBillingDate
+            NextBillingDateUtc = sub.NextBillingDate,
+            TrialEndsAtUtc = sub.HasTrialPeriod == true ? sub.FirstBillingDate : null,
+            FailureReason = failureReason
         };
 
         return WebhookProcessingResult.Successful(
@@ -1674,7 +1688,8 @@ public class BraintreePaymentProvider(
             subscriptionData: subData,
             amount: subData.Amount,
             eventId: BuildNotificationEventId(notification, txId),
-            currencyCode: latestTx?.CurrencyIsoCode);
+            currencyCode: latestTx?.CurrencyIsoCode,
+            reason: failureReason);
     }
 
     private WebhookProcessingResult HandleTransactionSettled(WebhookNotification notification)
@@ -3152,7 +3167,9 @@ public class BraintreePaymentProvider(
             var effectiveQty = Math.Max(1, quantity);
             var matchedCurrency = _merchantAccountIdsByCurrency
                 .FirstOrDefault(kvp => string.Equals(kvp.Value, existing.MerchantAccountId, StringComparison.OrdinalIgnoreCase))
-                .Key ?? "USD";
+                .Key
+                ?? existing.Transactions?.OrderByDescending(t => t.CreatedAt).FirstOrDefault()?.CurrencyIsoCode
+                ?? "USD";
             var updatedTotalPrice = currencyService != null
                 ? currencyService.Round(unitAmount.Value * effectiveQty, matchedCurrency)
                 : Math.Round(unitAmount.Value * effectiveQty, 2, MidpointRounding.AwayFromZero);

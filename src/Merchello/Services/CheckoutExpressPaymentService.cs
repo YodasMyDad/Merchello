@@ -35,6 +35,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Tax.Providers.Interfaces;
 using Merchello.Core.Tax.Providers.Models;
 using Merchello.Core.Tax.Services.Interfaces;
@@ -79,7 +80,8 @@ public class CheckoutExpressPaymentService(
     ITaxService? taxService = null,
     ITaxOrchestrationService? taxOrchestrationService = null,
     IWarehouseService? warehouseService = null,
-    ICheckoutDiscountService? checkoutDiscountService = null) : ICheckoutExpressPaymentService
+    ICheckoutDiscountService? checkoutDiscountService = null,
+    ISubscriptionService? subscriptionService = null) : ICheckoutExpressPaymentService
 {
     private static readonly Regex PayPalOrderIdRegex = new(
         @"^[A-Za-z0-9_-]{8,64}$",
@@ -1853,13 +1855,26 @@ public class CheckoutExpressPaymentService(
             }
 
             var isWidgetSubscription = guardService.BasketHasSubscriptionProducts(basket);
-            if (isWidgetSubscription && !guardService.ProviderSupportsSubscriptions(provider))
+            if (isWidgetSubscription)
             {
-                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                if (!guardService.ProviderSupportsSubscriptions(provider))
                 {
-                    Success = false,
-                    ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
-                });
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
+                    });
+                }
+
+                var widgetSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, basket, invoice: null, cancellationToken);
+                if (widgetSubProviderError != null)
+                {
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = widgetSubProviderError
+                    });
+                }
             }
 
             var shouldSavePaymentMethod = (request.SavePaymentMethod || isWidgetSubscription)
@@ -2287,14 +2302,28 @@ public class CheckoutExpressPaymentService(
 
             var isCaptureSubscription = guardService.BasketHasSubscriptionProducts(currentBasket) ||
                                         guardService.InvoiceHasSubscriptionProducts(invoice);
-            if (isCaptureSubscription && !guardService.ProviderSupportsSubscriptions(provider))
+            if (isCaptureSubscription)
             {
-                return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                if (!guardService.ProviderSupportsSubscriptions(provider))
                 {
-                    Success = false,
-                    InvoiceId = invoice.Id,
-                    ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
-                });
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = "The selected payment method does not support recurring subscriptions. Please choose a supported payment method."
+                    });
+                }
+
+                var captureSubProviderError = await guardService.ValidateSubscriptionProviderForProductsAsync(provider, currentBasket, invoice, cancellationToken);
+                if (captureSubProviderError != null)
+                {
+                    return CheckoutApiResult.Ok(new CaptureWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = captureSubProviderError
+                    });
+                }
             }
 
             // Auto-enable vaulting when capturing a widget order containing subscription products
@@ -2587,6 +2616,26 @@ public class CheckoutExpressPaymentService(
                             "Payment method saved for customer {CustomerId} with provider {Provider}",
                             customerId.Value,
                             providerAlias);
+
+                        if (isCaptureSubscription && savedPaymentMethodId.HasValue && subscriptionService != null)
+                        {
+                            try
+                            {
+                                await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                                    invoice.Id,
+                                    savedPaymentMethodId.Value,
+                                    vaultDetails.ProviderCustomerId,
+                                    postWidgetCt);
+                            }
+                            catch (Exception linkEx)
+                            {
+                                logger.LogWarning(
+                                    linkEx,
+                                    "Failed to backfill SavedPaymentMethodId {SavedPaymentMethodId} onto subscriptions for widget invoice {InvoiceId}.",
+                                    savedPaymentMethodId.Value,
+                                    invoice.Id);
+                            }
+                        }
                     }
                     else
                     {

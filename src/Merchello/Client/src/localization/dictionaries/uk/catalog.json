@@ -579,7 +579,13 @@
     "sortNewest": "Найновіші",
     "sortRecentlyUpdated": "Нещодавно оновлені",
     "sortPopularity": "Найпопулярніші",
-    "sortBy": "Сортувати за"
+    "sortBy": "Сортувати за",
+    "stripePriceId": "ID ціни Stripe (необов'язково)",
+    "stripePriceIdDesc": "Залиште порожнім для автоматичного створення регулярного тарифу Stripe.",
+    "payPalPlanId": "ID плану PayPal (необов'язково)",
+    "payPalPlanIdDesc": "Залиште порожнім для автоматичного створення плану білінгу PayPal.",
+    "braintreePlanId": "ID плану Braintree",
+    "braintreePlanIdDesc": "Обов'язково для прийому регулярних підписок через Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Додати колекцію",

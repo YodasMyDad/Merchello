@@ -579,7 +579,13 @@
     "sortNewest": "En Yeni",
     "sortRecentlyUpdated": "Son Güncellenen",
     "sortPopularity": "En Popüler",
-    "sortBy": "Sırala"
+    "sortBy": "Sırala",
+    "stripePriceId": "Stripe Fiyat Kimliği (isteğe bağlı)",
+    "stripePriceIdDesc": "Stripe yinelenen fiyatlandırmasını otomatik oluşturmak için boş bırakın.",
+    "payPalPlanId": "PayPal Plan Kimliği (isteğe bağlı)",
+    "payPalPlanIdDesc": "PayPal Faturalandırma Planını otomatik oluşturmak için boş bırakın.",
+    "braintreePlanId": "Braintree Plan Kimliği",
+    "braintreePlanIdDesc": "Braintree üzerinden yinelenen abonelikler kabul edilirken gereklidir."
   },
   "merchelloCollections": {
     "addCollection": "Koleksiyon ekle",

@@ -1,0 +1,72 @@
+@using System.Globalization
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.Subscription
+@using Merchello.Email.Extensions
+@model EmailModel<SubscriptionRenewedNotification>
+@{
+    var sub = Model.Notification.Subscription;
+    var invoice = Model.Notification.RenewalInvoice;
+    var customerName = !string.IsNullOrWhiteSpace(sub.Customer?.FirstName) ? sub.Customer!.FirstName : "there";
+    var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var manageUrl = !string.IsNullOrWhiteSpace(storeUrl) ? $"{storeUrl}/account?tab=subscriptions" : null;
+    var chargedAmount = invoice != null
+        ? $"{invoice.CurrencyCode} {invoice.Total.ToString("N2", CultureInfo.InvariantCulture)}"
+        : $"{sub.CurrencyCode} {(sub.Amount * Math.Max(1, sub.Quantity)).ToString("N2", CultureInfo.InvariantCulture)}";
+}
+
+@Html.Mjml().EmailStart(
+    $"Subscription Renewed: {sub.PlanName}",
+    $"Your recurring payment for {sub.PlanName} has been processed")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Subscription Renewed")
+    @Html.Mjml().Text($"Hi {customerName},")
+    <mj-text>
+      Your recurring subscription for <strong>@sub.PlanName</strong> has renewed successfully.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    <mj-table>
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Plan</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@sub.PlanName</td>
+      </tr>
+      @if (!string.IsNullOrWhiteSpace(invoice?.InvoiceNumber))
+      {
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Invoice</td>
+        <td style="padding: 6px 0; text-align: right;">#@invoice!.InvoiceNumber</td>
+      </tr>
+      }
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Amount Charged</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@chargedAmount</td>
+      </tr>
+      @if (sub.NextBillingDate.HasValue)
+      {
+      <tr>
+        <td style="padding: 6px 0; color: #666666;">Next Billing Date</td>
+        <td style="padding: 6px 0; text-align: right;">@sub.NextBillingDate.Value.ToString("MMM d, yyyy", CultureInfo.InvariantCulture)</td>
+      </tr>
+      }
+    </mj-table>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(manageUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Manage Subscription", manageUrl)
+  </mj-column>
+</mj-section>
+}
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

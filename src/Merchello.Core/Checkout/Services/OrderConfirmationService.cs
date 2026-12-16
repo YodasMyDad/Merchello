@@ -18,6 +18,8 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Checkout.Services;
@@ -35,7 +37,8 @@ public class OrderConfirmationService(
     IDigitalProductService? digitalProductService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IProductService? productService = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : IOrderConfirmationService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ISubscriptionService? subscriptionService = null) : IOrderConfirmationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -105,6 +108,26 @@ public class OrderConfirmationService(
                         }
                     }
 
+                    var isSubscription = li.ExtendedData != null &&
+                                         li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var isSubObj) &&
+                                         string.Equals(isSubObj.UnwrapJsonElement()?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+                    var subInterval = isSubscription &&
+                                      li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingInterval, out var subIntObj)
+                        ? subIntObj.UnwrapJsonElement()?.ToString()
+                        : null;
+                    int? subIntervalCount = isSubscription &&
+                                            li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBillingIntervalCount, out var subCntObj) &&
+                                            int.TryParse(subCntObj.UnwrapJsonElement()?.ToString(), out var parsedSubCnt) &&
+                                            parsedSubCnt > 0
+                        ? parsedSubCnt
+                        : null;
+                    int? subTrialDays = isSubscription &&
+                                        li.ExtendedData!.TryGetValue(Constants.ExtendedDataKeys.SubscriptionTrialDays, out var subTrialObj) &&
+                                        int.TryParse(subTrialObj.UnwrapJsonElement()?.ToString(), out var parsedTrial) &&
+                                        parsedTrial > 0
+                        ? parsedTrial
+                        : null;
+
                     lineItems.Add(new CheckoutLineItemDto
                     {
                         Id = li.Id,
@@ -133,7 +156,11 @@ public class OrderConfirmationService(
                         ParentLineItemId = li.GetParentLineItemId()?.ToString(),
                         ImageUrl = imageUrl,
                         IsShippingDiscount = li.IsShippingDiscount(),
-                        CustomProperties = customProps.Count > 0 ? customProps : null
+                        CustomProperties = customProps.Count > 0 ? customProps : null,
+                        IsSubscription = isSubscription,
+                        SubscriptionBillingInterval = subInterval,
+                        SubscriptionBillingIntervalCount = subIntervalCount,
+                        SubscriptionTrialDays = subTrialDays
                     });
                 }
             }
@@ -267,6 +294,12 @@ public class OrderConfirmationService(
                 currencyService);
         }
 
+        List<SubscriptionListItemDto> subscriptions = [];
+        if (subscriptionService != null && !invoice.IsDeleted)
+        {
+            subscriptions = await subscriptionService.GetByInvoiceIdAsync(invoice.Id, cancellationToken);
+        }
+
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
 
         return new OrderConfirmationDto
@@ -327,7 +360,8 @@ public class OrderConfirmationService(
             IsCancelled = invoice.IsCancelled,
             CancellationReason = invoice.CancellationReason,
             IsRefunded = isRefunded,
-            AppliedDiscountCodes = appliedDiscountCodes
+            AppliedDiscountCodes = appliedDiscountCodes,
+            Subscriptions = subscriptions
         };
     }
 

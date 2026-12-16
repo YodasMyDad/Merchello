@@ -25,4 +25,9 @@ public class CreateSubscriptionParameters
     public string? ReturnUrl { get; init; }
     public string? CancelUrl { get; init; }
     public bool? TaxIncludedInRenewalAmount { get; init; }
+    public Guid? WarehouseId { get; init; }
+    public Guid? ShippingOptionId { get; init; }
+    public string? ShippingProviderKey { get; init; }
+    public string? ShippingServiceCode { get; init; }
+    public string? ShippingServiceName { get; init; }
 }

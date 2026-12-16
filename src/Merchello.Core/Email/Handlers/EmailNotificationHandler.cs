@@ -16,6 +16,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -83,7 +84,15 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<ReturnRejectedNotification>,
       INotificationAsyncHandler<ReturnReceivedNotification>,
       INotificationAsyncHandler<ReturnRefundedNotification>,
-      INotificationAsyncHandler<ReturnStatusChangedNotification>
+      INotificationAsyncHandler<ReturnStatusChangedNotification>,
+      INotificationAsyncHandler<SubscriptionCreatedNotification>,
+      INotificationAsyncHandler<SubscriptionRenewedNotification>,
+      INotificationAsyncHandler<SubscriptionPaymentFailedNotification>,
+      INotificationAsyncHandler<SubscriptionTrialEndingNotification>,
+      INotificationAsyncHandler<SubscriptionPausedNotification>,
+      INotificationAsyncHandler<SubscriptionResumedNotification>,
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<SubscriptionEndedNotification>
 {
     private const string EmailsQueuedStateKey = "EmailsQueued";
     private const string LastEmailDeliveryIdStateKey = "LastEmailDeliveryId";
@@ -444,6 +453,34 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnStatusChanged, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    #endregion
+
+    #region Subscriptions
+
+    public Task HandleAsync(SubscriptionCreatedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionCreated, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionRenewedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionRenewed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId ?? notification.RenewalInvoice?.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionPaymentFailedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionPaymentFailed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionTrialEndingNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionTrialEnding, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionPausedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionPaused, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionResumedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionResumed, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionCancelledNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionCancelled, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    public Task HandleAsync(SubscriptionEndedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.SubscriptionEnded, notification, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
 
     #endregion
 

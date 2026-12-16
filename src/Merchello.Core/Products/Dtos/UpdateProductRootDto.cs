@@ -116,4 +116,13 @@ public class UpdateProductRootDto
 
     /// <summary>Optional subscription free trial days (P5.1).</summary>
     public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>Optional pre-configured Stripe Price ID (price_...) override for recurring billing (empty string clears).</summary>
+    public string? StripePriceId { get; set; }
+
+    /// <summary>Optional pre-configured PayPal Plan ID (P-...) override for recurring billing (empty string clears).</summary>
+    public string? PayPalPlanId { get; set; }
+
+    /// <summary>Optional pre-configured Braintree Plan ID for recurring billing (empty string clears).</summary>
+    public string? BraintreePlanId { get; set; }
 }

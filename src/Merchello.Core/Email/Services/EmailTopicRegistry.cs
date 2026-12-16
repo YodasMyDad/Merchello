@@ -13,6 +13,7 @@ using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Notifications.Subscription;
 
 namespace Merchello.Core.Email.Services;
 
@@ -400,6 +401,72 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Triggered whenever a return transitions between RMA lifecycle states.",
                 Category = "Returns",
                 NotificationType = typeof(ReturnStatusChangedNotification)
+            },
+
+            // Subscriptions
+            [Constants.EmailTopics.SubscriptionCreated] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionCreated,
+                DisplayName = "Subscription Created",
+                Description = "Triggered when a customer starts a recurring subscription.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionCreatedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionRenewed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionRenewed,
+                DisplayName = "Subscription Renewed",
+                Description = "Triggered when a recurring subscription billing cycle renews and generates an invoice.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionRenewedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionPaymentFailed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionPaymentFailed,
+                DisplayName = "Subscription Payment Failed",
+                Description = "Triggered when a recurring subscription charge fails (dunning alert).",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionPaymentFailedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionTrialEnding] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionTrialEnding,
+                DisplayName = "Subscription Trial Ending",
+                Description = "Triggered shortly before a subscription free trial ends and regular billing begins.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionTrialEndingNotification)
+            },
+            [Constants.EmailTopics.SubscriptionPaused] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionPaused,
+                DisplayName = "Subscription Paused",
+                Description = "Triggered when a recurring subscription is paused.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionPausedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionResumed] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionResumed,
+                DisplayName = "Subscription Resumed",
+                Description = "Triggered when a paused or scheduled-cancel subscription resumes active billing.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionResumedNotification)
+            },
+            [Constants.EmailTopics.SubscriptionCancelled] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionCancelled,
+                DisplayName = "Subscription Cancelled",
+                Description = "Triggered when a subscription is cancelled immediately or scheduled to cancel at period end.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionCancelledNotification)
+            },
+            [Constants.EmailTopics.SubscriptionEnded] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.SubscriptionEnded,
+                DisplayName = "Subscription Ended",
+                Description = "Triggered when a recurring subscription reaches the end of its lifecycle.",
+                Category = "Subscriptions",
+                NotificationType = typeof(SubscriptionEndedNotification)
             }
         };
     }

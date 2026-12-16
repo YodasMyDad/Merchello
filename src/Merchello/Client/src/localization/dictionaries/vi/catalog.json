@@ -579,7 +579,13 @@
     "sortNewest": "Mới nhất",
     "sortRecentlyUpdated": "Cập nhật gần đây",
     "sortPopularity": "Phổ biến nhất",
-    "sortBy": "Sắp xếp theo"
+    "sortBy": "Sắp xếp theo",
+    "stripePriceId": "ID giá Stripe (tùy chọn)",
+    "stripePriceIdDesc": "Để trống để tự động tạo mức giá định kỳ trên Stripe.",
+    "payPalPlanId": "ID gói PayPal (tùy chọn)",
+    "payPalPlanIdDesc": "Để trống để tự động tạo gói thanh toán định kỳ trên PayPal.",
+    "braintreePlanId": "ID gói Braintree",
+    "braintreePlanIdDesc": "Bắt buộc khi chấp nhận gói đăng ký định kỳ qua Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Thêm bộ sưu tập",

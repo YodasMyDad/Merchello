@@ -211,7 +211,63 @@ public class EmailStarterPresetsService(
             TemplatePath: "ReturnRefunded.cshtml",
             ToExpression: "{{return.invoice.billingAddress.email}}",
             SubjectExpression: "Return {{return.rmaNumber}} Completed",
-            Description: "Confirms refund, store credit, or exchange settlement for a completed return.")
+            Description: "Confirms refund, store credit, or exchange settlement for a completed return."),
+        new(
+            Name: "Subscription Started",
+            Topic: Constants.EmailTopics.SubscriptionCreated,
+            TemplatePath: "SubscriptionCreated.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Is Active",
+            Description: "Welcomes a customer when a recurring subscription is created."),
+        new(
+            Name: "Subscription Renewed",
+            Topic: Constants.EmailTopics.SubscriptionRenewed,
+            TemplatePath: "SubscriptionRenewed.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Has Renewed",
+            Description: "Confirms a recurring renewal payment and upcoming billing date."),
+        new(
+            Name: "Subscription Payment Failed",
+            Topic: Constants.EmailTopics.SubscriptionPaymentFailed,
+            TemplatePath: "SubscriptionPaymentFailed.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Action Required: Payment Failed for {{subscription.planName}}",
+            Description: "Notifies the customer when a recurring subscription payment fails so they can update their payment method."),
+        new(
+            Name: "Subscription Trial Ending Soon",
+            Topic: Constants.EmailTopics.SubscriptionTrialEnding,
+            TemplatePath: "SubscriptionTrialEnding.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your Free Trial for {{subscription.planName}} Is Ending Soon",
+            Description: "Reminds the customer before their free trial converts to paid recurring billing."),
+        new(
+            Name: "Subscription Paused",
+            Topic: Constants.EmailTopics.SubscriptionPaused,
+            TemplatePath: "SubscriptionPaused.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Is Paused",
+            Description: "Confirms that recurring billing for a subscription has been paused."),
+        new(
+            Name: "Subscription Resumed",
+            Topic: Constants.EmailTopics.SubscriptionResumed,
+            TemplatePath: "SubscriptionResumed.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Has Resumed",
+            Description: "Confirms that a paused or scheduled-cancel subscription is active again."),
+        new(
+            Name: "Subscription Cancelled",
+            Topic: Constants.EmailTopics.SubscriptionCancelled,
+            TemplatePath: "SubscriptionCancelled.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Has Been Cancelled",
+            Description: "Confirms immediate or end-of-period cancellation of a recurring subscription."),
+        new(
+            Name: "Subscription Ended",
+            Topic: Constants.EmailTopics.SubscriptionEnded,
+            TemplatePath: "SubscriptionEnded.cshtml",
+            ToExpression: "{{subscription.customer.email}}",
+            SubjectExpression: "Your {{subscription.planName}} Subscription Has Ended",
+            Description: "Confirms that a recurring subscription has reached the end of its final billing period.")
     ];
 
     public IReadOnlyList<EmailStarterPresetDefinition> GetStarterPresets() => Presets;

@@ -52,7 +52,26 @@
   },
   "merchelloSubscriptions": {
     "cancelledHeadline": "Subscription canceled",
-    "cancelledImmediatelyMessage": "The subscription has been canceled immediately."
+    "cancelledImmediatelyMessage": "The subscription has been canceled immediately.",
+    "syncFromProvider": "Sync",
+    "syncFailed": "Sync failed",
+    "syncFailedMessage": "Unable to synchronize subscription from payment provider.",
+    "syncedHeadline": "Subscription synced",
+    "syncedMessage": "Latest status retrieved from payment provider.",
+    "filterByProvider": "Filter by provider",
+    "allProviders": "All providers",
+    "selectRowLabel": "View details for %0%",
+    "digitalBadge": "Digital",
+    "failedAttempts": "%0% failed attempt(s)",
+    "dunningAlertTitle": "Payment failure alert",
+    "pendingApprovalTitle": "Awaiting buyer approval",
+    "pendingApprovalDesc": "Share or open the provider approval link to activate recurring billing.",
+    "openApprovalLink": "Open approval link",
+    "productLabel": "Product",
+    "trialEnds": "Trial Ends",
+    "cancelReasonLabel": "Cancellation reason (optional)",
+    "cancelReasonPlaceholder": "Optional cancellation reason...",
+    "estArr": "Est. ARR"
   },
   "merchelloOutstanding": {
     "methodCheque": "Check"

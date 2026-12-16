@@ -579,7 +579,13 @@
     "sortNewest": "新着順",
     "sortRecentlyUpdated": "最近更新された順",
     "sortPopularity": "人気順",
-    "sortBy": "並び替え"
+    "sortBy": "並び替え",
+    "stripePriceId": "Stripe 価格 ID（任意）",
+    "stripePriceIdDesc": "空欄にすると Stripe の定期課金価格が自動作成されます。",
+    "payPalPlanId": "PayPal プラン ID（任意）",
+    "payPalPlanIdDesc": "空欄にすると PayPal の請求プランが自動作成されます。",
+    "braintreePlanId": "Braintree プラン ID",
+    "braintreePlanIdDesc": "Braintree で定期サブスクリプションを受け付ける場合に必須です。"
   },
   "merchelloCollections": {
     "addCollection": "コレクションを追加",

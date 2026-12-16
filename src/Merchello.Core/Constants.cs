@@ -177,6 +177,16 @@ public static class Constants
         public const string SubscriptionTrialDays = "SubscriptionTrialDays";
         public const string SubscriptionTaxIncludedInRenewal = "SubscriptionTaxIncludedInRenewal";
         public const string SubscriptionInitialLineItemId = "SubscriptionInitialLineItemId";
+        public const string SubscriptionApprovalRedirectUrl = "ApprovalRedirectUrl";
+        public const string SubscriptionPaymentFailureCount = "SubscriptionPaymentFailureCount";
+        public const string SubscriptionLastPaymentFailedAtUtc = "SubscriptionLastPaymentFailedAtUtc";
+        public const string SubscriptionLastPaymentFailureReason = "SubscriptionLastPaymentFailureReason";
+        public const string SubscriptionPendingQuantity = "SubscriptionPendingQuantity";
+        public const string SubscriptionWarehouseId = "SubscriptionWarehouseId";
+        public const string SubscriptionShippingOptionId = "SubscriptionShippingOptionId";
+        public const string SubscriptionShippingProviderKey = "SubscriptionShippingProviderKey";
+        public const string SubscriptionShippingServiceCode = "SubscriptionShippingServiceCode";
+        public const string SubscriptionShippingServiceName = "SubscriptionShippingServiceName";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";
@@ -446,6 +456,7 @@ public static class Constants
         public const string SubscriptionCreated = "subscription.created";
         public const string SubscriptionRenewed = "subscription.renewed";
         public const string SubscriptionPaymentFailed = "subscription.payment_failed";
+        public const string SubscriptionTrialEnding = "subscription.trial_ending";
         public const string SubscriptionCancelled = "subscription.cancelled";
         public const string SubscriptionPaused = "subscription.paused";
         public const string SubscriptionResumed = "subscription.resumed";
@@ -582,6 +593,16 @@ public static class Constants
         public const string ReturnReceived = "return.received";
         public const string ReturnRefunded = "return.refunded";
         public const string ReturnStatusChanged = "return.status_changed";
+
+        // Subscriptions
+        public const string SubscriptionCreated = "subscription.created";
+        public const string SubscriptionRenewed = "subscription.renewed";
+        public const string SubscriptionPaymentFailed = "subscription.payment_failed";
+        public const string SubscriptionTrialEnding = "subscription.trial_ending";
+        public const string SubscriptionPaused = "subscription.paused";
+        public const string SubscriptionResumed = "subscription.resumed";
+        public const string SubscriptionCancelled = "subscription.cancelled";
+        public const string SubscriptionEnded = "subscription.ended";
     }
 
     public static class StatusLabels

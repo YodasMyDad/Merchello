@@ -1,6 +1,7 @@
 @model MerchelloProductViewModel
 @using Merchello.Core.Products.Dtos
 @using Merchello.Core.Products.Models
+@using Merchello.Core.Subscriptions.Models
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Widgets
 @{
@@ -38,6 +39,10 @@
             {
                 <span class="product-badge product-badge-digital">Digital Download</span>
             }
+            @if (Model.ProductRoot.IsSubscriptionProduct)
+            {
+                <span class="product-badge product-badge-subscription">Subscription</span>
+            }
             <span class="product-badge product-badge-bundle"
                   x-show="isBundle"
                   @(Model.SelectedVariant.IsBundle ? "" : "x-cloak")>Bundle</span>
@@ -61,6 +66,22 @@
 
         <div class="product-pricing">
             <span class="product-price-current" x-text="formattedDisplayTotalPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+            @if (Model.ProductRoot.IsSubscriptionProduct)
+            {
+                var intervalCount = Math.Max(1, Model.ProductRoot.SubscriptionBillingIntervalCount ?? 1);
+                var cadenceSuffix = (Model.ProductRoot.SubscriptionBillingInterval ?? BillingInterval.Monthly) switch
+                {
+                    BillingInterval.Daily => intervalCount == 1 ? "/ day" : $"/ {intervalCount} days",
+                    BillingInterval.Weekly => intervalCount == 1 ? "/ week" : $"/ {intervalCount} weeks",
+                    BillingInterval.Yearly => intervalCount == 1 ? "/ year" : $"/ {intervalCount} years",
+                    _ => intervalCount == 1 ? "/ month" : $"/ {intervalCount} months"
+                };
+                <span class="product-subscription-cadence">@cadenceSuffix</span>
+                if (Model.ProductRoot.SubscriptionTrialDays is > 0)
+                {
+                    <span class="product-badge product-badge-trial">@Model.ProductRoot.SubscriptionTrialDays-day free trial</span>
+                }
+            }
             <span class="product-price-compare"
                   x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
                   x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"
@@ -78,6 +99,13 @@
                 <span class="product-tax-note" x-show="includesTax">inc. @taxRate.ToString("0.##")% VAT</span>
             }
         </div>
+
+        @if (Model.ProductRoot.IsSubscriptionProduct)
+        {
+            <p class="product-subscription-note text-muted small mb-3">
+                Auto-renews until cancelled. Sign in or create an account at checkout to manage your subscription anytime.
+            </p>
+        }
 
         <section class="product-volume-pricing"
                  aria-label="Volume pricing tiers"

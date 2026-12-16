@@ -4,6 +4,7 @@ import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, formatCustomPropertyValue, getEffectiveDiscount } from "../utils/formatting.js";
 import { buildUpsellElementStyle } from "../utils/security.js";
+import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
@@ -388,22 +389,26 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                     <div class="rounded-lg bg-indigo-50/70 border border-indigo-200 px-3 py-2 text-xs text-indigo-900 space-y-1">
                       <div class="font-semibold">${this.engine.t("checkout.recurringCharges", "Recurring charges")}</div>
                       ${this.engine.subscriptionLineItems.map(
-                        (sub) => html`
-                          <div class="flex justify-between gap-2">
-                            <span>
-                              ${sub.productRootName || sub.name}
-                              (${this.engine.t(
-                                "checkout.everyInterval",
-                                "every {0} {1}",
-                                sub.subscriptionBillingIntervalCount ?? 1,
-                                (sub.subscriptionBillingInterval || "Monthly").toLowerCase(),
-                              )})
-                            </span>
-                            <span class="font-medium">
-                              ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
-                            </span>
-                          </div>
-                        `,
+                        (sub) => {
+                          const cadence = formatCheckoutRecurringCadence(
+                            sub.subscriptionBillingInterval,
+                            sub.subscriptionBillingIntervalCount,
+                            (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                          );
+                          return html`
+                            <div class="flex justify-between gap-2">
+                              <span>
+                                ${sub.productRootName || sub.name}
+                                (${cadence}${(sub.subscriptionTrialDays ?? 0) > 0
+                                  ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", sub.subscriptionTrialDays!)}`
+                                  : ""})
+                              </span>
+                              <span class="font-medium">
+                                ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
+                              </span>
+                            </div>
+                          `;
+                        },
                       )}
                     </div>
                   `

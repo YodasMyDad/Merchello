@@ -6,6 +6,7 @@ import { IntegrationType } from "../engine/payment-host.js";
 import type { PaymentMethodDto, StorefrontSavedMethodDto, UpsellSuggestionDto } from "../types/checkout.types.js";
 import { formatCurrency, parseOrderTermsTokens } from "../utils/formatting.js";
 import { buildUpsellElementStyle, sanitizeIconHtml } from "../utils/security.js";
+import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 
@@ -222,7 +223,15 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 : s.savedPaymentMethods.length === 0 && !s.paymentError
                   ? html`
                       <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-600 mb-4">
-                        ${this.engine.t("checkout.noPaymentMethodsAvailable", "No payment methods are currently available. Please contact support.")}
+                        ${this.engine.hasSubscriptionItems
+                          ? this.engine.t(
+                              "checkout.noSubscriptionPaymentMethodsAvailable",
+                              "No subscription-capable payment methods are currently available for your cart. Please contact support.",
+                            )
+                          : this.engine.t(
+                              "checkout.noPaymentMethodsAvailable",
+                              "No payment methods are currently available. Please contact support.",
+                            )}
                       </div>
                     `
                   : nothing}
@@ -257,18 +266,22 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 </p>
                 <ul class="list-disc ps-5 text-xs text-gray-700 space-y-1 mb-3">
                   ${this.engine.subscriptionLineItems.map(
-                    (li) => html`
-                      <li>
-                        <strong>${li.productRootName || li.name}</strong> —
-                        ${li.formattedDisplayLineTotal || li.formattedLineTotal}
-                        ${this.engine.t(
-                          "checkout.billedEvery",
-                          "billed every {0} {1}",
-                          li.subscriptionBillingIntervalCount ?? 1,
-                          (li.subscriptionBillingInterval || "Monthly").toLowerCase(),
-                        )}
-                      </li>
-                    `,
+                    (li) => {
+                      const cadence = formatCheckoutRecurringCadence(
+                        li.subscriptionBillingInterval,
+                        li.subscriptionBillingIntervalCount,
+                        (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                      );
+                      return html`
+                        <li>
+                          <strong>${li.productRootName || li.name}</strong> —
+                          ${li.formattedDisplayLineTotal || li.formattedLineTotal}
+                          (${cadence}${(li.subscriptionTrialDays ?? 0) > 0
+                            ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", li.subscriptionTrialDays!)}`
+                            : ""})
+                        </li>
+                      `;
+                    },
                   )}
                 </ul>
                 <label class="flex items-start gap-2.5 cursor-pointer">

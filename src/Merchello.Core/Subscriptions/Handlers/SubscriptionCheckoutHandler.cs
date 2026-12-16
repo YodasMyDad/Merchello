@@ -11,6 +11,7 @@ using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
@@ -154,12 +155,12 @@ public class SubscriptionCheckoutHandler(
             return;
         }
 
-        var subscriptionLines = (invoice.Orders ?? [])
-            .SelectMany(o => o.LineItems ?? [])
-            .Where(li => li.ProductId.HasValue && IsSubscriptionLineItem(li))
+        var subscriptionLineEntries = (invoice.Orders ?? [])
+            .SelectMany(o => (o.LineItems ?? []).Select(li => (Order: o, Line: li)))
+            .Where(x => x.Line.ProductId.HasValue && IsSubscriptionLineItem(x.Line))
             .ToList();
 
-        if (subscriptionLines.Count == 0)
+        if (subscriptionLineEntries.Count == 0)
         {
             return;
         }
@@ -169,7 +170,8 @@ public class SubscriptionCheckoutHandler(
 
         var enableCrossBorderDynamicVat = false;
         var homeCountry = Constants.FallbackCountryCode;
-        if (invoice.PricesIncludeTax && storeSettingsService != null)
+        string? websiteUrl = null;
+        if (storeSettingsService != null)
         {
             try
             {
@@ -178,6 +180,7 @@ public class SubscriptionCheckoutHandler(
                 homeCountry = !string.IsNullOrWhiteSpace(runtime.Merchello.HomeTaxCountryCode)
                     ? runtime.Merchello.HomeTaxCountryCode
                     : (runtime.Merchello.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+                websiteUrl = runtime.Merchello.Store.WebsiteUrl;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -185,11 +188,23 @@ public class SubscriptionCheckoutHandler(
             }
         }
 
+        string? subscriptionReturnUrl = null;
+        if (!string.IsNullOrWhiteSpace(websiteUrl))
+        {
+            var candidateUrl = StoreUrlHelper.BuildOriginRootUrl(websiteUrl, "/account?tab=subscriptions");
+            if (Uri.TryCreate(candidateUrl, UriKind.Absolute, out var parsedUri) &&
+                (parsedUri.Scheme == Uri.UriSchemeHttps || parsedUri.Scheme == Uri.UriSchemeHttp))
+            {
+                subscriptionReturnUrl = parsedUri.AbsoluteUri;
+            }
+        }
+
         var isTaxExempt = IsInvoiceTaxExempt(invoice);
         Dictionary<Guid, decimal>? homeTaxRatesByGroup = null;
         if (invoice.PricesIncludeTax && (isTaxExempt || enableCrossBorderDynamicVat) && taxService != null)
         {
-            var groupIds = subscriptionLines
+            var groupIds = subscriptionLineEntries
+                .Select(x => x.Line)
                 .Where(li => li.IsTaxable && li.TaxGroupId.HasValue && li.TaxGroupId.Value != Guid.Empty)
                 .Select(li => li.TaxGroupId!.Value)
                 .Distinct()
@@ -251,7 +266,7 @@ public class SubscriptionCheckoutHandler(
             }
         }
 
-        foreach (var line in subscriptionLines)
+        foreach (var (owningOrder, line) in subscriptionLineEntries)
         {
             if (provisionedLineItemIds.Contains(line.Id))
             {
@@ -376,7 +391,14 @@ public class SubscriptionCheckoutHandler(
                 SavedPaymentMethodId = savedMethodId,
                 ProviderCustomerId = providerCustomerId,
                 ProviderPaymentMethodId = providerPaymentMethodId,
-                TaxIncludedInRenewalAmount = taxIncludedInRenewalAmount
+                ReturnUrl = subscriptionReturnUrl,
+                CancelUrl = subscriptionReturnUrl,
+                TaxIncludedInRenewalAmount = taxIncludedInRenewalAmount,
+                WarehouseId = owningOrder.WarehouseId != Guid.Empty ? owningOrder.WarehouseId : null,
+                ShippingOptionId = owningOrder.ShippingOptionId != Guid.Empty ? owningOrder.ShippingOptionId : null,
+                ShippingProviderKey = owningOrder.ShippingProviderKey,
+                ShippingServiceCode = owningOrder.ShippingServiceCode,
+                ShippingServiceName = owningOrder.ShippingServiceName
             }, ct);
 
             if (created.Success)

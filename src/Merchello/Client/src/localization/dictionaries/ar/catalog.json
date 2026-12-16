@@ -579,7 +579,13 @@
     "sortNewest": "الأحدث",
     "sortRecentlyUpdated": "المحدّث مؤخراً",
     "sortPopularity": "الأكثر شيوعاً",
-    "sortBy": "ترتيب حسب"
+    "sortBy": "ترتيب حسب",
+    "stripePriceId": "معرّف سعر Stripe (اختياري)",
+    "stripePriceIdDesc": "اتركه فارغاً لإنشاء تسعير Stripe المتكرر تلقائياً.",
+    "payPalPlanId": "معرّف خطة PayPal (اختياري)",
+    "payPalPlanIdDesc": "اتركه فارغاً لإنشاء خطة فوترة PayPal تلقائياً.",
+    "braintreePlanId": "معرّف خطة Braintree",
+    "braintreePlanIdDesc": "مطلوب عند قبول الاشتراكات المتكررة عبر Braintree."
   },
   "merchelloCollections": {
     "addCollection": "إضافة مجموعة",

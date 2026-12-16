@@ -579,7 +579,13 @@
     "sortNewest": "Newest",
     "sortRecentlyUpdated": "Recently Updated",
     "sortPopularity": "Most Popular",
-    "sortBy": "Sort By"
+    "sortBy": "Sort By",
+    "stripePriceId": "Stripe Price ID (optional)",
+    "stripePriceIdDesc": "Leave blank to auto-create Stripe recurring pricing.",
+    "payPalPlanId": "PayPal Plan ID (optional)",
+    "payPalPlanIdDesc": "Leave blank to auto-create a PayPal Billing Plan.",
+    "braintreePlanId": "Braintree Plan ID",
+    "braintreePlanIdDesc": "Required when accepting recurring subscriptions via Braintree."
   },
   "merchelloCollections": {
     "addCollection": "Add collection",

@@ -140,6 +140,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionRenewedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPaymentFailedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionTrialEndingNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, WebhookNotificationHandler>();
@@ -271,6 +272,15 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ReturnReceivedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<ReturnRefundedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, EmailNotificationHandler>();
+        // Subscriptions
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCreatedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionRenewedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPaymentFailedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionTrialEndingNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, EmailNotificationHandler>();
         // Reviews
         builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewInvitationEmailNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();

@@ -177,6 +177,17 @@
                                                     <template x-if="item.isAutoAdded">
                                                         <span class="basket-auto-badge">Optional add-on</span>
                                                     </template>
+                                                    <template x-if="item.isSubscription">
+                                                        <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
+                                                            <span x-text="(item.subscriptionBillingIntervalCount && item.subscriptionBillingIntervalCount > 1)
+                                                                ? ('Every ' + item.subscriptionBillingIntervalCount + ' ' + ({Daily:'days',Weekly:'weeks',Monthly:'months',Yearly:'years'}[item.subscriptionBillingInterval || 'Monthly'] || 'months'))
+                                                                : (item.subscriptionBillingInterval || 'Monthly') + ' Subscription'"></span>
+                                                        </span>
+                                                    </template>
+                                                    <template x-if="item.isSubscription && item.subscriptionTrialDays && item.subscriptionTrialDays > 0">
+                                                        <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"
+                                                              x-text="item.subscriptionTrialDays + '-day free trial'"></span>
+                                                    </template>
                                                 </div>
 
                                                 <template x-if="item.selectedOptions && item.selectedOptions.length > 0">

@@ -747,6 +747,25 @@ public class PaymentWebhookController(
                 }
                 break;
 
+            case WebhookEventType.SubscriptionTrialEnding:
+                if (subscriptionService != null && result.SubscriptionData != null)
+                {
+                    if (!await IsSubscriptionWebhookInActiveStoreAsync(providerAlias, result, cancellationToken))
+                    {
+                        return (null, true);
+                    }
+
+                    var trialResult = await subscriptionService.ProcessTrialEndingWebhookAsync(
+                        providerAlias,
+                        result.SubscriptionData,
+                        CancellationToken.None);
+                    if (!trialResult.Success)
+                    {
+                        return (trialResult.Messages.FirstOrDefault()?.Message ?? "Failed to process subscription trial-ending webhook.", false);
+                    }
+                }
+                break;
+
             case WebhookEventType.Unknown:
             default:
                 logger.LogDebug(

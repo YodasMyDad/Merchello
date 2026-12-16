@@ -5,6 +5,7 @@
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @using Merchello.Core.Accounting.Models
+@using Merchello.Core.Subscriptions.Models
 @using Merchello.Core.Upsells.Models
 @{
     Layout = Model.LayoutViewName;
@@ -172,6 +173,63 @@ else
                         <div>
                             <h2 class="font-medium text-gray-900">@T("checkout.yourOrderIsConfirmed", "Your order is confirmed")</h2>
                         </div>
+                    </div>
+                </div>
+            }
+
+            @if (confirmation.Subscriptions.Count > 0 && !confirmation.IsCancelled && !confirmation.IsRefunded)
+            {
+                var pendingApprovalSubs = confirmation.Subscriptions
+                    .Where(s => !string.IsNullOrWhiteSpace(s.ApprovalRedirectUrl) &&
+                                Uri.TryCreate(s.ApprovalRedirectUrl, UriKind.Absolute, out var approveUri) &&
+                                approveUri.Scheme == Uri.UriSchemeHttps)
+                    .ToList();
+                <!-- Recurring Subscriptions Summary -->
+                <div class="border border-indigo-200 bg-indigo-50/70 rounded-xl p-5 mb-6" data-testid="confirmation-subscriptions">
+                    <div class="flex items-center gap-2.5 mb-3">
+                        <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center flex-shrink-0">
+                            <svg class="w-4 h-4 text-indigo-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <h3 class="text-base font-semibold text-gray-900">@T("checkout.subscriptionsTitle", "Your Recurring Subscriptions")</h3>
+                            <p class="text-xs text-gray-600">
+                                @(pendingApprovalSubs.Count > 0
+                                    ? T("checkout.subscriptionsPendingApprovalSubtitle", "Complete recurring billing approval below so future renewals process automatically.")
+                                    : T("checkout.subscriptionsActiveSubtitle", "Manage your subscriptions anytime from your account portal."))
+                            </p>
+                        </div>
+                    </div>
+                    <div class="space-y-2.5">
+                        @foreach (var sub in confirmation.Subscriptions)
+                        {
+                            var safeApproveUrl = !string.IsNullOrWhiteSpace(sub.ApprovalRedirectUrl) &&
+                                Uri.TryCreate(sub.ApprovalRedirectUrl, UriKind.Absolute, out var parsedApproveUri) &&
+                                parsedApproveUri.Scheme == Uri.UriSchemeHttps
+                                ? parsedApproveUri.AbsoluteUri
+                                : null;
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-white border border-indigo-200/80 p-3.5">
+                                <div class="min-w-0">
+                                    <p class="text-sm font-medium text-gray-900 truncate">@sub.PlanName</p>
+                                    <p class="text-xs text-gray-500 mt-0.5">
+                                        @sub.StatusLabel
+                                        @if (sub.NextBillingDate.HasValue)
+                                        {
+                                            <span> &middot; @Tf("checkout.nextBillingDate", "Next billing {0}", sub.NextBillingDate.Value.ToString("d MMM yyyy", formatCulture))</span>
+                                        }
+                                    </p>
+                                </div>
+                                @if (!string.IsNullOrEmpty(safeApproveUrl))
+                                {
+                                    <a href="@safeApproveUrl"
+                                       rel="noopener noreferrer"
+                                       class="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:opacity-90 transition-opacity flex-shrink-0">
+                                        @T("checkout.activateRecurringBilling", "Activate Recurring Billing")
+                                    </a>
+                                }
+                            </div>
+                        }
                     </div>
                 </div>
             }

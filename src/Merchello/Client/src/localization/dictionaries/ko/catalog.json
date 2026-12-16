@@ -579,7 +579,13 @@
     "sortNewest": "최신순",
     "sortRecentlyUpdated": "최근 수정순",
     "sortPopularity": "인기순",
-    "sortBy": "정렬 기준"
+    "sortBy": "정렬 기준",
+    "stripePriceId": "Stripe 가격 ID(선택)",
+    "stripePriceIdDesc": "비워두면 Stripe 정기 결제 가격이 자동으로 생성됩니다.",
+    "payPalPlanId": "PayPal 플랜 ID(선택)",
+    "payPalPlanIdDesc": "비워두면 PayPal 결제 플랜이 자동으로 생성됩니다.",
+    "braintreePlanId": "Braintree 플랜 ID",
+    "braintreePlanIdDesc": "Braintree를 통해 정기 구독을 받을 때 필수입니다."
   },
   "merchelloCollections": {
     "addCollection": "컬렉션 추가",

@@ -579,7 +579,13 @@
     "sortNewest": "החדשים ביותר",
     "sortRecentlyUpdated": "עודכנו לאחרונה",
     "sortPopularity": "הפופולריים ביותר",
-    "sortBy": "מיין לפי"
+    "sortBy": "מיין לפי",
+    "stripePriceId": "מזהה מחיר Stripe (אופציונלי)",
+    "stripePriceIdDesc": "השאר ריק כדי ליצור תמחור מחזורי ב-Stripe באופן אוטומטי.",
+    "payPalPlanId": "מזהה תוכנית PayPal (אופציונלי)",
+    "payPalPlanIdDesc": "השאר ריק כדי ליצור תוכנית חיוב ב-PayPal באופן אוטומטי.",
+    "braintreePlanId": "מזהה תוכנית Braintree",
+    "braintreePlanIdDesc": "נדרש בעת קבלת מנויים מחזוריים באמצעות Braintree."
   },
   "merchelloCollections": {
     "addCollection": "הוסף אוסף",

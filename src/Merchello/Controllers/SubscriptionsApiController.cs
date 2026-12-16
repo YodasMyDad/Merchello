@@ -126,4 +126,16 @@ public class SubscriptionsApiController(
         var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
         return Ok(detail);
     }
+
+    [HttpPost("subscriptions/{id:guid}/sync")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SyncSubscription(Guid id, CancellationToken ct = default)
+    {
+        var result = await subscriptionService.SyncFromProviderAsync(id, ct);
+        if (CrudError(result) is { } err) return err;
+
+        return Ok(result.ResultObject);
+    }
 }

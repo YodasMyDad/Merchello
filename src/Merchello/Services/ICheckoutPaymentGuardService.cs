@@ -53,6 +53,17 @@ public interface ICheckoutPaymentGuardService
         provider.Setting?.IsVaultingEnabled == true;
 
     /// <summary>
+    /// Validates provider-specific subscription prerequisites for subscription products in the basket or invoice
+    /// (e.g. Braintree requires a pre-configured <c>Braintree:PlanId</c> on each subscription product).
+    /// Returns a user-facing error message if invalid, or <see langword="null"/> when ready.
+    /// </summary>
+    Task<string?> ValidateSubscriptionProviderForProductsAsync(
+        RegisteredPaymentProvider provider,
+        Basket? basket,
+        Invoice? invoice,
+        CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Validates that the active checkout session, basket, or authenticated customer owns the invoice.
     /// </summary>
     Task<(bool IsAuthorized, string ErrorMessage)> ValidateInvoiceCheckoutOwnershipAsync(
