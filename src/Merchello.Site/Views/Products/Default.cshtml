@@ -378,7 +378,7 @@
                 }
                 @if (hasRootDescription)
                 {
-                    @Model.ProductRoot.Description.ToTipTapHtml(RichTextRenderer)
+                    @(await Model.ProductRoot.Description.ToTipTapHtmlAsync(RichTextRenderer))
                 }
             </div>
         </section>

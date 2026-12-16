@@ -112,6 +112,40 @@ fi
 echo "not a zip archive" > "${work_dir}/Corrupt.1.0.0.nupkg"
 expect_exit 2 "unreadable package fails closed" bash "${script_dir}/assert-no-sourcemaps.sh" "${work_dir}/Corrupt.1.0.0.nupkg"
 
+echo "assert-package-frontend-assets.sh"
+complete_pkg_dir="${work_dir}/pkg-complete/staticwebassets/App_Plugins/Merchello"
+missing_pkg_dir="${work_dir}/pkg-missing/staticwebassets/App_Plugins/Merchello"
+empty_asset_pkg_dir="${work_dir}/pkg-empty-asset/staticwebassets/App_Plugins/Merchello"
+mkdir -p \
+  "${complete_pkg_dir}/js/checkout" "${complete_pkg_dir}/css" "${complete_pkg_dir}/js/storefront" \
+  "${missing_pkg_dir}/js/checkout" "${missing_pkg_dir}/css" "${missing_pkg_dir}/js/storefront" \
+  "${empty_asset_pkg_dir}/js/checkout" "${empty_asset_pkg_dir}/css" "${empty_asset_pkg_dir}/js/storefront"
+
+echo "export {};" > "${complete_pkg_dir}/merchello.js"
+echo "console.log('checkout');" > "${complete_pkg_dir}/js/checkout/checkout-app.js"
+echo "body{margin:0}" > "${complete_pkg_dir}/css/checkout.css"
+echo "console.log('account');" > "${complete_pkg_dir}/js/storefront/account-portal.js"
+echo "console.log('cart');" > "${complete_pkg_dir}/js/storefront/mini-cart.js"
+
+cp -r "${complete_pkg_dir}/." "${missing_pkg_dir}/"
+rm -f "${missing_pkg_dir}/js/storefront/account-portal.js"
+
+cp -r "${complete_pkg_dir}/." "${empty_asset_pkg_dir}/"
+: > "${empty_asset_pkg_dir}/css/checkout.css"
+
+if make_package "${work_dir}/pkg-complete" "${work_dir}/Complete.1.0.0.nupkg" \
+    && make_package "${work_dir}/pkg-missing" "${work_dir}/MissingAsset.1.0.0.nupkg" \
+    && make_package "${work_dir}/pkg-empty-asset" "${work_dir}/EmptyAsset.1.0.0.nupkg"; then
+  expect_exit 0 "package with all required non-empty frontend assets passes" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/Complete.1.0.0.nupkg"
+  expect_exit 1 "package missing required frontend asset fails" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/MissingAsset.1.0.0.nupkg"
+  expect_exit 1 "package with 0-byte required frontend asset fails" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/EmptyAsset.1.0.0.nupkg"
+else
+  fail "could not build the frontend asset .nupkg fixtures"
+fi
+expect_exit 2 "missing package fails closed" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/does-not-exist.nupkg"
+expect_exit 2 "unreadable package fails closed" bash "${script_dir}/assert-package-frontend-assets.sh" "${work_dir}/Corrupt.1.0.0.nupkg"
+expect_exit 2 "missing argument is a usage error" bash "${script_dir}/assert-package-frontend-assets.sh"
+
 if (( failures > 0 )); then
   echo "${failures} self-test case(s) failed."
   exit 1

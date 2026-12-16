@@ -458,9 +458,11 @@ public class AuditBatchB38AccountSegmentsDiscountsTermsTests
             });
 
         var rendererMock = new Mock<IRichTextRenderer>();
+#pragma warning disable CS0618
         rendererMock
             .Setup(r => r.Render(It.IsAny<string?>()))
             .Throws(new InvalidOperationException("Sync Render must not be invoked from async GetTermsContent."));
+#pragma warning restore CS0618
         rendererMock
             .Setup(r => r.RenderAsync("{\"markup\":\"<p>Store Terms</p>\"}"))
             .ReturnsAsync(new HtmlEncodedString("<p>Store Terms</p>"));
@@ -495,7 +497,23 @@ public class AuditBatchB38AccountSegmentsDiscountsTermsTests
         ok.Value.ShouldNotBeNull();
         ok.Value!.ToString()!.ShouldContain("<p>Store Terms</p>");
         rendererMock.Verify(r => r.RenderAsync("{\"markup\":\"<p>Store Terms</p>\"}"), Times.Once);
+#pragma warning disable CS0618
         rendererMock.Verify(r => r.Render(It.IsAny<string?>()), Times.Never);
+#pragma warning restore CS0618
+    }
+
+    [Fact]
+    public void S04_03_SyncRichTextRenderWrappers_AreMarkedObsolete()
+    {
+        typeof(IRichTextRenderer)
+            .GetMethod(nameof(IRichTextRenderer.Render))!
+            .GetCustomAttributes(typeof(ObsoleteAttribute), inherit: false)
+            .ShouldNotBeEmpty();
+
+        typeof(Merchello.Extensions.RichTextExtensions)
+            .GetMethod(nameof(Merchello.Extensions.RichTextExtensions.ToTipTapHtml))!
+            .GetCustomAttributes(typeof(ObsoleteAttribute), inherit: false)
+            .ShouldNotBeEmpty();
     }
 
     // =========================================================================

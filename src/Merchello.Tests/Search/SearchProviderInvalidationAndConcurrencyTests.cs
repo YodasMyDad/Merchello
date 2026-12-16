@@ -186,6 +186,95 @@ public class SearchProviderInvalidationAndConcurrencyTests
         lucene.IsDisposed.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task S02_04_RefreshCacheAndDispose_DoNotBlockOnInFlightConfigureAsync_AndDisposeStaleProviders()
+    {
+        var originalAssemblies = AssemblyManager.Assemblies.ToArray();
+        try
+        {
+            AssemblyManager.SetAssemblies(
+                originalAssemblies
+                    .Concat([typeof(DelayedConfigureSearchProvider).Assembly])
+                    .Where(a => a != null)
+                    .Distinct()
+                    .ToArray());
+
+            using var host = new InMemoryMerchelloTestHost();
+            var services = new ServiceCollection();
+            services.AddSingleton(host.ScopeProvider);
+            using var serviceProvider = services.BuildServiceProvider();
+
+            var trackingScopeFactory = new TrackingServiceScopeFactory(
+                serviceProvider.GetRequiredService<IServiceScopeFactory>());
+            var extensionManager = new ExtensionManager(trackingScopeFactory);
+
+            using var manager = new SearchProviderManager(
+                extensionManager,
+                trackingScopeFactory,
+                host.ScopeProvider,
+                NullLogger<SearchProviderManager>.Instance);
+
+            var enteredFirstConfigure = new TaskCompletionSource<DelayedConfigureSearchProvider>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirstConfigure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var configureCalls = 0;
+
+            DelayedConfigureSearchProvider.ConfigureGate.Value = async provider =>
+            {
+                if (Interlocked.Increment(ref configureCalls) == 1)
+                {
+                    enteredFirstConfigure.TrySetResult(provider);
+                    await releaseFirstConfigure.Task;
+                }
+            };
+
+            // Start initial load; it will pause inside DelayedConfigureSearchProvider.ConfigureAsync.
+            var loadTask = manager.GetProvidersAsync();
+            var staleProvider = await enteredFirstConfigure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // RefreshCache must return promptly without blocking on in-flight ConfigureAsync I/O.
+            await Task.Run(() => manager.RefreshCache()).WaitAsync(TimeSpan.FromSeconds(2));
+
+            // Release the stale ConfigureAsync call; EnsureLoadedAsync must dispose the stale snapshot and reload.
+            releaseFirstConfigure.TrySetResult();
+            var providers = await loadTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            providers.ShouldContain(p => p.Key == DelayedConfigureSearchProvider.ProviderKey);
+            staleProvider.IsDisposed.ShouldBeTrue();
+            trackingScopeFactory.DisposedScopeCount.ShouldBeGreaterThanOrEqualTo(1);
+            configureCalls.ShouldBeGreaterThanOrEqualTo(2);
+
+            // Also verify Dispose() does not block on in-flight ConfigureAsync and disposes the orphaned candidate cleanly.
+            var enteredDisposeConfigure = new TaskCompletionSource<DelayedConfigureSearchProvider>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDisposeConfigure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var disposePhaseCalls = 0;
+
+            DelayedConfigureSearchProvider.ConfigureGate.Value = async provider =>
+            {
+                if (Interlocked.Increment(ref disposePhaseCalls) == 1)
+                {
+                    enteredDisposeConfigure.TrySetResult(provider);
+                    await releaseDisposeConfigure.Task;
+                }
+            };
+
+            manager.RefreshCache();
+            var loadDuringDispose = manager.GetProvidersAsync();
+            var orphanedProvider = await enteredDisposeConfigure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            await Task.Run(() => manager.Dispose()).WaitAsync(TimeSpan.FromSeconds(2));
+            releaseDisposeConfigure.TrySetResult();
+
+            await Should.ThrowAsync<ObjectDisposedException>(async () =>
+                await loadDuringDispose.WaitAsync(TimeSpan.FromSeconds(5)));
+            orphanedProvider.IsDisposed.ShouldBeTrue();
+        }
+        finally
+        {
+            DelayedConfigureSearchProvider.ConfigureGate.Value = null;
+            AssemblyManager.SetAssemblies(originalAssemblies);
+        }
+    }
+
     private sealed class TrackingServiceScopeFactory(IServiceScopeFactory inner) : IServiceScopeFactory
     {
         private int _disposedScopeCount;

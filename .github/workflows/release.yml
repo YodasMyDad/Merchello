@@ -327,6 +327,7 @@ jobs:
 
           merchello_nupkg="$(find src -type f -path "*/bin/Release/Umbraco.Community.Merchello.${VERSION}.nupkg" -print -quit)"
           bash scripts/ci/assert-no-sourcemaps.sh "${merchello_nupkg}"
+          bash scripts/ci/assert-package-frontend-assets.sh "${merchello_nupkg}"
 
       - name: Smoke-build StarterSite template against local packages
         shell: bash

@@ -67,16 +67,14 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
         "GetPaged",
         "GetAll",
         "Search",
-        "List"
+        "List",
+        "Fetch"
     ];
 
-    private static readonly ImmutableHashSet<string> StoreScopeHelpers = ImmutableHashSet.Create(
+    private static readonly ImmutableHashSet<string> QueryChainStoreScopeMethods = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "ApplyStoreScope",
-        "MatchesStoreScope",
-        "ApplyStoreScopeFilter",
-        "HasStoreAccess",
-        "GetScopeFilter");
+        "ApplyStoreScopeFilter");
 
     // System-wide maintenance / GDPR / migration / seed services that legitimately scan across all stores
     private static readonly ImmutableHashSet<string> ExemptSystemTypes = ImmutableHashSet.Create(
@@ -128,19 +126,14 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
             return;
         }
 
-        // The method is store-scoped when it calls a store-scope helper. Otherwise each query must be filtered on the
-        // StoreId of the entity it reads: an unrelated `request.StoreId == null` elsewhere does not scope `db.Invoices`
-        // (and reading StoreId inside a DTO Select projection never counts as a filter).
+        // Collect explicit StoreId filters per entity type (e.g., `x.StoreId == storeId` or `x.StoreId.MatchesStoreScope(...)`).
+        // Query-chain helpers (`ApplyStoreScope` / `ApplyStoreScopeFilter`) are tracked strictly per IQueryable chain so
+        // scoping one DbSet query in a method never exempts other unscoped queries in the same method.
         var storeFilteredTypes = new List<ITypeSymbol>();
         foreach (var root in context.OperationBlocks)
         {
             foreach (var op in root.DescendantsAndSelf())
             {
-                if (op is IInvocationOperation inv && StoreScopeHelpers.Contains(inv.TargetMethod.Name))
-                {
-                    return;
-                }
-
                 if (op is IPropertyReferenceOperation { Property.Name: "StoreId" } propRef &&
                     IsUsedAsStoreFilter(propRef))
                 {
@@ -169,6 +162,7 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
 
                 var origin = FindSourceStoreScopedDbSet(invocation, localDbSetOrigins);
                 if (origin is null ||
+                    origin.Value.IsScoped ||
                     storeFilteredTypes.Any(filtered => AnalyzerUtilities.InheritsFromOrEquals(origin.Value.EntityType, filtered)))
                 {
                     continue;
@@ -219,9 +213,9 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
         return false;
     }
 
-    private static Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType)> BuildLocalDbSetOriginMap(ImmutableArray<IOperation> roots)
+    private static Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType, bool IsScoped)> BuildLocalDbSetOriginMap(ImmutableArray<IOperation> roots)
     {
-        var map = new Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType)>(SymbolEqualityComparer.Default);
+        var map = new Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType, bool IsScoped)>(SymbolEqualityComparer.Default);
         var changed = true;
         var passes = 0;
 
@@ -235,24 +229,20 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
                 foreach (var op in root.DescendantsAndSelf())
                 {
                     if (op is IVariableDeclaratorOperation declarator &&
-                        declarator.Initializer?.Value is { } initVal &&
-                        !map.ContainsKey(declarator.Symbol))
+                        declarator.Initializer?.Value is { } initVal)
                     {
                         var origin = ResolveOperationDbSetOrigin(initVal, map);
-                        if (origin is not null)
+                        if (origin is not null && MergeLocalOrigin(map, declarator.Symbol, origin.Value))
                         {
-                            map[declarator.Symbol] = origin.Value;
                             changed = true;
                         }
                     }
                     else if (op is ISimpleAssignmentOperation assignment &&
-                             assignment.Target is ILocalReferenceOperation targetLocal &&
-                             !map.ContainsKey(targetLocal.Local))
+                             assignment.Target is ILocalReferenceOperation targetLocal)
                     {
                         var origin = ResolveOperationDbSetOrigin(assignment.Value, map);
-                        if (origin is not null)
+                        if (origin is not null && MergeLocalOrigin(map, targetLocal.Local, origin.Value))
                         {
-                            map[targetLocal.Local] = origin.Value;
                             changed = true;
                         }
                     }
@@ -263,19 +253,40 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
         return map;
     }
 
-    private static (string Name, ITypeSymbol EntityType)? FindSourceStoreScopedDbSet(
+    private static bool MergeLocalOrigin(
+        Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType, bool IsScoped)> map,
+        ILocalSymbol local,
+        (string Name, ITypeSymbol EntityType, bool IsScoped) incoming)
+    {
+        if (!map.TryGetValue(local, out var existing))
+        {
+            map[local] = incoming;
+            return true;
+        }
+
+        if (!existing.IsScoped && incoming.IsScoped)
+        {
+            map[local] = (existing.Name, existing.EntityType, true);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static (string Name, ITypeSymbol EntityType, bool IsScoped)? FindSourceStoreScopedDbSet(
         IInvocationOperation terminalInvocation,
-        Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType)> localOrigins)
+        Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType, bool IsScoped)> localOrigins)
     {
         return ResolveOperationDbSetOrigin(GetQueryReceiver(terminalInvocation), localOrigins);
     }
 
-    private static (string Name, ITypeSymbol EntityType)? ResolveOperationDbSetOrigin(
+    private static (string Name, ITypeSymbol EntityType, bool IsScoped)? ResolveOperationDbSetOrigin(
         IOperation? operation,
-        Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType)> localOrigins)
+        Dictionary<ILocalSymbol, (string Name, ITypeSymbol EntityType, bool IsScoped)> localOrigins)
     {
         var current = operation;
         var visitedLocals = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var sawStoreScopeOnChain = false;
 
         while (current is not null)
         {
@@ -285,14 +296,14 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
             if (current is IPropertyReferenceOperation propRef &&
                 TryGetStoreScopedEntityType(propRef.Type, propRef.Property.Name, out var propertyEntityType))
             {
-                return (propRef.Property.Name, propertyEntityType);
+                return (propRef.Property.Name, propertyEntityType, sawStoreScopeOnChain);
             }
 
             // `db.Set<Invoice>()`
             if (current is IInvocationOperation { TargetMethod.Name: "Set" } setInvocation &&
                 TryGetStoreScopedEntityType(setInvocation.Type, dbSetName: null, out var setEntityType))
             {
-                return ($"Set<{setEntityType.Name}>()", setEntityType);
+                return ($"Set<{setEntityType.Name}>()", setEntityType, sawStoreScopeOnChain);
             }
 
             if (current is ILocalReferenceOperation localRef)
@@ -300,7 +311,7 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
                 if (visitedLocals.Add(localRef.Local) &&
                     localOrigins.TryGetValue(localRef.Local, out var mappedDbSet))
                 {
-                    return mappedDbSet;
+                    return (mappedDbSet.Name, mappedDbSet.EntityType, mappedDbSet.IsScoped || sawStoreScopeOnChain);
                 }
 
                 break;
@@ -308,6 +319,12 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
 
             if (current is IInvocationOperation chained)
             {
+                var methodName = (chained.TargetMethod.ReducedFrom ?? chained.TargetMethod).Name;
+                if (QueryChainStoreScopeMethods.Contains(methodName))
+                {
+                    sawStoreScopeOnChain = true;
+                }
+
                 current = GetQueryReceiver(chained);
                 continue;
             }

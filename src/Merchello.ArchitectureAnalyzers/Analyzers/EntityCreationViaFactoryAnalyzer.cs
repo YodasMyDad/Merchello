@@ -51,7 +51,10 @@ public sealed class EntityCreationViaFactoryAnalyzer : DiagnosticAnalyzer
         "ProductFilterGroup",
         "InventoryMovement",
         "ProductFeed",
-        "ProductBundle"
+        "ProductBundle",
+        "ProductReview",
+        "ReviewInvitation",
+        "ReviewVote"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

@@ -18,7 +18,13 @@ public sealed class NoInMemoryPagingAfterToListAsyncAnalyzer : DiagnosticAnalyze
         "Products",
         "RootProducts",
         "Customers",
-        "Orders");
+        "Orders",
+        "ProductReviews",
+        "ReviewInvitations",
+        "AuditTrailEntries",
+        "AbandonedCheckouts",
+        "GiftCards",
+        "Subscriptions");
 
     private static readonly ImmutableHashSet<string> InMemoryTransformMethods = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -59,10 +65,9 @@ public sealed class NoInMemoryPagingAfterToListAsyncAnalyzer : DiagnosticAnalyze
             return;
         }
 
-        // Scope rule strictly to *Service.cs files per specification
-        var syntaxTree = owningMethod.Locations.Length > 0 ? owningMethod.Locations[0].SourceTree : null;
-        var filePath = syntaxTree?.FilePath ?? string.Empty;
-        if (!filePath.EndsWith("Service.cs", StringComparison.OrdinalIgnoreCase))
+        // Inspect all Merchello production types (services, handlers, extensions, providers, controllers) by symbol
+        var containingNamespace = owningMethod.ContainingType?.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        if (!containingNamespace.StartsWith("Merchello", StringComparison.Ordinal))
         {
             return;
         }
@@ -403,6 +408,12 @@ public sealed class NoInMemoryPagingAfterToListAsyncAnalyzer : DiagnosticAnalyze
         "ProductRoot" => "RootProducts",
         "Customer" => "Customers",
         "Order" => "Orders",
+        "ProductReview" => "ProductReviews",
+        "ReviewInvitation" => "ReviewInvitations",
+        "AuditTrailEntry" => "AuditTrailEntries",
+        "AbandonedCheckout" => "AbandonedCheckouts",
+        "GiftCard" => "GiftCards",
+        "Subscription" => "Subscriptions",
         _ => null
     };
 

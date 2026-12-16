@@ -21,7 +21,8 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "IShippingProviderManager",
         "IExchangeRateProviderManager",
         "IAddressLookupProviderManager",
-        "ISearchProviderManager");
+        "ISearchProviderManager",
+        "IReviewProviderManager");
 
     // Every read on a provider manager is resolved through its per-store cache partition, so every lookup
     // (`Get*`: GetProviderAsync, GetProviderSettingAsync, GetCheckoutPreviewAsync, GetShippingTaxConfigurationAsync, ...;
@@ -36,7 +37,9 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "Shipment",
         "Subscription",
         "DraftOrder",
-        "GiftCard");
+        "GiftCard",
+        "ProductReview",
+        "ReviewInvitation");
 
     // Only calls on an IStoreContext receiver bind a store (see AnalyzerUtilities.HasStoreContextReceiver):
     // `ILogger.BeginScope` does not, and `BeginAllStoresScope` widens the scope instead of binding the entity's store.
@@ -62,7 +65,8 @@ public sealed class RequireStoreScopeOnProviderManagerCallForEntityAnalyzer : Di
         "FulfilmentSyncService",
         "TaxTransactionLifecycleHandler",
         "SubscriptionCheckoutHandler",
-        "UcpOrderWebhookHandler");
+        "UcpOrderWebhookHandler",
+        "ReviewService");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics
         => [DiagnosticDescriptors.RequireStoreScopeOnProviderManagerCallForEntity];

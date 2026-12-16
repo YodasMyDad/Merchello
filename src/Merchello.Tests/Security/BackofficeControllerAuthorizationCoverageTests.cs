@@ -76,6 +76,51 @@ public class BackofficeControllerAuthorizationCoverageTests
         "LocalizationApiController.GetLanguages",
     };
 
+    private static readonly HashSet<string> ReadOnlyGranularPolicies = new(StringComparer.Ordinal)
+    {
+        MerchelloAuthorizationPolicies.CatalogRead,
+        MerchelloAuthorizationPolicies.OrdersRead,
+        MerchelloAuthorizationPolicies.DiscountsRead,
+        MerchelloAuthorizationPolicies.CustomersRead,
+        MerchelloAuthorizationPolicies.ReportsRead,
+        MerchelloAuthorizationPolicies.SettingsRead,
+        MerchelloAuthorizationPolicies.ReviewsRead,
+        MerchelloAuthorizationPolicies.CatalogReadOrOrdersRead,
+        MerchelloAuthorizationPolicies.OrdersReadOrReportsRead,
+        MerchelloAuthorizationPolicies.OrdersReadOrCustomersRead,
+        MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead,
+        MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead,
+        MerchelloAuthorizationPolicies.ReportsReadOrSettingsRead,
+    };
+
+    /// <summary>
+    /// Explicitly audited POST actions that perform read-only diagnostic execution, batch lookup, validation,
+    /// rendering, or preview calculation without mutating persisted state, and therefore legitimately inherit
+    /// or declare a read-only policy. Never add PUT, DELETE, PATCH, or state-mutating POST actions here.
+    /// </summary>
+    private static readonly HashSet<string> AuditedReadOnlyMutatingVerbActions = new(StringComparer.Ordinal)
+    {
+        "ConfigSyncApiController.PreviewImport",
+        "CustomerSegmentsApiController.ValidateCriteria",
+        "EmailConfigurationApiController.PreviewDraft",
+        "HealthChecksApiController.RunCheck",
+        "McpAdminApiController.RunSelfTest",
+        "OrdersApiController.BatchPrintOrders",
+        "ProductFeedsApiController.Validate",
+        "ProductSyncApiController.ValidateImport",
+        "ProductsApiController.GetVariantsByIds",
+        "ProductsApiController.PreviewAddonPrice",
+        "TaxApiController.PreviewCustomItemTax",
+    };
+
+    private static readonly HashSet<string> MutatingHttpMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "POST",
+        "PUT",
+        "DELETE",
+        "PATCH",
+    };
+
     /// <summary>
     /// Explicitly audited public webhook receivers mounted under <c>umbraco/merchello/webhooks/*</c>
     /// that authenticate via cryptographic webhook signatures rather than backoffice cookie sessions.
@@ -199,6 +244,87 @@ public class BackofficeControllerAuthorizationCoverageTests
             $"Backoffice actions missing granular [Authorize(Policy = ...)] attribute: {string.Join(", ", uncoveredActions)}");
         staleAllowlistEntries.ShouldBeEmpty(
             $"AuditedAllowlist contains stale entries that no longer match any action: {string.Join(", ", staleAllowlistEntries)}");
+    }
+
+    [Fact]
+    public void AllMutatingBackofficeControllerActions_MustNotRelySolelyOnReadOnlyPolicies()
+    {
+        var assemblies = MerchelloAssemblyNames
+            .Select(Assembly.Load)
+            .Distinct()
+            .ToList();
+
+        var controllers = assemblies
+            .SelectMany(a => a.GetTypes())
+            .Where(t => !t.IsAbstract && typeof(MerchelloApiControllerBase).IsAssignableFrom(t))
+            .OrderBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+
+        var readOnlyMutatingActions = new List<string>();
+        var discoveredMutatingActionKeys = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var controller in controllers)
+        {
+            var classPolicies = controller
+                .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                .Select(a => a.Policy)
+                .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                            !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                .ToList();
+
+            var actions = controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => !m.IsSpecialName &&
+                            m.DeclaringType != typeof(ControllerBase) &&
+                            m.DeclaringType != typeof(object) &&
+                            m.GetCustomAttributes(inherit: true).OfType<IActionHttpMethodProvider>().Any());
+
+            foreach (var action in actions)
+            {
+                var methods = action
+                    .GetCustomAttributes(inherit: true)
+                    .OfType<IActionHttpMethodProvider>()
+                    .SelectMany(p => p.HttpMethods)
+                    .ToList();
+
+                if (!methods.Any(MutatingHttpMethods.Contains))
+                {
+                    continue;
+                }
+
+                var actionKey = $"{controller.Name}.{action.Name}";
+                discoveredMutatingActionKeys.Add(actionKey);
+
+                if (AuditedAllowlist.Contains(actionKey) ||
+                    AuditedReadOnlyMutatingVerbActions.Contains(actionKey))
+                {
+                    continue;
+                }
+
+                var actionPolicies = action
+                    .GetCustomAttributes<AuthorizeAttribute>(inherit: true)
+                    .Select(a => a.Policy)
+                    .Where(p => !string.IsNullOrWhiteSpace(p) &&
+                                !string.Equals(p, MerchelloAuthorizationPolicies.SectionAccessMerchello, StringComparison.Ordinal))
+                    .ToList();
+
+                var granularPolicies = classPolicies.Concat(actionPolicies).Distinct(StringComparer.Ordinal).ToList();
+                if (granularPolicies.Count > 0 && granularPolicies.All(p => ReadOnlyGranularPolicies.Contains(p!)))
+                {
+                    readOnlyMutatingActions.Add($"{actionKey} [{string.Join(",", methods)}] -> {string.Join(", ", granularPolicies)}");
+                }
+            }
+        }
+
+        var staleReadOnlyAllowlist = AuditedReadOnlyMutatingVerbActions
+            .Where(entry => !discoveredMutatingActionKeys.Contains(entry))
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        readOnlyMutatingActions.ShouldBeEmpty(
+            $"Mutating backoffice actions must not rely solely on *Read policies: {string.Join("; ", readOnlyMutatingActions)}");
+        staleReadOnlyAllowlist.ShouldBeEmpty(
+            $"AuditedReadOnlyMutatingVerbActions contains stale entries: {string.Join(", ", staleReadOnlyAllowlist)}");
     }
 
     [Fact]
