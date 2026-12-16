@@ -132,21 +132,26 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         var configService = _fixture.GetService<IEmailConfigurationService>();
 
         var firstRun = await presetsService.CreateStarterConfigurationsAsync();
-        firstRun.CreatedCount.ShouldBe(23);
+        firstRun.CreatedCount.ShouldBe(28);
         firstRun.SkippedExistingCount.ShouldBe(0);
 
         var allConfigs = (await configService.QueryAsync(new EmailConfigurationQueryParameters { Page = 1, PageSize = 100 })).Items.ToList();
-        allConfigs.Count.ShouldBe(23);
+        allConfigs.Count.ShouldBe(28);
         allConfigs.All(c => !c.Enabled).ShouldBeTrue();
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.PaymentFailed && c.TemplatePath == "PaymentFailed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CheckoutAbandonedFirst && c.TemplatePath == "AbandonedCartFirst.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReviewRequest && c.TemplatePath == "ReviewRequest.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CustomerMarketingConfirmation && c.TemplatePath == "CustomerMarketingConfirmation.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRequested && c.TemplatePath == "ReturnRequested.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnApproved && c.TemplatePath == "ReturnApproved.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRejected && c.TemplatePath == "ReturnRejected.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnReceived && c.TemplatePath == "ReturnReceived.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ReturnRefunded && c.TemplatePath == "ReturnRefunded.cshtml");
 
-        // Second run must skip all 23 existing topics cleanly
+        // Second run must skip all 28 existing topics cleanly
         var secondRun = await presetsService.CreateStarterConfigurationsAsync();
         secondRun.CreatedCount.ShouldBe(0);
-        secondRun.SkippedExistingCount.ShouldBe(23);
+        secondRun.SkippedExistingCount.ShouldBe(28);
     }
 
     [Fact]

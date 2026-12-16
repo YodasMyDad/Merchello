@@ -171,6 +171,7 @@ nav:
   - Operations & Growth:
     - Orders & B2B Quotes:
       - Orders Overview: orders/orders-overview.md
+      - Returns & Exchanges (RMA): orders/returns-and-rma.md
       - Draft Orders & B2B Quotes: orders/draft-orders-and-quotes.md
       - Manual Orders: orders/manual-orders.md
       - Custom Statuses, PDFs & Exports: orders/custom-statuses-and-documents.md

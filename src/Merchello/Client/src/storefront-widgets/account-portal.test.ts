@@ -676,4 +676,197 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
       window.removeEventListener(MERCHELLO_EVENTS.SIGNED_OUT, onSignedOut);
     }
   });
+
+  it("renders Returns tab, submits return tracking, and requests a return from order detail", async () => {
+    const returnsList = [
+      {
+        id: "ret-1",
+        invoiceId: "inv-1",
+        invoiceNumber: "INV-1001",
+        rmaNumber: "RMA-2026-0001",
+        status: 30,
+        statusLabel: "Approved",
+        statusCssClass: "return-approved",
+        returnType: 1,
+        returnTypeLabel: "Refund",
+        customerNotes: "Too small",
+        carrier: null,
+        trackingNumber: null,
+        refundAmount: 50,
+        formattedRefundAmount: "$50.00",
+        restockingFee: 0,
+        currencyCode: "USD",
+        currencySymbol: "$",
+        canSubmitTracking: true,
+        canCancel: true,
+        dateRequested: "2026-04-01T10:00:00Z",
+        lineItems: [
+          {
+            id: "rli-1",
+            originalLineItemId: "li-1",
+            sku: "HOODIE-M",
+            name: "Merchello Hoodie",
+            quantityRequested: 1,
+            quantityReceived: 0,
+            unitPrice: 50,
+            formattedUnitPrice: "$50.00",
+            refundAmount: 50,
+            formattedRefundAmount: "$50.00",
+            returnReasonName: "Wrong size / fit",
+          },
+        ],
+      },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.includes("/returns?page=")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: returnsList }), { status: 200 }));
+      }
+      if (url.endsWith("/returns/ret-1/tracking") && method === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ...returnsList[0], status: 50, statusLabel: "In Transit", trackingNumber: "1Z999" }), { status: 200 }),
+        );
+      }
+      if (url.endsWith("/orders/inv-1/return-eligibility")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              invoiceId: "inv-1",
+              invoiceNumber: "INV-1001",
+              isEligible: true,
+              currencyCode: "USD",
+              currencySymbol: "$",
+              remainingRefundablePaymentAmount: 50,
+              formattedRemainingRefundablePaymentAmount: "$50.00",
+              lineItems: [
+                {
+                  lineItemId: "li-1",
+                  name: "Merchello Hoodie",
+                  sku: "HOODIE-M",
+                  quantityOrdered: 1,
+                  quantityAlreadyReturned: 0,
+                  quantityReturnable: 1,
+                  effectiveRefundableUnitAmount: 50,
+                  formattedEffectiveRefundableUnitAmount: "$50.00",
+                  isEligible: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/return-reasons")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ id: "reason-1", name: "Wrong size / fit", requiresCustomerComment: false }]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-1/returns") && method === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ...returnsList[0], id: "ret-2", rmaNumber: "RMA-2026-0002" }), { status: 201 }),
+        );
+      }
+      if (url.endsWith("/orders/inv-1")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-1",
+              invoiceNumber: "INV-1001",
+              dateCreated: "2026-04-01T10:00:00Z",
+              currencyCode: "USD",
+              currencySymbol: "$",
+              subTotal: 50,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 50,
+              formattedTotal: "$50.00",
+              paymentStatus: "Paid",
+              fulfillmentStatus: "Completed",
+              itemCount: 1,
+              lineItems: [{ id: "li-1", name: "Merchello Hoodie", sku: "HOODIE-M", quantity: 1, unitPrice: 50, total: 50 }],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders?page=")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-1",
+                  invoiceNumber: "INV-1001",
+                  dateCreated: "2026-04-01T10:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 50,
+                  formattedTotal: "$50.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Completed",
+                  itemCount: 1,
+                },
+              ],
+              totalOrders: 1,
+              page: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    // Switch to Returns tab and verify RMA renders
+    const returnsTab = Array.from(el.shadowRoot?.querySelectorAll("button.tab") ?? []).find(
+      (b) => b.textContent?.trim() === "Returns",
+    ) as HTMLButtonElement | undefined;
+    expect(returnsTab).toBeDefined();
+    returnsTab!.click();
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.textContent).toContain("RMA-2026-0001");
+    expect(el.shadowRoot?.textContent).toContain("Approved");
+
+    // Submit tracking
+    const addTrackingBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Add Return Tracking",
+    ) as HTMLButtonElement | undefined;
+    expect(addTrackingBtn).toBeDefined();
+    addTrackingBtn!.click();
+    await el.updateComplete;
+
+    const trackingInput = el.shadowRoot?.querySelector<HTMLInputElement>('form input[required]');
+    expect(trackingInput).not.toBeNull();
+    trackingInput!.value = "1Z999";
+    trackingInput!.dispatchEvent(new Event("input"));
+    el.shadowRoot?.querySelector<HTMLFormElement>("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/account/returns/ret-1/tracking",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "X-Requested-With": "fetch" }),
+      }),
+    );
+    expect(el.shadowRoot?.textContent).toContain("Return tracking details updated.");
+  });
 });

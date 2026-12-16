@@ -21,6 +21,7 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 | **21 Drop-In Storefront Widgets &amp; Customer Account Portal** | **Shipped** | [Widgets Overview](../widgets/index.md) &middot; [Account Portal](../storefront/drop-in-widgets.md) |
 | **Draft Orders &amp; B2B Quotes** | **Shipped** | [Draft Orders &amp; Quotes](../orders/draft-orders-and-quotes.md) |
 | **Custom Order Statuses &amp; PDF/CSV/XML Templates** | **Shipped** | [Custom Statuses &amp; Documents](../orders/custom-statuses-and-documents.md) |
+| **Returns, Exchanges &amp; Item-Level Refunds (RMA)** | **Shipped** | [Returns &amp; Exchanges (RMA)](../orders/returns-and-rma.md) |
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
 | **Headless Catalog API &amp; Pluggable Search (`Lucene`/`Database`)** | **Shipped** | [Headless Catalog &amp; Search](../products/product-search.md) |
 | **Agency DevOps (`uSync`, `Deploy`, JSON Config Sync, `Testing`)** | **Shipped** | [Config Sync &amp; DevOps](../extending/config-sync-and-devops.md) &middot; [Testing](../extending/automated-testing.md) |
@@ -31,9 +32,6 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 ## Remaining Post-Parity Roadmap (`4.x+`)
 
 The following scaffolded EF Core capabilities and enterprise differentiators target follow-up `4.x+` releases after `4.7.0` platform parity (including native Umbraco Search provider, Umbraco 19 Core Segments integration, and reusable Library block rendering). Full architectural specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
-
-### Returns / RMA
-Line-item self-service and staff RMA workflow (`Return`, `ReturnLineItem`, `ReturnReason` tables already scaffolded) with condition grading, warehouse restocking, restocking fees, and refund/exchange/store-credit resolution.
 
 ### Full Domain Audit Trail UI
 `AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x+` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.

@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Тестер потоків UCP",
-    "reviews": "Відгуки"
+    "reviews": "Відгуки",
+    "returns": "Повернення"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Дозволи Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Немає в наявності",
     "pastDue": "Протерміновано",
     "trialing": "Пробний період",
-    "chargedBack": "Чарджбек"
+    "chargedBack": "Чарджбек",
+    "requested": "Запитано",
+    "approved": "Схвалено",
+    "rejected": "Відхилено",
+    "received": "Отримано"
   }
 }

@@ -7,6 +7,7 @@ import { manifests as automate } from "@automate/manifest.js";
 import { manifests as section } from "@section/manifest.js";
 import { manifests as tree } from "@tree/manifest.js";
 import { manifests as orders } from "@orders/manifest.js";
+import { manifests as returns } from "@returns/manifest.js";
 import { manifests as outstanding } from "@outstanding/manifest.js";
 import { manifests as abandonedCheckouts } from "@abandoned-checkouts/manifest.js";
 import { manifests as products } from "@products/manifest.js";
@@ -61,6 +62,7 @@ export const manifests: Array<UmbExtensionManifest> = [
   ...section,
   ...tree,
   ...orders,
+  ...returns,
   ...outstanding,
   ...abandonedCheckouts,
   ...products,

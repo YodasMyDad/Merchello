@@ -39,6 +39,7 @@ using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Returns.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -105,6 +106,7 @@ public class MerchelloAIToolsTests
         services.AddScoped(_ => new Mock<IMcpProviderInspectorService>().Object);
         services.AddScoped(_ => new Mock<IDataSyncService>().Object);
         services.AddScoped(_ => new Mock<IMcpProposalService>().Object);
+        services.AddScoped(_ => new Mock<IReturnService>().Object);
         services.AddSingleton(Options.Create(new MerchelloSettings()));
 
         // Discover every IAITool and IAIEntityAdapter in Merchello.AI and register as Singleton
@@ -117,8 +119,8 @@ public class MerchelloAIToolsTests
             .Where(t => !t.IsAbstract && typeof(IAIEntityAdapter).IsAssignableFrom(t))
             .ToList();
 
-        toolTypes.Count.ShouldBe(25);
-        adapterTypes.Count.ShouldBe(6);
+        toolTypes.Count.ShouldBe(27);
+        adapterTypes.Count.ShouldBe(7);
 
         foreach (var type in toolTypes.Concat(adapterTypes))
         {

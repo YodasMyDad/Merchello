@@ -37,6 +37,7 @@ export type SettingsTabKey =
   | "ucp"
   | "mcp"
   | "order-statuses"
+  | "return-reasons"
   | "document-templates"
   | "search"
   | "config-sync";

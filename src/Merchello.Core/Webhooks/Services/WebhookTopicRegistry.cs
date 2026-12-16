@@ -484,6 +484,56 @@ public class WebhookTopicRegistry : IWebhookTopicRegistry
             Description = "Triggered when a subscription reaches the end of its lifecycle",
             Category = "Subscriptions",
             SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000090","planName":"Monthly Coffee Box","providerSubscriptionId":"sub_1234567890","status":"Ended"}"""
+        },
+
+        // Returns (RMA)
+        [Constants.WebhookTopics.ReturnRequested] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRequested,
+            DisplayName = "Return Requested",
+            Description = "Triggered when a customer or staff member creates a return (RMA) request",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","customerId":"0194f2b0-0000-7000-8000-000000000020","status":"Requested","returnType":"Refund","refundAmount":49.99,"currencyCode":"USD","itemCount":1,"dateRequested":"2026-01-15T12:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnApproved] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnApproved,
+            DisplayName = "Return Approved",
+            Description = "Triggered when a return request is approved",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Approved","returnType":"Refund","approvedBy":"Support Team","carrier":"UPS","trackingNumber":"1Z999AA10123456784","dateApproved":"2026-01-15T13:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnRejected] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRejected,
+            DisplayName = "Return Rejected",
+            Description = "Triggered when a return request is rejected",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Rejected","rejectionReason":"Outside return window","dateRejected":"2026-01-15T13:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnReceived] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnReceived,
+            DisplayName = "Return Received",
+            Description = "Triggered when returned items are received and graded at the warehouse",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Received","receivedQuantity":1,"refundAmount":49.99,"currencyCode":"USD","dateReceived":"2026-01-18T10:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnRefunded] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnRefunded,
+            DisplayName = "Return Settled / Refunded",
+            Description = "Triggered when a return refund, store credit, or exchange is settled",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","status":"Completed","returnType":"Refund","refundAmount":49.99,"restockingFee":0.00,"currencyCode":"USD","refundAmountInStoreCurrency":49.99,"refundPaymentId":"0194f2b0-0000-7000-8000-000000000004","giftCardId":null,"exchangeInvoiceId":null,"dateCompleted":"2026-01-18T11:00:00Z"}"""
+        },
+        [Constants.WebhookTopics.ReturnStatusChanged] = new WebhookTopic
+        {
+            Key = Constants.WebhookTopics.ReturnStatusChanged,
+            DisplayName = "Return Status Changed",
+            Description = "Triggered when a return transitions status",
+            Category = "Returns",
+            SamplePayload = """{"id":"0194f2b0-0000-7000-8000-000000000100","rmaNumber":"RMA-20260115-ABC123","invoiceId":"0194f2b0-0000-7000-8000-000000000002","previousStatus":"Approved","newStatus":"InTransit","reason":null}"""
         }
     };
 

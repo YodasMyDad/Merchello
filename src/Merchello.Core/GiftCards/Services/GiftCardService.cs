@@ -135,11 +135,17 @@ public class GiftCardService(
                 {
                     var tx = giftCardFactory.CreateTransaction(
                         card.Id,
-                        GiftCardTransactionType.Activation,
+                        parameters.ReturnId.HasValue ? GiftCardTransactionType.Refund : GiftCardTransactionType.Activation,
                         card.InitialBalance,
                         card.CurrentBalance,
                         invoiceId: card.SourceInvoiceId,
-                        description: "Gift card issued and activated",
+                        returnId: parameters.ReturnId,
+                        description: parameters.ReturnId.HasValue
+                            ? (parameters.PersonalMessage ?? "Store credit issued for return")
+                            : "Gift card issued and activated",
+                        transactionReference: parameters.ReturnId.HasValue
+                            ? $"return-credit-{parameters.ReturnId.Value:N}"
+                            : null,
                         performedBy: parameters.PerformedBy);
                     db.GiftCardTransactions.Add(tx);
                 }

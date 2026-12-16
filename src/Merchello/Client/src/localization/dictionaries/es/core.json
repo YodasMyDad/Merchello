@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Probador de flujo UCP",
-    "reviews": "Reseñas"
+    "reviews": "Reseñas",
+    "returns": "Devoluciones"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permisos de Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Agotado",
     "pastDue": "Pago vencido",
     "trialing": "En prueba",
-    "chargedBack": "Contracargo"
+    "chargedBack": "Contracargo",
+    "requested": "Solicitado",
+    "approved": "Aprobado",
+    "rejected": "Rechazado",
+    "received": "Recibido"
   }
 }

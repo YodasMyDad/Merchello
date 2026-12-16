@@ -89,6 +89,9 @@ public static class MerchelloAutomateConstants
         public const string DiscountStatusesOptional =
             """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Draft", "value": "Draft" }, { "name": "Active", "value": "Active" }, { "name": "Scheduled", "value": "Scheduled" }, { "name": "Expired", "value": "Expired" }, { "name": "Disabled", "value": "Disabled" }] }]""";
 
+        public const string ReturnTypesOptional =
+            """[{ "alias": "placeholder", "value": "Any return type" }, { "alias": "items", "value": [{ "name": "Refund", "value": "Refund" }, { "name": "Exchange", "value": "Exchange" }, { "name": "Store Credit", "value": "StoreCredit" }] }]""";
+
         public const string StorePickerTriggerOptional =
             """[{ "alias": "allowEmpty", "value": true }, { "alias": "emptyLabel", "value": "Any store" }]""";
 
@@ -185,6 +188,10 @@ public static class MerchelloAutomateConstants
         public const string SubscriptionCreated = "merchello.subscriptionCreated";
         public const string SubscriptionRenewed = "merchello.subscriptionRenewed";
         public const string SubscriptionCancelled = "merchello.subscriptionCancelled";
+        public const string ReturnRequested = "merchello.returnRequested";
+        public const string ReturnApproved = "merchello.returnApproved";
+        public const string ReturnReceived = "merchello.returnReceived";
+        public const string ReturnRefunded = "merchello.returnRefunded";
     }
 
     public static class ActionAliases

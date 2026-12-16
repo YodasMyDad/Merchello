@@ -6,6 +6,7 @@ namespace Merchello.Core.Returns.Models;
 public class Return
 {
     public Guid Id { get; set; } = GuidExtensions.NewSequentialGuid;
+    public Guid? StoreId { get; set; }
     public Guid InvoiceId { get; set; }
     public virtual Invoice? Invoice { get; set; }
     public Guid? OrderId { get; set; }
@@ -24,6 +25,7 @@ public class Return
     // Processing details
     public string? ApprovedBy { get; set; }
     public string? RejectionReason { get; set; }
+    public string? CancellationReason { get; set; }
     public string? TrackingNumber { get; set; }
     public string? Carrier { get; set; }
 
@@ -37,6 +39,7 @@ public class Return
     public Guid? RefundPaymentId { get; set; }
     public virtual Payment? RefundPayment { get; set; }
     public Guid? GiftCardId { get; set; }
+    public Guid? ExchangeInvoiceId { get; set; }
 
     // Line items
     public virtual ICollection<ReturnLineItem>? LineItems { get; set; }
@@ -47,6 +50,7 @@ public class Return
     public DateTime? DateRejected { get; set; }
     public DateTime? DateReceived { get; set; }
     public DateTime? DateCompleted { get; set; }
+    public DateTime? DateCancelled { get; set; }
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;
     public DateTime DateUpdated { get; set; } = DateTime.UtcNow;
 

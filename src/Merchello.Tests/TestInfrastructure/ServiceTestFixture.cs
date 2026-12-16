@@ -110,6 +110,9 @@ using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Services;
+using Merchello.Core.Returns.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Providers;
@@ -529,6 +532,8 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<PaymentFactory>();
         services.AddSingleton<InventoryMovementFactory>();
         services.AddSingleton<DiscountFactory>();
+        services.AddSingleton<ReturnFactory>();
+        services.AddScoped<IReturnService, ReturnService>();
         services.AddSingleton<DownloadLinkFactory>();
         services.AddSingleton<AuditTrailEntryFactory>();
         services.AddSingleton<McpOAuthClientFactory>();

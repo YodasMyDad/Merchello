@@ -39,6 +39,7 @@ export default defineConfig({
       "@product-types": resolve(__dirname, "src/product-types"),
       "@products": resolve(__dirname, "src/products"),
       "@providers": resolve(__dirname, "src/providers"),
+      "@returns": resolve(__dirname, "src/returns"),
       "@reviews": resolve(__dirname, "src/reviews"),
       "@seed-data": resolve(__dirname, "src/seed-data"),
       "@section": resolve(__dirname, "src/section"),

@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Tester toku UCP",
-    "reviews": "Recenze"
+    "reviews": "Recenze",
+    "returns": "Vrácení zboží"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Oprávnění Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Není skladem",
     "pastDue": "Po splatnosti",
     "trialing": "Zkušební období",
-    "chargedBack": "Zpětně zaúčtováno"
+    "chargedBack": "Zpětně zaúčtováno",
+    "requested": "Vyžádáno",
+    "approved": "Schváleno",
+    "rejected": "Zamítnuto",
+    "received": "Přijato"
   }
 }

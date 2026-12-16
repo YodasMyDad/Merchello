@@ -73,7 +73,7 @@ public class MerchelloAutomatePhase2Tests
             .Where(t => !t.IsAbstract && typeof(IAction).IsAssignableFrom(t))
             .ToList();
 
-        triggers.Count.ShouldBe(36);
+        triggers.Count.ShouldBe(40);
         actions.Count.ShouldBe(30);
 
         var financialActions = actions

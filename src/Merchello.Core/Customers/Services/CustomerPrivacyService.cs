@@ -2027,6 +2027,7 @@ public class CustomerPrivacyService(
                 ret.CustomerNotes = string.Empty;
                 ret.StaffNotes = null;
                 ret.RejectionReason = null;
+                ret.CancellationReason = null;
                 ret.ExtendedData = [];
                 ret.DateUpdated = anonymizedAtUtc;
 

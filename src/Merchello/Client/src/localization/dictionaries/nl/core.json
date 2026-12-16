@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP-flowtester",
-    "reviews": "Beoordelingen"
+    "reviews": "Beoordelingen",
+    "returns": "Retouren"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rechten"
@@ -397,6 +398,10 @@
     "outOfStock": "Niet op voorraad",
     "pastDue": "Vervallen",
     "trialing": "Proefperiode",
-    "chargedBack": "Teruggeboekt (Chargeback)"
+    "chargedBack": "Teruggeboekt (Chargeback)",
+    "requested": "Aangevraagd",
+    "approved": "Goedgekeurd",
+    "rejected": "Afgewezen",
+    "received": "Ontvangen"
   }
 }

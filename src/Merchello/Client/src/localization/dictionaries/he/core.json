@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "פרוטוקול המסחר האוניברסלי (UCP)",
     "settingsUcpFlowTesterHeadline": "בודק תהליכי UCP",
-    "reviews": "ביקורות"
+    "reviews": "ביקורות",
+    "returns": "החזרות"
   },
   "user": {
     "permissionsEntityGroup_merchello": "הרשאות Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "אזל מהמלאי",
     "pastDue": "בפיגור תשלום",
     "trialing": "בתקופת ניסיון",
-    "chargedBack": "הכחשת עסקה"
+    "chargedBack": "הכחשת עסקה",
+    "requested": "התבקש",
+    "approved": "אושר",
+    "rejected": "נדחה",
+    "received": "התקבל"
   }
 }

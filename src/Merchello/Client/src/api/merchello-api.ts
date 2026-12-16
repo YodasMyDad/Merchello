@@ -9,6 +9,24 @@ import type {
   StoreReviewSummaryDto,
   TestReviewProviderResultDto,
 } from "@reviews/types/review.types.js";
+import type {
+  ApproveReturnDto,
+  CancelReturnDto,
+  CreateReturnReasonDto,
+  CreateReturnRequestDto,
+  MarkReturnInTransitDto,
+  ProcessReturnRefundDto,
+  ReceiveReturnDto,
+  RejectReturnDto,
+  RestockReturnItemsDto,
+  ReturnDetailDto,
+  ReturnEligibilityDto,
+  ReturnListItemDto,
+  ReturnPageDto,
+  ReturnQueryParams,
+  ReturnReasonDto,
+  UpdateReturnReasonDto,
+} from "@returns/types/return.types.js";
 
 // Simple API service - no code generation needed
 
@@ -4030,4 +4048,61 @@ export const MerchelloApi = {
 
   importStoreConfig: (request: ConfigSyncImportRequestDto) =>
     apiPost<ConfigSyncDiffResultDto>('config-sync/import', request),
+
+  // ============================================
+  // Returns / RMA API (Phase 5)
+  // ============================================
+
+  getReturns: (params?: ReturnQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<ReturnPageDto>(`returns${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getReturn: (id: string) =>
+    apiGet<ReturnDetailDto>(`returns/${encodeURIComponent(id)}`),
+
+  getReturnByRmaNumber: (rmaNumber: string) =>
+    apiGet<ReturnDetailDto>(`returns/by-rma/${encodeURIComponent(rmaNumber)}`),
+
+  getInvoiceReturns: (invoiceId: string) =>
+    apiGet<ReturnListItemDto[]>(`invoices/${encodeURIComponent(invoiceId)}/returns`),
+
+  getReturnEligibility: (invoiceId: string) =>
+    apiGet<ReturnEligibilityDto>(`invoices/${encodeURIComponent(invoiceId)}/return-eligibility`),
+
+  createReturn: (invoiceId: string, dto: CreateReturnRequestDto) =>
+    apiPost<ReturnDetailDto>(`invoices/${encodeURIComponent(invoiceId)}/returns`, dto),
+
+  approveReturn: (id: string, dto?: ApproveReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/approve`, dto ?? {}),
+
+  rejectReturn: (id: string, dto: RejectReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/reject`, dto),
+
+  markReturnInTransit: (id: string, dto: MarkReturnInTransitDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/in-transit`, dto),
+
+  receiveReturn: (id: string, dto: ReceiveReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/receive`, dto),
+
+  processReturnRefund: (id: string, dto?: ProcessReturnRefundDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/refund`, dto ?? {}),
+
+  restockReturnItems: (id: string, dto?: RestockReturnItemsDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/restock`, dto ?? {}),
+
+  cancelReturn: (id: string, dto: CancelReturnDto) =>
+    apiPost<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/cancel`, dto),
+
+  getReturnReasons: (activeOnly = false) =>
+    apiGet<ReturnReasonDto[]>(`return-reasons${activeOnly ? '?activeOnly=true' : ''}`),
+
+  createReturnReason: (dto: CreateReturnReasonDto) =>
+    apiPost<ReturnReasonDto>('return-reasons', dto),
+
+  updateReturnReason: (id: string, dto: UpdateReturnReasonDto) =>
+    apiPut<ReturnReasonDto>(`return-reasons/${encodeURIComponent(id)}`, dto),
+
+  deleteReturnReason: (id: string) =>
+    apiDelete(`return-reasons/${encodeURIComponent(id)}`),
 };

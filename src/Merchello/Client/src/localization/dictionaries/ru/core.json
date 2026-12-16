@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Тестирование потоков UCP",
-    "reviews": "Отзывы"
+    "reviews": "Отзывы",
+    "returns": "Возвраты"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Права доступа Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Нет в наличии",
     "pastDue": "Просрочен платёж",
     "trialing": "Пробный период",
-    "chargedBack": "Чарджбэк"
+    "chargedBack": "Чарджбэк",
+    "requested": "Запрошен",
+    "approved": "Одобрен",
+    "rejected": "Отклонён",
+    "received": "Получен"
   }
 }

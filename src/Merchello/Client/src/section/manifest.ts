@@ -18,6 +18,7 @@ import {
   MERCHELLO_PRODUCT_TYPES_ENTITY_TYPE,
   MERCHELLO_PRODUCTS_ENTITY_TYPE,
   MERCHELLO_PROVIDERS_ENTITY_TYPE,
+  MERCHELLO_RETURNS_ENTITY_TYPE,
   MERCHELLO_REVIEWS_ENTITY_TYPE,
   MERCHELLO_ROOT_ENTITY_TYPE,
   MERCHELLO_SHIPPING_ENTITY_TYPE,
@@ -119,6 +120,21 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "#merchello_orders",
       icon: "icon-receipt-dollar",
       entityType: MERCHELLO_ORDERS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_SALES_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.Returns",
+    name: "Returns Menu Item",
+    weight: 475,
+    meta: {
+      label: "#merchello_returns",
+      icon: "icon-undo",
+      entityType: MERCHELLO_RETURNS_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [

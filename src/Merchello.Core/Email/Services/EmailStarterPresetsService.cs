@@ -176,7 +176,42 @@ public class EmailStarterPresetsService(
             TemplatePath: "ReviewRequest.cshtml",
             ToExpression: "{{customerEmail}}",
             SubjectExpression: "Quick reminder: share a review of your {{store.name}} order",
-            Description: "Follow-up reminder email sent once if the buyer has not yet reviewed their order.")
+            Description: "Follow-up reminder email sent once if the buyer has not yet reviewed their order."),
+        new(
+            Name: "Return Requested",
+            Topic: Constants.EmailTopics.ReturnRequested,
+            TemplatePath: "ReturnRequested.cshtml",
+            ToExpression: "{{return.invoice.billingAddress.email}}",
+            SubjectExpression: "Return Request {{return.rmaNumber}} Received",
+            Description: "Confirms receipt of a customer's return request (RMA)."),
+        new(
+            Name: "Return Approved",
+            Topic: Constants.EmailTopics.ReturnApproved,
+            TemplatePath: "ReturnApproved.cshtml",
+            ToExpression: "{{return.invoice.billingAddress.email}}",
+            SubjectExpression: "Return {{return.rmaNumber}} Approved",
+            Description: "Notifies the customer that their return request has been approved with shipping details."),
+        new(
+            Name: "Return Rejected",
+            Topic: Constants.EmailTopics.ReturnRejected,
+            TemplatePath: "ReturnRejected.cshtml",
+            ToExpression: "{{return.invoice.billingAddress.email}}",
+            SubjectExpression: "Update on Return Request {{return.rmaNumber}}",
+            Description: "Informs the customer if their return request could not be approved."),
+        new(
+            Name: "Return Received",
+            Topic: Constants.EmailTopics.ReturnReceived,
+            TemplatePath: "ReturnReceived.cshtml",
+            ToExpression: "{{return.invoice.billingAddress.email}}",
+            SubjectExpression: "We Received Your Return {{return.rmaNumber}}",
+            Description: "Confirms that returned items have arrived and been inspected."),
+        new(
+            Name: "Return Settled / Refunded",
+            Topic: Constants.EmailTopics.ReturnRefunded,
+            TemplatePath: "ReturnRefunded.cshtml",
+            ToExpression: "{{return.invoice.billingAddress.email}}",
+            SubjectExpression: "Return {{return.rmaNumber}} Completed",
+            Description: "Confirms refund, store credit, or exchange settlement for a completed return.")
     ];
 
     public IReadOnlyList<EmailStarterPresetDefinition> GetStarterPresets() => Presets;

@@ -1,0 +1,356 @@
+import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { MerchelloApi } from "@api/merchello-api.js";
+import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { localizeTerm } from "@localization/utils/localize.js";
+import {
+  ReturnLineItemCondition,
+  isConditionResellable,
+} from "@returns/types/return.types.js";
+import type {
+  ReceiveReturnModalData,
+  ReceiveReturnModalValue,
+} from "@returns/modals/receive-return-modal.token.js";
+
+interface ReceiveLineState {
+  quantityReceived: number;
+  condition: ReturnLineItemCondition;
+  shouldRestock: boolean;
+}
+
+@customElement("merchello-receive-return-modal")
+export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
+  ReceiveReturnModalData,
+  ReceiveReturnModalValue
+> {
+  @state() private _items: Record<string, ReceiveLineState> = {};
+  @state() private _autoRestock = true;
+  @state() private _staffNotes = "";
+  @state() private _isSaving = false;
+  @state() private _errorMessage: string | null = null;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    const ret = this.data?.returnData;
+    if (!ret) return;
+
+    this._staffNotes = ret.staffNotes ?? "";
+    const next: Record<string, ReceiveLineState> = {};
+    for (const li of ret.lineItems) {
+      const defaultCondition =
+        li.condition !== ReturnLineItemCondition.Unknown
+          ? li.condition
+          : ReturnLineItemCondition.New;
+      const resellable = isConditionResellable(defaultCondition);
+      next[li.id] = {
+        quantityReceived: li.quantityReceived > 0 ? li.quantityReceived : li.quantityRequested,
+        condition: defaultCondition,
+        shouldRestock: resellable ? li.shouldRestock : false,
+      };
+    }
+    this._items = next;
+  }
+
+  private _updateItem(id: string, patch: Partial<ReceiveLineState>): void {
+    const existing = this._items[id];
+    if (!existing) return;
+    const updated = { ...existing, ...patch };
+    if (!isConditionResellable(updated.condition)) {
+      updated.shouldRestock = false;
+    }
+    this._items = {
+      ...this._items,
+      [id]: updated,
+    };
+    this._errorMessage = null;
+  }
+
+  private async _handleSubmit(): Promise<void> {
+    const ret = this.data?.returnData;
+    if (this._isSaving || !ret) return;
+
+    const lineItems = ret.lineItems.map((li) => {
+      const stateItem = this._items[li.id] ?? {
+        quantityReceived: li.quantityRequested,
+        condition: ReturnLineItemCondition.New,
+        shouldRestock: true,
+      };
+      return {
+        returnLineItemId: li.id,
+        quantityReceived: Math.max(0, Math.min(li.quantityRequested, Math.floor(stateItem.quantityReceived))),
+        condition: stateItem.condition,
+        shouldRestock: isConditionResellable(stateItem.condition) ? stateItem.shouldRestock : false,
+      };
+    });
+
+    this._isSaving = true;
+    this._errorMessage = null;
+
+    const { data, error } = await MerchelloApi.receiveReturn(ret.id, {
+      lineItems,
+      autoRestock: this._autoRestock,
+      staffNotes: this._staffNotes.trim() || null,
+    });
+
+    if (!this.isConnected) return;
+    this._isSaving = false;
+
+    if (error || !data) {
+      this._errorMessage =
+        error?.message ||
+        localizeTerm(this, "merchelloReturns_failedToReceiveReturn", "Failed to record received return.");
+      return;
+    }
+
+    this.value = { received: true, returnData: data };
+    this.modalContext?.submit();
+  }
+
+  private _handleCancel(): void {
+    this.modalContext?.reject();
+  }
+
+  override render() {
+    const ret = this.data?.returnData;
+    const headline = ret
+      ? localizeTerm(this, "merchelloReturns_receiveReturnHeadline", "Receive & Inspect %0%", ret.rmaNumber)
+      : localizeTerm(this, "merchelloReturns_receiveReturnTitle", "Receive & Inspect Return");
+
+    const conditionChoices: Array<{ value: ReturnLineItemCondition; label: string }> = [
+      { value: ReturnLineItemCondition.New, label: localizeTerm(this, "merchelloReturns_conditionNew", "New (Unopened)") },
+      { value: ReturnLineItemCondition.LikeNew, label: localizeTerm(this, "merchelloReturns_conditionLikeNew", "Like New") },
+      { value: ReturnLineItemCondition.Used, label: localizeTerm(this, "merchelloReturns_conditionUsed", "Used") },
+      { value: ReturnLineItemCondition.Damaged, label: localizeTerm(this, "merchelloReturns_conditionDamaged", "Damaged (Non-restockable)") },
+      { value: ReturnLineItemCondition.Defective, label: localizeTerm(this, "merchelloReturns_conditionDefective", "Defective (Non-restockable)") },
+    ];
+
+    return html`
+      <umb-body-layout headline=${headline}>
+        <div class="modal-body">
+          ${this._errorMessage
+            ? html`<div class="error-banner" role="alert"><uui-icon name="icon-alert"></uui-icon><span>${this._errorMessage}</span></div>`
+            : nothing}
+
+          ${ret
+            ? html`
+                <div class="items-list">
+                  ${ret.lineItems.map((li) => {
+                    const stateItem = this._items[li.id] ?? {
+                      quantityReceived: li.quantityRequested,
+                      condition: ReturnLineItemCondition.New,
+                      shouldRestock: true,
+                    };
+                    const resellable = isConditionResellable(stateItem.condition);
+                    const options = conditionChoices.map((c) => ({
+                      name: c.label,
+                      value: String(c.value),
+                      selected: c.value === stateItem.condition,
+                    }));
+
+                    return html`
+                      <div class="item-card">
+                        <div class="item-title">
+                          <strong>${li.name || li.sku || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</strong>
+                          <span class="muted">
+                            ${localizeTerm(
+                              this,
+                              "merchelloReturns_requestedQtyBadge",
+                              "Requested: %0%",
+                              li.quantityRequested,
+                            )}
+                          </span>
+                        </div>
+                        <div class="item-controls">
+                          <uui-form-layout-item>
+                            <uui-label slot="label">
+                              ${localizeTerm(this, "merchelloReturns_quantityReceivedLabel", "Qty Received")}
+                            </uui-label>
+                            <uui-input
+                              type="number"
+                              min="0"
+                              max=${String(li.quantityRequested)}
+                              label=${localizeTerm(this, "merchelloReturns_quantityReceivedLabel", "Qty Received")}
+                              .value=${String(stateItem.quantityReceived)}
+                              @input=${(e: Event) => {
+                                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                                this._updateItem(li.id, {
+                                  quantityReceived: Number.isFinite(parsed)
+                                    ? Math.max(0, Math.min(li.quantityRequested, parsed))
+                                    : 0,
+                                });
+                              }}
+                            ></uui-input>
+                          </uui-form-layout-item>
+
+                          <uui-form-layout-item>
+                            <uui-label slot="label">
+                              ${localizeTerm(this, "merchelloReturns_conditionLabel", "Condition")}
+                            </uui-label>
+                            <uui-select
+                              label=${localizeTerm(this, "merchelloReturns_conditionLabel", "Condition")}
+                              .options=${options}
+                              @change=${(e: Event) => {
+                                const condition = Number(
+                                  (e.target as HTMLSelectElement).value,
+                                ) as ReturnLineItemCondition;
+                                this._updateItem(li.id, {
+                                  condition,
+                                  shouldRestock: isConditionResellable(condition),
+                                });
+                              }}
+                            ></uui-select>
+                          </uui-form-layout-item>
+
+                          <uui-form-layout-item>
+                            <uui-label slot="label">
+                              ${localizeTerm(this, "merchelloReturns_restockLabel", "Restock")}
+                            </uui-label>
+                            <uui-checkbox
+                              label=${localizeTerm(this, "merchelloReturns_restockItemCheckbox", "Return to warehouse inventory")}
+                              ?checked=${stateItem.shouldRestock && resellable}
+                              ?disabled=${!resellable || stateItem.quantityReceived === 0}
+                              @change=${(e: Event) =>
+                                this._updateItem(li.id, {
+                                  shouldRestock: (e.target as HTMLInputElement).checked,
+                                })}
+                            >
+                              ${resellable
+                                ? localizeTerm(this, "merchelloReturns_restockItemCheckbox", "Return to warehouse inventory")
+                                : localizeTerm(this, "merchelloReturns_notRestockableHint", "Blocked for damaged/defective items")}
+                            </uui-checkbox>
+                          </uui-form-layout-item>
+                        </div>
+                      </div>
+                    `;
+                  })}
+                </div>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label">
+                    ${localizeTerm(this, "merchelloReturns_autoRestockLabel", "Automatic Inventory Restock")}
+                  </uui-label>
+                  <uui-checkbox
+                    label=${localizeTerm(
+                      this,
+                      "merchelloReturns_autoRestockCheckbox",
+                      "Immediately restock approved resellable items upon receiving",
+                    )}
+                    ?checked=${this._autoRestock}
+                    @change=${(e: Event) => (this._autoRestock = (e.target as HTMLInputElement).checked)}
+                  >
+                    ${localizeTerm(
+                      this,
+                      "merchelloReturns_autoRestockCheckbox",
+                      "Immediately restock approved resellable items upon receiving",
+                    )}
+                  </uui-checkbox>
+                </uui-form-layout-item>
+
+                <uui-form-layout-item>
+                  <uui-label slot="label">
+                    ${localizeTerm(this, "merchelloReturns_inspectionNotesLabel", "Inspection / Staff Notes")}
+                  </uui-label>
+                  <uui-textarea
+                    label=${localizeTerm(this, "merchelloReturns_inspectionNotesLabel", "Inspection / Staff Notes")}
+                    .value=${this._staffNotes}
+                    @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
+                  ></uui-textarea>
+                </uui-form-layout-item>
+              `
+            : nothing}
+        </div>
+
+        <uui-button
+          slot="actions"
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          @click=${this._handleCancel}
+        >
+          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+        </uui-button>
+        <uui-button
+          slot="actions"
+          look="primary"
+          color="positive"
+          label=${localizeTerm(this, "merchelloReturns_confirmReceiveButton", "Confirm Receipt")}
+          ?disabled=${this._isSaving}
+          @click=${() => void this._handleSubmit()}
+        >
+          ${this._isSaving
+            ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+            : localizeTerm(this, "merchelloReturns_confirmReceiveButton", "Confirm Receipt")}
+        </uui-button>
+      </umb-body-layout>
+    `;
+  }
+
+  static override readonly styles = [
+    modalLayoutStyles,
+    css`
+      .modal-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-4);
+      }
+
+      .error-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+        font-size: 0.875rem;
+      }
+
+      .items-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-3);
+      }
+
+      .item-card {
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        padding: var(--uui-size-space-3);
+        background: var(--uui-color-surface-alt);
+      }
+
+      .item-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        margin-bottom: var(--uui-size-space-3);
+      }
+
+      .item-controls {
+        display: grid;
+        grid-template-columns: 120px 1fr 1fr;
+        gap: var(--uui-size-space-3);
+        align-items: start;
+      }
+
+      @media (max-width: 720px) {
+        .item-controls {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .muted {
+        color: var(--uui-color-text-alt);
+        font-size: 0.8125rem;
+      }
+    `,
+  ];
+}
+
+export default MerchelloReceiveReturnModalElement;
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "merchello-receive-return-modal": MerchelloReceiveReturnModalElement;
+  }
+}

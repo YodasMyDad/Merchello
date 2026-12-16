@@ -13,6 +13,7 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
@@ -76,7 +77,13 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<GiftCardActivatedNotification>,
       INotificationAsyncHandler<GiftCardExpiringNotification>,
       INotificationAsyncHandler<DraftOrderLinkSentNotification>,
-      INotificationAsyncHandler<ReviewInvitationEmailNotification>
+      INotificationAsyncHandler<ReviewInvitationEmailNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnRejectedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>,
+      INotificationAsyncHandler<ReturnStatusChangedNotification>
 {
     private const string EmailsQueuedStateKey = "EmailsQueued";
     private const string LastEmailDeliveryIdStateKey = "LastEmailDeliveryId";
@@ -386,6 +393,28 @@ public class EmailNotificationHandler(
             "ReviewInvitation",
             notification.StoreId,
             ct);
+
+    #endregion
+
+    #region Returns
+
+    public Task HandleAsync(ReturnRequestedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRequested, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnApproved, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRejectedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRejected, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnReceivedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnReceived, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRefundedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRefunded, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnStatusChanged, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
 
     #endregion
 

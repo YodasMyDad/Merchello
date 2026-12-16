@@ -19,8 +19,10 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shipping.Models;
 
@@ -241,8 +243,85 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                         Sku = "SKU-001",
                         ProductUrl = "https://example.com/products/sample-product"
                     }
-                ])
+                ]),
+
+            // Return (RMA) notifications
+            [typeof(ReturnRequestedNotification)] = () => new ReturnRequestedNotification(CreateSampleReturn(ReturnStatus.Requested)),
+            [typeof(ReturnApprovedNotification)] = () => new ReturnApprovedNotification(CreateSampleReturn(ReturnStatus.Approved)),
+            [typeof(ReturnRejectedNotification)] = () => new ReturnRejectedNotification(CreateSampleReturn(ReturnStatus.Rejected), "Item is outside the 30-day return window."),
+            [typeof(ReturnReceivedNotification)] = () => new ReturnReceivedNotification(CreateSampleReturn(ReturnStatus.Received)),
+            [typeof(ReturnRefundedNotification)] = () =>
+            {
+                var sampleReturn = CreateSampleReturn(ReturnStatus.Completed);
+                var refundPayment = CreateSampleRefundPayment(sampleReturn.Invoice!);
+                return new ReturnRefundedNotification(sampleReturn, sampleReturn.RefundAmount, refundPayment);
+            },
+            [typeof(ReturnStatusChangedNotification)] = () => new ReturnStatusChangedNotification(
+                CreateSampleReturn(ReturnStatus.InTransit),
+                ReturnStatus.Approved,
+                ReturnStatus.InTransit)
         };
+    }
+
+    private Return CreateSampleReturn(ReturnStatus status)
+    {
+        var invoice = CreateSampleInvoice();
+        var reason = new ReturnReason
+        {
+            Id = Guid.NewGuid(),
+            Name = "Wrong size or fit",
+            Description = "Item did not fit as expected.",
+            IsActive = true,
+            SortOrder = 10
+        };
+        var returnId = Guid.NewGuid();
+        var ret = new Return
+        {
+            Id = returnId,
+            InvoiceId = invoice.Id,
+            Invoice = invoice,
+            CustomerId = invoice.CustomerId,
+            RmaNumber = "RMA-20260115-ABC123",
+            Status = status,
+            ReturnType = ReturnType.Refund,
+            CustomerNotes = "Ordered medium, need large instead.",
+            ApprovedBy = status >= ReturnStatus.Approved ? "Support Team" : null,
+            RejectionReason = status == ReturnStatus.Rejected ? "Item is outside the 30-day return window." : null,
+            Carrier = status is ReturnStatus.Approved or ReturnStatus.InTransit or ReturnStatus.Received or ReturnStatus.Completed ? "UPS" : null,
+            TrackingNumber = status is ReturnStatus.InTransit or ReturnStatus.Received or ReturnStatus.Completed ? "1Z999AA10123456784" : null,
+            RefundAmount = 49.99m,
+            RestockingFee = 0m,
+            CurrencyCode = invoice.CurrencyCode,
+            RefundAmountInStoreCurrency = 49.99m,
+            DateRequested = DateTime.UtcNow.AddDays(-2),
+            DateApproved = status >= ReturnStatus.Approved && status != ReturnStatus.Rejected ? DateTime.UtcNow.AddDays(-1) : null,
+            DateRejected = status == ReturnStatus.Rejected ? DateTime.UtcNow.AddDays(-1) : null,
+            DateReceived = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed ? DateTime.UtcNow.AddHours(-4) : null,
+            DateCompleted = status == ReturnStatus.Completed ? DateTime.UtcNow : null,
+            LineItems =
+            [
+                new ReturnLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    ReturnId = returnId,
+                    OriginalLineItemId = Guid.NewGuid(),
+                    Sku = "TSHIRT-BLK-M",
+                    Name = "Classic T-Shirt - Black / Medium",
+                    QuantityRequested = 1,
+                    QuantityReceived = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed ? 1 : 0,
+                    QuantityRestocked = status == ReturnStatus.Completed ? 1 : 0,
+                    UnitPrice = 49.99m,
+                    RefundAmount = 49.99m,
+                    ReturnReasonId = reason.Id,
+                    ReturnReason = reason,
+                    Condition = status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed
+                        ? ReturnLineItemCondition.New
+                        : ReturnLineItemCondition.Unknown,
+                    ShouldRestock = true
+                }
+            ]
+        };
+        return ret;
     }
 
     private MerchelloNotification? TryCreateViaReflection(Type notificationType)

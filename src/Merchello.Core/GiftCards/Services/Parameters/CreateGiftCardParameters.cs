@@ -21,6 +21,7 @@ public class CreateGiftCardParameters
     public Guid? SourceInvoiceId { get; set; }
     public Guid? SourceLineItemId { get; set; }
     public int? IssuanceIndex { get; set; }
+    public Guid? ReturnId { get; set; }
     public DateTime? ActivationDate { get; set; }
     public DateTime? ExpirationDate { get; set; }
     public string? PhysicalCardNumber { get; set; }

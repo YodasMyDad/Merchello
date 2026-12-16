@@ -62,5 +62,11 @@
     "noEmailsBannerMessage": "Abandoned checkouts are being tracked, but automated recovery emails will not be sent until at least one abandoned cart email configuration is enabled.",
     "basketItems": "Cart Items",
     "basketUnavailable": "Cart no longer available"
+  },
+  "merchelloReturns": {
+    "cancellationReasonPlaceholder": "Reason for canceling this return...",
+    "cancelledHeadline": "Return Canceled",
+    "cancelledMessage": "Return has been canceled.",
+    "timelineCancelled": "Return canceled"
   }
 }

@@ -274,6 +274,11 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   "out of stock": "merchelloStatus_outOfStock",
   "past due": "merchelloStatus_pastDue",
   trialing: "merchelloStatus_trialing",
+  // Return (RMA) statuses
+  requested: "merchelloStatus_requested",
+  approved: "merchelloStatus_approved",
+  rejected: "merchelloStatus_rejected",
+  received: "merchelloStatus_received",
 };
 
 /**

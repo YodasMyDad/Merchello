@@ -189,6 +189,91 @@ export interface PortalSubscription {
   currentPeriodEnd?: string | null;
 }
 
+export interface PortalReturnLineItem {
+  id: string;
+  originalLineItemId: string;
+  sku?: string | null;
+  name?: string | null;
+  quantityRequested: number;
+  quantityReceived: number;
+  unitPrice: number;
+  formattedUnitPrice: string;
+  refundAmount: number;
+  formattedRefundAmount: string;
+  returnReasonName?: string | null;
+  customerComments?: string | null;
+}
+
+export interface PortalReturn {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  rmaNumber: string;
+  status: number;
+  statusLabel: string;
+  statusCssClass: string;
+  returnType: number;
+  returnTypeLabel: string;
+  customerNotes: string;
+  rejectionReason?: string | null;
+  cancellationReason?: string | null;
+  carrier?: string | null;
+  trackingNumber?: string | null;
+  refundAmount: number;
+  formattedRefundAmount: string;
+  restockingFee: number;
+  currencyCode: string;
+  currencySymbol: string;
+  canSubmitTracking: boolean;
+  canCancel: boolean;
+  dateRequested: string;
+  dateApproved?: string | null;
+  dateRejected?: string | null;
+  dateReceived?: string | null;
+  dateCompleted?: string | null;
+  dateCancelled?: string | null;
+  lineItems: PortalReturnLineItem[];
+}
+
+export interface PortalReturnReason {
+  id: string;
+  name: string;
+  description?: string | null;
+  requiresCustomerComment: boolean;
+}
+
+export interface PortalReturnLineItemEligibility {
+  lineItemId: string;
+  name: string;
+  sku?: string | null;
+  quantityOrdered: number;
+  quantityAlreadyReturned: number;
+  quantityReturnable: number;
+  effectiveRefundableUnitAmount: number;
+  formattedEffectiveRefundableUnitAmount: string;
+  isEligible: boolean;
+  ineligibleReason?: string | null;
+}
+
+export interface PortalReturnEligibility {
+  invoiceId: string;
+  invoiceNumber: string;
+  isEligible: boolean;
+  ineligibleReason?: string | null;
+  currencyCode: string;
+  currencySymbol: string;
+  remainingRefundablePaymentAmount: number;
+  formattedRemainingRefundablePaymentAmount: string;
+  lineItems: PortalReturnLineItemEligibility[];
+}
+
+interface PortalReturnSelection {
+  selected: boolean;
+  quantity: number;
+  reasonId: string;
+  comments: string;
+}
+
 interface StripeCardElementLike {
   mount(el: HTMLElement): void;
   destroy(): void;
@@ -236,6 +321,7 @@ const BRAINTREE_DROPIN_URL = "https://js.braintreegateway.com/web/dropin/1.43.0/
 
 const VALID_TABS = new Set<PortalTab>([
   "orders",
+  "returns",
   "subscriptions",
   "addresses",
   "profile",
@@ -366,7 +452,7 @@ function extractDownloadFileName(contentDisposition: string | null, fallback: st
   return fallback;
 }
 
-type PortalTab = "orders" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
+type PortalTab = "orders" | "returns" | "subscriptions" | "addresses" | "profile" | "gift-cards" | "downloads" | "payment-methods";
 
 export class MerchelloAccountPortalElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
@@ -419,6 +505,17 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _paymentMethods: PortalSavedMethod[] = [];
   @state() private _vaultProviders: PortalVaultProvider[] = [];
   @state() private _subscriptions: PortalSubscription[] = [];
+  @state() private _returns: PortalReturn[] = [];
+  @state() private _returnReasons: PortalReturnReason[] = [];
+  @state() private _returnEligibility: PortalReturnEligibility | null = null;
+  @state() private _showReturnForm = false;
+  @state() private _returnSelections: Record<string, PortalReturnSelection> = {};
+  @state() private _returnType = 1;
+  @state() private _returnCustomerNotes = "";
+  @state() private _trackingReturnId: string | null = null;
+  @state() private _trackingCarrier = "";
+  @state() private _trackingNumber = "";
+  @state() private _confirmCancelReturnId: string | null = null;
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
@@ -649,6 +746,16 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._paymentMethods = [];
     this._vaultProviders = [];
     this._subscriptions = [];
+    this._returns = [];
+    this._returnReasons = [];
+    this._returnEligibility = null;
+    this._showReturnForm = false;
+    this._returnSelections = {};
+    this._returnCustomerNotes = "";
+    this._trackingReturnId = null;
+    this._trackingCarrier = "";
+    this._trackingNumber = "";
+    this._confirmCancelReturnId = null;
     this._confirmCancelSubscriptionId = null;
     this._confirmDeletePaymentMethodId = null;
     this._showAddAddress = false;
@@ -705,6 +812,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
       await Promise.all([
         this._loadOrders(controller.signal, requestId, 1, false),
+        this._loadReturns(controller.signal, requestId),
         this._loadSubscriptions(controller.signal, requestId),
         this._loadAddresses(controller.signal, requestId),
         this._loadGiftCards(controller.signal, requestId),
@@ -825,6 +933,8 @@ export class MerchelloAccountPortalElement extends LitElement {
         return;
       }
       this._selectedOrder = detail;
+      this._showReturnForm = false;
+      this._returnEligibility = null;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
@@ -2042,6 +2152,220 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
+  private async _loadReturns(signal?: AbortSignal, requestId?: number): Promise<void> {
+    const res = await fetch(
+      this._url("/returns?page=1&pageSize=50"),
+      this._buildRequestInit(signal ? { signal } : {}),
+    );
+    if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+    if (this._handleUnauthorized(res)) return;
+    if (res.ok) {
+      const data = (await res.json()) as { items?: PortalReturn[] } | PortalReturn[];
+      if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
+      this._returns = Array.isArray(data) ? data : (data.items ?? []);
+    }
+  }
+
+  private async _openReturnRequestForm(invoiceId: string): Promise<void> {
+    if (!invoiceId || this._busyAction) return;
+    this._busyAction = `return-eligibility:${invoiceId}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const [eligRes, reasonsRes] = await Promise.all([
+        fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}/return-eligibility`), this._buildRequestInit()),
+        fetch(this._url("/return-reasons"), this._buildRequestInit()),
+      ]);
+      if (this._handleUnauthorized(eligRes) || this._handleUnauthorized(reasonsRes)) return;
+      if (!eligRes.ok) {
+        this._errorMessage = this._t("account.returnEligibilityError", "Unable to check return eligibility for this order.");
+        return;
+      }
+      const eligibility = (await eligRes.json()) as PortalReturnEligibility;
+      const reasons = reasonsRes.ok ? ((await reasonsRes.json()) as PortalReturnReason[]) : [];
+      this._returnEligibility = eligibility;
+      this._returnReasons = reasons;
+      this._returnType = 1;
+      this._returnCustomerNotes = "";
+      const defaultReasonId = reasons[0]?.id ?? "";
+      const selections: Record<string, PortalReturnSelection> = {};
+      for (const item of eligibility.lineItems) {
+        selections[item.lineItemId] = {
+          selected: false,
+          quantity: Math.max(1, Math.min(1, item.quantityReturnable)),
+          reasonId: defaultReasonId,
+          comments: "",
+        };
+      }
+      this._returnSelections = selections;
+      this._showReturnForm = true;
+    } catch {
+      this._errorMessage = this._t("account.returnEligibilityNetworkError", "Network error loading return options.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private _updateReturnSelection(lineItemId: string, patch: Partial<PortalReturnSelection>): void {
+    const existing = this._returnSelections[lineItemId];
+    if (!existing) return;
+    this._returnSelections = {
+      ...this._returnSelections,
+      [lineItemId]: { ...existing, ...patch },
+    };
+  }
+
+  private async _submitReturnRequest(e: Event, invoiceId: string): Promise<void> {
+    e.preventDefault();
+    if (this._busyAction || !this._returnEligibility) return;
+
+    this._statusMessage = "";
+    this._errorMessage = "";
+
+    const selected = this._returnEligibility.lineItems.filter(
+      (li) => li.isEligible && this._returnSelections[li.lineItemId]?.selected,
+    );
+    if (selected.length === 0) {
+      this._errorMessage = this._t("account.returnSelectItemError", "Please select at least one item to return.");
+      return;
+    }
+
+    const lineItems = [];
+    for (const item of selected) {
+      const sel = this._returnSelections[item.lineItemId];
+      const reason = this._returnReasons.find((r) => r.id === sel.reasonId);
+      if (!sel.reasonId) {
+        this._errorMessage = this._t("account.returnSelectReasonError", "Please choose a return reason for each item.");
+        return;
+      }
+      if (reason?.requiresCustomerComment && !sel.comments.trim()) {
+        this._errorMessage = this._t(
+          "account.returnCommentRequiredError",
+          "Please add a comment explaining the return reason for {0}.",
+          item.name,
+        );
+        return;
+      }
+      lineItems.push({
+        originalLineItemId: item.lineItemId,
+        quantityRequested: Math.max(1, Math.min(item.quantityReturnable, Math.floor(sel.quantity))),
+        returnReasonId: sel.reasonId,
+        customerComments: sel.comments.trim() || null,
+      });
+    }
+
+    this._busyAction = `return-submit:${invoiceId}`;
+    try {
+      const res = await fetch(
+        this._url(`/orders/${encodeURIComponent(invoiceId)}/returns`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            returnType: this._returnType,
+            customerNotes: this._returnCustomerNotes.trim() || null,
+            lineItems,
+          }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.returnSubmitError", "Unable to submit return request.");
+        return;
+      }
+      const created = (await res.json()) as PortalReturn;
+      this._showReturnForm = false;
+      this._returnEligibility = null;
+      this._selectedOrder = null;
+      this._activeTab = "returns";
+      this._statusMessage = this._t(
+        "account.returnSubmitted",
+        "Return request {0} submitted.",
+        created.rmaNumber,
+      );
+      await this._loadReturns();
+    } catch {
+      this._errorMessage = this._t("account.returnSubmitNetworkError", "Network error submitting return request.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _submitReturnTracking(e: Event, returnId: string): Promise<void> {
+    e.preventDefault();
+    if (this._busyAction) return;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    if (!this._trackingNumber.trim()) {
+      this._errorMessage = this._t("account.returnTrackingRequiredError", "Please enter a tracking number.");
+      return;
+    }
+
+    this._busyAction = `return-tracking:${returnId}`;
+    try {
+      const res = await fetch(
+        this._url(`/returns/${encodeURIComponent(returnId)}/tracking`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            carrier: this._trackingCarrier.trim() || null,
+            trackingNumber: this._trackingNumber.trim(),
+          }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.returnTrackingError", "Unable to save return tracking.");
+        return;
+      }
+      this._trackingReturnId = null;
+      this._trackingCarrier = "";
+      this._trackingNumber = "";
+      this._statusMessage = this._t("account.returnTrackingSaved", "Return tracking details updated.");
+      await this._loadReturns();
+    } catch {
+      this._errorMessage = this._t("account.returnTrackingNetworkError", "Network error updating return tracking.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _cancelReturn(returnId: string): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `return-cancel:${returnId}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/returns/${encodeURIComponent(returnId)}/cancel`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason: "Cancelled by customer" }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.returnCancelError", "Unable to cancel return request.");
+        return;
+      }
+      this._confirmCancelReturnId = null;
+      this._statusMessage = this._t("account.returnCancelled", "Return request cancelled.");
+      await this._loadReturns();
+    } catch {
+      this._errorMessage = this._t("account.returnCancelNetworkError", "Network error cancelling return request.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
   override render() {
     if (this._loading) {
       return html`<div class="portal" part="portal" dir=${this._dir}><p class="muted">${this._t("account.loading", "Loading your account...")}</p></div>`;
@@ -2095,6 +2419,7 @@ export class MerchelloAccountPortalElement extends LitElement {
             ${(
               [
                 ["orders", this._t("account.orders", "Orders")],
+                ["returns", this._t("account.returns", "Returns")],
                 ["subscriptions", this._t("account.subscriptions", "Subscriptions")],
                 ["addresses", this._t("account.addresses", "Addresses")],
                 ["profile", this._t("account.profile", "Profile")],
@@ -2116,6 +2441,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                     this._activeTab = id;
                     this._confirmCancelSubscriptionId = null;
                     this._confirmDeletePaymentMethodId = null;
+                    this._confirmCancelReturnId = null;
                   }}
                 >
                   ${label}
@@ -2130,6 +2456,7 @@ export class MerchelloAccountPortalElement extends LitElement {
 
         <section class="panel" part="panel">
           ${this._activeTab === "orders" ? this._renderOrders() : nothing}
+          ${this._activeTab === "returns" ? this._renderReturns() : nothing}
           ${this._activeTab === "subscriptions" ? this._renderSubscriptions() : nothing}
           ${this._activeTab === "addresses" ? this._renderAddresses() : nothing}
           ${this._activeTab === "profile" ? this._renderProfile() : nothing}
@@ -2289,6 +2616,14 @@ export class MerchelloAccountPortalElement extends LitElement {
             </button>
             <button
               type="button"
+              class="btn"
+              ?disabled=${isBusy}
+              @click=${() => void this._openReturnRequestForm(orderId)}
+            >
+              ${this._t("account.requestReturn", "Request Return")}
+            </button>
+            <button
+              type="button"
               class="btn primary"
               ?disabled=${isBusy}
               @click=${() => void this._handleReorder(orderId)}
@@ -2297,6 +2632,8 @@ export class MerchelloAccountPortalElement extends LitElement {
             </button>
             <a class="btn" href=${this._resolveCheckoutUrl()}>${this._t("account.goToCheckout", "Go to Checkout")}</a>
           </div>
+
+          ${this._showReturnForm && this._returnEligibility ? this._renderOrderReturnForm(orderId) : nothing}
         </div>
       `;
     }
@@ -2369,6 +2706,285 @@ export class MerchelloAccountPortalElement extends LitElement {
             </div>
           `
         : nothing}
+    `;
+  }
+
+  private _renderOrderReturnForm(invoiceId: string) {
+    const elig = this._returnEligibility;
+    if (!elig) return nothing;
+    const isBusy = Boolean(this._busyAction);
+
+    if (!elig.isEligible) {
+      return html`
+        <div class="card return-request-card">
+          <h4>${this._t("account.requestReturn", "Request Return")}</h4>
+          <p class="muted">
+            ${elig.ineligibleReason ||
+            this._t("account.returnNotEligible", "No items on this order are currently eligible for return.")}
+          </p>
+          <div class="actions">
+            <button type="button" class="btn" @click=${() => (this._showReturnForm = false)}>
+              ${this._t("account.cancel", "Cancel")}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    return html`
+      <form class="card return-request-card form" @submit=${(e: Event) => void this._submitReturnRequest(e, invoiceId)}>
+        <h4>${this._t("account.requestReturnForOrder", "Request Return for Order {0}", elig.invoiceNumber)}</h4>
+        <div class="return-items-select">
+          ${elig.lineItems.map((item) => {
+            const sel = this._returnSelections[item.lineItemId];
+            const reason = this._returnReasons.find((r) => r.id === sel?.reasonId);
+            return html`
+              <div class="return-item-box ${!item.isEligible ? "disabled" : ""}">
+                <label class="checkbox-label">
+                  <input
+                    type="checkbox"
+                    ?checked=${Boolean(sel?.selected)}
+                    ?disabled=${!item.isEligible}
+                    @change=${(e: Event) =>
+                      this._updateReturnSelection(item.lineItemId, {
+                        selected: (e.target as HTMLInputElement).checked,
+                      })}
+                  />
+                  <span>
+                    <strong>${item.name}</strong>
+                    <span class="muted"> — ${item.formattedEffectiveRefundableUnitAmount}</span>
+                  </span>
+                </label>
+                <div class="muted small">
+                  ${this._t("account.returnableQty", "{0} of {1} returnable", item.quantityReturnable, item.quantityOrdered)}
+                </div>
+                ${sel?.selected && item.isEligible
+                  ? html`
+                      <div class="return-item-fields">
+                        <label>
+                          ${this._t("account.quantity", "Quantity")}
+                          <input
+                            type="number"
+                            min="1"
+                            max=${String(item.quantityReturnable)}
+                            .value=${String(sel.quantity)}
+                            @input=${(e: Event) => {
+                              const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                              this._updateReturnSelection(item.lineItemId, {
+                                quantity: Number.isFinite(parsed)
+                                  ? Math.max(1, Math.min(item.quantityReturnable, parsed))
+                                  : 1,
+                              });
+                            }}
+                          />
+                        </label>
+                        <label>
+                          ${this._t("account.returnReason", "Return Reason")}
+                          <select
+                            .value=${sel.reasonId}
+                            @change=${(e: Event) =>
+                              this._updateReturnSelection(item.lineItemId, {
+                                reasonId: (e.target as HTMLSelectElement).value,
+                              })}
+                          >
+                            ${this._returnReasons.map(
+                              (r) => html`<option value=${r.id} ?selected=${r.id === sel.reasonId}>${r.name}</option>`,
+                            )}
+                          </select>
+                        </label>
+                        <label>
+                          ${reason?.requiresCustomerComment
+                            ? this._t("account.returnItemCommentRequired", "Comment (required)")
+                            : this._t("account.returnItemCommentOptional", "Comment (optional)")}
+                          <input
+                            type="text"
+                            ?required=${Boolean(reason?.requiresCustomerComment)}
+                            .value=${sel.comments}
+                            @input=${(e: Event) =>
+                              this._updateReturnSelection(item.lineItemId, {
+                                comments: (e.target as HTMLInputElement).value,
+                              })}
+                          />
+                        </label>
+                      </div>
+                    `
+                  : nothing}
+              </div>
+            `;
+          })}
+        </div>
+
+        <label>
+          ${this._t("account.returnResolutionType", "Preferred Resolution")}
+          <select
+            .value=${String(this._returnType)}
+            @change=${(e: Event) => (this._returnType = Number((e.target as HTMLSelectElement).value) || 1)}
+          >
+            <option value="1" ?selected=${this._returnType === 1}>${this._t("account.returnTypeRefund", "Refund to original payment")}</option>
+            <option value="3" ?selected=${this._returnType === 3}>${this._t("account.returnTypeStoreCredit", "Store Credit")}</option>
+            <option value="2" ?selected=${this._returnType === 2}>${this._t("account.returnTypeExchange", "Exchange")}</option>
+          </select>
+        </label>
+
+        <label>
+          ${this._t("account.returnNotesOptional", "Additional Notes (optional)")}
+          <textarea
+            rows="3"
+            .value=${this._returnCustomerNotes}
+            @input=${(e: Event) => (this._returnCustomerNotes = (e.target as HTMLTextAreaElement).value)}
+          ></textarea>
+        </label>
+
+        <div class="actions">
+          <button type="submit" class="btn primary" ?disabled=${isBusy}>
+            ${this._t("account.submitReturnRequest", "Submit Return Request")}
+          </button>
+          <button type="button" class="btn" @click=${() => (this._showReturnForm = false)}>
+            ${this._t("account.cancel", "Cancel")}
+          </button>
+        </div>
+      </form>
+    `;
+  }
+
+  private _renderReturns() {
+    const isBusy = Boolean(this._busyAction);
+    if (this._returns.length === 0) {
+      return html`
+        <p class="muted">
+          ${this._t("account.noReturns", "You have no return requests yet. Open an order to request a return.")}
+        </p>
+      `;
+    }
+
+    return html`
+      <div class="cards">
+        ${this._returns.map((ret) => {
+          const isEditingTracking = this._trackingReturnId === ret.id;
+          const isConfirmingCancel = this._confirmCancelReturnId === ret.id;
+          return html`
+            <article class="card">
+              <div class="card-row">
+                <strong>${ret.rmaNumber}</strong>
+                <span class="badge ${ret.status === 40 || ret.status === 90 ? "expired" : ""}">
+                  ${ret.statusLabel}
+                </span>
+              </div>
+              <p class="muted">
+                ${this._t("account.orderHeading", "Order {0}", ret.invoiceNumber)} • ${this._formatDate(ret.dateRequested)} • ${ret.returnTypeLabel} • ${ret.formattedRefundAmount}
+              </p>
+
+              ${ret.lineItems.length > 0
+                ? html`
+                    <ul class="list">
+                      ${ret.lineItems.map(
+                        (li) => html`
+                          <li>
+                            <span>
+                              ${li.quantityRequested} × ${li.name || li.sku || ""}
+                              ${li.returnReasonName ? html`<span class="muted small"> (${li.returnReasonName})</span>` : nothing}
+                            </span>
+                            <strong>${li.formattedRefundAmount}</strong>
+                          </li>
+                        `,
+                      )}
+                    </ul>
+                  `
+                : nothing}
+
+              ${ret.carrier || ret.trackingNumber
+                ? html`
+                    <p class="muted small">
+                      ${this._t("account.returnTrackingSummary", "Return shipment: {0}", [ret.carrier, ret.trackingNumber].filter(Boolean).join(" — "))}
+                    </p>
+                  `
+                : nothing}
+
+              ${ret.rejectionReason
+                ? html`<p class="muted small">${this._t("account.returnRejectionReason", "Reason: {0}", ret.rejectionReason)}</p>`
+                : nothing}
+
+              ${isEditingTracking
+                ? html`
+                    <form class="form" @submit=${(e: Event) => void this._submitReturnTracking(e, ret.id)}>
+                      <label>
+                        ${this._t("account.returnCarrierOptional", "Carrier (optional)")}
+                        <input
+                          type="text"
+                          .value=${this._trackingCarrier}
+                          @input=${(e: Event) => (this._trackingCarrier = (e.target as HTMLInputElement).value)}
+                        />
+                      </label>
+                      <label>
+                        ${this._t("account.returnTrackingNumber", "Tracking Number")}
+                        <input
+                          type="text"
+                          required
+                          .value=${this._trackingNumber}
+                          @input=${(e: Event) => (this._trackingNumber = (e.target as HTMLInputElement).value)}
+                        />
+                      </label>
+                      <div class="actions">
+                        <button type="submit" class="btn primary" ?disabled=${isBusy}>
+                          ${this._t("account.saveTracking", "Save Tracking")}
+                        </button>
+                        <button type="button" class="btn" @click=${() => (this._trackingReturnId = null)}>
+                          ${this._t("account.cancel", "Cancel")}
+                        </button>
+                      </div>
+                    </form>
+                  `
+                : html`
+                    <div class="actions">
+                      ${ret.canSubmitTracking
+                        ? html`
+                            <button
+                              type="button"
+                              class="btn"
+                              ?disabled=${isBusy}
+                              @click=${() => {
+                                this._trackingReturnId = ret.id;
+                                this._trackingCarrier = ret.carrier ?? "";
+                                this._trackingNumber = ret.trackingNumber ?? "";
+                              }}
+                            >
+                              ${this._t("account.submitReturnTracking", "Add Return Tracking")}
+                            </button>
+                          `
+                        : nothing}
+                      ${ret.canCancel
+                        ? isConfirmingCancel
+                          ? html`
+                              <span class="confirm-prompt">${this._t("account.cancelReturnPrompt", "Cancel this return request?")}</span>
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => void this._cancelReturn(ret.id)}
+                              >
+                                ${this._t("account.confirmCancelReturn", "Confirm Cancel")}
+                              </button>
+                              <button type="button" class="btn" @click=${() => (this._confirmCancelReturnId = null)}>
+                                ${this._t("account.keepReturn", "Keep")}
+                              </button>
+                            `
+                          : html`
+                              <button
+                                type="button"
+                                class="btn danger"
+                                ?disabled=${isBusy}
+                                @click=${() => (this._confirmCancelReturnId = ret.id)}
+                              >
+                                ${this._t("account.cancelReturn", "Cancel Return")}
+                              </button>
+                            `
+                        : nothing}
+                    </div>
+                  `}
+            </article>
+          `;
+        })}
+      </div>
     `;
   }
 
@@ -3045,7 +3661,8 @@ export class MerchelloAccountPortalElement extends LitElement {
     .form label.checkbox-label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
     .form input[type="text"],
     .form input:not([type="checkbox"]),
-    .form select {
+    .form select,
+    .form textarea {
       padding: 8px 10px;
       border: 1px solid var(--merchello-border, #d1d5db);
       border-radius: 8px;
@@ -3055,6 +3672,11 @@ export class MerchelloAccountPortalElement extends LitElement {
       background: var(--merchello-bg, #ffffff);
       color: inherit;
     }
+    .return-request-card { margin-top: 16px; max-width: 100%; }
+    .return-items-select { display: grid; gap: 10px; }
+    .return-item-box { border: 1px solid var(--merchello-border, #e5e7eb); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
+    .return-item-box.disabled { opacity: 0.6; }
+    .return-item-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
     .section-divider { border: 0; border-top: 1px solid var(--merchello-border, #e5e7eb); margin: 20px 0; }
     .validation-errors { margin: 0; padding-inline-start: 18px; color: #991b1b; font-size: 0.88rem; }
     .vault-mount {

@@ -15,6 +15,7 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
@@ -108,7 +109,13 @@ public class WebhookNotificationHandler(
       INotificationAsyncHandler<SubscriptionCancelledNotification>,
       INotificationAsyncHandler<SubscriptionPausedNotification>,
       INotificationAsyncHandler<SubscriptionResumedNotification>,
-      INotificationAsyncHandler<SubscriptionEndedNotification>
+      INotificationAsyncHandler<SubscriptionEndedNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnRejectedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>,
+      INotificationAsyncHandler<ReturnStatusChangedNotification>
 {
     private const string WebhooksQueuedStateKey = "WebhooksQueued";
     private const string LastWebhookDeliveryIdStateKey = "LastWebhookDeliveryId";
@@ -913,6 +920,92 @@ public class WebhookNotificationHandler(
             notification.Subscription.ProviderSubscriptionId,
             Status = notification.Subscription.Status.ToString()
         }, notification.Subscription.Id, "Subscription", notification.Subscription.StoreId, ct);
+
+    #endregion
+
+    #region Returns
+
+    public Task HandleAsync(ReturnRequestedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRequested, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            notification.Return.CustomerId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.Return.RefundAmount,
+            notification.Return.CurrencyCode,
+            ItemCount = notification.Return.LineItems?.Sum(li => li.QuantityRequested) ?? 0,
+            notification.Return.DateRequested
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnApproved, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.Return.ApprovedBy,
+            notification.Return.Carrier,
+            notification.Return.TrackingNumber,
+            notification.Return.DateApproved
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRejectedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRejected, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            notification.RejectionReason,
+            notification.Return.DateRejected
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnReceivedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnReceived, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReceivedQuantity = notification.Return.LineItems?.Sum(li => li.QuantityReceived) ?? 0,
+            notification.Return.RefundAmount,
+            notification.Return.CurrencyCode,
+            notification.Return.DateReceived
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnRefundedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnRefunded, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            Status = notification.Return.Status.ToString(),
+            ReturnType = notification.Return.ReturnType.ToString(),
+            notification.RefundAmount,
+            notification.Return.RestockingFee,
+            notification.Return.CurrencyCode,
+            notification.Return.RefundAmountInStoreCurrency,
+            notification.Return.RefundPaymentId,
+            notification.Return.GiftCardId,
+            notification.Return.ExchangeInvoiceId,
+            notification.Return.DateCompleted
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+
+    public Task HandleAsync(ReturnStatusChangedNotification notification, CancellationToken ct)
+        => DispatchForStoreAsync(Constants.WebhookTopics.ReturnStatusChanged, notification, new
+        {
+            notification.Return.Id,
+            notification.Return.RmaNumber,
+            notification.Return.InvoiceId,
+            PreviousStatus = notification.OldStatus.ToString(),
+            NewStatus = notification.NewStatus.ToString(),
+            notification.Reason
+        }, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
 
     #endregion
 

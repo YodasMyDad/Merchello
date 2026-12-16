@@ -34,6 +34,7 @@ import type {
 import "@umbraco-cms/backoffice/tiptap";
 import "@settings/components/ucp-flow-tester.element.js";
 import "@settings/components/custom-order-statuses-tab.element.js";
+import "@settings/components/return-reasons-tab.element.js";
 import "@settings/components/document-templates-tab.element.js";
 import "@settings/components/search-providers-tab.element.js";
 import "@settings/components/config-sync-tab.element.js";
@@ -202,6 +203,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this._activeTab = "ucp";
     } else if (tabParam === "order-statuses") {
       this._activeTab = "order-statuses";
+    } else if (tabParam === "return-reasons") {
+      this._activeTab = "return-reasons";
     } else if (tabParam === "document-templates") {
       this._activeTab = "document-templates";
     } else if (tabParam === "search") {
@@ -3468,6 +3471,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderMcpTab();
       case "order-statuses":
         return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
+      case "return-reasons":
+        return html`<merchello-return-reasons-tab></merchello-return-reasons-tab>`;
       case "document-templates":
         return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
       case "search":
@@ -4107,6 +4112,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "merchelloSettings_tabOrderStatuses",
       "Order Statuses",
     );
+    const tabReturnReasonsLabel = localizeTerm(
+      this,
+      "merchelloSettings_tabReturnReasons",
+      "Return Reasons",
+    );
     const tabDocumentTemplatesLabel = localizeTerm(
       this,
       "merchelloSettings_tabDocumentTemplates",
@@ -4217,6 +4227,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </uui-tab>
         <uui-tab label=${tabOrderStatusesLabel} ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
           ${tabOrderStatusesLabel}
+        </uui-tab>
+        <uui-tab label=${tabReturnReasonsLabel} ?active=${this._activeTab === "return-reasons"} @click=${() => (this._activeTab = "return-reasons")}>
+          ${tabReturnReasonsLabel}
         </uui-tab>
         <uui-tab label=${tabDocumentTemplatesLabel} ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
           ${tabDocumentTemplatesLabel}

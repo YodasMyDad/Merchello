@@ -10,10 +10,16 @@ using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Parameters;
 using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Returns.Dtos;
+using Merchello.Core.Returns.Extensions;
+using Merchello.Core.Returns.Models;
+using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Returns.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -47,7 +53,9 @@ public class CustomerAccountApiController(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICorsPolicyProvider? corsPolicyProvider = null,
     IOrderDocumentRenderer? orderDocumentRenderer = null,
-    ICheckoutMemberService? checkoutMemberService = null) : ControllerBase
+    ICheckoutMemberService? checkoutMemberService = null,
+    IReturnService? returnService = null,
+    ICurrencyService? currencyService = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -594,6 +602,286 @@ public class CustomerAccountApiController(
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to open billing portal." });
         return Ok(new { url = res.ResultObject });
     }
+
+    // =========================================================================
+    // Customer Self-Service Returns / RMA (Phase 5)
+    // =========================================================================
+
+    [HttpGet("returns")]
+    [ProducesResponseType<List<CustomerReturnDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetReturns(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (returnService == null) return Ok(new List<CustomerReturnDto>());
+
+        var returns = await returnService.GetReturnsForCustomerAsync(customer.Id, ct);
+        return Ok(returns.Select(MapCustomerReturn).ToList());
+    }
+
+    [HttpGet("returns/{id:guid}")]
+    [ProducesResponseType<CustomerReturnDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReturn(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (returnService == null) return NotFound();
+
+        var ret = await returnService.GetReturnAsync(id, ct);
+        if (ret == null || ret.CustomerId != customer.Id) return NotFound();
+
+        return Ok(MapCustomerReturn(ret));
+    }
+
+    [HttpGet("return-reasons")]
+    [ProducesResponseType<List<ReturnReasonDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> GetReturnReasons(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (returnService == null) return Ok(new List<ReturnReasonDto>());
+
+        var reasons = await returnService.GetReturnReasonsAsync(activeOnly: true, ct);
+        return Ok(reasons.Select(r => new ReturnReasonDto
+        {
+            Id = r.Id,
+            Name = r.Name,
+            Description = r.Description,
+            RequiresCustomerComment = r.RequiresCustomerComment,
+            IsActive = r.IsActive,
+            SortOrder = r.SortOrder,
+            DateCreated = r.DateCreated
+        }).ToList());
+    }
+
+    [HttpGet("orders/{invoiceId:guid}/return-eligibility")]
+    [ProducesResponseType<ReturnEligibilityDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetOrderReturnEligibility(Guid invoiceId, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (returnService == null) return NotFound();
+
+        // Enforce strict customer ownership & active store scope before exposing order items
+        var orderDetail = await customerAccountService.GetOrderDetailAsync(customer.Id, invoiceId, ct);
+        if (orderDetail == null) return NotFound();
+
+        var eligibility = await returnService.GetReturnEligibilityAsync(invoiceId, ct);
+        var symbol = !string.IsNullOrWhiteSpace(eligibility.CurrencySymbol)
+            ? eligibility.CurrencySymbol
+            : (currencyService?.GetCurrency(eligibility.CurrencyCode).Symbol ?? "$");
+
+        return Ok(new ReturnEligibilityDto
+        {
+            InvoiceId = eligibility.InvoiceId,
+            InvoiceNumber = eligibility.InvoiceNumber,
+            IsEligible = eligibility.IsEligible,
+            IneligibleReason = eligibility.IneligibleReason,
+            CurrencyCode = eligibility.CurrencyCode,
+            CurrencySymbol = symbol,
+            PricesIncludeTax = eligibility.PricesIncludeTax,
+            RemainingRefundablePaymentAmount = eligibility.RemainingRefundablePaymentAmount,
+            FormattedRemainingRefundablePaymentAmount = FormatCustomerMoney(eligibility.RemainingRefundablePaymentAmount, symbol),
+            LineItems = eligibility.LineItems.Select(li => new ReturnLineItemEligibilityDto
+            {
+                LineItemId = li.LineItemId,
+                OrderId = li.OrderId,
+                ProductId = li.ProductId,
+                WarehouseId = li.WarehouseId,
+                Sku = li.Sku,
+                Name = li.Name,
+                QuantityOrdered = li.QuantityOrdered,
+                QuantityAlreadyReturned = li.QuantityAlreadyReturned,
+                QuantityReturnable = li.QuantityReturnable,
+                UnitPrice = li.UnitPrice,
+                EffectiveRefundableUnitAmount = li.EffectiveRefundableUnitAmount,
+                FormattedEffectiveRefundableUnitAmount = FormatCustomerMoney(li.EffectiveRefundableUnitAmount, symbol),
+                IsEligible = li.IsEligible,
+                IneligibleReason = li.IneligibleReason
+            }).ToList()
+        });
+    }
+
+    [HttpPost("orders/{invoiceId:guid}/returns")]
+    [ProducesResponseType<CustomerReturnDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> CreateReturnRequest(
+        Guid invoiceId,
+        [FromBody] CreateReturnRequestDto dto,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "return-create", 10, TimeSpan.FromMinutes(5));
+        if (rateLimited != null) return rateLimited;
+        if (returnService == null) return NotFound();
+
+        var orderDetail = await customerAccountService.GetOrderDetailAsync(customer.Id, invoiceId, ct);
+        if (orderDetail == null) return NotFound();
+
+        var result = await returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
+        {
+            InvoiceId = invoiceId,
+            OrderId = dto.OrderId,
+            CustomerId = customer.Id,
+            ReturnType = dto.ReturnType,
+            CustomerNotes = dto.CustomerNotes,
+            IsCustomerSelfService = true,
+            AutoApprove = false,
+            LineItems = dto.LineItems.Select(li => new CreateReturnLineItemParameters
+            {
+                OriginalLineItemId = li.OriginalLineItemId,
+                QuantityRequested = li.QuantityRequested,
+                ReturnReasonId = li.ReturnReasonId,
+                CustomerComments = li.CustomerComments
+            }).ToList()
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to submit return request." });
+        }
+
+        var mapped = MapCustomerReturn(result.ResultObject);
+        return CreatedAtAction(nameof(GetReturn), new { id = mapped.Id }, mapped);
+    }
+
+    [HttpPost("returns/{id:guid}/tracking")]
+    [ProducesResponseType<CustomerReturnDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SubmitReturnTracking(
+        Guid id,
+        [FromBody] MarkReturnInTransitDto dto,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "return-tracking", 15, TimeSpan.FromMinutes(5));
+        if (rateLimited != null) return rateLimited;
+        if (returnService == null) return NotFound();
+
+        var existing = await returnService.GetReturnAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var result = await returnService.MarkReturnInTransitAsync(new MarkReturnInTransitParameters
+        {
+            ReturnId = id,
+            Carrier = dto.Carrier,
+            TrackingNumber = dto.TrackingNumber,
+            IsCustomerSelfService = true
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to update return tracking." });
+        }
+
+        return Ok(MapCustomerReturn(result.ResultObject));
+    }
+
+    [HttpPost("returns/{id:guid}/cancel")]
+    [ProducesResponseType<CustomerReturnDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelReturn(
+        Guid id,
+        [FromBody] CancelReturnDto? dto = null,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "return-cancel", 10, TimeSpan.FromMinutes(5));
+        if (rateLimited != null) return rateLimited;
+        if (returnService == null) return NotFound();
+
+        var existing = await returnService.GetReturnAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var result = await returnService.CancelReturnAsync(new CancelReturnParameters
+        {
+            ReturnId = id,
+            Reason = string.IsNullOrWhiteSpace(dto?.Reason) ? "Cancelled by customer" : dto.Reason,
+            CancelledBy = customer.Email,
+            IsCustomerSelfService = true
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to cancel return." });
+        }
+
+        return Ok(MapCustomerReturn(result.ResultObject));
+    }
+
+    private CustomerReturnDto MapCustomerReturn(Return ret)
+    {
+        var symbol = ret.Invoice?.CurrencySymbol ?? currencyService?.GetCurrency(ret.CurrencyCode).Symbol ?? "$";
+        return new CustomerReturnDto
+        {
+            Id = ret.Id,
+            InvoiceId = ret.InvoiceId,
+            InvoiceNumber = ret.Invoice?.InvoiceNumber ?? string.Empty,
+            RmaNumber = ret.RmaNumber,
+            Status = ret.Status,
+            StatusLabel = ret.Status.GetStatusLabel(),
+            StatusCssClass = ret.Status.GetStatusCssClass(),
+            ReturnType = ret.ReturnType,
+            ReturnTypeLabel = ret.ReturnType.GetReturnTypeLabel(),
+            CustomerNotes = ret.CustomerNotes,
+            RejectionReason = ret.RejectionReason,
+            CancellationReason = ret.CancellationReason,
+            Carrier = ret.Carrier,
+            TrackingNumber = ret.TrackingNumber,
+            RefundAmount = ret.RefundAmount,
+            FormattedRefundAmount = FormatCustomerMoney(ret.RefundAmount, symbol),
+            RestockingFee = ret.RestockingFee,
+            CurrencyCode = ret.CurrencyCode,
+            CurrencySymbol = symbol,
+            CanSubmitTracking = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,
+            CanCancel = ret.Status is ReturnStatus.Requested or ReturnStatus.Pending or ReturnStatus.Approved,
+            DateRequested = ret.DateRequested,
+            DateApproved = ret.DateApproved,
+            DateRejected = ret.DateRejected,
+            DateReceived = ret.DateReceived,
+            DateCompleted = ret.DateCompleted,
+            DateCancelled = ret.DateCancelled,
+            LineItems = (ret.LineItems ?? []).Select(li => new CustomerReturnLineItemDto
+            {
+                Id = li.Id,
+                OriginalLineItemId = li.OriginalLineItemId,
+                Sku = li.Sku,
+                Name = li.Name,
+                QuantityRequested = li.QuantityRequested,
+                QuantityReceived = li.QuantityReceived,
+                UnitPrice = li.UnitPrice,
+                FormattedUnitPrice = FormatCustomerMoney(li.UnitPrice, symbol),
+                RefundAmount = li.RefundAmount,
+                FormattedRefundAmount = FormatCustomerMoney(li.RefundAmount, symbol),
+                ReturnReasonName = li.ReturnReason?.Name,
+                CustomerComments = li.CustomerComments
+            }).ToList()
+        };
+    }
+
+    private string FormatCustomerMoney(decimal amount, string symbol) =>
+        currencyService != null
+            ? currencyService.FormatWithSymbol(amount, symbol)
+            : $"{symbol}{amount:N2}";
 
     // =========================================================================
     // Customer Account Authentication Controls

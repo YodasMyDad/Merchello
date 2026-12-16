@@ -4896,6 +4896,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<string>("Carrier")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -4916,6 +4920,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime?>("DateApproved")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("DateCancelled")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("DateCompleted")
                         .HasColumnType("datetime2");
 
@@ -4933,6 +4940,9 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<DateTime>("DateUpdated")
                         .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ExchangeInvoiceId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("ExtendedData")
                         .IsRequired()
@@ -4981,6 +4991,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("TrackingNumber")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -4989,6 +5002,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("ExchangeInvoiceId");
+
                     b.HasIndex("InvoiceId");
 
                     b.HasIndex("OrderId");
@@ -4996,9 +5011,18 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("RefundPaymentId");
 
                     b.HasIndex("RmaNumber")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturns_RmaNumber_Global")
+                        .HasFilter("[StoreId] IS NULL");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("StoreId", "RmaNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturns_StoreId_RmaNumber")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloReturns", (string)null);
                 });
@@ -5063,6 +5087,8 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OriginalLineItemId");
 
                     b.HasIndex("ReturnId");
 

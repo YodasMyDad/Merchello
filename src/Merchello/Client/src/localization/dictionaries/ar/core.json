@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "بروتوكول التجارة الشامل (UCP)",
     "settingsUcpFlowTesterHeadline": "أداة اختبار تدفق UCP",
-    "reviews": "المراجعات"
+    "reviews": "المراجعات",
+    "returns": "المرتجعات"
   },
   "user": {
     "permissionsEntityGroup_merchello": "أذونات Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "نفد من المخزون",
     "pastDue": "متأخر الدفع",
     "trialing": "فترة تجريبية",
-    "chargedBack": "مُسترد بطلب البنك"
+    "chargedBack": "مُسترد بطلب البنك",
+    "requested": "مطلوب",
+    "approved": "موافق عليه",
+    "rejected": "مرفوض",
+    "received": "تم الاستلام"
   }
 }

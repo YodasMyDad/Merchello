@@ -28,11 +28,13 @@ import { MERCHELLO_EDIT_ORDER_MODAL } from "@orders/modals/edit-order-modal.toke
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
 import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-modal.token.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
+import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
+import type { ReturnListItemDto } from "@returns/types/return.types.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { formatCurrency, formatDateTime, formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
-import { getOrdersListHref, navigateToOrdersList } from "@shared/utils/navigation.js";
+import { getOrdersListHref, getReturnDetailHref, navigateToOrdersList, navigateToReturnDetail } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 
@@ -93,6 +95,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   @state() private _customStatuses: CustomOrderStatusDto[] = [];
   @state() private _updatingCustomStatusOrderId: string | null = null;
   @state() private _isDownloadingDocument: boolean = false;
+  @state() private _returns: ReturnListItemDto[] = [];
+  @state() private _isLoadingReturns = false;
 
   #workspaceContext?: MerchelloOrdersWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
@@ -100,6 +104,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   #isConnected = false;
   #lastOrderId: string | null = null;
   #regionsRequestId = 0;
+  #returnsRequestId = 0;
 
   constructor() {
     super();
@@ -113,6 +118,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             this._resetLocalEditState();
           }
           this._order = order ?? null;
+          if (nextId) {
+            void this._loadReturns(nextId);
+          } else {
+            this._returns = [];
+          }
         }, "_order");
         this.observe(this.#workspaceContext.isLoading, (isLoading) => {
           this._isLoading = isLoading;
@@ -162,6 +172,52 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const { data } = await MerchelloApi.getCustomOrderStatuses();
     if (data) {
       this._customStatuses = data.filter((s) => s.isActive);
+    }
+  }
+
+  private async _loadReturns(invoiceId: string): Promise<void> {
+    const reqId = ++this.#returnsRequestId;
+    this._isLoadingReturns = true;
+    const { data } = await MerchelloApi.getInvoiceReturns(invoiceId);
+    if (!this.#isConnected || reqId !== this.#returnsRequestId) return;
+    this._returns = data ?? [];
+    this._isLoadingReturns = false;
+  }
+
+  private async _openCreateReturnModal(): Promise<void> {
+    if (!this._order || !this.#modalManager) return;
+    const modal = this.#modalManager.open(this, MERCHELLO_CREATE_RETURN_MODAL, {
+      data: {
+        invoiceId: this._order.id,
+        invoiceNumber: this._order.invoiceNumber,
+      },
+    });
+    try {
+      const value = await modal.onSubmit();
+      if (value?.created) {
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloReturns_createdHeadline", "Return Created"),
+            message: value.returnData?.rmaNumber
+              ? localizeTerm(
+                  this,
+                  "merchelloReturns_createdMessage",
+                  "Return %0% has been created.",
+                  value.returnData.rmaNumber,
+                )
+              : localizeTerm(this, "merchelloReturns_createdFallback", "Return has been created."),
+          },
+        });
+        await this.#workspaceContext?.reload();
+        if (this._order?.id) {
+          await this._loadReturns(this._order.id);
+        }
+        if (value.returnData?.id) {
+          navigateToReturnDetail(value.returnData.id);
+        }
+      }
+    } catch {
+      // Cancelled
     }
   }
 
@@ -2193,6 +2249,53 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               </div>
             </div>
 
+            <!-- Returns (RMA) -->
+            <div class="card returns-card">
+              <div class="card-header-with-action">
+                <h3>${localizeTerm(this, "merchelloReturns_orderReturnsHeadline", "Returns (RMA)")}</h3>
+                ${!order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${localizeTerm(this, "merchelloReturns_createReturnItemRefundButton", "Create Return / Item Refund")}
+                        @click=${() => void this._openCreateReturnModal()}
+                      >
+                        <uui-icon name="icon-undo"></uui-icon>
+                        ${localizeTerm(this, "merchelloReturns_createReturnItemRefundButton", "Create Return / Item Refund")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+              ${this._isLoadingReturns
+                ? html`<div class="muted">${localizeTerm(this, "merchelloCommon_loading", "Loading...")}</div>`
+                : this._returns.length === 0
+                  ? html`
+                      <div class="muted">
+                        ${localizeTerm(this, "merchelloReturns_noOrderReturns", "No returns recorded for this order.")}
+                      </div>
+                    `
+                  : html`
+                      <div class="returns-list">
+                        ${this._returns.map(
+                          (ret) => html`
+                            <div class="return-row">
+                              <div class="return-row-main">
+                                <a class="return-rma-link" href=${getReturnDetailHref(ret.id)}>${ret.rmaNumber}</a>
+                                <span class="badge ${ret.statusCssClass}">${localizeStatusLabel(this, ret.statusLabel)}</span>
+                                <span class="muted">${ret.returnTypeLabel}</span>
+                              </div>
+                              <div class="return-row-meta">
+                                <span>${formatItemCount(ret.itemCount)}</span>
+                                <strong>${ret.formattedRefundAmount}</strong>
+                              </div>
+                            </div>
+                          `,
+                        )}
+                      </div>
+                    `}
+            </div>
+
             <!-- Timeline -->
             <div class="card timeline-card">
               <div class="timeline-header">
@@ -3970,6 +4073,71 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .custom-status-select {
       min-width: 150px;
+    }
+
+    .returns-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+    }
+
+    .return-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      flex-wrap: wrap;
+    }
+
+    .return-row-main,
+    .return-row-meta {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
+    }
+
+    .return-rma-link {
+      color: var(--uui-color-interactive);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .return-rma-link:hover {
+      text-decoration: underline;
+    }
+
+    .badge.warning,
+    .badge.return-pending,
+    .badge.return-received,
+    .badge.return-processing {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+    }
+
+    .badge.info,
+    .badge.return-requested,
+    .badge.return-approved,
+    .badge.return-in-transit {
+      background: var(--uui-color-interactive);
+      color: var(--uui-color-selected-contrast, #fff);
+    }
+
+    .badge.positive,
+    .badge.return-completed {
+      background: var(--uui-color-positive-standalone);
+      color: var(--uui-color-positive-contrast);
+    }
+
+    .badge.danger,
+    .badge.return-rejected,
+    .badge.return-cancelled {
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
     }
   `;
 }

@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Trình kiểm tra luồng UCP",
-    "reviews": "Đánh giá"
+    "reviews": "Đánh giá",
+    "returns": "Trả hàng"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Quyền Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Hết hàng",
     "pastDue": "Quá hạn thanh toán",
     "trialing": "Đang dùng thử",
-    "chargedBack": "Bị hoàn tiền bồi hoàn"
+    "chargedBack": "Bị hoàn tiền bồi hoàn",
+    "requested": "Đã yêu cầu",
+    "approved": "Đã phê duyệt",
+    "rejected": "Đã từ chối",
+    "received": "Đã nhận hàng"
   }
 }

@@ -94,6 +94,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 ## Operations & Growth - Orders & B2B Quotes
 
 - [Orders Overview](https://YodasMyDad.github.io/Merchello/orders/orders-overview/): Understand Merchello's Invoice, Order, and Shipment hierarchy, order status transitions, and invoice source tracking.
+- [Returns & Exchanges (RMA)](https://YodasMyDad.github.io/Merchello/orders/returns-and-rma/): End-to-end Returns, Exchanges, and Item-Level Refunds (RMA) in Merchello across Backoffice, Customer Account Portal, inventory restocking, store credit, emails, webhooks, Automate, and Umbraco.AI.
 - [Draft Orders & B2B Quotes](https://YodasMyDad.github.io/Merchello/orders/draft-orders-and-quotes/): Build staff-created quotes and B2B draft orders with custom line items, negotiated discounts, tax-exempt toggles, Quote PDFs, timed inventory holds, hosted payment links, and one-click conversion to live invoices.
 - [Manual Orders](https://YodasMyDad.github.io/Merchello/orders/manual-orders/): Create draft, phone, and B2B backoffice orders, set payment due dates, record timeline notes, and batch mark invoices paid.
 - [Custom Statuses, PDFs & Exports](https://YodasMyDad.github.io/Merchello/orders/custom-statuses-and-documents/): Define custom fulfilment sub-statuses with email/webhook/Automate triggers, render PDF Invoices/Packing Slips/Pick Lists and CSV/XML exports, and build custom PDFsharp documents via IPdfService.

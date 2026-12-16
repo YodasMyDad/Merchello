@@ -4891,6 +4891,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Carrier")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
@@ -4911,6 +4915,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime?>("DateApproved")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("DateCancelled")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("DateCompleted")
                         .HasColumnType("TEXT");
 
@@ -4927,6 +4934,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateUpdated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ExchangeInvoiceId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ExtendedData")
@@ -4976,6 +4986,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TrackingNumber")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
@@ -4984,6 +4997,8 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("CustomerId");
 
+                    b.HasIndex("ExchangeInvoiceId");
+
                     b.HasIndex("InvoiceId");
 
                     b.HasIndex("OrderId");
@@ -4991,9 +5006,18 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("RefundPaymentId");
 
                     b.HasIndex("RmaNumber")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturns_RmaNumber_Global")
+                        .HasFilter("[StoreId] IS NULL");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("StoreId", "RmaNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturns_StoreId_RmaNumber")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloReturns", (string)null);
                 });
@@ -5058,6 +5082,8 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OriginalLineItemId");
 
                     b.HasIndex("ReturnId");
 

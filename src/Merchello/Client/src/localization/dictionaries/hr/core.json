@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP tester tijeka",
-    "reviews": "Recenzije"
+    "reviews": "Recenzije",
+    "returns": "Povrati"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Dozvole za Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Nema na zalihi",
     "pastDue": "Prekoračeno dospijeće",
     "trialing": "Probno razdoblje",
-    "chargedBack": "Povrat terećenja"
+    "chargedBack": "Povrat terećenja",
+    "requested": "Zatraženo",
+    "approved": "Odobreno",
+    "rejected": "Odbijeno",
+    "received": "Zaprimljeno"
   }
 }

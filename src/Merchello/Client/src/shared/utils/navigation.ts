@@ -65,6 +65,37 @@ export function navigateToOrdersList(): void {
   navigateToMerchelloWorkspace(ORDERS_ENTITY_TYPE, "edit/orders");
 }
 
+/** Entity type for returns workspace (list and detail share same type for tree selection) */
+export const RETURNS_ENTITY_TYPE = "merchello-returns";
+
+/**
+ * Generate the URL to view/edit a return (RMA) detail.
+ */
+export function getReturnDetailHref(returnId: string): string {
+  return getMerchelloWorkspaceHref(RETURNS_ENTITY_TYPE, `edit/returns/${returnId}`);
+}
+
+/**
+ * Navigate programmatically to a return detail page using SPA routing.
+ */
+export function navigateToReturnDetail(returnId: string): void {
+  navigateToMerchelloWorkspace(RETURNS_ENTITY_TYPE, `edit/returns/${returnId}`);
+}
+
+/**
+ * Generate the URL to the returns list.
+ */
+export function getReturnsListHref(): string {
+  return getMerchelloWorkspaceHref(RETURNS_ENTITY_TYPE, "edit/returns");
+}
+
+/**
+ * Navigate programmatically to the returns list using SPA routing.
+ */
+export function navigateToReturnsList(): void {
+  navigateToMerchelloWorkspace(RETURNS_ENTITY_TYPE, "edit/returns");
+}
+
 /** Entity type for outstanding workspace */
 export const OUTSTANDING_ENTITY_TYPE = "merchello-outstanding";
 

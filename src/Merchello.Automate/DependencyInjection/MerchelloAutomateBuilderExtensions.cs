@@ -14,6 +14,7 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Microsoft.Extensions.DependencyInjection;
@@ -108,6 +109,10 @@ public static class MerchelloAutomateBuilderExtensions
         builder.AddNotificationAsyncHandler<SubscriptionCreatedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<SubscriptionRenewedNotification, MerchelloAutomateNotificationBridgeHandler>();
         builder.AddNotificationAsyncHandler<SubscriptionCancelledNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRequestedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, MerchelloAutomateNotificationBridgeHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRefundedNotification, MerchelloAutomateNotificationBridgeHandler>();
     }
 
     private sealed class MerchelloAutomateRegistrationMarker;

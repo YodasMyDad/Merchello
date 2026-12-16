@@ -51,5 +51,7 @@
   "widget.networkErrorSearch": "Network error searching catalog.",
   "account.paymentMethodSetupCancelled": "Payment method setup was canceled.",
   "account.selectRegion": "Select state / region (optional)",
-  "account.regionPlaceholder": "State / Region (optional)"
+  "account.regionPlaceholder": "State / Region (optional)",
+  "account.returnCancelNetworkError": "Network error canceling return request.",
+  "account.returnCancelled": "Return request canceled."
 }

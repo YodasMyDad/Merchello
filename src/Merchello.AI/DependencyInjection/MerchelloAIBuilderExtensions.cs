@@ -30,6 +30,7 @@ public static class MerchelloAIBuilderExtensions
         builder.AIEntityAdapters()
             .Add<MerchelloProductEntityAdapter>()
             .Add<MerchelloOrderEntityAdapter>()
+            .Add<MerchelloReturnEntityAdapter>()
             .Add<MerchelloCustomerEntityAdapter>()
             .Add<MerchelloDiscountEntityAdapter>()
             .Add<MerchelloEmailEntityAdapter>()

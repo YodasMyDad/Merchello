@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Protocol Masnach Cyffredinol (UCP)",
     "settingsUcpFlowTesterHeadline": "Profwr Llif UCP",
-    "reviews": "Adolygiadau"
+    "reviews": "Adolygiadau",
+    "returns": "Dychweliadau"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Caniatadau Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Allan o stoc",
     "pastDue": "Taliad yn hwyr",
     "trialing": "Mewn cyfnod prawf",
-    "chargedBack": "Ad-daliad Banc"
+    "chargedBack": "Ad-daliad Banc",
+    "requested": "Wedi'i ofyn",
+    "approved": "Wedi'i gymeradwyo",
+    "rejected": "Wedi'i wrthod",
+    "received": "Wedi'i dderbyn"
   }
 }

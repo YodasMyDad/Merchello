@@ -21,9 +21,11 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Handlers;
 using Merchello.Core.Protocols.UCP.Handlers;
+using Merchello.Core.Returns.Handlers;
 using Merchello.Core.Settings.Handlers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Services;
@@ -54,6 +56,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRequestedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRejectedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRefundedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, InvoiceTimelineHandler>();
 
         // =====================================================
         // Webhook Handlers
@@ -136,6 +144,13 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, WebhookNotificationHandler>();
+        // Returns (RMA)
+        builder.AddNotificationAsyncHandler<ReturnRequestedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRejectedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRefundedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, WebhookNotificationHandler>();
 
         // =====================================================
         // Search Index Synchronization Handlers (P5.4)
@@ -249,6 +264,13 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<GiftCardExpiringNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<DraftOrderLinkSentNotification, EmailNotificationHandler>();
+        // Returns (RMA)
+        builder.AddNotificationAsyncHandler<ReturnRequestedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRejectedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRefundedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, EmailNotificationHandler>();
         // Reviews
         builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewInvitationEmailNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
@@ -275,6 +297,7 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureDefaultReturnReasonsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();

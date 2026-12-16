@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Testverktyg för UCP-flöden",
-    "reviews": "Recensioner"
+    "reviews": "Recensioner",
+    "returns": "Returer"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Behörigheter för Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Slut i lager",
     "pastDue": "Förfallen",
     "trialing": "Provperiod",
-    "chargedBack": "Återkrävd (Chargeback)"
+    "chargedBack": "Återkrävd (Chargeback)",
+    "requested": "Begärd",
+    "approved": "Godkänd",
+    "rejected": "Avvisad",
+    "received": "Mottagen"
   }
 }

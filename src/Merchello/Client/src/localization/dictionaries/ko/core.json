@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "범용 커머스 프로토콜 (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP 흐름 테스터",
-    "reviews": "리뷰"
+    "reviews": "리뷰",
+    "returns": "반품"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 권한"
@@ -397,6 +398,10 @@
     "outOfStock": "품절",
     "pastDue": "연체",
     "trialing": "체험 중",
-    "chargedBack": "지불 거절됨"
+    "chargedBack": "지불 거절됨",
+    "requested": "요청됨",
+    "approved": "승인됨",
+    "rejected": "거절됨",
+    "received": "수령됨"
   }
 }

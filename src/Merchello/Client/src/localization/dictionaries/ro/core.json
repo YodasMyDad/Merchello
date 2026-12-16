@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "Universal Commerce Protocol (UCP)",
     "settingsUcpFlowTesterHeadline": "Instrument de testare a fluxului UCP",
-    "reviews": "Recenzii"
+    "reviews": "Recenzii",
+    "returns": "Retururi"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permisiuni Merchello"
@@ -397,6 +398,10 @@
     "outOfStock": "Stoc epuizat",
     "pastDue": "Termen depășit",
     "trialing": "Perioadă de probă",
-    "chargedBack": "Refuz la plată (Chargeback)"
+    "chargedBack": "Refuz la plată (Chargeback)",
+    "requested": "Solicitat",
+    "approved": "Aprobat",
+    "rejected": "Respins",
+    "received": "Recepționat"
   }
 }

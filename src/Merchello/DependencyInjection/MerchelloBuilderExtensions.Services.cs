@@ -102,6 +102,9 @@ using Merchello.Core.Protocols.Webhooks;
 using Merchello.Core.Protocols.Webhooks.Interfaces;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
+using Merchello.Core.Returns.Factories;
+using Merchello.Core.Returns.Services;
+using Merchello.Core.Returns.Services.Interfaces;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -229,6 +232,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<DiscountFactory>();
         builder.Services.AddSingleton<GiftCardFactory>();
         builder.Services.AddSingleton<DraftOrderFactory>();
+        builder.Services.AddSingleton<ReturnFactory>();
 
         // Upsells
         builder.Services.AddSingleton<UpsellFactory>();
@@ -452,6 +456,9 @@ internal static partial class MerchelloBuilderExtensions
 
         // Reporting
         builder.Services.AddScoped<IReportingService, ReportingService>();
+
+        // Returns (RMA)
+        builder.Services.AddScoped<IReturnService, ReturnService>();
 
         // Health Checks
         builder.Services.AddScoped<IHealthCheckService, HealthCheckService>();

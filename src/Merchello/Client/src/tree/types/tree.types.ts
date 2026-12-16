@@ -49,3 +49,4 @@ export const MERCHELLO_STORES_ENTITY_TYPE = "merchello-stores";
 export const MERCHELLO_MARKETS_ENTITY_TYPE = "merchello-markets";
 export const MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE = "merchello-subscriptions";
 export const MERCHELLO_REVIEWS_ENTITY_TYPE = "merchello-reviews";
+export const MERCHELLO_RETURNS_ENTITY_TYPE = "merchello-returns";

@@ -10,6 +10,7 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Notifications.Shipment;
 
@@ -349,6 +350,56 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Description = "Single follow-up reminder sent if the customer has not yet reviewed their recent order.",
                 Category = "Reviews",
                 NotificationType = typeof(ReviewInvitationEmailNotification)
+            },
+
+            // Returns (RMA)
+            [Constants.EmailTopics.ReturnRequested] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRequested,
+                DisplayName = "Return Requested",
+                Description = "Triggered when a customer or staff member submits a new Return Merchandise Authorization (RMA).",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRequestedNotification)
+            },
+            [Constants.EmailTopics.ReturnApproved] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnApproved,
+                DisplayName = "Return Approved",
+                Description = "Triggered when a return request is approved with RMA shipping instructions.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnApprovedNotification)
+            },
+            [Constants.EmailTopics.ReturnRejected] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRejected,
+                DisplayName = "Return Rejected",
+                Description = "Triggered when a return request is declined with a rejection reason.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRejectedNotification)
+            },
+            [Constants.EmailTopics.ReturnReceived] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnReceived,
+                DisplayName = "Return Received",
+                Description = "Triggered when returned merchandise is received and inspected at the warehouse.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnReceivedNotification)
+            },
+            [Constants.EmailTopics.ReturnRefunded] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnRefunded,
+                DisplayName = "Return Settled / Refunded",
+                Description = "Triggered when a return refund, store credit, or exchange settlement is completed.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnRefundedNotification)
+            },
+            [Constants.EmailTopics.ReturnStatusChanged] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ReturnStatusChanged,
+                DisplayName = "Return Status Changed",
+                Description = "Triggered whenever a return transitions between RMA lifecycle states.",
+                Category = "Returns",
+                NotificationType = typeof(ReturnStatusChangedNotification)
             }
         };
     }

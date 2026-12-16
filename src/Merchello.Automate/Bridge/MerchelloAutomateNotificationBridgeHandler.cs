@@ -18,6 +18,7 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Return;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
@@ -90,7 +91,11 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
       INotificationAsyncHandler<DraftOrderConvertedNotification>,
       INotificationAsyncHandler<SubscriptionCreatedNotification>,
       INotificationAsyncHandler<SubscriptionRenewedNotification>,
-      INotificationAsyncHandler<SubscriptionCancelledNotification>
+      INotificationAsyncHandler<SubscriptionCancelledNotification>,
+      INotificationAsyncHandler<ReturnRequestedNotification>,
+      INotificationAsyncHandler<ReturnApprovedNotification>,
+      INotificationAsyncHandler<ReturnReceivedNotification>,
+      INotificationAsyncHandler<ReturnRefundedNotification>
 {
     public async Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken)
     {
@@ -1830,6 +1835,191 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         catch (Exception ex)
         {
             LogBridgeError(ex, nameof(SubscriptionCancelledNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnRequestedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnRequested, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnRequestedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    Status = ret.Status.ToString(),
+                    RefundAmount = ret.RefundAmount,
+                    CurrencyCode = ret.CurrencyCode,
+                    ItemCount = ret.LineItems?.Sum(li => li.QuantityRequested) ?? 0,
+                    DateRequestedUtc = ret.DateRequested,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnRequestedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnApprovedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnApproved, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnApprovedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    ApprovedBy = ret.ApprovedBy,
+                    Carrier = ret.Carrier,
+                    TrackingNumber = ret.TrackingNumber,
+                    DateApprovedUtc = ret.DateApproved ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnApprovedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnReceivedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnReceived, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnReceivedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    ReceivedQuantity = ret.LineItems?.Sum(li => li.QuantityReceived) ?? 0,
+                    RefundAmount = ret.RefundAmount,
+                    CurrencyCode = ret.CurrencyCode,
+                    DateReceivedUtc = ret.DateReceived ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnReceivedNotification));
+        }
+    }
+
+    public async Task HandleAsync(ReturnRefundedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await ShouldBridgeAsync(MerchelloAutomateConstants.TriggerAliases.ReturnRefunded, cancellationToken))
+            {
+                return;
+            }
+
+            var ret = notification.Return;
+            var origin = automationOriginAccessor?.Current;
+
+            using var scope = serviceScopeFactory.CreateScope();
+            var invoice = await ResolveInvoiceAsync(scope.ServiceProvider, ret.Invoice, ret.InvoiceId, cancellationToken);
+            var (_, customerEmail) = await ResolveCustomerContextAsync(scope.ServiceProvider, invoice, cancellationToken);
+            var storeId = ret.StoreId ?? invoice?.StoreId;
+
+            await PublishBridgedAsync(
+                new MerchelloAutomateReturnRefundedNotification
+                {
+                    StoreId = storeId,
+                    ReturnId = ret.Id,
+                    RmaNumber = ret.RmaNumber,
+                    InvoiceId = ret.InvoiceId,
+                    InvoiceNumber = invoice?.InvoiceNumber ?? string.Empty,
+                    CustomerId = ret.CustomerId,
+                    CustomerEmail = customerEmail,
+                    ReturnType = ret.ReturnType.ToString(),
+                    RefundAmount = notification.RefundAmount,
+                    RestockingFee = ret.RestockingFee,
+                    CurrencyCode = ret.CurrencyCode,
+                    RefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency,
+                    RefundPaymentId = ret.RefundPaymentId,
+                    GiftCardId = ret.GiftCardId,
+                    ExchangeInvoiceId = ret.ExchangeInvoiceId,
+                    DateCompletedUtc = ret.DateCompleted ?? ret.DateUpdated,
+                    OriginRunId = origin?.RunId,
+                    OriginAutomationChain = origin?.AutomationChain
+                },
+                storeId,
+                scope.ServiceProvider,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            LogBridgeError(ex, nameof(ReturnRefundedNotification));
         }
     }
 

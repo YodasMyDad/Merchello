@@ -47,7 +47,8 @@
     "settingsUcpTab": "UCP",
     "settingsUcpHeadline": "通用商務協定 (UCP)",
     "settingsUcpFlowTesterHeadline": "UCP 流程測試工具",
-    "reviews": "評論"
+    "reviews": "評論",
+    "returns": "退貨"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 權限"
@@ -397,6 +398,10 @@
     "outOfStock": "缺貨",
     "pastDue": "逾期未付",
     "trialing": "試用中",
-    "chargedBack": "已拒付"
+    "chargedBack": "已拒付",
+    "requested": "已申請",
+    "approved": "已核准",
+    "rejected": "已拒絕",
+    "received": "已收貨"
   }
 }
