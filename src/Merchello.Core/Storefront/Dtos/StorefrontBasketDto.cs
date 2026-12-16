@@ -1,3 +1,5 @@
+using Merchello.Core.Checkout.Dtos;
+
 namespace Merchello.Core.Storefront.Dtos;
 
 /// <summary>
@@ -13,6 +15,11 @@ namespace Merchello.Core.Storefront.Dtos;
 public class StorefrontBasketDto
 {
     public List<StorefrontLineItemDto> Items { get; set; } = [];
+
+    /// <summary>
+    /// Applied discounts grouped by discount ID (promo codes and automatic discounts).
+    /// </summary>
+    public List<AppliedDiscountDto> AppliedDiscounts { get; set; } = [];
 
     // Store currency amounts (internal)
     public decimal SubTotal { get; set; }

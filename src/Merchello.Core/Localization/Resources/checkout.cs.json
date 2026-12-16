@@ -677,5 +677,10 @@
   "account.continueToSetup": "Pokračovat",
   "account.expiredBadge": "Vypršela",
   "account.removePaymentMethodPrompt": "Odebrat tuto uloženou platební metodu?",
-  "account.confirmRemove": "Potvrdit odebrání"
+  "account.confirmRemove": "Potvrdit odebrání",
+  "widget.paginationAria": "Stránkování produktů",
+  "widget.previousPage": "Předchozí",
+  "widget.nextPage": "Další",
+  "widget.pageOf": "Stránka {0} z {1}",
+  "widget.goToPage": "Přejít na stránku {0}"
 }

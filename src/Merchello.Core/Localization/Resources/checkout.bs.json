@@ -677,5 +677,10 @@
   "account.continueToSetup": "Nastavi",
   "account.expiredBadge": "Isteklo",
   "account.removePaymentMethodPrompt": "Ukloniti ovaj sačuvani način plaćanja?",
-  "account.confirmRemove": "Potvrdi uklanjanje"
+  "account.confirmRemove": "Potvrdi uklanjanje",
+  "widget.paginationAria": "Paginacija proizvoda",
+  "widget.previousPage": "Prethodna",
+  "widget.nextPage": "Sljedeća",
+  "widget.pageOf": "Stranica {0} od {1}",
+  "widget.goToPage": "Idi na stranicu {0}"
 }

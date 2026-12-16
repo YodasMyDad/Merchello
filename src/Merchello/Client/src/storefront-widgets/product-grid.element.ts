@@ -29,6 +29,10 @@ export interface GridProductItem {
   maxPrice: number;
   formattedMinPrice?: string | null;
   formattedMaxPrice?: string | null;
+  compareAtPrice?: number | null;
+  formattedCompareAtPrice?: string | null;
+  onSale?: boolean;
+  discountPercentage?: number | null;
   pricesIncludeTax?: boolean;
   inStock: boolean;
   isDigitalProduct?: boolean;
@@ -64,6 +68,12 @@ export class MerchelloProductGridElement extends LitElement {
   public pageSize = 8;
 
   @property({ type: Number })
+  public page = 1;
+
+  @property({ type: Boolean, attribute: "show-pagination", converter: booleanAttrConverter })
+  public showPagination = true;
+
+  @property({ type: Number })
   public columns = 4;
 
   @property({ type: Boolean, attribute: "in-stock-only", converter: booleanAttrConverter })
@@ -94,6 +104,21 @@ export class MerchelloProductGridElement extends LitElement {
   @state() private _errorMessage = "";
   @state() private _addError = "";
   @state() private _items: GridProductItem[] = [];
+  @state() private _currentPage = 1;
+  @state() private _totalPages = 1;
+  @state() private _totalItems = 0;
+
+  public get currentPage(): number {
+    return this._currentPage;
+  }
+
+  public get totalPages(): number {
+    return this._totalPages;
+  }
+
+  public get totalItems(): number {
+    return this._totalItems;
+  }
   @state() private _addingProductId: string | null = null;
   @state() private _addedProductId: string | null = null;
   @state() private _strings: Record<string, string> = {};
@@ -126,6 +151,7 @@ export class MerchelloProductGridElement extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._currentPage = Math.max(1, Math.floor(this.page || 1));
     window.addEventListener(MERCHELLO_EVENTS.COUNTRY_CHANGED, this._onLocaleChanged);
     window.addEventListener(MERCHELLO_EVENTS.CURRENCY_CHANGED, this._onLocaleChanged);
     void this._loadLocalization();
@@ -170,8 +196,29 @@ export class MerchelloProductGridElement extends LitElement {
     }
     const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey", "culture"];
     if (reloadProps.some((p) => changed.has(p)) && this.isConnected) {
+      this._currentPage = 1;
+      this.page = 1;
       void this.refresh();
+      return;
     }
+    if (changed.has("page") && this.isConnected) {
+      const target = Math.max(1, Math.floor(this.page || 1));
+      if (target !== this._currentPage) {
+        this._currentPage = target;
+        void this.refresh();
+      }
+    }
+  }
+
+  public async goToPage(targetPage: number): Promise<void> {
+    const clamped = Math.min(Math.max(1, this._totalPages), Math.max(1, Math.floor(targetPage)));
+    if (clamped === this._currentPage || this._loading) {
+      return;
+    }
+
+    this._currentPage = clamped;
+    this.page = clamped;
+    await this.refresh();
   }
 
   public async refresh(): Promise<void> {
@@ -186,10 +233,12 @@ export class MerchelloProductGridElement extends LitElement {
     this._errorMessage = "";
     this._addError = "";
 
+    const effectivePageSize = Math.min(48, Math.max(1, this.pageSize || 8));
+    const requestedPage = Math.max(1, this._currentPage);
     const base = this.apiBase.replace(/\/+$/, "");
     const params = new URLSearchParams();
-    params.set("page", "1");
-    params.set("pageSize", String(Math.min(48, Math.max(1, this.pageSize || 8))));
+    params.set("page", String(requestedPage));
+    params.set("pageSize", String(effectivePageSize));
     if (this.sortBy?.trim()) params.set("sortBy", this.sortBy.trim());
     if (this.query?.trim()) params.set("q", this.query.trim());
     if (this.inStockOnly) params.set("inStockOnly", "true");
@@ -221,11 +270,30 @@ export class MerchelloProductGridElement extends LitElement {
         this._items = [];
         return;
       }
-      const data = (await res.json()) as { items?: GridProductItem[] };
+      const data = (await res.json()) as {
+        items?: GridProductItem[];
+        pageIndex?: number;
+        page?: number;
+        totalPages?: number;
+        totalItems?: number;
+        totalCount?: number;
+      };
       if (requestId !== this._refreshRequestId || controller.signal.aborted) {
         return;
       }
       this._items = data.items ?? [];
+      const resolvedTotalItems = data.totalItems ?? data.totalCount ?? this._items.length;
+      const resolvedTotalPages =
+        typeof data.totalPages === "number" && Number.isFinite(data.totalPages) && data.totalPages > 0
+          ? Math.floor(data.totalPages)
+          : resolvedTotalItems > 0
+            ? Math.max(1, Math.ceil(resolvedTotalItems / effectivePageSize))
+            : 1;
+      const resolvedPage = data.pageIndex ?? data.page ?? requestedPage;
+      this._totalItems = Math.max(0, resolvedTotalItems);
+      this._totalPages = resolvedTotalPages;
+      this._currentPage = Math.min(resolvedTotalPages, Math.max(1, Math.floor(resolvedPage || 1)));
+      this.page = this._currentPage;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
@@ -267,7 +335,7 @@ export class MerchelloProductGridElement extends LitElement {
         formattedTotal?: string;
       };
       if (!res.ok || data.success === false) {
-        this._addError = data.errorMessage || data.message || "Unable to add item to cart.";
+        this._addError = data.errorMessage || data.message || this._t("widget.unableToAddToCart", "Unable to add item to cart.");
         return;
       }
 
@@ -296,7 +364,7 @@ export class MerchelloProductGridElement extends LitElement {
         });
       }
     } catch {
-      this._addError = "Network error adding item to cart.";
+      this._addError = this._t("widget.networkErrorAddToCart", "Network error adding item to cart.");
     } finally {
       this._addingProductId = null;
     }
@@ -307,6 +375,90 @@ export class MerchelloProductGridElement extends LitElement {
       return this._t("widget.fromPrice", "From {0}", item.formattedMinPrice);
     }
     return item.formattedMinPrice || "";
+  }
+
+  private _getPaginationPages(): Array<number | "ellipsis"> {
+    const total = this._totalPages;
+    const current = this._currentPage;
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, idx) => idx + 1);
+    }
+
+    const pages: Array<number | "ellipsis"> = [1];
+    const start = Math.max(2, current - 1);
+    const end = Math.min(total - 1, current + 1);
+
+    if (start > 2) {
+      pages.push("ellipsis");
+    }
+    for (let p = start; p <= end; p++) {
+      pages.push(p);
+    }
+    if (end < total - 1) {
+      pages.push("ellipsis");
+    }
+    pages.push(total);
+    return pages;
+  }
+
+  private _renderPagination() {
+    if (!this.showPagination || this._totalPages <= 1) {
+      return nothing;
+    }
+
+    const pages = this._getPaginationPages();
+    return html`
+      <nav
+        class="pagination"
+        part="pagination"
+        dir=${this._dir}
+        aria-label=${this._t("widget.paginationAria", "Product pagination")}
+      >
+        <button
+          type="button"
+          class="page-btn"
+          part="page-button"
+          ?disabled=${this._currentPage <= 1 || this._loading}
+          @click=${() => void this.goToPage(this._currentPage - 1)}
+        >
+          ${this._t("widget.previousPage", "Previous")}
+        </button>
+
+        <div class="page-numbers">
+          ${pages.map((entry) =>
+            entry === "ellipsis"
+              ? html`<span class="page-ellipsis" aria-hidden="true">…</span>`
+              : html`
+                  <button
+                    type="button"
+                    class="page-btn ${entry === this._currentPage ? "is-current" : ""}"
+                    part="page-button"
+                    aria-label=${this._t("widget.goToPage", "Go to page {0}", entry)}
+                    aria-current=${entry === this._currentPage ? "page" : nothing}
+                    ?disabled=${this._loading}
+                    @click=${() => void this.goToPage(entry)}
+                  >
+                    ${entry}
+                  </button>
+                `,
+          )}
+        </div>
+
+        <button
+          type="button"
+          class="page-btn"
+          part="page-button"
+          ?disabled=${this._currentPage >= this._totalPages || this._loading}
+          @click=${() => void this.goToPage(this._currentPage + 1)}
+        >
+          ${this._t("widget.nextPage", "Next")}
+        </button>
+
+        <span class="page-summary">
+          ${this._t("widget.pageOf", "Page {0} of {1}", this._currentPage, this._totalPages)}
+        </span>
+      </nav>
+    `;
   }
 
   override render() {
@@ -337,6 +489,16 @@ export class MerchelloProductGridElement extends LitElement {
           const canQuickAdd = this.showAddToCart && item.inStock && Boolean(item.defaultVariantId) && !hasMultipleVariants;
           const isAdding = this._addingProductId === item.defaultVariantId;
           const isAdded = this._addedProductId === item.defaultVariantId;
+          const hasCompareAt =
+            Boolean(item.formattedCompareAtPrice) &&
+            (item.compareAtPrice == null || item.compareAtPrice > item.minPrice);
+          const isOnSale = Boolean(item.onSale || hasCompareAt);
+          const discountPct =
+            typeof item.discountPercentage === "number" && item.discountPercentage > 0
+              ? Math.round(item.discountPercentage)
+              : item.compareAtPrice != null && item.compareAtPrice > item.minPrice && item.compareAtPrice > 0
+                ? Math.round((1 - item.minPrice / item.compareAtPrice) * 100)
+                : null;
 
           return html`
             <article class="card" part="card">
@@ -345,6 +507,9 @@ export class MerchelloProductGridElement extends LitElement {
                   ? html`<img src=${img} alt=${item.name} loading="lazy" decoding="async" />`
                   : html`<div class="placeholder" aria-hidden="true"><span>${getMonogram(item.name)}</span></div>`}
                 <div class="badges">
+                  ${isOnSale
+                    ? html`<span class="badge badge-sale" part="sale-badge">${discountPct && discountPct > 0 ? `-${discountPct}%` : this._t("widget.badgeSale", "Sale")}</span>`
+                    : nothing}
                   ${item.isDigitalProduct ? html`<span class="badge">${this._t("widget.badgeDigital", "Digital")}</span>` : nothing}
                   ${item.isSubscriptionProduct ? html`<span class="badge">${this._t("widget.badgeSubscription", "Subscription")}</span>` : nothing}
                   ${item.isBundle ? html`<span class="badge">${this._t("widget.badgeBundle", "Bundle")}</span>` : nothing}
@@ -358,7 +523,16 @@ export class MerchelloProductGridElement extends LitElement {
                   ${href ? html`<a href=${href}>${item.name}</a>` : item.name}
                 </h3>
                 <div class="price" part="price">
-                  <span>${this._renderPrice(item)}</span>
+                  ${isOnSale && hasCompareAt
+                    ? html`
+                        <span class="price-current is-sale">
+                          <span class="sr-only">${this._t("widget.salePriceSr", "Sale price: ")}</span>${this._renderPrice(item)}
+                        </span>
+                        <span class="price-compare">
+                          <span class="sr-only">${this._t("widget.wasPriceSr", "Was: ")}</span>${item.formattedCompareAtPrice}
+                        </span>
+                      `
+                    : html`<span class="price-current">${this._renderPrice(item)}</span>`}
                   ${item.pricesIncludeTax ? html`<span class="tax-note">${this._t("widget.incTax", "inc. tax")}</span>` : nothing}
                 </div>
 
@@ -388,6 +562,7 @@ export class MerchelloProductGridElement extends LitElement {
           `;
         })}
       </div>
+      ${this._renderPagination()}
     `;
   }
 
@@ -444,6 +619,7 @@ export class MerchelloProductGridElement extends LitElement {
       background: var(--merchello-accent, #111827);
       color: var(--merchello-accent-contrast, #ffffff);
     }
+    .badge-sale { background: var(--merchello-sale, #b93815); color: #ffffff; }
     .badge-muted { background: #6b7280; }
     .body {
       padding: 14px;
@@ -456,8 +632,72 @@ export class MerchelloProductGridElement extends LitElement {
     .title { margin: 0; font-size: 0.96rem; line-height: 1.35; }
     .title a { color: inherit; text-decoration: none; }
     .title a:hover { text-decoration: underline; }
-    .price { display: flex; align-items: baseline; gap: 6px; font-weight: 700; font-size: 0.95rem; margin-bottom: auto; }
+    .price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-weight: 700; font-size: 0.95rem; margin-bottom: auto; }
+    .price-current.is-sale { color: var(--merchello-sale, #b93815); }
+    .price-compare { font-weight: 400; font-size: 0.84rem; color: var(--merchello-muted, #6b7280); text-decoration: line-through; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
     .tax-note { font-weight: 400; font-size: 0.75rem; color: var(--merchello-muted, #6b7280); }
+    .pagination {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 24px;
+    }
+    .page-numbers {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .page-btn {
+      min-width: 38px;
+      min-height: 38px;
+      padding: 6px 12px;
+      border-radius: var(--merchello-radius, 8px);
+      border: 1px solid var(--merchello-border, #d1d5db);
+      background: var(--merchello-bg, #ffffff);
+      color: var(--merchello-ink, #111827);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .page-btn:hover:not(:disabled) {
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      border-color: var(--merchello-accent, #111827);
+    }
+    .page-btn.is-current {
+      background: var(--merchello-accent, #111827);
+      border-color: var(--merchello-accent, #111827);
+      color: var(--merchello-accent-contrast, #ffffff);
+    }
+    .page-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .page-ellipsis {
+      padding: 0 4px;
+      color: var(--merchello-muted, #6b7280);
+    }
+    .page-summary {
+      width: 100%;
+      text-align: center;
+      font-size: 0.82rem;
+      color: var(--merchello-muted, #6b7280);
+      margin-top: 4px;
+    }
     .action-btn {
       margin-top: 10px;
       display: block;

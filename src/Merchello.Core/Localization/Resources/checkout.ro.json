@@ -677,5 +677,10 @@
   "account.continueToSetup": "Continuă",
   "account.expiredBadge": "Expirat",
   "account.removePaymentMethodPrompt": "Eliminați această metodă de plată salvată?",
-  "account.confirmRemove": "Confirmă eliminarea"
+  "account.confirmRemove": "Confirmă eliminarea",
+  "widget.paginationAria": "Paginarea produselor",
+  "widget.previousPage": "Anterioară",
+  "widget.nextPage": "Următoare",
+  "widget.pageOf": "Pagina {0} din {1}",
+  "widget.goToPage": "Mergi la pagina {0}"
 }

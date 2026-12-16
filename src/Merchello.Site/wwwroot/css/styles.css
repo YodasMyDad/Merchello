@@ -2142,6 +2142,160 @@ merchello-country-switcher::part(trigger) {
     margin: 0 0 0.45rem;
 }
 
+.product-rating-summary {
+    margin-bottom: 0.35rem;
+}
+
+.product-badge-bundle {
+    background-color: var(--site-surface-elevated);
+    color: var(--site-ink);
+    border: 1px solid var(--site-border-strong);
+}
+
+.product-subpanel-heading {
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--site-ink-secondary);
+    margin: 0 0 0.65rem;
+}
+
+.product-volume-pricing,
+.product-bundle-contents {
+    background-color: var(--site-surface);
+    border: 1px solid var(--site-border);
+    border-radius: var(--site-radius-md);
+    padding: 1rem 1.15rem;
+    margin-bottom: 1.25rem;
+}
+
+.product-volume-table {
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.product-volume-table th {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--site-ink-muted);
+    border-bottom-color: var(--site-border);
+    padding: 0.35rem 0.4rem;
+}
+
+.product-volume-table td {
+    padding: 0.45rem 0.4rem;
+    vertical-align: middle;
+    border-bottom-color: var(--site-surface-subtle);
+}
+
+.product-volume-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.product-volume-table tbody tr.is-active-tier {
+    background-color: var(--site-success-bg);
+}
+
+.volume-tier-qty-btn {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--site-ink);
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: var(--site-border-strong);
+    text-underline-offset: 2px;
+}
+
+.volume-tier-qty-btn:hover {
+    color: var(--site-accent);
+    text-decoration-color: var(--site-accent);
+}
+
+.volume-tier-savings {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: var(--site-radius-pill);
+    background-color: var(--site-success-bg);
+    color: var(--site-success);
+    border: 1px solid var(--site-success-border);
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.product-bundle-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.product-bundle-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.65rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--site-surface-subtle);
+    font-size: 0.9rem;
+}
+
+.product-bundle-item:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.product-bundle-qty {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: var(--site-radius-pill);
+    background-color: var(--site-surface-subtle);
+    color: var(--site-ink);
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.product-bundle-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.6rem;
+    min-width: 0;
+}
+
+.product-bundle-link {
+    color: var(--site-ink);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.product-bundle-link:hover {
+    color: var(--site-accent);
+    text-decoration: underline;
+}
+
+.product-bundle-name {
+    color: var(--site-ink);
+    font-weight: 600;
+}
+
+.product-bundle-sku {
+    font-size: 0.78rem;
+    color: var(--site-ink-muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .product-sku {
     font-size: 0.8rem;
     color: var(--site-ink-muted);
@@ -2467,6 +2621,56 @@ merchello-country-switcher::part(trigger) {
     margin-top: 0.45rem;
 }
 
+.addon-help-text {
+    font-size: 0.8rem;
+    color: var(--site-ink-muted);
+    margin-top: 0.35rem;
+}
+
+.addon-file-upload {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.addon-upload-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.84rem;
+    color: var(--site-ink-secondary);
+}
+
+.addon-uploaded-file {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: var(--site-radius-sm);
+    background-color: var(--site-success-bg);
+    border: 1px solid var(--site-success-border);
+    font-size: 0.84rem;
+}
+
+.addon-uploaded-file-name {
+    color: var(--site-success);
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.addon-uploaded-file-remove {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--site-danger);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    flex-shrink: 0;
+}
+
 /* Quantity Stepper & Add to Basket */
 .quantity-stepper {
     display: inline-flex;
@@ -2617,6 +2821,12 @@ merchello-country-switcher::part(trigger) {
 .product-description-content ol {
     margin-bottom: 1rem;
     padding-left: 1.5rem;
+}
+
+.product-reviews-section {
+    margin-top: 3.5rem;
+    padding-top: 2.5rem;
+    border-top: 1px solid var(--site-border);
 }
 
 .product-upsells {

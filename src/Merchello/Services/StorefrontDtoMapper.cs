@@ -156,6 +156,8 @@ public class StorefrontDtoMapper(
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductStoreAmount
             : 0m;
 
+        var appliedDiscountEntries = new List<(Guid GroupKey, Guid Id, string Name, string? Code, decimal Amount, bool IsAutomatic)>();
+
         var items = basket.LineItems.Select(li =>
         {
             var storeUnitPrice = li.Amount;
@@ -205,6 +207,20 @@ public class StorefrontDtoMapper(
                     : displayLineTotal;
                 displayUnitPriceWithAddons = displayUnitPrice;
                 displayLineTotalWithAddons = displayLineTotal;
+
+                li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountId, out var discountIdObj);
+                li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.DiscountCode, out var discountCodeObj);
+                var hasPromotionalId = Guid.TryParse(discountIdObj.UnwrapJsonElement()?.ToString(), out var discountId)
+                    && discountId != Guid.Empty;
+                var parsedDiscountId = hasPromotionalId ? discountId : li.Id;
+                var parsedDiscountCode = discountCodeObj.UnwrapJsonElement()?.ToString();
+                appliedDiscountEntries.Add((
+                    parsedDiscountId,
+                    parsedDiscountId,
+                    li.Name ?? "Discount",
+                    string.IsNullOrWhiteSpace(parsedDiscountCode) ? null : parsedDiscountCode,
+                    displayDiscountAbs,
+                    !hasPromotionalId || string.IsNullOrWhiteSpace(parsedDiscountCode)));
             }
             else
             {
@@ -286,9 +302,28 @@ public class StorefrontDtoMapper(
                 Message = i.StatusMessage
             }) ?? [];
 
+        var appliedDiscounts = appliedDiscountEntries
+            .GroupBy(d => d.GroupKey)
+            .Select(group =>
+            {
+                var first = group.First();
+                var totalAmount = currencyService.Round(group.Sum(x => x.Amount), displayContext.CurrencyCode);
+                return new AppliedDiscountDto
+                {
+                    Id = first.Id,
+                    Name = first.Name,
+                    Code = first.Code,
+                    Amount = totalAmount,
+                    FormattedAmount = currencyConversion.Format(totalAmount, symbol, displayDecimals),
+                    IsAutomatic = first.IsAutomatic
+                };
+            })
+            .ToList();
+
         return new StorefrontBasketDto
         {
             Items = items,
+            AppliedDiscounts = appliedDiscounts,
             SubTotal = basket.SubTotal,
             Discount = basket.Discount,
             Tax = basket.Tax,

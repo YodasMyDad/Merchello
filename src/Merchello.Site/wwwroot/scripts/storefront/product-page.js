@@ -63,7 +63,8 @@ function readJsonScript(id, fallback) {
     const el = document.getElementById(id);
     if (!el) return fallback;
     try {
-        return JSON.parse(el.textContent || "");
+        const parsed = JSON.parse(el.textContent || "");
+        return parsed && typeof parsed === "object" ? parsed : fallback;
     } catch {
         return fallback;
     }
@@ -76,6 +77,9 @@ export function registerProductPage(Alpine) {
         selectedVariantId: config.selectedVariantId,
         selectedOptions: config.selectedOptions || {},
         selectedAddons: [],
+        customProperties: {},
+        uploadedFiles: {},
+        uploadingFileOptions: {},
         addonValidationErrors: {},
         quantity: 1,
         isLoading: false,
@@ -94,6 +98,9 @@ export function registerProductPage(Alpine) {
         variantOptions: config.variantOptions || [],
         addonOptions: config.addonOptions || [],
         productUrl: config.productUrl,
+        currencyCode: config.currencyCode || "",
+        currencySymbol: config.currencySymbol || "",
+        decimalPlaces: typeof config.decimalPlaces === "number" ? config.decimalPlaces : null,
         lowStockThreshold: config.lowStockThreshold ?? 5,
         includesTax: config.includesTax || false,
         taxRate: config.taxRate || 0,
@@ -150,6 +157,31 @@ export function registerProductPage(Alpine) {
             return this.currentVariant?.onSale || false;
         },
 
+        get isBundle() {
+            return this.currentVariant?.isBundle || false;
+        },
+
+        get bundleComponents() {
+            return this.currentVariant?.bundleComponents || [];
+        },
+
+        get priceTiers() {
+            return this.currentVariant?.priceTiers || [];
+        },
+
+        get activePriceTier() {
+            const tiers = this.priceTiers;
+            if (!tiers || tiers.length === 0) return null;
+            const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
+            let matched = null;
+            for (const tier of tiers) {
+                if (tier.minQuantity <= qty) {
+                    matched = tier;
+                }
+            }
+            return matched || tiers[0];
+        },
+
         get inStock() {
             return (this.currentVariant?.availableForPurchase || false) && this.canShipToLocation;
         },
@@ -192,9 +224,9 @@ export function registerProductPage(Alpine) {
         },
 
         get displayTotalPrice() {
-            let base = this.displayPrice;
+            let base = this.activePriceTier ? this.activePriceTier.unitPrice : this.displayPrice;
             if (this.hasGoogleAutoDiscount) {
-                const activeCurrency = (Alpine.store("currency")?.code || "").toUpperCase();
+                const activeCurrency = (this.currencyCode || Alpine.store("currency")?.code || "").toUpperCase();
                 const gadCurrency = (this.googleAutoDiscount.currencyCode || "").toUpperCase();
                 if (!activeCurrency || !gadCurrency || activeCurrency === gadCurrency) {
                     base = this.googleAutoDiscount.discountedPrice;
@@ -207,7 +239,33 @@ export function registerProductPage(Alpine) {
         },
 
         get formattedDisplayTotalPrice() {
+            if (this.currencySymbol && typeof this.decimalPlaces === "number") {
+                const numeric = Number(this.displayTotalPrice);
+                const safeValue = Number.isFinite(numeric) ? numeric : 0;
+                const isNegative = safeValue < 0;
+                const formattedNumber = new Intl.NumberFormat(undefined, {
+                    minimumFractionDigits: this.decimalPlaces,
+                    maximumFractionDigits: this.decimalPlaces
+                }).format(Math.abs(safeValue));
+                return `${isNegative ? "-" : ""}${this.currencySymbol}${formattedNumber}`;
+            }
             return Alpine.store("currency").formatDisplayPrice(this.displayTotalPrice);
+        },
+
+        formatTierRange(tier) {
+            if (!tier) return "";
+            if (tier.maxQuantity != null) {
+                return tier.minQuantity === tier.maxQuantity
+                    ? String(tier.minQuantity)
+                    : `${tier.minQuantity}–${tier.maxQuantity}`;
+            }
+            return `${tier.minQuantity}+`;
+        },
+
+        selectPriceTier(minQuantity) {
+            const parsed = Number.parseInt(minQuantity, 10);
+            if (!Number.isFinite(parsed) || parsed < 1) return;
+            this.quantity = Math.min(parsed, this.maxQuantity);
         },
 
         get maxQuantity() {
@@ -400,17 +458,186 @@ export function registerProductPage(Alpine) {
             return this.selectedAddons.filter((addon) => addon.optionId === optionId);
         },
 
+        getCustomProperty(key) {
+            if (!key) return "";
+            return this.customProperties[key] ?? "";
+        },
+
+        setCustomProperty(optionId, key, value) {
+            if (!key) return;
+            this.customProperties = {
+                ...this.customProperties,
+                [key]: value ?? ""
+            };
+            if (String(value ?? "").trim().length > 0) {
+                this.clearAddonValidationError(optionId);
+            }
+        },
+
+        isUploadingCustomFile(optionId) {
+            return Boolean(this.uploadingFileOptions[optionId]);
+        },
+
+        getUploadedFileName(optionId) {
+            return this.uploadedFiles[optionId]?.fileName || "";
+        },
+
+        clearCustomFile(optionId, key, inputId) {
+            const nextProps = { ...this.customProperties };
+            delete nextProps[key];
+            this.customProperties = nextProps;
+
+            const nextFiles = { ...this.uploadedFiles };
+            delete nextFiles[optionId];
+            this.uploadedFiles = nextFiles;
+
+            this.clearAddonValidationError(optionId);
+
+            if (inputId) {
+                const inputEl = document.getElementById(inputId);
+                if (inputEl && "value" in inputEl) {
+                    inputEl.value = "";
+                }
+            }
+        },
+
+        async uploadCustomFile(optionId, key, event) {
+            const input = event?.target;
+            const file = input?.files?.[0];
+            if (!file) {
+                return;
+            }
+
+            const option = this.addonOptions.find((item) => item.id === optionId);
+            const optionName = option?.name || "file upload";
+
+            if (option?.allowedFileExtensions && option.allowedFileExtensions.length > 0) {
+                const allowed = option.allowedFileExtensions.map((ext) => {
+                    const normalized = String(ext || "").trim().toLowerCase();
+                    return normalized.startsWith(".") ? normalized : `.${normalized}`;
+                });
+                const fileNameLower = (file.name || "").toLowerCase();
+                const dotIndex = fileNameLower.lastIndexOf(".");
+                const fileExt = dotIndex >= 0 ? fileNameLower.slice(dotIndex) : "";
+                if (!fileExt || !allowed.includes(fileExt)) {
+                    this.addonValidationErrors = {
+                        ...this.addonValidationErrors,
+                        [optionId]: `File type is not allowed for ${optionName}. Accepted: ${allowed.join(", ")}.`
+                    };
+                    if (input) input.value = "";
+                    return;
+                }
+            }
+
+            if (option?.maxFileSizeBytes && option.maxFileSizeBytes > 0 && file.size > option.maxFileSizeBytes) {
+                this.addonValidationErrors = {
+                    ...this.addonValidationErrors,
+                    [optionId]: `File exceeds the maximum permitted size for ${optionName}.`
+                };
+                if (input) input.value = "";
+                return;
+            }
+
+            const api = getApi();
+            if (!api?.basket?.uploadCustomFile) return;
+
+            this.clearAddonValidationError(optionId);
+            this.uploadingFileOptions = { ...this.uploadingFileOptions, [optionId]: true };
+            try {
+                const result = await api.basket.uploadCustomFile(file, this.selectedVariantId, optionId);
+                if (result.success && result.data?.opaqueToken) {
+                    this.customProperties = {
+                        ...this.customProperties,
+                        [key]: result.data.opaqueToken
+                    };
+                    this.uploadedFiles = {
+                        ...this.uploadedFiles,
+                        [optionId]: {
+                            fileName: result.data.originalFileName || file.name,
+                            token: result.data.opaqueToken
+                        }
+                    };
+                    this.clearAddonValidationError(optionId);
+                } else {
+                    this.addonValidationErrors = {
+                        ...this.addonValidationErrors,
+                        [optionId]: result.error || `Unable to upload file for ${optionName}.`
+                    };
+                    if (input) input.value = "";
+                }
+            } catch (error) {
+                console.error("Custom file upload failed:", error);
+                this.addonValidationErrors = {
+                    ...this.addonValidationErrors,
+                    [optionId]: `Unable to upload file for ${optionName}.`
+                };
+                if (input) input.value = "";
+            } finally {
+                const nextUploading = { ...this.uploadingFileOptions };
+                delete nextUploading[optionId];
+                this.uploadingFileOptions = nextUploading;
+            }
+        },
+
         validateRequiredAddons() {
             const validationErrors = {};
-            const requiredOptions = this.addonOptions.filter((option) => option.isRequired === true);
             let firstInvalidOptionId = null;
 
-            for (const option of requiredOptions) {
-                const hasSelection = this.getSelectedAddonsForOption(option.id).length > 0;
-                if (!hasSelection) {
-                    const optionName = option.name || "required add-on";
-                    validationErrors[option.id] = `Please select at least one value for ${optionName}.`;
+            for (const option of this.addonOptions) {
+                const inputType = String(option.inputType || "Select");
+                const optionName = option.name || "required option";
+
+                if (inputType === "Select") {
+                    if (option.isRequired === true && this.getSelectedAddonsForOption(option.id).length === 0) {
+                        validationErrors[option.id] = `Please select at least one value for ${optionName}.`;
+                        firstInvalidOptionId ??= option.id;
+                    }
+                    continue;
+                }
+
+                if (this.isUploadingCustomFile(option.id)) {
+                    validationErrors[option.id] = `Please wait for ${optionName} to finish uploading.`;
                     firstInvalidOptionId ??= option.id;
+                    continue;
+                }
+
+                const key = option.propertyKey || option.alias || option.name || option.id;
+                const value = String(this.customProperties[key] ?? "").trim();
+
+                if (option.isRequired === true && !value) {
+                    validationErrors[option.id] = inputType === "FileUpload"
+                        ? `Please upload a file for ${optionName}.`
+                        : `Please provide a value for ${optionName}.`;
+                    firstInvalidOptionId ??= option.id;
+                    continue;
+                }
+
+                if (!value) {
+                    continue;
+                }
+
+                if (option.maxLength && option.maxLength > 0 && value.length > option.maxLength) {
+                    validationErrors[option.id] = `${optionName} must be ${option.maxLength} characters or fewer.`;
+                    firstInvalidOptionId ??= option.id;
+                    continue;
+                }
+
+                if (inputType === "Number" && Number.isNaN(Number(value))) {
+                    validationErrors[option.id] = `${optionName} must be a valid number.`;
+                    firstInvalidOptionId ??= option.id;
+                    continue;
+                }
+
+                if (option.validationRegex) {
+                    try {
+                        const pattern = new RegExp(option.validationRegex);
+                        if (!pattern.test(value)) {
+                            validationErrors[option.id] = `${optionName} is not in the required format.`;
+                            firstInvalidOptionId ??= option.id;
+                        }
+                    } catch {
+                        // Ignore invalid merchant regex on client; backend validates safely with timeout
+                    }
                 }
             }
 
@@ -419,7 +646,7 @@ export function registerProductPage(Alpine) {
             if (firstInvalidOptionId) {
                 this.$nextTick(() => {
                     const container = document.getElementById(`addon-group-${firstInvalidOptionId}`);
-                    const focusable = container?.querySelector("input, select, button");
+                    const focusable = container?.querySelector("input, textarea, select, button");
                     focusable?.focus();
                 });
             }
@@ -531,13 +758,24 @@ export function registerProductPage(Alpine) {
             this.isLoading = true;
 
             try {
+                const submittedCustomProperties = {};
+                for (const [key, rawVal] of Object.entries(this.customProperties || {})) {
+                    const trimmedVal = String(rawVal ?? "").trim();
+                    if (trimmedVal.length > 0) {
+                        submittedCustomProperties[key] = trimmedVal;
+                    }
+                }
+
                 const addPayload = {
                     productId: this.selectedVariantId,
                     quantity: this.quantity,
                     addons: this.selectedAddons.map((addon) => ({
                         optionId: addon.optionId,
                         valueId: addon.valueId
-                    }))
+                    })),
+                    ...(Object.keys(submittedCustomProperties).length > 0
+                        ? { customProperties: submittedCustomProperties }
+                        : {})
                 };
 
                 const result = await api.basket.add(addPayload);

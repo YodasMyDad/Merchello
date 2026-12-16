@@ -32,5 +32,6 @@ public class CatalogProductDetailDto
     public List<string> CollectionNames { get; set; } = [];
     public List<CatalogProductOptionDto> Options { get; set; } = [];
     public List<CatalogProductVariantDto> Variants { get; set; } = [];
+    public List<CatalogProductPriceTierDto> PriceTiers { get; set; } = [];
     public List<ProductAlternateUrl> AlternateUrls { get; set; } = [];
 }

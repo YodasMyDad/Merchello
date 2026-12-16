@@ -677,5 +677,10 @@
   "account.continueToSetup": "Tiếp tục",
   "account.expiredBadge": "Hết hạn",
   "account.removePaymentMethodPrompt": "Xóa phương thức thanh toán đã lưu này?",
-  "account.confirmRemove": "Xác nhận xóa"
+  "account.confirmRemove": "Xác nhận xóa",
+  "widget.paginationAria": "Phân trang sản phẩm",
+  "widget.previousPage": "Trước",
+  "widget.nextPage": "Sau",
+  "widget.pageOf": "Trang {0} / {1}",
+  "widget.goToPage": "Đi tới trang {0}"
 }

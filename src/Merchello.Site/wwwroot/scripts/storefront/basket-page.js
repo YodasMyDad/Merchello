@@ -58,7 +58,8 @@ function readJsonScript(id, fallback) {
     const el = document.getElementById(id);
     if (!el) return fallback;
     try {
-        return JSON.parse(el.textContent || "");
+        const parsed = JSON.parse(el.textContent || "");
+        return parsed && typeof parsed === "object" ? parsed : fallback;
     } catch {
         return fallback;
     }
@@ -147,6 +148,16 @@ export function registerBasketPage(Alpine) {
                 }
 
                 return !!productSku && item.dependentLineItemSku === productSku;
+            });
+        },
+
+        getCustomPropertyEntries(item) {
+            if (!item?.customProperties || typeof item.customProperties !== "object") return [];
+            const opaqueUploadPattern = /^[0-9a-f]{32}\.[a-z0-9]{1,10}$/i;
+            return Object.entries(item.customProperties).map(([key, value]) => {
+                const raw = String(value ?? "").trim();
+                const display = opaqueUploadPattern.test(raw) ? "Uploaded file" : raw;
+                return { key, value: display };
             });
         },
 

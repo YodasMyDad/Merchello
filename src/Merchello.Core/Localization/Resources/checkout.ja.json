@@ -677,5 +677,10 @@
   "account.continueToSetup": "続行",
   "account.expiredBadge": "期限切れ",
   "account.removePaymentMethodPrompt": "この保存済みのお支払い方法を削除しますか？",
-  "account.confirmRemove": "削除を確定"
+  "account.confirmRemove": "削除を確定",
+  "widget.paginationAria": "商品ページネーション",
+  "widget.previousPage": "前へ",
+  "widget.nextPage": "次へ",
+  "widget.pageOf": "{0} / {1} ページ",
+  "widget.goToPage": "{0}ページへ移動"
 }

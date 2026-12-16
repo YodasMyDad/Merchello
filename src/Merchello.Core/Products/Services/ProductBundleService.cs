@@ -49,6 +49,7 @@ public class ProductBundleService(
                     .AsNoTracking()
                     .Include(p => p.BundleComponents)
                         .ThenInclude(c => c.ComponentProduct)
+                            .ThenInclude(cp => cp!.ProductRoot)
                     .AsSplitQuery()
                     .FirstOrDefaultAsync(p => p.Id == productId, ct));
             scope.Complete();
@@ -69,19 +70,35 @@ public class ProductBundleService(
         var components = visibleComponents
             .OrderBy(c => c.SortOrder)
             .ThenBy(c => c.ComponentProduct?.Sku)
-            .Select(c => new ProductBundleComponentDto
+            .Select(c =>
             {
-                Id = c.Id,
-                BundleProductId = c.BundleProductId,
-                ComponentProductId = c.ComponentProductId,
-                ComponentName = c.ComponentProduct?.Name ?? string.Empty,
-                ComponentSku = c.ComponentProduct?.Sku ?? string.Empty,
-                ComponentPrice = c.ComponentProduct?.Price ?? 0m,
-                ComponentCostOfGoods = c.ComponentProduct?.CostOfGoods ?? 0m,
-                Quantity = c.Quantity,
-                IsOptional = c.IsOptional,
-                PriceAdjustment = c.PriceAdjustment,
-                SortOrder = c.SortOrder
+                var cp = c.ComponentProduct;
+                var cpRoot = cp?.ProductRoot;
+                string? componentUrl = null;
+                if (cp != null && cpRoot != null && cpRoot.IsCurrentlyPublished() && !string.IsNullOrWhiteSpace(cpRoot.RootUrl))
+                {
+                    var rootSlug = cpRoot.RootUrl.Trim('/');
+                    componentUrl = !string.IsNullOrWhiteSpace(cp.Url) && !cp.Default
+                        ? $"/{rootSlug}/{cp.Url.Trim('/')}"
+                        : $"/{rootSlug}";
+                }
+
+                return new ProductBundleComponentDto
+                {
+                    Id = c.Id,
+                    BundleProductId = c.BundleProductId,
+                    ComponentProductId = c.ComponentProductId,
+                    ComponentName = cp?.Name ?? string.Empty,
+                    ComponentProductRootName = cpRoot?.RootName,
+                    ComponentSku = cp?.Sku ?? string.Empty,
+                    ComponentProductUrl = componentUrl,
+                    ComponentPrice = cp?.Price ?? 0m,
+                    ComponentCostOfGoods = cp?.CostOfGoods ?? 0m,
+                    Quantity = c.Quantity,
+                    IsOptional = c.IsOptional,
+                    PriceAdjustment = c.PriceAdjustment,
+                    SortOrder = c.SortOrder
+                };
             })
             .ToList();
 

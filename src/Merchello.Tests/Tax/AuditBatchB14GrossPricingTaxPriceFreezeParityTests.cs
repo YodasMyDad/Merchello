@@ -560,7 +560,7 @@ public class AuditBatchB14GrossPricingTaxPriceFreezeParityTests : IClassFixture<
         var sliderVc = File.ReadAllText(Path.Combine(repoRoot, "src", "Merchello.Site", "Shared", "Components", "PriceRangeSlider", "PriceRangeSliderViewComponent.cs"));
 
         pdpView.ShouldNotContain("CalculateDisplayPrice");
-        pdpView.ShouldContain("GetDisplayPriceAsync");
+        pdpView.ShouldContain("ResolveDisplayPriceAsync");
         pdpView.ShouldContain("GetDisplayPriceAdjustment");
         categoryView.ShouldContain("GetCatalogPriceDisplayMultiplier");
         sliderVc.ShouldContain("GetCatalogPriceDisplayMultiplier");

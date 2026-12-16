@@ -677,5 +677,10 @@
   "account.continueToSetup": "متابعة",
   "account.expiredBadge": "منتهية الصلاحية",
   "account.removePaymentMethodPrompt": "هل تريد إزالة طريقة الدفع المحفوظة هذه؟",
-  "account.confirmRemove": "تأكيد الإزالة"
+  "account.confirmRemove": "تأكيد الإزالة",
+  "widget.paginationAria": "ترقيم صفحات المنتجات",
+  "widget.previousPage": "السابق",
+  "widget.nextPage": "التالي",
+  "widget.pageOf": "الصفحة {0} من {1}",
+  "widget.goToPage": "الانتقال إلى الصفحة {0}"
 }

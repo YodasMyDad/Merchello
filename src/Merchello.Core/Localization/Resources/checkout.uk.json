@@ -677,5 +677,10 @@
   "account.continueToSetup": "Продовжити",
   "account.expiredBadge": "Прострочено",
   "account.removePaymentMethodPrompt": "Видалити цей збережений спосіб оплати?",
-  "account.confirmRemove": "Підтвердити видалення"
+  "account.confirmRemove": "Підтвердити видалення",
+  "widget.paginationAria": "Нумерація сторінок товарів",
+  "widget.previousPage": "Назад",
+  "widget.nextPage": "Далі",
+  "widget.pageOf": "Сторінка {0} із {1}",
+  "widget.goToPage": "Перейти на сторінку {0}"
 }

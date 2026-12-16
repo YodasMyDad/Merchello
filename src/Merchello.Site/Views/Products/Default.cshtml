@@ -1,9 +1,12 @@
 @model MerchelloProductViewModel
+@using System.Globalization
 @using System.Text.Json
+@using System.Text.Json.Serialization
 @using Merchello.Core.Products.Extensions
 @using Merchello.Extensions
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Site.Shared.Services
+@using Merchello.Widgets
 @using Umbraco.Cms.Core.Strings
 @inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
 @inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
@@ -11,12 +14,20 @@
 @inject Merchello.Core.Storefront.Services.Interfaces.IStorefrontContextService StorefrontContext
 @inject Merchello.Core.Accounting.Services.Interfaces.ITaxService TaxService
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
+@inject Merchello.Core.Markets.Services.Interfaces.IPriceResolutionService PriceResolutionService
+@inject Merchello.Core.Checkout.Services.Interfaces.ICheckoutMemberService CheckoutMemberService
+@inject Merchello.Core.Customers.Services.Interfaces.ICustomerSegmentService CustomerSegmentService
+@inject Merchello.Core.Customers.Services.Interfaces.ICustomerService CustomerService
+@inject Merchello.Core.Reviews.Services.Interfaces.IReviewService ReviewService
+@inject Merchello.Core.Products.Services.Interfaces.IProductBundleService ProductBundleService
 @inherits UmbracoViewPage<MerchelloProductViewModel>
 @{
     Layout = "~/Views/Website.cshtml";
 
     var viewModel = Model ?? throw new System.InvalidOperationException("MerchelloProductViewModel is required.");
     var productRoot = viewModel.ProductRoot ?? throw new System.InvalidOperationException("ProductRoot is required.");
+    var productName = viewModel.LocalizedRootName;
+    var productRootDescription = viewModel.LocalizedDescription;
     var settings = (await StoreSettingsService.GetRuntimeSettingsAsync(Context.RequestAborted)).Merchello;
     var description = viewModel.Content.Value<IHtmlEncodedString>("productDescription");
     var usps = viewModel.Content.Value<IEnumerable<string>>("usPs")?
@@ -74,8 +85,26 @@
     var firstImageUrl = resolvedImages.FirstOrDefault()?.GetCropUrl(width: 1200)
         ?? starterFallbackImageUrl
         ?? "";
+    var resolvedOgImageUrl = StorefrontSiteHelper.ResolveMediaOrSafeUrl(productRoot.OpenGraphImage, MediaCache, cropWidth: 1200)
+        ?? firstImageUrl;
+    var ogImageAbsoluteUrl = StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, resolvedOgImageUrl) ?? "";
+    var firstImageAbsoluteUrl = StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, firstImageUrl) ?? "";
+
+    var canonicalAbsoluteUrl = !string.IsNullOrWhiteSpace(Model.CanonicalUrl)
+        ? StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, StorefrontSiteHelper.ResolveStorePrefixedPath(viewModel.StorePathPrefix, Model.CanonicalUrl))
+        : null;
+    var productPageAbsoluteUrl = canonicalAbsoluteUrl
+        ?? StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, viewModel.SelectedVariantUrl)
+        ?? StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, viewModel.ProductUrl)
+        ?? "";
 
     var displayContext = await StorefrontContext.GetDisplayContextAsync(Context.RequestAborted);
+    var memberPricingContext = await StorefrontWidgetPriceResolver.ResolveMemberContextAsync(
+        CheckoutMemberService,
+        CustomerSegmentService,
+        CustomerService,
+        Context.RequestAborted);
+    var taxRateCache = new Dictionary<Guid, decimal>();
 
     decimal taxRate = 0m;
     if ((displayContext.DisplayPricesIncTax || displayContext.CatalogPricesIncludeTax) &&
@@ -87,22 +116,52 @@
             displayContext.TaxCountryCode,
             displayContext.TaxRegionCode,
             Context.RequestAborted);
+        taxRateCache[taxGroupId] = taxRate;
     }
-
-    var includesTax = displayContext.DisplayPricesIncTax && taxRate > 0;
 
     var variantAvailability = new Dictionary<Guid, Merchello.Core.Storefront.Models.ProductLocationAvailability>();
     var variantDisplayPrices = new Dictionary<Guid, Merchello.Core.Products.Models.ProductDisplayPrice>();
+    var variantPriceTiers = new Dictionary<Guid, IReadOnlyList<ProductDisplayPriceTier>>();
+    var variantBundleComponents = new Dictionary<Guid, List<Merchello.Core.Products.Dtos.ProductBundleComponentDto>>();
+
     foreach (var variant in viewModel.AllVariants)
     {
         var availability = await StorefrontContext.GetProductAvailabilityAsync(variant, 1, Context.RequestAborted);
         variantAvailability[variant.Id] = availability;
-        variantDisplayPrices[variant.Id] = await variant.GetDisplayPriceAsync(
+
+        var resolvedDisplayPrice = await StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync(
+            variant,
             displayContext,
             TaxService,
             CurrencyService,
+            PriceResolutionService,
+            memberPricingContext,
+            taxRateCache,
             Context.RequestAborted);
+        variantDisplayPrices[variant.Id] = resolvedDisplayPrice;
+
+        variantPriceTiers[variant.Id] = await StorefrontWidgetPriceResolver.ResolveDisplayPriceTiersAsync(
+            variant,
+            displayContext,
+            TaxService,
+            CurrencyService,
+            PriceResolutionService,
+            resolvedDisplayPrice.Amount,
+            memberPricingContext,
+            taxRateCache,
+            Context.RequestAborted);
+
+        if (variant.IsBundle)
+        {
+            var bundleConfig = await ProductBundleService.GetBundleConfigAsync(variant.Id, ct: Context.RequestAborted);
+            if (bundleConfig?.Components is { Count: > 0 })
+            {
+                variantBundleComponents[variant.Id] = bundleConfig.Components;
+            }
+        }
     }
+
+    var reviewSummary = await ReviewService.GetProductSummaryAsync(productRoot.Id, Context.RequestAborted);
 
     var selectedAvailability = variantAvailability.GetValueOrDefault(viewModel.SelectedVariant.Id);
     var ssrTrackStock = viewModel.SelectedVariant.ProductWarehouses.Any(pw => pw.TrackStock);
@@ -131,13 +190,25 @@
 
     var selectedDisplayPrice = variantDisplayPrices.TryGetValue(viewModel.SelectedVariant.Id, out var resolvedSelectedPrice)
         ? resolvedSelectedPrice
-        : await viewModel.SelectedVariant.GetDisplayPriceAsync(displayContext, TaxService, CurrencyService, Context.RequestAborted);
+        : await StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync(
+            viewModel.SelectedVariant,
+            displayContext,
+            TaxService,
+            CurrencyService,
+            PriceResolutionService,
+            memberPricingContext,
+            taxRateCache,
+            Context.RequestAborted);
+    var includesTax = selectedDisplayPrice.IncludesTax;
+    var effectiveTaxRate = selectedDisplayPrice.TaxRate > 0 ? selectedDisplayPrice.TaxRate : taxRate;
     var ssrDisplayPrice = selectedDisplayPrice.Amount;
     var ssrDisplayPreviousPrice = selectedDisplayPrice.CompareAtAmount
-        ?? (Model.PreviousPrice.HasValue
-            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, taxRate, CurrencyService)
+        ?? (Model.OnSale && Model.PreviousPrice.HasValue
+            ? DisplayPriceExtensions.GetDisplayPriceAdjustment(Model.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService)
             : (decimal?)null);
-    var priceFormat = $"N{displayContext.DecimalPlaces}";
+    var priceFormat = $"N{selectedDisplayPrice.DecimalPlaces}";
+    var selectedPriceTiers = variantPriceTiers.GetValueOrDefault(viewModel.SelectedVariant.Id) ?? [];
+    var selectedBundleComponents = variantBundleComponents.GetValueOrDefault(viewModel.SelectedVariant.Id) ?? [];
 
     // Google Auto Discount - set by GoogleAutoDiscountMiddleware when pv2 param or cookie is present.
     // Match OfferId strictly against variants of this product so discounts never leak onto unrelated products or variants.
@@ -149,25 +220,63 @@
     var hasGoogleAutoDiscount = hasGoogleAutoDiscountForProduct
         && string.Equals(googleAutoDiscount!.OfferId, viewModel.SelectedVariant.Id.ToString(), StringComparison.OrdinalIgnoreCase);
 
+    var ssrEffectivePrice = ssrDisplayPrice;
+    if (hasGoogleAutoDiscount)
+    {
+        var gadMatchesCurrency = !string.IsNullOrWhiteSpace(googleAutoDiscount!.CurrencyCode) &&
+            string.Equals(googleAutoDiscount.CurrencyCode, selectedDisplayPrice.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+        ssrEffectivePrice = gadMatchesCurrency
+            ? googleAutoDiscount.DiscountedPrice
+            : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), selectedDisplayPrice.DecimalPlaces, MidpointRounding.AwayFromZero);
+    }
+
     var config = new
     {
         productId = productRoot.Id.ToString(),
         selectedVariantId = viewModel.SelectedVariant.Id.ToString(),
         selectedOptions = selectedOptions,
         productUrl = viewModel.ProductUrl,
-        currencySymbol = displayContext.CurrencySymbol,
+        currencyCode = selectedDisplayPrice.CurrencyCode,
+        currencySymbol = selectedDisplayPrice.CurrencySymbol,
+        decimalPlaces = selectedDisplayPrice.DecimalPlaces,
         lowStockThreshold = settings.LowStockThreshold,
         includesTax = includesTax,
-        taxRate = taxRate,
+        taxRate = effectiveTaxRate,
         variants = viewModel.AllVariants.Select(v =>
         {
             var avail = variantAvailability.GetValueOrDefault(v.Id);
             var variantPrice = variantDisplayPrices[v.Id];
             var variantDisplayPrice = variantPrice.Amount;
             var variantDisplayPreviousPrice = variantPrice.CompareAtAmount
-                ?? (v.PreviousPrice.HasValue
-                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(v.PreviousPrice.Value, displayContext, taxRate, CurrencyService)
+                ?? (v.OnSale && v.PreviousPrice.HasValue
+                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(v.PreviousPrice.Value, displayContext, effectiveTaxRate, CurrencyService)
                     : (decimal?)null);
+            var variantIsOnSale = v.OnSale || (variantDisplayPreviousPrice.HasValue && variantDisplayPreviousPrice.Value > variantDisplayPrice);
+            var tiers = (variantPriceTiers.GetValueOrDefault(v.Id) ?? [])
+                .Select(t => new
+                {
+                    minQuantity = t.MinQuantity,
+                    maxQuantity = t.MaxQuantity,
+                    unitPrice = t.UnitPrice,
+                    formattedUnitPrice = t.FormattedUnitPrice,
+                    compareAtPrice = t.CompareAtPrice,
+                    formattedCompareAtPrice = t.FormattedCompareAtPrice,
+                    savingsPercentage = t.SavingsPercentage
+                })
+                .ToList();
+            var bundleItems = (variantBundleComponents.GetValueOrDefault(v.Id) ?? [])
+                .Select(c => new
+                {
+                    componentProductId = c.ComponentProductId.ToString(),
+                    name = !string.IsNullOrWhiteSpace(c.ComponentName) ? c.ComponentName : (c.ComponentProductRootName ?? ""),
+                    productRootName = c.ComponentProductRootName,
+                    sku = c.ComponentSku,
+                    url = StorefrontSiteHelper.ResolveStorePrefixedPath(viewModel.StorePathPrefix, c.ComponentProductUrl),
+                    quantity = c.Quantity,
+                    isOptional = c.IsOptional
+                })
+                .ToList();
+
             return new
             {
                 id = v.Id.ToString(),
@@ -176,9 +285,12 @@
                 previousPrice = v.PreviousPrice,
                 displayPrice = variantDisplayPrice,
                 displayPreviousPrice = variantDisplayPreviousPrice,
-                formattedDisplayPrice = $"{displayContext.CurrencySymbol}{variantDisplayPrice.ToString($"N{displayContext.DecimalPlaces}")}",
-                formattedDisplayPreviousPrice = variantDisplayPreviousPrice.HasValue ? $"{displayContext.CurrencySymbol}{variantDisplayPreviousPrice.Value.ToString($"N{displayContext.DecimalPlaces}")}" : null,
-                onSale = v.OnSale,
+                formattedDisplayPrice = $"{variantPrice.CurrencySymbol}{variantDisplayPrice.ToString($"N{variantPrice.DecimalPlaces}")}",
+                formattedDisplayPreviousPrice = variantDisplayPreviousPrice.HasValue ? $"{variantPrice.CurrencySymbol}{variantDisplayPreviousPrice.Value.ToString($"N{variantPrice.DecimalPlaces}")}" : null,
+                onSale = variantIsOnSale,
+                isBundle = v.IsBundle,
+                priceTiers = tiers,
+                bundleComponents = bundleItems,
                 availableForPurchase = avail?.CanShipToLocation == true && avail?.HasStock == true,
                 canShipToLocation = avail?.CanShipToLocation ?? false,
                 trackStock = v.ProductWarehouses.Any(pw => pw.TrackStock),
@@ -228,36 +340,48 @@
         } : (object?)null,
         addonOptions = viewModel.AddOnOptions
             .OrderBy(o => o.SortOrder)
-            .Select(o => new
+            .Select(o =>
             {
-                id = o.Id.ToString(),
-                name = o.Name,
-                alias = o.Alias,
-                uiType = o.OptionUiAlias ?? "checkbox",
-                isMultiSelect = o.IsMultiSelect,
-                isRequired = o.IsRequired,
-                values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v =>
+                var propertyKey = !string.IsNullOrWhiteSpace(o.Alias)
+                    ? o.Alias.Trim()
+                    : (!string.IsNullOrWhiteSpace(o.Name) ? o.Name.Trim() : o.Id.ToString("N"));
+                return new
                 {
-                    var addonDisplayPrice = DisplayPriceExtensions.GetDisplayPriceAdjustment(
-                        v.PriceAdjustment,
-                        displayContext,
-                        taxRate,
-                        CurrencyService);
-                    return new
+                    id = o.Id.ToString(),
+                    name = o.Name,
+                    alias = o.Alias,
+                    propertyKey = propertyKey,
+                    inputType = o.InputType.ToString(),
+                    uiType = o.OptionUiAlias ?? "checkbox",
+                    isMultiSelect = o.IsMultiSelect,
+                    isRequired = o.IsRequired,
+                    maxLength = o.MaxLength,
+                    validationRegex = o.ValidationRegex,
+                    allowedFileExtensions = o.AllowedFileExtensions,
+                    maxFileSizeBytes = o.MaxFileSizeBytes,
+                    values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v =>
                     {
-                        id = v.Id.ToString(),
-                        name = v.Name,
-                        priceAdjustment = v.PriceAdjustment,
-                        displayPriceAdjustment = addonDisplayPrice,
-                        formattedDisplayPriceAdjustment = v.PriceAdjustment >= 0
-                            ? $"+{displayContext.CurrencySymbol}{addonDisplayPrice.ToString($"N{displayContext.DecimalPlaces}")}"
-                            : $"-{displayContext.CurrencySymbol}{Math.Abs(addonDisplayPrice).ToString($"N{displayContext.DecimalPlaces}")}",
-                        hexValue = v.HexValue,
-                        mediaUrl = v.MediaKey.HasValue
-                            ? MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 900)
-                            : null
-                    };
-                }).ToList()
+                        var addonDisplayPrice = DisplayPriceExtensions.GetDisplayPriceAdjustment(
+                            v.PriceAdjustment,
+                            displayContext,
+                            effectiveTaxRate,
+                            CurrencyService);
+                        return new
+                        {
+                            id = v.Id.ToString(),
+                            name = v.Name,
+                            priceAdjustment = v.PriceAdjustment,
+                            displayPriceAdjustment = addonDisplayPrice,
+                            formattedDisplayPriceAdjustment = v.PriceAdjustment >= 0
+                                ? $"+{displayContext.CurrencySymbol}{addonDisplayPrice.ToString($"N{displayContext.DecimalPlaces}")}"
+                                : $"-{displayContext.CurrencySymbol}{Math.Abs(addonDisplayPrice).ToString($"N{displayContext.DecimalPlaces}")}",
+                            hexValue = v.HexValue,
+                            mediaUrl = v.MediaKey.HasValue
+                                ? MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 900)
+                                : null
+                        };
+                    }).ToList()
+                };
             }).ToList()
     };
 
@@ -265,51 +389,115 @@
 }
 
 @section Head {
-    @if (!string.IsNullOrEmpty(Model.CanonicalUrl))
+    @if (productRoot.NoIndex)
     {
-        <link rel="canonical" href="@Model.CanonicalUrl" />
+        <meta name="robots" content="noindex" />
+    }
+    @{
+        var effectiveCanonicalUrl = canonicalAbsoluteUrl ?? (!productRoot.NoIndex ? productPageAbsoluteUrl : null);
+    }
+    @if (!string.IsNullOrEmpty(effectiveCanonicalUrl))
+    {
+        <link rel="canonical" href="@effectiveCanonicalUrl" />
+    }
+    @foreach (var alt in viewModel.AlternateUrls)
+    {
+        if (!string.IsNullOrWhiteSpace(alt.Culture) && !string.IsNullOrWhiteSpace(alt.Url))
+        {
+            var prefixedAlt = StorefrontSiteHelper.ResolveStorePrefixedPath(viewModel.StorePathPrefix, alt.Url);
+            var altAbsoluteUrl = StorefrontSiteHelper.ToAbsoluteUrl(Context.Request, prefixedAlt);
+            if (!string.IsNullOrWhiteSpace(altAbsoluteUrl))
+            {
+                <link rel="alternate" hreflang="@alt.Culture" href="@altAbsoluteUrl" />
+            }
+        }
     }
 
     <meta property="og:title" content="@Model.MetaTitle" />
     <meta property="og:description" content="@(Model.MetaDescription ?? "")" />
-    @if (!string.IsNullOrEmpty(firstImageUrl))
+    @if (!string.IsNullOrEmpty(ogImageAbsoluteUrl))
     {
-        <meta property="og:image" content="@firstImageUrl" />
+        <meta property="og:image" content="@ogImageAbsoluteUrl" />
     }
-    @if (!string.IsNullOrEmpty(Model.CanonicalUrl))
+    @if (!string.IsNullOrEmpty(productPageAbsoluteUrl))
     {
-        <meta property="og:url" content="@Model.CanonicalUrl" />
+        <meta property="og:url" content="@productPageAbsoluteUrl" />
     }
     <meta property="og:type" content="product" />
-    <meta property="product:price:amount" content="@Model.Price" />
-    <meta property="product:price:currency" content="@settings.StoreCurrencyCode" />
+    <meta property="product:price:amount" content="@ssrEffectivePrice.ToString($"F{selectedDisplayPrice.DecimalPlaces}", CultureInfo.InvariantCulture)" />
+    <meta property="product:price:currency" content="@selectedDisplayPrice.CurrencyCode" />
     <meta property="product:availability" content="@(ssrInStock ? "in stock" : "out of stock")" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="@Model.MetaTitle" />
     <meta name="twitter:description" content="@(Model.MetaDescription ?? "")" />
-    @if (!string.IsNullOrEmpty(firstImageUrl))
+    @if (!string.IsNullOrEmpty(ogImageAbsoluteUrl))
     {
-        <meta name="twitter:image" content="@firstImageUrl" />
+        <meta name="twitter:image" content="@ogImageAbsoluteUrl" />
     }
 
     @{
         var schemaAvailability = ssrInStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
-        var schemaCondition = "https://schema.org/NewCondition";
-        var productSchema = new Dictionary<string, object>
+        var rawCondition = !string.IsNullOrWhiteSpace(viewModel.SelectedVariant.ShoppingFeedCondition)
+            ? viewModel.SelectedVariant.ShoppingFeedCondition
+            : productRoot.ShoppingFeedCondition;
+        var schemaCondition = rawCondition?.Trim().ToLowerInvariant() switch
+        {
+            "used" => "https://schema.org/UsedCondition",
+            "refurbished" => "https://schema.org/RefurbishedCondition",
+            _ => "https://schema.org/NewCondition"
+        };
+        var resolvedBrand = !string.IsNullOrWhiteSpace(viewModel.SelectedVariant.ShoppingFeedBrand)
+            ? viewModel.SelectedVariant.ShoppingFeedBrand.Trim()
+            : (!string.IsNullOrWhiteSpace(productRoot.ShoppingFeedBrand)
+                ? productRoot.ShoppingFeedBrand.Trim()
+                : (!string.IsNullOrWhiteSpace(settings.Store.Name) ? settings.Store.Name.Trim() : null));
+        var resolvedGtin = !string.IsNullOrWhiteSpace(viewModel.SelectedVariant.Gtin)
+            ? viewModel.SelectedVariant.Gtin.Trim()
+            : null;
+        var schemaImages = new List<string>();
+        if (!string.IsNullOrEmpty(firstImageAbsoluteUrl))
+        {
+            schemaImages.Add(firstImageAbsoluteUrl);
+        }
+        if (!string.IsNullOrEmpty(ogImageAbsoluteUrl) && !schemaImages.Contains(ogImageAbsoluteUrl, StringComparer.OrdinalIgnoreCase))
+        {
+            schemaImages.Add(ogImageAbsoluteUrl);
+        }
+
+        var productSchema = new Dictionary<string, object?>
         {
             ["@context"] = "https://schema.org",
             ["@type"] = "Product",
-            ["name"] = Model.ProductRoot.RootName ?? "",
+            ["@id"] = !string.IsNullOrEmpty(productPageAbsoluteUrl) ? $"{productPageAbsoluteUrl}#product" : null,
+            ["name"] = productName,
             ["description"] = Model.MetaDescription ?? "",
-            ["sku"] = Model.SelectedVariant.Sku ?? "",
-            ["image"] = !string.IsNullOrEmpty(firstImageUrl) ? new[] { firstImageUrl } : Array.Empty<string>(),
+            ["sku"] = viewModel.SelectedVariant.Sku ?? "",
+            ["gtin"] = resolvedGtin,
+            ["image"] = schemaImages,
+            ["brand"] = !string.IsNullOrWhiteSpace(resolvedBrand)
+                ? new Dictionary<string, object>
+                {
+                    ["@type"] = "Brand",
+                    ["name"] = resolvedBrand
+                }
+                : null,
+            ["aggregateRating"] = reviewSummary is { Enabled: true, TotalReviews: > 0 }
+                ? new Dictionary<string, object>
+                {
+                    ["@type"] = "AggregateRating",
+                    ["ratingValue"] = reviewSummary.AverageRating.ToString("0.00", CultureInfo.InvariantCulture),
+                    ["reviewCount"] = reviewSummary.TotalReviews,
+                    ["bestRating"] = 5,
+                    ["worstRating"] = 1
+                }
+                : null,
             ["offers"] = new Dictionary<string, object>
             {
                 ["@type"] = "Offer",
-                ["url"] = Model.CanonicalUrl ?? "",
-                ["priceCurrency"] = settings.StoreCurrencyCode,
-                ["price"] = Model.Price,
+                ["url"] = productPageAbsoluteUrl,
+                ["priceCurrency"] = selectedDisplayPrice.CurrencyCode,
+                ["price"] = ssrEffectivePrice,
                 ["availability"] = schemaAvailability,
                 ["itemCondition"] = schemaCondition
             }
@@ -317,10 +505,18 @@
         var schemaJson = JsonSerializer.Serialize(productSchema, new JsonSerializerOptions
         {
             PropertyNamingPolicy = null,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             WriteIndented = false
-        });
+        }).Replace("</", "<\\/", StringComparison.Ordinal);
     }
     <script type="application/ld+json">@Html.Raw(schemaJson)</script>
+    @await Component.InvokeAsync("MerchelloReviewSchema", new
+    {
+        productRootId = productRoot.Id,
+        productName = productName,
+        productUrl = productPageAbsoluteUrl,
+        sku = viewModel.SelectedVariant.Sku
+    })
 }
 
 <script type="application/json" id="product-page-config">@Html.Raw(configJson.Replace("</", "<\\/"))</script>
@@ -335,7 +531,7 @@
             {
                 <li class="breadcrumb-item"><a href="@primaryCategoryNode.Url()">@primaryCategoryNode.Name</a></li>
             }
-            <li class="breadcrumb-item active" aria-current="page">@Model.ProductRoot.RootName</li>
+            <li class="breadcrumb-item active" aria-current="page">@productName</li>
         </ol>
     </nav>
 
@@ -348,8 +544,9 @@
             {
                 ["Settings"] = settings,
                 ["DisplayContext"] = displayContext,
+                ["SelectedDisplayPrice"] = selectedDisplayPrice,
                 ["IncludesTax"] = includesTax,
-                ["TaxRate"] = taxRate,
+                ["TaxRate"] = effectiveTaxRate,
                 ["SsrTrackStock"] = ssrTrackStock,
                 ["SsrTotalStock"] = ssrTotalStock,
                 ["SsrCanShipToLocation"] = ssrCanShipToLocation,
@@ -357,15 +554,18 @@
                 ["SsrInStock"] = ssrInStock,
                 ["SsrDisplayPrice"] = ssrDisplayPrice,
                 ["SsrDisplayPreviousPrice"] = ssrDisplayPreviousPrice,
+                ["SsrEffectivePrice"] = ssrEffectivePrice,
                 ["PriceFormat"] = priceFormat,
                 ["GoogleAutoDiscount"] = hasGoogleAutoDiscount ? googleAutoDiscount : null,
+                ["SelectedPriceTiers"] = selectedPriceTiers,
+                ["SelectedBundleComponents"] = selectedBundleComponents,
                 ["Usps"] = usps
             })
     </div>
 
     @{
         var hasElementDescription = description != null && !string.IsNullOrWhiteSpace(description.ToHtmlString());
-        var hasRootDescription = !string.IsNullOrEmpty(Model.ProductRoot.Description);
+        var hasRootDescription = !string.IsNullOrEmpty(productRootDescription);
     }
     @if (hasElementDescription || hasRootDescription)
     {
@@ -378,11 +578,20 @@
                 }
                 @if (hasRootDescription)
                 {
-                    @(await Model.ProductRoot.Description.ToTipTapHtmlAsync(RichTextRenderer))
+                    @(await productRootDescription.ToTipTapHtmlAsync(RichTextRenderer))
                 }
             </div>
         </section>
     }
+
+    <section id="product-reviews" class="product-reviews-section" aria-label="Customer reviews">
+        @await Component.InvokeAsync("MerchelloProductReviews", new
+        {
+            productRootId = productRoot.Id,
+            productId = viewModel.SelectedVariant.Id,
+            culture = viewModel.Culture
+        })
+    </section>
 
     @await Html.PartialAsync("~/Views/Products/Partials/_ProductUpsells.cshtml", Model)
 </div>

@@ -677,5 +677,10 @@
   "account.continueToSetup": "Devam Et",
   "account.expiredBadge": "Süresi doldu",
   "account.removePaymentMethodPrompt": "Bu kayıtlı ödeme yöntemi kaldırılsın mı?",
-  "account.confirmRemove": "Kaldırmayı onayla"
+  "account.confirmRemove": "Kaldırmayı onayla",
+  "widget.paginationAria": "Ürün sayfalama",
+  "widget.previousPage": "Önceki",
+  "widget.nextPage": "Sonraki",
+  "widget.pageOf": "Sayfa {0} / {1}",
+  "widget.goToPage": "{0}. sayfaya git"
 }

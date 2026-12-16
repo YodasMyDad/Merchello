@@ -677,5 +677,10 @@
   "account.continueToSetup": "המשך",
   "account.expiredBadge": "פג תוקף",
   "account.removePaymentMethodPrompt": "להסיר אמצעי תשלום שמור זה?",
-  "account.confirmRemove": "אשר הסרה"
+  "account.confirmRemove": "אשר הסרה",
+  "widget.paginationAria": "עימוד מוצרים",
+  "widget.previousPage": "הקודם",
+  "widget.nextPage": "הבא",
+  "widget.pageOf": "עמוד {0} מתוך {1}",
+  "widget.goToPage": "עבור לעמוד {0}"
 }

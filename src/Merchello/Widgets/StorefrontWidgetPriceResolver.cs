@@ -12,12 +12,13 @@ namespace Merchello.Widgets;
 
 /// <summary>
 /// Shared price resolution helper for SSR Razor pricing widgets (<c>MerchelloPrice</c>,
-/// <c>MerchelloProductCard</c>, <c>MerchelloProductGrid</c>).
+/// <c>MerchelloProductCard</c>, <c>MerchelloProductGrid</c>) and starter product views.
 /// Routes through <see cref="IPriceResolutionService"/> when available so fixed Market Price Lists,
-/// Market rounding rules, and Member Group / Customer Segment Price Lists match checkout and catalog
-/// pricing, then applies or backs out tax consistently with <see cref="StorefrontDisplayContext.DisplayPricesIncTax"/>.
+/// Market rounding rules, volume pricing tiers, and Member Group / Customer Segment Price Lists match
+/// checkout and catalog pricing, then applies or backs out tax consistently with
+/// <see cref="StorefrontDisplayContext.DisplayPricesIncTax"/>.
 /// </summary>
-internal static class StorefrontWidgetPriceResolver
+public static class StorefrontWidgetPriceResolver
 {
     public static async Task<StorefrontWidgetMemberPricingContext?> ResolveMemberContextAsync(
         ICheckoutMemberService? checkoutMemberService,
@@ -215,5 +216,159 @@ internal static class StorefrontWidgetPriceResolver
             CurrencyCode: effectiveCurrencyCode,
             CurrencySymbol: currencySymbol,
             DecimalPlaces: decimalPlaces);
+    }
+
+    /// <summary>
+    /// Resolves tax-adjusted, display-currency formatted quantity-break price tiers
+    /// (<see cref="PriceListEntry.MinQuantity"/>) for a product variant.
+    /// Returns an empty list when no quantity breaks above 1 apply.
+    /// </summary>
+    public static async Task<IReadOnlyList<ProductDisplayPriceTier>> ResolveDisplayPriceTiersAsync(
+        Product product,
+        StorefrontDisplayContext displayContext,
+        ITaxService taxService,
+        ICurrencyService currencyService,
+        IPriceResolutionService? priceResolutionService,
+        decimal baseDisplayUnitPrice,
+        StorefrontWidgetMemberPricingContext? memberContext = null,
+        IDictionary<Guid, decimal>? taxRateCache = null,
+        CancellationToken ct = default)
+    {
+        if (priceResolutionService == null)
+        {
+            return [];
+        }
+
+        var resolvedTiers = await priceResolutionService.ResolvePriceTiersAsync(new PriceResolutionRequest
+        {
+            ProductId = product.Id,
+            BasePriceInStoreCurrency = product.Price,
+            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            StoreCurrencyCode = displayContext.StoreCurrencyCode,
+            TargetCurrencyCode = displayContext.CurrencyCode,
+            Quantity = 1,
+            CountryCode = displayContext.TaxCountryCode,
+            CustomerSegmentIds = memberContext?.CustomerSegmentIds,
+            MemberGroupKeys = memberContext?.MemberGroupKeys,
+            MemberGroupNames = memberContext?.MemberGroupNames,
+            StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
+        }, ct);
+
+        if (resolvedTiers is not { Count: >= 2 })
+        {
+            return [];
+        }
+
+        decimal taxRate = 0m;
+        var needsTaxRate = (displayContext.DisplayPricesIncTax || resolvedTiers.Any(t => t.PricesIncludeTax)) &&
+            product.ProductRoot?.TaxGroupId is Guid;
+        if (needsTaxRate && product.ProductRoot?.TaxGroupId is Guid taxGroupId && taxGroupId != Guid.Empty)
+        {
+            if (taxRateCache != null && taxRateCache.TryGetValue(taxGroupId, out var cachedRate))
+            {
+                taxRate = cachedRate;
+            }
+            else
+            {
+                taxRate = await taxService.GetApplicableRateAsync(
+                    taxGroupId,
+                    displayContext.TaxCountryCode,
+                    displayContext.TaxRegionCode,
+                    ct);
+                taxRateCache?.TryAdd(taxGroupId, taxRate);
+            }
+        }
+
+        var displayTiers = new List<ProductDisplayPriceTier>(resolvedTiers.Count);
+        foreach (var tier in resolvedTiers)
+        {
+            var effectiveCurrencyCode = !string.IsNullOrWhiteSpace(tier.CurrencyCode)
+                ? tier.CurrencyCode
+                : displayContext.CurrencyCode;
+
+            var currencySymbol = displayContext.CurrencySymbol;
+            var decimalPlaces = displayContext.DecimalPlaces;
+            if (!string.Equals(effectiveCurrencyCode, displayContext.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                var info = currencyService.GetCurrency(effectiveCurrencyCode);
+                if (info != null)
+                {
+                    currencySymbol = info.Symbol;
+                    decimalPlaces = info.DecimalPlaces;
+                }
+            }
+
+            var (finalAmount, finalCompareAt, includesTax) = ApplyDisplayTaxAdjustment(
+                tier.UnitPrice,
+                tier.CompareAtPrice,
+                tier.PricesIncludeTax,
+                displayContext.DisplayPricesIncTax,
+                taxRate,
+                effectiveCurrencyCode,
+                currencyService);
+
+            var referenceUnitPrice = displayTiers.Count > 0
+                ? displayTiers[0].UnitPrice
+                : (baseDisplayUnitPrice > 0m ? baseDisplayUnitPrice : finalAmount);
+            int? savingsPct = referenceUnitPrice > 0m && finalAmount < referenceUnitPrice
+                ? (int)Math.Round((1m - (finalAmount / referenceUnitPrice)) * 100m, MidpointRounding.AwayFromZero)
+                : null;
+            if (savingsPct is <= 0)
+            {
+                savingsPct = null;
+            }
+
+            displayTiers.Add(new ProductDisplayPriceTier(
+                MinQuantity: tier.MinQuantity,
+                MaxQuantity: tier.MaxQuantity,
+                UnitPrice: finalAmount,
+                FormattedUnitPrice: currencyService.FormatWithSymbol(finalAmount, currencySymbol, decimalPlaces),
+                CompareAtPrice: finalCompareAt,
+                FormattedCompareAtPrice: finalCompareAt.HasValue
+                    ? currencyService.FormatWithSymbol(finalCompareAt.Value, currencySymbol, decimalPlaces)
+                    : null,
+                SavingsPercentage: savingsPct,
+                CurrencyCode: effectiveCurrencyCode,
+                CurrencySymbol: currencySymbol,
+                DecimalPlaces: decimalPlaces,
+                IncludesTax: includesTax));
+        }
+
+        return displayTiers;
+    }
+
+    private static (decimal FinalAmount, decimal? FinalCompareAt, bool IncludesTax) ApplyDisplayTaxAdjustment(
+        decimal resolvedAmount,
+        decimal? resolvedCompareAt,
+        bool sourcePricesIncludeTax,
+        bool displayPricesIncTax,
+        decimal taxRate,
+        string currencyCode,
+        ICurrencyService currencyService)
+    {
+        if (sourcePricesIncludeTax)
+        {
+            if (displayPricesIncTax || taxRate <= 0m)
+            {
+                return (resolvedAmount, resolvedCompareAt, displayPricesIncTax && taxRate > 0m);
+            }
+
+            var divisor = 1m + (taxRate / 100m);
+            return (
+                currencyService.Round(resolvedAmount / divisor, currencyCode),
+                resolvedCompareAt.HasValue ? currencyService.Round(resolvedCompareAt.Value / divisor, currencyCode) : null,
+                false);
+        }
+
+        if (displayPricesIncTax && taxRate > 0m)
+        {
+            var multiplier = 1m + (taxRate / 100m);
+            return (
+                currencyService.Round(resolvedAmount * multiplier, currencyCode),
+                resolvedCompareAt.HasValue ? currencyService.Round(resolvedCompareAt.Value * multiplier, currencyCode) : null,
+                true);
+        }
+
+        return (resolvedAmount, resolvedCompareAt, false);
     }
 }

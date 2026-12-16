@@ -677,5 +677,10 @@
   "account.continueToSetup": "繼續",
   "account.expiredBadge": "已過期",
   "account.removePaymentMethodPrompt": "確定要移除此已儲存的付款方式嗎？",
-  "account.confirmRemove": "確認移除"
+  "account.confirmRemove": "確認移除",
+  "widget.paginationAria": "商品分頁",
+  "widget.previousPage": "上一頁",
+  "widget.nextPage": "下一頁",
+  "widget.pageOf": "第 {0} 頁，共 {1} 頁",
+  "widget.goToPage": "前往第 {0} 頁"
 }

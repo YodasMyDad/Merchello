@@ -677,5 +677,10 @@
   "account.continueToSetup": "Fortsæt",
   "account.expiredBadge": "Udløbet",
   "account.removePaymentMethodPrompt": "Fjern denne gemte betalingsmetode?",
-  "account.confirmRemove": "Bekræft fjernelse"
+  "account.confirmRemove": "Bekræft fjernelse",
+  "widget.paginationAria": "Sideinddeling af produkter",
+  "widget.previousPage": "Forrige",
+  "widget.nextPage": "Næste",
+  "widget.pageOf": "Side {0} af {1}",
+  "widget.goToPage": "Gå til side {0}"
 }

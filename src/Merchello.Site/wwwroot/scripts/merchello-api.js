@@ -328,17 +328,66 @@ const MerchelloApi = {
          * @param {string} params.productId - Product (variant) ID
          * @param {number} params.quantity - Quantity to add
          * @param {AddonSelectionDto[]} params.addons - Selected add-ons
+         * @param {Object.<string, string>} [params.customProperties] - Personalization properties
          * @returns {Promise<ApiResult<BasketOperationResultDto>>}
          */
         async add(params) {
+            const payload = {
+                productId: params.productId,
+                quantity: params.quantity || 1,
+                addons: params.addons || []
+            };
+            if (params.customProperties && Object.keys(params.customProperties).length > 0) {
+                payload.customProperties = params.customProperties;
+            }
             return MerchelloApi.request('/basket/add', {
                 method: 'POST',
-                body: JSON.stringify({
-                    productId: params.productId,
-                    quantity: params.quantity || 1,
-                    addons: params.addons || []
-                })
+                body: JSON.stringify(payload)
             });
+        },
+
+        /**
+         * Upload a customer personalization file for a FileUpload option.
+         * @param {File} file - Selected file to upload
+         * @param {string} productId - Product (variant) ID
+         * @param {string} [optionId] - Optional product option ID
+         * @returns {Promise<ApiResult<{success: boolean, opaqueToken?: string, originalFileName?: string, errorMessage?: string}>>}
+         */
+        async uploadCustomFile(file, productId, optionId = null) {
+            try {
+                const params = new URLSearchParams();
+                if (productId) params.append('productId', productId);
+                if (optionId) params.append('optionId', optionId);
+                const url = `${MerchelloApi.baseUrl}/custom-uploads?${params.toString()}`;
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const storeKey = MerchelloApi.resolveActiveStoreKey();
+                const headers = storeKey ? { 'X-Merchello-Store': storeKey } : {};
+                const response = await fetch(url, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers,
+                    body: formData
+                });
+
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || data.success === false) {
+                    return {
+                        success: false,
+                        error: data.errorMessage || data.error || data.message || `Upload failed with status ${response.status}`,
+                        data
+                    };
+                }
+
+                return { success: true, data };
+            } catch (error) {
+                console.error('Custom file upload error:', error);
+                return {
+                    success: false,
+                    error: error.message || 'An unexpected error occurred while uploading the file.'
+                };
+            }
         },
 
         /**

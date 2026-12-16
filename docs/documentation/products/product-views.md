@@ -155,11 +155,16 @@ document.getElementById('add-to-basket').addEventListener('click', async (e) => 
 !!! warning "#1 Gotcha: Pass `SelectedVariant.Id`, NOT `ProductRoot.Id`"
     `POST /api/merchello/storefront/basket/add` requires the purchasable **`Product.Id`** (e.g., `Model.SelectedVariant.Id`, optional `addons: [{ optionId, valueId }]`). Passing `ProductRoot.Id` fails with `400 Bad Request`.
 
-## SEO Meta Tags, Partials & Multiple Views
+## SEO Meta Tags, Structured Data &amp; Starter Site Features
 
-Render SEO/Open Graph tags in `@section Head` (`Model.MetaTitle`, `Model.MetaDescription`, `Model.CanonicalUrl`, `og:title`, `og:type="product"`, `product:price:amount`, `product:price:currency`), and pass precomputed values to partials via `ViewDataDictionary` to avoid duplicate service calls.
+The starter template (`Views/Products/Default.cshtml`) wires Merchello's full PDP commerce features out of the box:
 
-Add extra templates under `~/Views/Products/` (e.g., `Gallery.cshtml`, `Digital.cshtml`) and select them via `ProductRoot.ViewAlias` (leaving **Default (auto)** renders `Default.cshtml`; `_`-prefixed files like `_ProductGallery.cshtml` or `_ViewImports.cshtml` are excluded from the selector).
+- **SEO, Open Graph &amp; JSON-LD (`@section Head`):** Emits `<meta name="robots" content="noindex" />` when `ProductRoot.NoIndex == true`, emits a custom or self-referencing `<link rel="canonical">` for indexable products, honors `ProductRoot.OpenGraphImage` (media GUID or safe URL, falling back to the primary gallery image) for `og:image`/`twitter:image`, emits `<link rel="alternate" hreflang="...">` entries from `Model.AlternateUrls`, and outputs an enriched Schema.org `Product` JSON-LD block (`@id`, `brand`, `gtin`, `aggregateRating`, `itemCondition`, and the resolved Market/Member/Google-Auto-Discount display price) merged cleanly with `@await Component.InvokeAsync("MerchelloReviewSchema", ...)`.
+- **Reviews:** Renders `MerchelloStarRating` in the purchase panel (smooth-scrolling to `#product-reviews`) and `MerchelloProductReviews` in the reviews section below the description.
+- **Volume Pricing &amp; Bundles:** Resolves Market and Member Group/Segment pricing and quantity breaks via `StorefrontWidgetPriceResolver.ResolveDisplayPriceAsync` / `ResolveDisplayPriceTiersAsync`, rendering an interactive quantity-break table when `PriceListEntry.MinQuantity` tiers apply, and lists included items via `IProductBundleService` when `variant.IsBundle == true`.
+- **Personalization (`OptionInputType`):** `ProductAddonSelector` renders `Text`, `TextArea`, `Date`, `Number`, and `FileUpload` (posting to `POST /api/merchello/storefront/custom-uploads`) inputs alongside standard `Select` add-ons, submitting `customProperties` to `/api/merchello/storefront/basket/add` and displaying chips on `/basket` and `<merchello-mini-cart>`.
+
+Pass precomputed values to partials via `ViewDataDictionary` to avoid duplicate service calls. Add extra templates under `~/Views/Products/` (e.g., `Gallery.cshtml`, `Digital.cshtml`) and select them via `ProductRoot.ViewAlias` (leaving **Default (auto)** renders `Default.cshtml`; `_`-prefixed files like `_ProductGallery.cshtml` or `_ViewImports.cshtml` are excluded from the selector).
 
 ## `MerchelloProductViewModel` Reference
 
@@ -169,7 +174,7 @@ Add extra templates under `~/Views/Products/` (e.g., `Gallery.cshtml`, `Digital.
 | **Pricing (raw net)** | `Price`, `PreviousPrice`, `OnSale` | Store-currency net values from `SelectedVariant`; convert via `StorefrontDisplayContext` |
 | **Stock (raw)** | `TotalStock`, `AvailableForPurchase`, `TrackStock` | `TotalStock` ignores region filtering; use `GetProductAvailabilityAsync()` |
 | **Media** | `Images` (`IReadOnlyList<string>`) | Variant `Images` + `RootImages` (unless `ExcludeRootProductImages = true`) |
-| **SEO** | `MetaTitle`, `MetaDescription`, `CanonicalUrl` | `MetaTitle` falls back from `PageTitle` to `RootName` |
+| **SEO** | `MetaTitle`, `MetaDescription`, `CanonicalUrl`, `AlternateUrls`, `LocalizedRootName`, `LocalizedDescription` | `MetaTitle` falls back from `PageTitle` to `RootName`; `AlternateUrls` drives `<link rel="alternate" hreflang="...">` |
 | **Variants & Options** | `SelectedVariant`, `AllVariants`, `VariantOptions`, `AddOnOptions`, `GetVariantUrl(v)`, `IsVariantSelected(v)` | Splits `ProductOptions` by `IsVariant` |
 | **Element Properties** | `Content` (`IPublishedContent`), `Properties` | Typed access via `Model.Content.Value<T>("alias")` |
 

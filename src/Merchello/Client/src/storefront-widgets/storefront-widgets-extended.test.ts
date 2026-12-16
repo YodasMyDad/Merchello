@@ -1076,4 +1076,225 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(authCard?.querySelector("a")?.getAttribute("href")).toBe("/member-login");
     expect(portal.shadowRoot?.textContent).not.toContain("INV-4010");
   });
+
+  it("merchello-mini-cart renders applied-discount chips, hides remove on automatic discounts, and removes manual promo codes", async () => {
+    let discounts = [
+      {
+        id: "disc-manual-1",
+        name: "Summer 10%",
+        code: "SAVE10",
+        amount: 5,
+        formattedAmount: "$5.00",
+        isAutomatic: false,
+      },
+      {
+        id: "disc-auto-2",
+        name: "VIP Auto",
+        code: null,
+        amount: 3,
+        formattedAmount: "$3.00",
+        isAutomatic: true,
+      },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: "li-1", name: "Canvas Tote", quantity: 1, formattedDisplayLineTotal: "$50.00" }],
+              appliedDiscounts: discounts,
+              itemCount: 1,
+              displaySubTotal: 50,
+              displayDiscount: discounts.reduce((sum, d) => sum + d.amount, 0),
+              formattedDisplaySubTotal: "$50.00",
+              formattedDisplayDiscount: discounts.length === 2 ? "$8.00" : "$3.00",
+              formattedDisplayTotal: discounts.length === 2 ? "$42.00" : "$47.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/checkout/discount/disc-manual-1") && init?.method === "DELETE") {
+        discounts = discounts.filter((d) => d.id !== "disc-manual-1");
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cartEvents: CustomEvent[] = [];
+    const onCart = (e: Event) => cartEvents.push(e as CustomEvent);
+    window.addEventListener(MERCHELLO_EVENTS.CART_UPDATED, onCart);
+
+    try {
+      const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+      el.setAttribute("store-key", "us");
+      document.body.appendChild(el);
+      el.open();
+      await el.refresh();
+      await el.updateComplete;
+
+      const chips = Array.from(el.shadowRoot?.querySelectorAll(".discount-chip") ?? []);
+      expect(chips).toHaveLength(2);
+      expect(chips[0].textContent).toContain("SAVE10");
+      expect(chips[0].textContent).toContain("-$5.00");
+      expect(chips[0].querySelector("button.discount-chip-remove")).not.toBeNull();
+
+      expect(chips[1].textContent).toContain("VIP Auto");
+      expect(chips[1].textContent).toContain("(Auto)");
+      expect(chips[1].querySelector("button.discount-chip-remove")).toBeNull();
+
+      const removeBtn = chips[0].querySelector<HTMLButtonElement>("button.discount-chip-remove");
+      removeBtn!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/merchello/checkout/discount/disc-manual-1",
+        expect.objectContaining({
+          method: "DELETE",
+          credentials: "same-origin",
+          headers: expect.objectContaining({ "X-Merchello-Store": "us" }),
+        }),
+      );
+      expect(el.shadowRoot?.querySelectorAll(".discount-chip")).toHaveLength(1);
+      expect(el.shadowRoot?.textContent).not.toContain("SAVE10");
+      expect(el.shadowRoot?.textContent).toContain("$47.00");
+      expect(cartEvents.some((ev) => ev.detail?.action === "discount-remove")).toBe(true);
+    } finally {
+      window.removeEventListener(MERCHELLO_EVENTS.CART_UPDATED, onCart);
+    }
+  });
+
+  it("merchello-product-grid renders sale badges, compare-at prices, and interactive pagination", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      const parsed = new URL(url, "https://store.example");
+      const page = Number(parsed.searchParams.get("page") || "1");
+      if (page === 2) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              pageIndex: 2,
+              totalPages: 3,
+              totalItems: 5,
+              items: [
+                {
+                  id: "r-3",
+                  defaultVariantId: "v-3",
+                  name: "Merino Beanie",
+                  rootUrl: "merino-beanie",
+                  minPrice: 28,
+                  maxPrice: 28,
+                  formattedMinPrice: "$28.00",
+                  onSale: true,
+                  inStock: true,
+                  variantCount: 1,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            pageIndex: 1,
+            totalPages: 3,
+            totalItems: 5,
+            items: [
+              {
+                id: "r-1",
+                defaultVariantId: "v-1",
+                name: "Winter Parka",
+                rootUrl: "winter-parka",
+                minPrice: 75,
+                maxPrice: 75,
+                formattedMinPrice: "$75.00",
+                compareAtPrice: 100,
+                formattedCompareAtPrice: "$100.00",
+                onSale: true,
+                discountPercentage: 25,
+                inStock: true,
+                variantCount: 1,
+              },
+              {
+                id: "r-2",
+                defaultVariantId: "v-2",
+                name: "Canvas Tote",
+                rootUrl: "canvas-tote",
+                minPrice: 25,
+                maxPrice: 25,
+                formattedMinPrice: "$25.00",
+                onSale: false,
+                inStock: true,
+                variantCount: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+    el.pageSize = 2;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Sale badge (-25%) + compare-at strikethrough on Winter Parka, none on Canvas Tote
+    const saleBadges = el.shadowRoot?.querySelectorAll(".badge-sale");
+    expect(saleBadges).toHaveLength(1);
+    expect(saleBadges![0].textContent?.trim()).toBe("-25%");
+
+    const comparePrice = el.shadowRoot?.querySelector(".price-compare");
+    expect(comparePrice?.textContent).toContain("$100.00");
+    expect(el.shadowRoot?.querySelector(".price-current.is-sale")?.textContent).toContain("$75.00");
+
+    // Pagination bar renders for multi-page response (Page 1 of 3)
+    const nav = el.shadowRoot?.querySelector("nav.pagination");
+    expect(nav).not.toBeNull();
+    expect(nav?.textContent).toContain("Page 1 of 3");
+    expect(el.currentPage).toBe(1);
+    expect(el.totalPages).toBe(3);
+
+    // Clicking Next loads page 2
+    const nextBtn = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>("nav.pagination button") ?? []).find(
+      (b) => b.textContent?.trim() === "Next",
+    );
+    expect(nextBtn).toBeDefined();
+    nextBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=2"),
+      expect.any(Object),
+    );
+    expect(el.currentPage).toBe(2);
+    expect(el.shadowRoot?.textContent).toContain("Merino Beanie");
+    expect(el.shadowRoot?.querySelector(".badge-sale")?.textContent?.trim()).toBe("Sale");
+    expect(el.shadowRoot?.querySelector("nav.pagination")?.textContent).toContain("Page 2 of 3");
+
+    // Changing sort resets back to page 1
+    el.sortBy = "price-asc";
+    await el.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("page=1"),
+      expect.any(Object),
+    );
+
+    // show-pagination="false" hides the pagination bar
+    el.setAttribute("show-pagination", "false");
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector("nav.pagination")).toBeNull();
+  });
 });

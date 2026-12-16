@@ -39,8 +39,18 @@ export interface MiniCartItem {
   imageUrl?: string | null;
 }
 
+export interface MiniCartAppliedDiscount {
+  id: string;
+  name: string;
+  code?: string | null;
+  amount: number;
+  formattedAmount?: string | null;
+  isAutomatic?: boolean;
+}
+
 export interface MiniCartBasket {
   items: MiniCartItem[];
+  appliedDiscounts?: MiniCartAppliedDiscount[];
   itemCount: number;
   subTotal?: number;
   displaySubTotal?: number;
@@ -106,7 +116,8 @@ export class MerchelloMiniCartElement extends LitElement {
   @state() private _loading = false;
   @state() private _busyItemId: string | null = null;
   @state() private _applyingDiscount = false;
-  @state() private _basket: MiniCartBasket = { items: [], itemCount: 0, isEmpty: true };
+  @state() private _removingDiscountId: string | null = null;
+  @state() private _basket: MiniCartBasket = { items: [], appliedDiscounts: [], itemCount: 0, isEmpty: true };
   @state() private _discountCode = "";
   @state() private _message = "";
   @state() private _strings: Record<string, string> = {};
@@ -402,6 +413,7 @@ export class MerchelloMiniCartElement extends LitElement {
         const data = (await res.json()) as {
           items?: MiniCartItem[];
           lineItems?: MiniCartItem[];
+          appliedDiscounts?: MiniCartAppliedDiscount[];
           itemCount?: number;
           subTotal?: number;
           displaySubTotal?: number;
@@ -428,9 +440,11 @@ export class MerchelloMiniCartElement extends LitElement {
         }
         const rawItems = data.items ?? data.lineItems ?? [];
         const items = rawItems.filter(isDisplayableCartItem);
+        const appliedDiscounts = Array.isArray(data.appliedDiscounts) ? data.appliedDiscounts : [];
         const itemCount = data.itemCount ?? items.reduce((sum, i) => sum + (i.quantity || 0), 0);
         this._basket = {
           items,
+          appliedDiscounts,
           itemCount,
           subTotal: data.subTotal,
           displaySubTotal: data.displaySubTotal,
@@ -562,6 +576,49 @@ export class MerchelloMiniCartElement extends LitElement {
       this._message = this._t("cart.applyDiscountNetworkError", "Unable to apply discount code right now.");
     } finally {
       this._applyingDiscount = false;
+    }
+  }
+
+  private async _removeDiscount(discount: MiniCartAppliedDiscount): Promise<void> {
+    if (!discount?.id || discount.isAutomatic || this._removingDiscountId || this._applyingDiscount) {
+      return;
+    }
+
+    this._removingDiscountId = discount.id;
+    this._message = "";
+    try {
+      const headers = this._buildHeaders();
+      const res = await fetch(this._checkoutApiUrl(`/discount/${encodeURIComponent(discount.id)}`), {
+        method: "DELETE",
+        credentials: this.credentials,
+        ...(headers ? { headers } : {}),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+        errorMessage?: string;
+      };
+      if (!res.ok || data.success === false) {
+        this._message =
+          data.errorMessage ||
+          data.message ||
+          this._t("checkout.discountRemoveError", "Unable to remove discount.");
+        return;
+      }
+
+      this._message = this._t("checkout.discountRemoved", "Discount removed.");
+      await this.refresh();
+      dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+        source: "mini-cart",
+        originId: this._originId,
+        action: "discount-remove",
+        itemCount: this._basket.itemCount,
+        formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
+      });
+    } catch {
+      this._message = this._t("checkout.discountRemoveRetryError", "Unable to remove discount right now.");
+    } finally {
+      this._removingDiscountId = null;
     }
   }
 
@@ -743,6 +800,39 @@ export class MerchelloMiniCartElement extends LitElement {
                                     : this._t("cart.apply", "Apply")}
                                 </button>
                               </form>
+                            `
+                          : nothing}
+                        ${this._basket.appliedDiscounts && this._basket.appliedDiscounts.length > 0
+                          ? html`
+                              <div class="discount-chips" part="discounts">
+                                ${this._basket.appliedDiscounts.map((discount) => {
+                                  const label = discount.code || discount.name;
+                                  const isRemoving = this._removingDiscountId === discount.id;
+                                  return html`
+                                    <span class="discount-chip" part="discount-chip">
+                                      <svg class="discount-chip-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 0 1 0 2.828l-7 7a2 2 0 0 1-2.828 0l-7-7A1.994 1.994 0 0 1 3 12V7a4 4 0 0 1 4-4Z" />
+                                      </svg>
+                                      <span class="discount-chip-label">${label}</span>
+                                      ${discount.amount > 0 && discount.formattedAmount
+                                        ? html`<span class="discount-chip-amount">-${discount.formattedAmount}</span>`
+                                        : nothing}
+                                      ${discount.isAutomatic
+                                        ? html`<span class="discount-chip-auto">(${this._t("checkout.auto", "Auto")})</span>`
+                                        : html`
+                                            <button
+                                              type="button"
+                                              class="discount-chip-remove"
+                                              part="discount-remove"
+                                              ?disabled=${isRemoving || this._applyingDiscount}
+                                              aria-label=${this._t("checkout.removeDiscountAria", "Remove discount {0}", label)}
+                                              @click=${() => void this._removeDiscount(discount)}
+                                            >×</button>
+                                          `}
+                                    </span>
+                                  `;
+                                })}
+                              </div>
                             `
                           : nothing}
                         ${this._message ? html`<p class="muted" role="status">${this._message}</p>` : nothing}
@@ -932,6 +1022,60 @@ export class MerchelloMiniCartElement extends LitElement {
       font-weight: 600;
     }
     .promo-row button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .discount-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .discount-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: var(--merchello-radius-pill, 999px);
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--merchello-ink, #111827);
+    }
+    .discount-chip-icon {
+      color: var(--merchello-muted, #6b7280);
+      flex-shrink: 0;
+    }
+    .discount-chip-amount {
+      color: var(--merchello-success, #0f6d43);
+      font-weight: 700;
+    }
+    .discount-chip-auto {
+      font-size: 0.7rem;
+      color: var(--merchello-muted, #6b7280);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .discount-chip-remove {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-inline-start: 2px;
+      padding: 0 4px;
+      border: none;
+      background: transparent;
+      color: var(--merchello-muted, #6b7280);
+      font-size: 1rem;
+      line-height: 1;
+      cursor: pointer;
+      border-radius: 999px;
+    }
+    .discount-chip-remove:hover:not(:disabled) {
+      color: var(--merchello-danger, #b91c1c);
+      background: rgba(185, 28, 28, 0.08);
+    }
+    .discount-chip-remove:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .summary-row {
       display: flex;
       justify-content: space-between;

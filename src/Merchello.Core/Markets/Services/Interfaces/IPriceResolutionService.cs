@@ -12,5 +12,14 @@ public interface IPriceResolutionService
         PriceResolutionRequest request,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Resolves effective quantity-break price tiers (<see cref="PriceListEntry.MinQuantity"/>)
+    /// for a product variant in the caller's Market / Member / Currency context.
+    /// Returns an empty list when no quantity breaks above 1 apply.
+    /// </summary>
+    Task<IReadOnlyList<ResolvedPriceTier>> ResolvePriceTiersAsync(
+        PriceResolutionRequest request,
+        CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ResolvedPriceTier>>([]);
+
     decimal ApplyRoundingRule(decimal amount, MarketRoundingRule roundingRule, string currencyCode);
 }

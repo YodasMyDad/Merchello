@@ -677,5 +677,10 @@
   "account.continueToSetup": "Continue",
   "account.expiredBadge": "Expired",
   "account.removePaymentMethodPrompt": "Remove this saved payment method?",
-  "account.confirmRemove": "Confirm remove"
+  "account.confirmRemove": "Confirm remove",
+  "widget.paginationAria": "Product pagination",
+  "widget.previousPage": "Previous",
+  "widget.nextPage": "Next",
+  "widget.pageOf": "Page {0} of {1}",
+  "widget.goToPage": "Go to page {0}"
 }

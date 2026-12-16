@@ -677,5 +677,10 @@
   "account.continueToSetup": "Parhau",
   "account.expiredBadge": "Wedi dod i ben",
   "account.removePaymentMethodPrompt": "Tynnu'r dull talu hwn sydd wedi'i gadw?",
-  "account.confirmRemove": "Cadarnhau tynnu"
+  "account.confirmRemove": "Cadarnhau tynnu",
+  "widget.paginationAria": "Tudalennu cynhyrchion",
+  "widget.previousPage": "Blaenorol",
+  "widget.nextPage": "Nesaf",
+  "widget.pageOf": "Tudalen {0} o {1}",
+  "widget.goToPage": "Ewch i dudalen {0}"
 }

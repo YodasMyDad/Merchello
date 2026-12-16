@@ -677,5 +677,10 @@
   "account.continueToSetup": "Продолжить",
   "account.expiredBadge": "Истёк",
   "account.removePaymentMethodPrompt": "Удалить этот сохранённый способ оплаты?",
-  "account.confirmRemove": "Подтвердить удаление"
+  "account.confirmRemove": "Подтвердить удаление",
+  "widget.paginationAria": "Навигация по страницам товаров",
+  "widget.previousPage": "Назад",
+  "widget.nextPage": "Вперёд",
+  "widget.pageOf": "Страница {0} из {1}",
+  "widget.goToPage": "Перейти на страницу {0}"
 }

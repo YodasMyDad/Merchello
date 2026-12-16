@@ -677,5 +677,10 @@
   "account.continueToSetup": "Doorgaan",
   "account.expiredBadge": "Verlopen",
   "account.removePaymentMethodPrompt": "Deze opgeslagen betaalmethode verwijderen?",
-  "account.confirmRemove": "Verwijderen bevestigen"
+  "account.confirmRemove": "Verwijderen bevestigen",
+  "widget.paginationAria": "Productpaginering",
+  "widget.previousPage": "Vorige",
+  "widget.nextPage": "Volgende",
+  "widget.pageOf": "Pagina {0} van {1}",
+  "widget.goToPage": "Ga naar pagina {0}"
 }

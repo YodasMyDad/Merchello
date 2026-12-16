@@ -22,4 +22,6 @@ public class CatalogProductVariantDto
     public bool IsBundle { get; set; }
     public List<string> Images { get; set; } = [];
     public string? VariantOptionsKey { get; set; }
+    public List<CatalogProductPriceTierDto> PriceTiers { get; set; } = [];
+    public List<CatalogBundleComponentDto> BundleComponents { get; set; } = [];
 }

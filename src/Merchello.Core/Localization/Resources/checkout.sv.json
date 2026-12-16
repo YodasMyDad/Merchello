@@ -677,5 +677,10 @@
   "account.continueToSetup": "Fortsätt",
   "account.expiredBadge": "Utgången",
   "account.removePaymentMethodPrompt": "Ta bort denna sparade betalningsmetod?",
-  "account.confirmRemove": "Bekräfta borttagning"
+  "account.confirmRemove": "Bekräfta borttagning",
+  "widget.paginationAria": "Sidnumrering av produkter",
+  "widget.previousPage": "Föregående",
+  "widget.nextPage": "Nästa",
+  "widget.pageOf": "Sida {0} av {1}",
+  "widget.goToPage": "Gå till sida {0}"
 }

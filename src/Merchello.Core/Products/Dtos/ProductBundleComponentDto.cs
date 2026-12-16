@@ -6,7 +6,9 @@ public class ProductBundleComponentDto
     public Guid BundleProductId { get; set; }
     public Guid ComponentProductId { get; set; }
     public string ComponentName { get; set; } = string.Empty;
+    public string? ComponentProductRootName { get; set; }
     public string ComponentSku { get; set; } = string.Empty;
+    public string? ComponentProductUrl { get; set; }
     public decimal ComponentPrice { get; set; }
     public decimal ComponentCostOfGoods { get; set; }
     public int Quantity { get; set; } = 1;

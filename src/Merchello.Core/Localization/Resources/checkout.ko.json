@@ -677,5 +677,10 @@
   "account.continueToSetup": "계속",
   "account.expiredBadge": "만료됨",
   "account.removePaymentMethodPrompt": "이 저장된 결제 수단을 삭제하시겠습니까?",
-  "account.confirmRemove": "삭제 확인"
+  "account.confirmRemove": "삭제 확인",
+  "widget.paginationAria": "상품 페이지 탐색",
+  "widget.previousPage": "이전",
+  "widget.nextPage": "다음",
+  "widget.pageOf": "{0} / {1} 페이지",
+  "widget.goToPage": "{0}페이지로 이동"
 }

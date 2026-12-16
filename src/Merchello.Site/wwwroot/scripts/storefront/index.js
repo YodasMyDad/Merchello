@@ -1,8 +1,8 @@
-import { registerStores } from "./stores.js";
-import { registerToastContainer } from "./toast-container.js";
-import { registerProductPage } from "./product-page.js";
-import { registerBasketPage } from "./basket-page.js";
-import { registerCategoryPage } from "./category-page.js";
+import { registerStores } from "./stores.js?v=2";
+import { registerToastContainer } from "./toast-container.js?v=2";
+import { registerProductPage } from "./product-page.js?v=2";
+import { registerBasketPage } from "./basket-page.js?v=2";
+import { registerCategoryPage } from "./category-page.js?v=2";
 
 function registerStorefrontComponents() {
     if (window.__merchelloStorefrontRegistered) {

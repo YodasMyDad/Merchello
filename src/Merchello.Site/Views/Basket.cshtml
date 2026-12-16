@@ -187,6 +187,14 @@
                                                     </div>
                                                 </template>
 
+                                                <template x-if="item.customProperties && Object.keys(item.customProperties).length > 0">
+                                                    <div class="basket-item-options">
+                                                        <template x-for="entry in getCustomPropertyEntries(item)" :key="entry.key">
+                                                            <span class="basket-option-chip" x-text="entry.key + ': ' + entry.value"></span>
+                                                        </template>
+                                                    </div>
+                                                </template>
+
                                                 <template x-for="addon in getAddonsForProduct(item.id, item.sku)" :key="addon.id">
                                                     <div class="basket-item-addon">
                                                         <span x-text="addon.name"></span>

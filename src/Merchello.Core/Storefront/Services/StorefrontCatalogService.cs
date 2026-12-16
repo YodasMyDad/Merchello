@@ -842,6 +842,31 @@ public class StorefrontCatalogService(
             detailCurrencyCode ??= resolved.CurrencyCode;
             var variantCurrency = ResolveCurrencyMetadata(resolved.CurrencyCode, pricingCtx);
             var (inStock, availableStock) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+            var priceTiers = await ResolvePriceTiersAsync(variant, root.TaxGroupId, resolved.Price, pricingCtx, ct);
+
+            List<CatalogBundleComponentDto> bundleComponents = [];
+            if (variant.IsBundle && productBundleService != null)
+            {
+                var bundleConfig = await productBundleService.GetBundleConfigAsync(variant.Id, ct: ct);
+                if (bundleConfig?.Components is { Count: > 0 })
+                {
+                    bundleComponents = bundleConfig.Components
+                        .OrderBy(c => c.SortOrder)
+                        .ThenBy(c => c.ComponentName, StringComparer.OrdinalIgnoreCase)
+                        .Select(c => new CatalogBundleComponentDto
+                        {
+                            ComponentProductId = c.ComponentProductId,
+                            Name = !string.IsNullOrWhiteSpace(c.ComponentName) ? c.ComponentName : (c.ComponentProductRootName ?? string.Empty),
+                            ProductRootName = c.ComponentProductRootName,
+                            Sku = c.ComponentSku,
+                            ProductUrl = c.ComponentProductUrl,
+                            Quantity = c.Quantity,
+                            IsOptional = c.IsOptional,
+                            SortOrder = c.SortOrder
+                        })
+                        .ToList();
+                }
+            }
 
             variants.Add(new CatalogProductVariantDto
             {
@@ -862,7 +887,9 @@ public class StorefrontCatalogService(
                 AvailableStock = pricingCtx.ShowStockLevels ? availableStock : null,
                 IsBundle = variant.IsBundle,
                 Images = variant.Images.ToList(),
-                VariantOptionsKey = variant.VariantOptionsKey
+                VariantOptionsKey = variant.VariantOptionsKey,
+                PriceTiers = priceTiers,
+                BundleComponents = bundleComponents
             });
         }
 
@@ -951,6 +978,9 @@ public class StorefrontCatalogService(
                 }).ToList()
             }).ToList(),
             Variants = variants,
+            PriceTiers = variants.FirstOrDefault(v => v.IsDefault)?.PriceTiers
+                ?? variants.FirstOrDefault()?.PriceTiers
+                ?? [],
             AlternateUrls = alternateUrls.ToList()
         };
     }
@@ -1310,10 +1340,10 @@ public class StorefrontCatalogService(
             IncludeFacets = true
         }, ct);
 
-        // Resolve Market / Fixed Price List / FX presentment prices & tax for returned hits so store-currency
-        // or ex-tax prices are never mislabeled with a foreign target currency symbol or "inc. tax",
-        // and always populate accurate VariantCount on every search hit.
-        Dictionary<Guid, List<(Guid Id, Guid TaxGroupId, decimal Price, decimal? PreviousPrice)>> variantsByRoot = [];
+        // Resolve Market / Fixed Price List / FX presentment prices, sale state & tax for returned hits so
+        // store-currency or ex-tax prices are never mislabeled with a foreign target currency symbol or "inc. tax",
+        // and always populate accurate VariantCount and sale/compare-at metadata on every search hit.
+        Dictionary<Guid, List<(Guid Id, Guid TaxGroupId, decimal Price, decimal? PreviousPrice, bool OnSale, bool IsDefault)>> variantsByRoot = [];
         Dictionary<Guid, int> variantCountsByRoot = [];
         var needsVariantPriceResolution =
             searchResult.Hits.Count > 0 &&
@@ -1324,42 +1354,27 @@ public class StorefrontCatalogService(
         {
             var rootIds = searchResult.Hits.Select(h => h.ProductRootId).Distinct().ToList();
             using var scope = efCoreScopeProvider.CreateScope();
-            if (needsVariantPriceResolution)
-            {
-                var variants = await scope.ExecuteWithContextAsync(async db =>
-                    await db.Products
-                        .AsNoTracking()
-                        .Where(p => rootIds.Contains(p.ProductRootId))
-                        .Select(p => new
-                        {
-                            p.Id,
-                            p.ProductRootId,
-                            TaxGroupId = p.ProductRoot.TaxGroupId,
-                            p.Price,
-                            p.PreviousPrice
-                        })
-                        .ToListAsync(ct));
-                scope.Complete();
+            var variants = await scope.ExecuteWithContextAsync(async db =>
+                await db.Products
+                    .AsNoTracking()
+                    .Where(p => rootIds.Contains(p.ProductRootId))
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        TaxGroupId = p.ProductRoot.TaxGroupId,
+                        p.Price,
+                        p.PreviousPrice,
+                        p.OnSale,
+                        p.Default
+                    })
+                    .ToListAsync(ct));
+            scope.Complete();
 
-                variantsByRoot = variants
-                    .GroupBy(v => v.ProductRootId)
-                    .ToDictionary(g => g.Key, g => g.Select(v => (v.Id, v.TaxGroupId, v.Price, v.PreviousPrice)).ToList());
-                variantCountsByRoot = variantsByRoot.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Count);
-            }
-            else
-            {
-                var variantRootIds = await scope.ExecuteWithContextAsync(async db =>
-                    await db.Products
-                        .AsNoTracking()
-                        .Where(p => rootIds.Contains(p.ProductRootId))
-                        .Select(p => p.ProductRootId)
-                        .ToListAsync(ct));
-                scope.Complete();
-
-                variantCountsByRoot = variantRootIds
-                    .GroupBy(id => id)
-                    .ToDictionary(g => g.Key, g => g.Count());
-            }
+            variantsByRoot = variants
+                .GroupBy(v => v.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Select(v => (v.Id, v.TaxGroupId, v.Price, v.PreviousPrice, v.OnSale, v.Default)).ToList());
+            variantCountsByRoot = variantsByRoot.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Count);
         }
 
         var items = new List<CatalogProductSummaryDto>(searchResult.Hits.Count);
@@ -1367,25 +1382,44 @@ public class StorefrontCatalogService(
         {
             var minPrice = h.MinPrice;
             var maxPrice = h.MaxPrice;
+            decimal? compareAtPrice = null;
+            var onSale = false;
+            int? discountPercentage = null;
             var pricesIncludeTax = pricingCtx.StorePricesIncludeTax;
             var hitCurrencyCode = pricingCtx.StoreCurrencyCode;
 
             if (variantsByRoot.TryGetValue(h.ProductRootId, out var variants) && variants.Count > 0)
             {
-                var resolvedPrices = new List<decimal>(variants.Count);
+                var resolvedEntries = new List<(decimal Price, decimal? CompareAtPrice, bool OnSale, bool IsDefault)>(variants.Count);
                 var allIncludeTax = true;
                 string? firstCurrency = null;
                 foreach (var v in variants)
                 {
-                    var r = await ResolveUnitPriceAsync(v.Id, v.TaxGroupId, v.Price, v.PreviousPrice, pricingCtx, ct);
-                    resolvedPrices.Add(r.Price);
-                    allIncludeTax &= r.IncludesTax;
-                    firstCurrency ??= r.CurrencyCode;
+                    var compareAtInput = v.OnSale ? v.PreviousPrice : null;
+                    if (needsVariantPriceResolution)
+                    {
+                        var r = await ResolveUnitPriceAsync(v.Id, v.TaxGroupId, v.Price, compareAtInput, pricingCtx, ct);
+                        var validCompare = r.CompareAtPrice is decimal cmp && cmp > r.Price ? cmp : (decimal?)null;
+                        resolvedEntries.Add((r.Price, validCompare, v.OnSale || validCompare.HasValue, v.IsDefault));
+                        allIncludeTax &= r.IncludesTax;
+                        firstCurrency ??= r.CurrencyCode;
+                    }
+                    else
+                    {
+                        var validCompare = compareAtInput is decimal cmp && cmp > v.Price ? cmp : (decimal?)null;
+                        resolvedEntries.Add((v.Price, validCompare, v.OnSale || validCompare.HasValue, v.IsDefault));
+                    }
                 }
-                minPrice = resolvedPrices.Min();
-                maxPrice = resolvedPrices.Max();
-                pricesIncludeTax = allIncludeTax;
-                hitCurrencyCode = firstCurrency ?? pricingCtx.StoreCurrencyCode;
+
+                minPrice = resolvedEntries.Min(e => e.Price);
+                maxPrice = resolvedEntries.Max(e => e.Price);
+                if (needsVariantPriceResolution)
+                {
+                    pricesIncludeTax = allIncludeTax;
+                    hitCurrencyCode = firstCurrency ?? pricingCtx.StoreCurrencyCode;
+                }
+
+                (compareAtPrice, onSale, discountPercentage) = ResolveSummarySaleState(resolvedEntries, minPrice);
             }
             else if (priceResolutionService != null)
             {
@@ -1413,6 +1447,12 @@ public class StorefrontCatalogService(
                 MaxPrice = maxPrice,
                 FormattedMinPrice = currencyService.FormatWithSymbol(minPrice, hitCurrency.Symbol, hitCurrency.DecimalPlaces),
                 FormattedMaxPrice = currencyService.FormatWithSymbol(maxPrice, hitCurrency.Symbol, hitCurrency.DecimalPlaces),
+                CompareAtPrice = compareAtPrice,
+                FormattedCompareAtPrice = compareAtPrice.HasValue
+                    ? currencyService.FormatWithSymbol(compareAtPrice.Value, hitCurrency.Symbol, hitCurrency.DecimalPlaces)
+                    : null,
+                OnSale = onSale,
+                DiscountPercentage = discountPercentage,
                 CurrencyCode = hitCurrency.Code,
                 CurrencySymbol = hitCurrency.Symbol,
                 PricesIncludeTax = pricesIncludeTax,
@@ -1593,21 +1633,23 @@ public class StorefrontCatalogService(
         CancellationToken ct)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
-        var resolvedPrices = new List<decimal>(root.Products.Count);
+        var resolvedEntries = new List<(decimal Price, decimal? CompareAtPrice, bool OnSale, bool IsDefault)>(root.Products.Count);
         var allIncludeTax = true;
         string? summaryCurrencyCode = null;
         foreach (var variant in root.Products)
         {
             var r = await ResolveUnitPriceAsync(variant, root.TaxGroupId, pricingCtx, ct);
-            resolvedPrices.Add(r.Price);
+            var validCompare = r.CompareAtPrice is decimal cmp && cmp > r.Price ? cmp : (decimal?)null;
+            resolvedEntries.Add((r.Price, validCompare, variant.OnSale || validCompare.HasValue, variant.Default));
             allIncludeTax &= r.IncludesTax;
             summaryCurrencyCode ??= r.CurrencyCode;
         }
 
         var summaryCurrency = ResolveCurrencyMetadata(summaryCurrencyCode ?? pricingCtx.FallbackCurrencyCode, pricingCtx);
-        var minPrice = resolvedPrices.Min();
-        var maxPrice = resolvedPrices.Max();
-        var pricesIncludeTax = resolvedPrices.Count > 0 && allIncludeTax;
+        var minPrice = resolvedEntries.Min(e => e.Price);
+        var maxPrice = resolvedEntries.Max(e => e.Price);
+        var pricesIncludeTax = resolvedEntries.Count > 0 && allIncludeTax;
+        var (compareAtPrice, onSale, discountPercentage) = ResolveSummarySaleState(resolvedEntries, minPrice);
 
         var displayName = !string.IsNullOrWhiteSpace(translation?.RootName)
             ? translation.RootName
@@ -1642,6 +1684,12 @@ public class StorefrontCatalogService(
             MaxPrice = maxPrice,
             FormattedMinPrice = currencyService.FormatWithSymbol(minPrice, summaryCurrency.Symbol, summaryCurrency.DecimalPlaces),
             FormattedMaxPrice = currencyService.FormatWithSymbol(maxPrice, summaryCurrency.Symbol, summaryCurrency.DecimalPlaces),
+            CompareAtPrice = compareAtPrice,
+            FormattedCompareAtPrice = compareAtPrice.HasValue
+                ? currencyService.FormatWithSymbol(compareAtPrice.Value, summaryCurrency.Symbol, summaryCurrency.DecimalPlaces)
+                : null,
+            OnSale = onSale,
+            DiscountPercentage = discountPercentage,
             CurrencyCode = summaryCurrency.Code,
             CurrencySymbol = summaryCurrency.Symbol,
             PricesIncludeTax = pricesIncludeTax,
@@ -1759,7 +1807,157 @@ public class StorefrontCatalogService(
         Guid? taxGroupId,
         PricingContext pricingCtx,
         CancellationToken ct) =>
-        ResolveUnitPriceAsync(variant.Id, taxGroupId, variant.Price, variant.PreviousPrice, pricingCtx, ct);
+        ResolveUnitPriceAsync(
+            variant.Id,
+            taxGroupId,
+            variant.Price,
+            variant.OnSale ? variant.PreviousPrice : null,
+            pricingCtx,
+            ct);
+
+    private async Task<List<CatalogProductPriceTierDto>> ResolvePriceTiersAsync(
+        Product variant,
+        Guid? taxGroupId,
+        decimal baseDisplayUnitPrice,
+        PricingContext pricingCtx,
+        CancellationToken ct)
+    {
+        if (priceResolutionService == null)
+        {
+            return [];
+        }
+
+        var resolvedTiers = await priceResolutionService.ResolvePriceTiersAsync(new PriceResolutionRequest
+        {
+            ProductId = variant.Id,
+            BasePriceInStoreCurrency = variant.Price,
+            CompareAtPriceInStoreCurrency = variant.OnSale ? variant.PreviousPrice : null,
+            StoreCurrencyCode = pricingCtx.StoreCurrencyCode,
+            TargetCurrencyCode = pricingCtx.TargetCurrencyCode,
+            Quantity = 1,
+            CountryCode = pricingCtx.CountryCode,
+            CustomerSegmentIds = pricingCtx.CustomerSegmentIds,
+            MemberGroupKeys = pricingCtx.MemberGroupKeys,
+            MemberGroupNames = pricingCtx.MemberGroupNames,
+            StorePricesIncludeTax = pricingCtx.StorePricesIncludeTax
+        }, ct);
+
+        if (resolvedTiers is not { Count: >= 2 })
+        {
+            return [];
+        }
+
+        var taxRate = await GetApplicableTaxRateAsync(taxGroupId, pricingCtx, ct);
+        var result = new List<CatalogProductPriceTierDto>(resolvedTiers.Count);
+
+        foreach (var tier in resolvedTiers)
+        {
+            var effectiveCurrencyCode = !string.IsNullOrWhiteSpace(tier.CurrencyCode)
+                ? tier.CurrencyCode.Trim().ToUpperInvariant()
+                : pricingCtx.StoreCurrencyCode;
+            var currencyMeta = ResolveCurrencyMetadata(effectiveCurrencyCode, pricingCtx);
+
+            var (adjustedPrice, adjustedCompareAt, _) = ApplyCatalogDisplayTaxAdjustment(
+                tier.UnitPrice,
+                tier.CompareAtPrice,
+                tier.PricesIncludeTax,
+                pricingCtx.DisplayPricesIncTax,
+                taxRate,
+                effectiveCurrencyCode);
+
+            var referenceUnitPrice = result.Count > 0
+                ? result[0].UnitPrice
+                : (baseDisplayUnitPrice > 0m ? baseDisplayUnitPrice : adjustedPrice);
+            int? savingsPct = referenceUnitPrice > 0m && adjustedPrice < referenceUnitPrice
+                ? (int)Math.Round((1m - (adjustedPrice / referenceUnitPrice)) * 100m, MidpointRounding.AwayFromZero)
+                : null;
+            if (savingsPct is <= 0)
+            {
+                savingsPct = null;
+            }
+
+            result.Add(new CatalogProductPriceTierDto
+            {
+                MinQuantity = tier.MinQuantity,
+                MaxQuantity = tier.MaxQuantity,
+                UnitPrice = adjustedPrice,
+                FormattedUnitPrice = currencyService.FormatWithSymbol(adjustedPrice, currencyMeta.Symbol, currencyMeta.DecimalPlaces),
+                CompareAtPrice = adjustedCompareAt,
+                FormattedCompareAtPrice = adjustedCompareAt.HasValue
+                    ? currencyService.FormatWithSymbol(adjustedCompareAt.Value, currencyMeta.Symbol, currencyMeta.DecimalPlaces)
+                    : null,
+                SavingsPercentage = savingsPct
+            });
+        }
+
+        return result;
+    }
+
+    private (decimal Price, decimal? CompareAtPrice, bool IncludesTax) ApplyCatalogDisplayTaxAdjustment(
+        decimal resolvedPrice,
+        decimal? resolvedCompareAt,
+        bool sourcePricesIncludeTax,
+        bool displayPricesIncTax,
+        decimal taxRate,
+        string currencyCode)
+    {
+        if (sourcePricesIncludeTax)
+        {
+            if (displayPricesIncTax || taxRate <= 0m)
+            {
+                return (resolvedPrice, resolvedCompareAt, true);
+            }
+
+            var divisor = 1m + (taxRate / 100m);
+            var netPrice = currencyService.Round(resolvedPrice / divisor, currencyCode);
+            decimal? netCompareAt = resolvedCompareAt.HasValue
+                ? currencyService.Round(resolvedCompareAt.Value / divisor, currencyCode)
+                : null;
+            return (netPrice, netCompareAt, false);
+        }
+
+        if (displayPricesIncTax && taxRate > 0m)
+        {
+            var multiplier = 1m + (taxRate / 100m);
+            var grossPrice = currencyService.Round(resolvedPrice * multiplier, currencyCode);
+            decimal? grossCompareAt = resolvedCompareAt.HasValue
+                ? currencyService.Round(resolvedCompareAt.Value * multiplier, currencyCode)
+                : null;
+            return (grossPrice, grossCompareAt, true);
+        }
+
+        return (resolvedPrice, resolvedCompareAt, false);
+    }
+
+    private static (decimal? CompareAtPrice, bool OnSale, int? DiscountPercentage) ResolveSummarySaleState(
+        List<(decimal Price, decimal? CompareAtPrice, bool OnSale, bool IsDefault)> entries,
+        decimal minPrice)
+    {
+        if (entries.Count == 0)
+        {
+            return (null, false, null);
+        }
+
+        var minPriceEntry = entries
+            .Where(e => e.Price == minPrice)
+            .OrderByDescending(e => e.CompareAtPrice.HasValue)
+            .ThenByDescending(e => e.IsDefault)
+            .First();
+
+        var compareAt = minPriceEntry.CompareAtPrice is decimal cmp && cmp > minPrice ? cmp : (decimal?)null;
+        var anyOnSale = compareAt.HasValue || entries.Any(e => e.OnSale);
+        int? discountPct = null;
+        if (compareAt.HasValue && compareAt.Value > minPrice && compareAt.Value > 0m)
+        {
+            var pct = (int)Math.Round((1m - (minPrice / compareAt.Value)) * 100m, MidpointRounding.AwayFromZero);
+            if (pct > 0)
+            {
+                discountPct = pct;
+            }
+        }
+
+        return (compareAt, anyOnSale, discountPct);
+    }
 
     private async Task<(decimal Price, decimal? CompareAtPrice, bool IncludesTax, string CurrencyCode)> ResolveUnitPriceAsync(
         Guid variantId,

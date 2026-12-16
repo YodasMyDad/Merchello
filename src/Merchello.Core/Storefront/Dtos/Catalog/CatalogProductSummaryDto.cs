@@ -15,6 +15,10 @@ public class CatalogProductSummaryDto
     public decimal MaxPrice { get; set; }
     public string FormattedMinPrice { get; set; } = string.Empty;
     public string FormattedMaxPrice { get; set; } = string.Empty;
+    public decimal? CompareAtPrice { get; set; }
+    public string? FormattedCompareAtPrice { get; set; }
+    public bool OnSale { get; set; }
+    public int? DiscountPercentage { get; set; }
     public string CurrencyCode { get; set; } = string.Empty;
     public string CurrencySymbol { get; set; } = string.Empty;
     public bool PricesIncludeTax { get; set; }

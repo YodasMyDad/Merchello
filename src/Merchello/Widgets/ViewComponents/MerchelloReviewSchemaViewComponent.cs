@@ -55,12 +55,14 @@ public class MerchelloReviewSchemaViewComponent(
             PageSize = Math.Clamp(maxReviews, 0, 10)
         }, RequestAborted);
 
+        var trimmedProductUrl = string.IsNullOrWhiteSpace(productUrl) ? null : productUrl.Trim();
         var schema = new Dictionary<string, object?>
         {
             ["@context"] = "https://schema.org",
             ["@type"] = "Product",
+            ["@id"] = trimmedProductUrl != null ? $"{trimmedProductUrl}#product" : null,
             ["name"] = string.IsNullOrWhiteSpace(productName) ? null : productName.Trim(),
-            ["url"] = string.IsNullOrWhiteSpace(productUrl) ? null : productUrl.Trim(),
+            ["url"] = trimmedProductUrl,
             ["sku"] = string.IsNullOrWhiteSpace(sku) ? null : sku.Trim(),
             ["aggregateRating"] = new Dictionary<string, object>
             {

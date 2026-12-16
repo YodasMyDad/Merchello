@@ -46,7 +46,7 @@ Or load **only the widgets you use**:
 
 ## `<merchello-mini-cart>`
 
-Header cart trigger button + slide-over drawer with thumbnails, variant/custom property details, live quantity controls, item removal, discount code form, optional free-shipping progress bar, and checkout/basket links.
+Header cart trigger button + slide-over drawer with thumbnails, variant/custom property details, live quantity controls, item removal, discount code form, applied discount chips (with automatic-discount badge and one-click remove button for promo codes), optional free-shipping progress bar, and checkout/basket links.
 
 ```html
 <merchello-mini-cart
@@ -69,7 +69,7 @@ Header cart trigger button + slide-over drawer with thumbnails, variant/custom p
 | `free-shipping-threshold` | `0` | Display a free-shipping progress bar when `> 0` (configured in store currency and automatically scaled to the active display currency via `exchangeRate`) |
 
 **Methods:** `open()`, `close()`, `toggle()`, `refresh()`.  
-**CSS Parts:** `trigger`, `badge`, `backdrop`, `drawer`, `header`, `close-button`, `shipping-progress`, `body`, `items`, `item`, `promo-form`, `footer`, `checkout-button`, `basket-link`.
+**CSS Parts:** `trigger`, `badge`, `backdrop`, `drawer`, `header`, `close-button`, `shipping-progress`, `body`, `items`, `item`, `promo-form`, `discounts`, `discount-chip`, `discount-remove`, `footer`, `checkout-button`, `basket-link`.
 
 ---
 
@@ -153,13 +153,14 @@ Debounced live search input backed by `/api/merchello/storefront/catalog/search`
 
 ## `<merchello-product-grid>`
 
-Embeddable client-rendered product shelf backed by `/api/merchello/storefront/catalog/products` or `/collections/{slug}/products`. Automatically re-fetches when currency or shipping country changes.
+Embeddable client-rendered product shelf backed by `/api/merchello/storefront/catalog/products` or `/collections/{slug}/products`. Renders sale badges (`-X%` / `Sale`) and strikethrough compare-at prices for discounted products, built-in pagination controls, and automatically re-fetches when currency or shipping country changes.
 
 ```html
 <merchello-product-grid
   collection-slug="clothing"
-  page-size="4"
+  page-size="8"
   columns="4"
+  show-pagination
   show-add-to-cart>
 </merchello-product-grid>
 ```
@@ -174,14 +175,17 @@ Embeddable client-rendered product shelf backed by `/api/merchello/storefront/ca
 | `product-type` | `""` | Filter by product type alias |
 | `query` | `""` | Optional keyword filter |
 | `sort-by` | `"name-asc"` | Catalog sort order (`name-asc`, `price-asc`, `price-desc`, etc.) |
-| `page-size` | `8` | Number of products to display (1–48) |
+| `page` | `1` | Active page number (1-based; resets to `1` when filter or sort attributes change) |
+| `page-size` | `8` | Number of products to display per page (1–48) |
+| `show-pagination` | `true` | Show/hide Previous, page number, and Next pagination controls when `totalPages > 1` |
 | `columns` | `4` | Desktop grid columns (1–6) |
 | `in-stock-only` | `false` | Hide out-of-stock products |
 | `show-add-to-cart` | `true` | Render **Add to Cart** for single-variant products or **Select Options** for multi-variant products |
 | `open-cart-on-add` | `true` | Open mini-cart after quick-adding |
 | `empty-message` | `"No products found."` | Message displayed when the query returns zero items |
 
-**CSS Parts:** `grid`, `card`, `media`, `body`, `title`, `price`, `button`, `empty`.
+**Methods &amp; Read-Only Properties:** `refresh()`, `goToPage(page)`, `currentPage`, `totalPages`, `totalItems`.  
+**CSS Parts:** `grid`, `card`, `media`, `sale-badge`, `body`, `title`, `price`, `button`, `pagination`, `page-button`, `empty`.
 
 ---
 
