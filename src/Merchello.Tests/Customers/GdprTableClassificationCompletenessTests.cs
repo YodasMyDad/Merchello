@@ -298,7 +298,7 @@ public class GdprTableClassificationCompletenessTests
         ["ProtocolIdempotencyRecords"] = "AgentId CompositeKeyHash HttpMethod IdempotencyKey Protocol RequestBodyHash RequestPath ResponseBody ResponseContentType State",
         ["ProtocolSessions"] = "AgentId ConcurrencyStamp ProfileUri Protocol SessionType StateJson Status",
         ["ReturnLineItems"] = "CustomerComments Name Sku",
-        ["Returns"] = "ApprovedBy CancellationReason Carrier CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
+        ["Returns"] = "ApprovedBy CancellationReason Carrier ConcurrencyStamp CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
         ["ReviewInvitations"] = "CustomerEmail CustomerName ExternalReferenceId LastError ProductItemsJson ProviderAlias TokenHash",
         ["SavedPaymentMethods"] = "BillingEmail BillingName CardBrand ConsentIpAddress DisplayLabel ExtendedData Last4 MethodType ProviderAlias ProviderCustomerId ProviderMethodId",
         ["Shipments"] = "Address Carrier ExtendedData LineItems ProviderShipmentId TrackingNumber TrackingUrl",

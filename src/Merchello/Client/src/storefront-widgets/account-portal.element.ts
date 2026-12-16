@@ -86,6 +86,7 @@ export interface PortalOrderItem {
   formattedTotal: string;
   paymentStatus: string;
   fulfillmentStatus: string;
+  isCancelled?: boolean;
   itemCount: number;
 }
 
@@ -229,6 +230,7 @@ export interface PortalReturn {
   dateRequested: string;
   dateApproved?: string | null;
   dateRejected?: string | null;
+  dateInTransit?: string | null;
   dateReceived?: string | null;
   dateCompleted?: string | null;
   dateCancelled?: string | null;
@@ -262,14 +264,18 @@ export interface PortalReturnEligibility {
   ineligibleReason?: string | null;
   currencyCode: string;
   currencySymbol: string;
-  remainingRefundablePaymentAmount: number;
-  formattedRemainingRefundablePaymentAmount: string;
+  pricesIncludeTax?: boolean;
+  returnWindowDays?: number;
+  allowedReturnTypes?: number[];
+  remainingRefundablePaymentAmount?: number;
+  formattedRemainingRefundablePaymentAmount?: string;
   lineItems: PortalReturnLineItemEligibility[];
 }
 
 interface PortalReturnSelection {
   selected: boolean;
   quantity: number;
+  quantityInput: string;
   reasonId: string;
   comments: string;
 }
@@ -516,6 +522,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _trackingCarrier = "";
   @state() private _trackingNumber = "";
   @state() private _confirmCancelReturnId: string | null = null;
+  @state() private _cancelReturnReason = "";
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
@@ -756,6 +763,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._trackingCarrier = "";
     this._trackingNumber = "";
     this._confirmCancelReturnId = null;
+    this._cancelReturnReason = "";
     this._confirmCancelSubscriptionId = null;
     this._confirmDeletePaymentMethodId = null;
     this._showAddAddress = false;
@@ -2185,14 +2193,17 @@ export class MerchelloAccountPortalElement extends LitElement {
       const reasons = reasonsRes.ok ? ((await reasonsRes.json()) as PortalReturnReason[]) : [];
       this._returnEligibility = eligibility;
       this._returnReasons = reasons;
-      this._returnType = 1;
+      const allowedTypes = this._getAllowedReturnTypes(eligibility);
+      this._returnType = allowedTypes[0] ?? 1;
       this._returnCustomerNotes = "";
       const defaultReasonId = reasons[0]?.id ?? "";
       const selections: Record<string, PortalReturnSelection> = {};
       for (const item of eligibility.lineItems) {
+        const initialQty = Math.max(1, Math.min(1, item.quantityReturnable));
         selections[item.lineItemId] = {
           selected: false,
-          quantity: Math.max(1, Math.min(1, item.quantityReturnable)),
+          quantity: initialQty,
+          quantityInput: String(initialQty),
           reasonId: defaultReasonId,
           comments: "",
         };
@@ -2346,7 +2357,11 @@ export class MerchelloAccountPortalElement extends LitElement {
         this._buildRequestInit({
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reason: "Cancelled by customer" }),
+          body: JSON.stringify({
+            reason:
+              this._cancelReturnReason.trim() ||
+              this._t("account.returnCancelledByCustomer", "Cancelled by customer"),
+          }),
         }),
       );
       if (this._handleUnauthorized(res)) return;
@@ -2357,6 +2372,7 @@ export class MerchelloAccountPortalElement extends LitElement {
         return;
       }
       this._confirmCancelReturnId = null;
+      this._cancelReturnReason = "";
       this._statusMessage = this._t("account.returnCancelled", "Return request cancelled.");
       await this._loadReturns();
     } catch {
@@ -2442,6 +2458,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                     this._confirmCancelSubscriptionId = null;
                     this._confirmDeletePaymentMethodId = null;
                     this._confirmCancelReturnId = null;
+                    this._cancelReturnReason = "";
                   }}
                 >
                   ${label}
@@ -2614,14 +2631,18 @@ export class MerchelloAccountPortalElement extends LitElement {
                 ? this._t("account.downloadingInvoice", "Downloading...")
                 : this._t("account.downloadInvoice", "Download Invoice")}
             </button>
-            <button
-              type="button"
-              class="btn"
-              ?disabled=${isBusy}
-              @click=${() => void this._openReturnRequestForm(orderId)}
-            >
-              ${this._t("account.requestReturn", "Request Return")}
-            </button>
+            ${!this._isOrderCancelled(o)
+              ? html`
+                  <button
+                    type="button"
+                    class="btn"
+                    ?disabled=${isBusy}
+                    @click=${() => void this._openReturnRequestForm(orderId)}
+                  >
+                    ${this._t("account.requestReturn", "Request Return")}
+                  </button>
+                `
+              : nothing}
             <button
               type="button"
               class="btn primary"
@@ -2709,10 +2730,112 @@ export class MerchelloAccountPortalElement extends LitElement {
     `;
   }
 
+  private _isOrderCancelled(order: PortalOrderItem): boolean {
+    return Boolean(order.isCancelled) || order.fulfillmentStatus.trim().toLowerCase() === "cancelled";
+  }
+
+  private _getAllowedReturnTypes(elig: PortalReturnEligibility): number[] {
+    if (Array.isArray(elig.allowedReturnTypes) && elig.allowedReturnTypes.length > 0) {
+      const normalized = elig.allowedReturnTypes
+        .map((t) => Number(t))
+        .filter((n) => n === 1 || n === 2 || n === 3);
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+    return [1, 3, 2];
+  }
+
+  private _formatReturnStatus(status: number, fallbackLabel?: string): string {
+    switch (status) {
+      case 10:
+        return this._t("account.returnStatusRequested", "Requested");
+      case 20:
+        return this._t("account.returnStatusPending", "Pending");
+      case 30:
+        return this._t("account.returnStatusApproved", "Approved");
+      case 40:
+        return this._t("account.returnStatusRejected", "Rejected");
+      case 50:
+        return this._t("account.returnStatusInTransit", "In Transit");
+      case 60:
+        return this._t("account.returnStatusReceived", "Received");
+      case 70:
+        return this._t("account.returnStatusProcessing", "Processing");
+      case 80:
+        return this._t("account.returnStatusCompleted", "Completed");
+      case 90:
+        return this._t("account.returnStatusCancelled", "Cancelled");
+      default:
+        return fallbackLabel || "";
+    }
+  }
+
+  private _formatReturnType(returnType: number, fallbackLabel?: string): string {
+    switch (returnType) {
+      case 1:
+        return this._t("account.returnTypeRefundShort", "Refund");
+      case 2:
+        return this._t("account.returnTypeExchange", "Exchange");
+      case 3:
+        return this._t("account.returnTypeStoreCredit", "Store Credit");
+      default:
+        return fallbackLabel || "";
+    }
+  }
+
+  private _formatReturnResolutionOption(returnType: number): string {
+    switch (returnType) {
+      case 1:
+        return this._t("account.returnTypeRefund", "Refund to original payment");
+      case 3:
+        return this._t("account.returnTypeStoreCredit", "Store Credit");
+      case 2:
+        return this._t("account.returnTypeExchange", "Exchange");
+      default:
+        return String(returnType);
+    }
+  }
+
+  private _getReturnBadgeClass(status: number): string {
+    switch (status) {
+      case 10:
+      case 30:
+      case 50:
+        return "return-info";
+      case 20:
+      case 60:
+      case 70:
+        return "return-warning";
+      case 80:
+        return "return-completed";
+      case 40:
+      case 90:
+        return "expired return-danger";
+      default:
+        return "";
+    }
+  }
+
+  private _calculateEstimatedReturnTotal(elig: PortalReturnEligibility): number {
+    let total = 0;
+    for (const item of elig.lineItems) {
+      const sel = this._returnSelections[item.lineItemId];
+      if (!item.isEligible || !sel?.selected) continue;
+      const qty = Math.max(1, Math.min(item.quantityReturnable, Math.floor(sel.quantity || 1)));
+      total += item.effectiveRefundableUnitAmount * qty;
+    }
+    return Math.round(total * 100) / 100;
+  }
+
   private _renderOrderReturnForm(invoiceId: string) {
     const elig = this._returnEligibility;
     if (!elig) return nothing;
     const isBusy = Boolean(this._busyAction);
+    const locale = this._resolveCulture() || undefined;
+    const allowedTypes = this._getAllowedReturnTypes(elig);
+    const selectedReturnType = allowedTypes.includes(this._returnType) ? this._returnType : allowedTypes[0];
+    const estimatedTotal = this._calculateEstimatedReturnTotal(elig);
 
     if (!elig.isEligible) {
       return html`
@@ -2734,6 +2857,20 @@ export class MerchelloAccountPortalElement extends LitElement {
     return html`
       <form class="card return-request-card form" @submit=${(e: Event) => void this._submitReturnRequest(e, invoiceId)}>
         <h4>${this._t("account.requestReturnForOrder", "Request Return for Order {0}", elig.invoiceNumber)}</h4>
+        ${elig.returnWindowDays && elig.returnWindowDays > 0
+          ? html`
+              <p class="muted small">
+                ${this._t("account.returnWindowNotice", "Returns are accepted within {0} days of order placement.", elig.returnWindowDays)}
+              </p>
+            `
+          : nothing}
+        ${this._returnReasons.length === 0
+          ? html`
+              <div class="banner error" role="alert">
+                ${this._t("account.returnNoReasonsAvailable", "Returns cannot be submitted right now because no return reasons are configured.")}
+              </div>
+            `
+          : nothing}
         <div class="return-items-select">
           ${elig.lineItems.map((item) => {
             const sel = this._returnSelections[item.lineItemId];
@@ -2756,7 +2893,10 @@ export class MerchelloAccountPortalElement extends LitElement {
                   </span>
                 </label>
                 <div class="muted small">
-                  ${this._t("account.returnableQty", "{0} of {1} returnable", item.quantityReturnable, item.quantityOrdered)}
+                  ${item.isEligible
+                    ? this._t("account.returnableQty", "{0} of {1} returnable", item.quantityReturnable, item.quantityOrdered)
+                    : item.ineligibleReason ||
+                      this._t("account.returnableQty", "{0} of {1} returnable", item.quantityReturnable, item.quantityOrdered)}
                 </div>
                 ${sel?.selected && item.isEligible
                   ? html`
@@ -2767,13 +2907,25 @@ export class MerchelloAccountPortalElement extends LitElement {
                             type="number"
                             min="1"
                             max=${String(item.quantityReturnable)}
-                            .value=${String(sel.quantity)}
+                            .value=${sel.quantityInput}
                             @input=${(e: Event) => {
-                              const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                              const raw = (e.target as HTMLInputElement).value;
+                              const parsed = Number.parseInt(raw, 10);
                               this._updateReturnSelection(item.lineItemId, {
+                                quantityInput: raw,
                                 quantity: Number.isFinite(parsed)
                                   ? Math.max(1, Math.min(item.quantityReturnable, parsed))
-                                  : 1,
+                                  : sel.quantity,
+                              });
+                            }}
+                            @blur=${() => {
+                              const parsed = Number.parseInt(sel.quantityInput, 10);
+                              const clamped = Number.isFinite(parsed)
+                                ? Math.max(1, Math.min(item.quantityReturnable, parsed))
+                                : 1;
+                              this._updateReturnSelection(item.lineItemId, {
+                                quantity: clamped,
+                                quantityInput: String(clamped),
                               });
                             }}
                           />
@@ -2814,15 +2966,24 @@ export class MerchelloAccountPortalElement extends LitElement {
           })}
         </div>
 
+        <div class="return-estimate-row">
+          <span>${this._t("account.returnEstimatedRefund", "Estimated refund")}</span>
+          <strong>${formatMoney(estimatedTotal, elig.currencyCode, locale)}</strong>
+        </div>
+
         <label>
           ${this._t("account.returnResolutionType", "Preferred Resolution")}
           <select
-            .value=${String(this._returnType)}
-            @change=${(e: Event) => (this._returnType = Number((e.target as HTMLSelectElement).value) || 1)}
+            .value=${String(selectedReturnType)}
+            @change=${(e: Event) => (this._returnType = Number((e.target as HTMLSelectElement).value) || allowedTypes[0])}
           >
-            <option value="1" ?selected=${this._returnType === 1}>${this._t("account.returnTypeRefund", "Refund to original payment")}</option>
-            <option value="3" ?selected=${this._returnType === 3}>${this._t("account.returnTypeStoreCredit", "Store Credit")}</option>
-            <option value="2" ?selected=${this._returnType === 2}>${this._t("account.returnTypeExchange", "Exchange")}</option>
+            ${allowedTypes.map(
+              (typeValue) => html`
+                <option value=${String(typeValue)} ?selected=${selectedReturnType === typeValue}>
+                  ${this._formatReturnResolutionOption(typeValue)}
+                </option>
+              `,
+            )}
           </select>
         </label>
 
@@ -2836,7 +2997,7 @@ export class MerchelloAccountPortalElement extends LitElement {
         </label>
 
         <div class="actions">
-          <button type="submit" class="btn primary" ?disabled=${isBusy}>
+          <button type="submit" class="btn primary" ?disabled=${isBusy || this._returnReasons.length === 0}>
             ${this._t("account.submitReturnRequest", "Submit Return Request")}
           </button>
           <button type="button" class="btn" @click=${() => (this._showReturnForm = false)}>
@@ -2862,16 +3023,17 @@ export class MerchelloAccountPortalElement extends LitElement {
         ${this._returns.map((ret) => {
           const isEditingTracking = this._trackingReturnId === ret.id;
           const isConfirmingCancel = this._confirmCancelReturnId === ret.id;
+          const hasTracking = Boolean(ret.carrier || ret.trackingNumber);
           return html`
             <article class="card">
               <div class="card-row">
                 <strong>${ret.rmaNumber}</strong>
-                <span class="badge ${ret.status === 40 || ret.status === 90 ? "expired" : ""}">
-                  ${ret.statusLabel}
+                <span class="badge ${this._getReturnBadgeClass(ret.status)}">
+                  ${this._formatReturnStatus(ret.status, ret.statusLabel)}
                 </span>
               </div>
               <p class="muted">
-                ${this._t("account.orderHeading", "Order {0}", ret.invoiceNumber)} • ${this._formatDate(ret.dateRequested)} • ${ret.returnTypeLabel} • ${ret.formattedRefundAmount}
+                ${this._t("account.orderHeading", "Order {0}", ret.invoiceNumber)} • ${this._formatDate(ret.dateRequested)} • ${this._formatReturnType(ret.returnType, ret.returnTypeLabel)} • ${ret.formattedRefundAmount}
               </p>
 
               ${ret.lineItems.length > 0
@@ -2892,7 +3054,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                   `
                 : nothing}
 
-              ${ret.carrier || ret.trackingNumber
+              ${hasTracking
                 ? html`
                     <p class="muted small">
                       ${this._t("account.returnTrackingSummary", "Return shipment: {0}", [ret.carrier, ret.trackingNumber].filter(Boolean).join(" — "))}
@@ -2902,6 +3064,10 @@ export class MerchelloAccountPortalElement extends LitElement {
 
               ${ret.rejectionReason
                 ? html`<p class="muted small">${this._t("account.returnRejectionReason", "Reason: {0}", ret.rejectionReason)}</p>`
+                : nothing}
+
+              ${ret.cancellationReason
+                ? html`<p class="muted small">${this._t("account.returnCancellationReason", "Cancellation reason: {0}", ret.cancellationReason)}</p>`
                 : nothing}
 
               ${isEditingTracking
@@ -2948,32 +3114,55 @@ export class MerchelloAccountPortalElement extends LitElement {
                                 this._trackingNumber = ret.trackingNumber ?? "";
                               }}
                             >
-                              ${this._t("account.submitReturnTracking", "Add Return Tracking")}
+                              ${hasTracking
+                                ? this._t("account.updateReturnTracking", "Update Return Tracking")
+                                : this._t("account.submitReturnTracking", "Add Return Tracking")}
                             </button>
                           `
                         : nothing}
                       ${ret.canCancel
                         ? isConfirmingCancel
                           ? html`
-                              <span class="confirm-prompt">${this._t("account.cancelReturnPrompt", "Cancel this return request?")}</span>
-                              <button
-                                type="button"
-                                class="btn danger"
-                                ?disabled=${isBusy}
-                                @click=${() => void this._cancelReturn(ret.id)}
-                              >
-                                ${this._t("account.confirmCancelReturn", "Confirm Cancel")}
-                              </button>
-                              <button type="button" class="btn" @click=${() => (this._confirmCancelReturnId = null)}>
-                                ${this._t("account.keepReturn", "Keep")}
-                              </button>
+                              <div class="cancel-return-box">
+                                <span class="confirm-prompt">${this._t("account.cancelReturnPrompt", "Cancel this return request?")}</span>
+                                <input
+                                  type="text"
+                                  class="cancel-reason-input"
+                                  placeholder=${this._t("account.cancelReturnReasonPlaceholder", "Optional reason for cancelling...")}
+                                  .value=${this._cancelReturnReason}
+                                  @input=${(e: Event) => (this._cancelReturnReason = (e.target as HTMLInputElement).value)}
+                                />
+                                <div class="actions">
+                                  <button
+                                    type="button"
+                                    class="btn danger"
+                                    ?disabled=${isBusy}
+                                    @click=${() => void this._cancelReturn(ret.id)}
+                                  >
+                                    ${this._t("account.confirmCancelReturn", "Confirm Cancel")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn"
+                                    @click=${() => {
+                                      this._confirmCancelReturnId = null;
+                                      this._cancelReturnReason = "";
+                                    }}
+                                  >
+                                    ${this._t("account.keepReturn", "Keep")}
+                                  </button>
+                                </div>
+                              </div>
                             `
                           : html`
                               <button
                                 type="button"
                                 class="btn danger"
                                 ?disabled=${isBusy}
-                                @click=${() => (this._confirmCancelReturnId = ret.id)}
+                                @click=${() => {
+                                  this._confirmCancelReturnId = ret.id;
+                                  this._cancelReturnReason = "";
+                                }}
                               >
                                 ${this._t("account.cancelReturn", "Cancel Return")}
                               </button>
@@ -3652,7 +3841,40 @@ export class MerchelloAccountPortalElement extends LitElement {
     .confirm-prompt { align-self: center; font-size: 0.9rem; font-weight: 500; color: #991b1b; }
     .badge-group { display: inline-flex; gap: 6px; align-items: center; }
     .badge { background: #ecfdf5; color: #065f46; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
-    .badge.expired { background: #fef2f2; color: #991b1b; }
+    .badge.expired,
+    .badge.return-danger { background: #fef2f2; color: #991b1b; }
+    .badge.return-info { background: #eff6ff; color: #1d4ed8; }
+    .badge.return-warning { background: #fef3c7; color: #92400e; }
+    .badge.return-completed { background: #ecfdf5; color: #065f46; }
+    .return-estimate-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      border-radius: 8px;
+      background: var(--merchello-surface-alt, #f9fafb);
+      font-size: 0.92rem;
+    }
+    .cancel-return-box {
+      display: grid;
+      gap: 8px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      background: #fef2f2;
+    }
+    .cancel-reason-input {
+      padding: 8px 10px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: 8px;
+      width: 100%;
+      box-sizing: border-box;
+      font: inherit;
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
+    }
     .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 0.9rem; }
     .banner.error { background: #fef2f2; color: #991b1b; }
     .banner.ok { background: #ecfdf5; color: #065f46; }

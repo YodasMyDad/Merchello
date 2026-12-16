@@ -16,6 +16,9 @@ public class ReturnLineItemEligibility
     public int QuantityReturnable { get; set; }
     public decimal UnitPrice { get; set; }
     public decimal EffectiveRefundableUnitAmount { get; set; }
+    public decimal NetLineTotal { get; set; }
+    public decimal AlreadyReturnedRefundAmount { get; set; }
+    public bool IsOrderShipped { get; set; }
     public bool IsEligible { get; set; }
     public string? IneligibleReason { get; set; }
 }

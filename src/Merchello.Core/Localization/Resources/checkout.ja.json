@@ -723,5 +723,22 @@
   "account.returns": "返品",
   "account.saveTracking": "追跡情報を保存",
   "account.submitReturnRequest": "返品申請を送信",
-  "account.submitReturnTracking": "返送の追跡情報を追加"
+  "account.submitReturnTracking": "返送の追跡情報を追加",
+  "account.cancelReturnReasonPlaceholder": "キャンセル理由（任意）...",
+  "account.returnCancellationReason": "キャンセル理由: {0}",
+  "account.returnCancelledByCustomer": "顧客によるキャンセル",
+  "account.returnEstimatedRefund": "予想返金額",
+  "account.returnNoReasonsAvailable": "返品理由が設定されていないため、現在返品を申請できません。",
+  "account.returnStatusApproved": "承認済み",
+  "account.returnStatusCancelled": "キャンセル済み",
+  "account.returnStatusCompleted": "完了",
+  "account.returnStatusInTransit": "返送中",
+  "account.returnStatusPending": "保留中",
+  "account.returnStatusProcessing": "処理中",
+  "account.returnStatusReceived": "受領済み",
+  "account.returnStatusRejected": "却下",
+  "account.returnStatusRequested": "申請済み",
+  "account.returnTypeRefundShort": "返金",
+  "account.returnWindowNotice": "ご注文から{0}日以内の返品を受け付けています。",
+  "account.updateReturnTracking": "返送追跡情報を更新"
 }

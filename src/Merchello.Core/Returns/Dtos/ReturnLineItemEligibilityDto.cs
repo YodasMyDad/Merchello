@@ -14,6 +14,7 @@ public class ReturnLineItemEligibilityDto
     public decimal UnitPrice { get; set; }
     public decimal EffectiveRefundableUnitAmount { get; set; }
     public string FormattedEffectiveRefundableUnitAmount { get; set; } = string.Empty;
+    public bool IsOrderShipped { get; set; }
     public bool IsEligible { get; set; }
     public string? IneligibleReason { get; set; }
 }

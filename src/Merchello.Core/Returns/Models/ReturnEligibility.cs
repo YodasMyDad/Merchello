@@ -13,5 +13,9 @@ public class ReturnEligibility
     public string CurrencySymbol { get; set; } = "$";
     public bool PricesIncludeTax { get; set; }
     public decimal RemainingRefundablePaymentAmount { get; set; }
+    public decimal RemainingUnsettledInvoiceAmount { get; set; }
+    public bool SelfServiceEnabled { get; set; } = true;
+    public int ReturnWindowDays { get; set; }
+    public List<ReturnType> AllowedReturnTypes { get; set; } = [ReturnType.Refund, ReturnType.StoreCredit, ReturnType.Exchange];
     public List<ReturnLineItemEligibility> LineItems { get; set; } = [];
 }

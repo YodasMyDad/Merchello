@@ -723,5 +723,22 @@
   "account.returns": "Vrácení zboží",
   "account.saveTracking": "Uložit sledování",
   "account.submitReturnRequest": "Odeslat žádost o vrácení",
-  "account.submitReturnTracking": "Přidat sledování vrácení"
+  "account.submitReturnTracking": "Přidat sledování vrácení",
+  "account.cancelReturnReasonPlaceholder": "Volitelný důvod zrušení...",
+  "account.returnCancellationReason": "Důvod zrušení: {0}",
+  "account.returnCancelledByCustomer": "Zrušeno zákazníkem",
+  "account.returnEstimatedRefund": "Odhadovaná částka k vrácení",
+  "account.returnNoReasonsAvailable": "Vrácení nelze nyní odeslat, protože nejsou nastaveny žádné důvody vrácení.",
+  "account.returnStatusApproved": "Schváleno",
+  "account.returnStatusCancelled": "Zrušeno",
+  "account.returnStatusCompleted": "Dokončeno",
+  "account.returnStatusInTransit": "Na cestě",
+  "account.returnStatusPending": "Čeká",
+  "account.returnStatusProcessing": "Zpracovává se",
+  "account.returnStatusReceived": "Přijato",
+  "account.returnStatusRejected": "Zamítnuto",
+  "account.returnStatusRequested": "Požadováno",
+  "account.returnTypeRefundShort": "Vrácení peněz",
+  "account.returnWindowNotice": "Vrácení je přijímáno do {0} dnů od zadání objednávky.",
+  "account.updateReturnTracking": "Aktualizovat sledování vratky"
 }

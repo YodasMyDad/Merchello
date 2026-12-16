@@ -48,11 +48,14 @@ public class Return
     public DateTime DateRequested { get; set; } = DateTime.UtcNow;
     public DateTime? DateApproved { get; set; }
     public DateTime? DateRejected { get; set; }
+    public DateTime? DateInTransit { get; set; }
     public DateTime? DateReceived { get; set; }
     public DateTime? DateCompleted { get; set; }
     public DateTime? DateCancelled { get; set; }
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;
     public DateTime DateUpdated { get; set; } = DateTime.UtcNow;
+
+    public string ConcurrencyStamp { get; set; } = Guid.NewGuid().ToString("N");
 
     public Dictionary<string, object> ExtendedData { get; set; } = [];
 }

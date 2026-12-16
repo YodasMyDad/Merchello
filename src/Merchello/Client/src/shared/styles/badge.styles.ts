@@ -99,4 +99,30 @@ export const badgeStyles = css`
     background: var(--uui-color-text-alt);
     color: #fff;
   }
+
+  /* Return / RMA status badges */
+  .badge.return-requested,
+  .badge.return-approved,
+  .badge.return-in-transit {
+    background: var(--uui-color-interactive);
+    color: var(--uui-color-selected-contrast, #fff);
+  }
+
+  .badge.return-pending,
+  .badge.return-received,
+  .badge.return-processing {
+    background: var(--merchello-color-warning-status-background, #8a6500);
+    color: #fff;
+  }
+
+  .badge.return-completed {
+    background: var(--uui-color-positive-standalone);
+    color: var(--uui-color-positive-contrast);
+  }
+
+  .badge.return-rejected,
+  .badge.return-cancelled {
+    background: var(--uui-color-danger-standalone);
+    color: var(--uui-color-danger-contrast);
+  }
 `;

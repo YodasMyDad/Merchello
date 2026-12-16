@@ -65,6 +65,7 @@ public class ReturnFactory
             DateRequested = now,
             DateCreated = now,
             DateUpdated = now,
+            ConcurrencyStamp = Guid.NewGuid().ToString("N"),
             ExtendedData = []
         };
     }
@@ -109,11 +110,13 @@ public class ReturnFactory
         string? description = null,
         bool requiresCustomerComment = false,
         bool isActive = true,
-        int sortOrder = 0)
+        int sortOrder = 0,
+        Guid? storeId = null)
     {
         return new ReturnReason
         {
             Id = GuidExtensions.NewSequentialGuid,
+            StoreId = storeId,
             Name = TrimToMax(name, 200) ?? string.Empty,
             Description = TrimToMax(description, 1000),
             RequiresCustomerComment = requiresCustomerComment,

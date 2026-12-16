@@ -33,7 +33,8 @@ export class MerchelloApproveReturnModalElement extends UmbModalBaseElement<
     }
   }
 
-  private async _handleSubmit(): Promise<void> {
+  private async _handleSubmit(e: Event): Promise<void> {
+    e.preventDefault();
     const ret = this.data?.returnData;
     if (this._isSaving || !ret) return;
 
@@ -91,78 +92,91 @@ export class MerchelloApproveReturnModalElement extends UmbModalBaseElement<
 
     return html`
       <umb-body-layout headline=${headline}>
-        <div class="modal-body">
+        <div id="main">
           ${this._errorMessage
             ? html`<div class="error-banner" role="alert"><uui-icon name="icon-alert"></uui-icon><span>${this._errorMessage}</span></div>`
             : nothing}
 
-          <uui-form-layout-item>
-            <uui-label slot="label">
-              ${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
-            </uui-label>
-            <uui-select
-              label=${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
-              .options=${returnTypeOptions}
-              @change=${(e: Event) =>
-                (this._returnType = Number((e.target as HTMLSelectElement).value) as ReturnType)}
-            ></uui-select>
-          </uui-form-layout-item>
+          <uui-box>
+            <uui-form>
+              <form id="approve-return-form" @submit=${this._handleSubmit}>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="approve-resolution">
+                    ${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
+                  </uui-label>
+                  <uui-select
+                    id="approve-resolution"
+                    label=${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
+                    .options=${returnTypeOptions}
+                    @change=${(e: Event) =>
+                      (this._returnType = Number((e.target as HTMLSelectElement).value) as ReturnType)}
+                  ></uui-select>
+                </uui-form-layout-item>
 
-          <uui-form-layout-item>
-            <uui-label slot="label">
-              ${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
-            </uui-label>
-            <uui-input
-              label=${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
-              placeholder=${localizeTerm(this, "merchelloReturns_carrierPlaceholder", "e.g., UPS, Royal Mail, DHL")}
-              .value=${this._carrier}
-              @input=${(e: Event) => (this._carrier = (e.target as HTMLInputElement).value)}
-            ></uui-input>
-          </uui-form-layout-item>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="approve-carrier">
+                    ${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
+                  </uui-label>
+                  <uui-input
+                    id="approve-carrier"
+                    label=${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
+                    placeholder=${localizeTerm(this, "merchelloReturns_carrierPlaceholder", "e.g., UPS, Royal Mail, DHL")}
+                    .value=${this._carrier}
+                    @input=${(e: Event) => (this._carrier = (e.target as HTMLInputElement).value)}
+                  ></uui-input>
+                </uui-form-layout-item>
 
-          <uui-form-layout-item>
-            <uui-label slot="label">
-              ${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
-            </uui-label>
-            <uui-input
-              label=${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
-              .value=${this._trackingNumber}
-              @input=${(e: Event) => (this._trackingNumber = (e.target as HTMLInputElement).value)}
-            ></uui-input>
-          </uui-form-layout-item>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="approve-tracking">
+                    ${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
+                  </uui-label>
+                  <uui-input
+                    id="approve-tracking"
+                    label=${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
+                    .value=${this._trackingNumber}
+                    @input=${(e: Event) => (this._trackingNumber = (e.target as HTMLInputElement).value)}
+                  ></uui-input>
+                </uui-form-layout-item>
 
-          <uui-form-layout-item>
-            <uui-label slot="label">
-              ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
-            </uui-label>
-            <uui-textarea
-              label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
-              .value=${this._staffNotes}
-              @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
-            ></uui-textarea>
-          </uui-form-layout-item>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="approve-notes">
+                    ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                  </uui-label>
+                  <uui-textarea
+                    id="approve-notes"
+                    rows="3"
+                    label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                    .value=${this._staffNotes}
+                    @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
+                  ></uui-textarea>
+                </uui-form-layout-item>
+              </form>
+            </uui-form>
+          </uui-box>
         </div>
 
-        <uui-button
-          slot="actions"
-          look="secondary"
-          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-          @click=${this._handleCancel}
-        >
-          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-        </uui-button>
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          label=${localizeTerm(this, "merchelloReturns_approveReturnButton", "Approve Return")}
-          ?disabled=${this._isSaving}
-          @click=${() => void this._handleSubmit()}
-        >
-          ${this._isSaving
-            ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-            : localizeTerm(this, "merchelloReturns_approveReturnButton", "Approve Return")}
-        </uui-button>
+        <div slot="actions">
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._handleCancel}
+          >
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
+          <uui-button
+            type="submit"
+            form="approve-return-form"
+            look="primary"
+            color="positive"
+            label=${localizeTerm(this, "merchelloReturns_approveReturnButton", "Approve Return")}
+            .state=${this._isSaving ? "waiting" : undefined}
+            ?disabled=${this._isSaving}
+          >
+            ${this._isSaving
+              ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+              : localizeTerm(this, "merchelloReturns_approveReturnButton", "Approve Return")}
+          </uui-button>
+        </div>
       </umb-body-layout>
     `;
   }
@@ -170,17 +184,21 @@ export class MerchelloApproveReturnModalElement extends UmbModalBaseElement<
   static override readonly styles = [
     modalLayoutStyles,
     css`
-      .modal-body {
+      :host {
+        --merchello-modal-min-width: 100%;
+      }
+
+      form {
         display: flex;
         flex-direction: column;
-        gap: var(--uui-size-space-4);
+        gap: var(--uui-size-space-2);
       }
 
       .error-banner {
         display: flex;
         align-items: center;
         gap: var(--uui-size-space-2);
-        padding: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
         border-radius: var(--uui-border-radius);
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);

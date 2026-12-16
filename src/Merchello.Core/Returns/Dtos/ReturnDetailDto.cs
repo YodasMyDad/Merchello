@@ -19,6 +19,11 @@ public class ReturnDetailDto : ReturnDto
     public Guid? GiftCardId { get; set; }
     public string? GiftCardMaskedCode { get; set; }
     public Guid? ExchangeInvoiceId { get; set; }
+    public string? ExchangeInvoiceNumber { get; set; }
+    public decimal DefaultRestockingFeePercentage { get; set; }
+    public bool AutoRestockResellableByDefault { get; set; } = true;
+    public decimal RemainingUnsettledInvoiceAmount { get; set; }
+    public string FormattedRemainingUnsettledInvoiceAmount { get; set; } = string.Empty;
     public bool CanApprove { get; set; }
     public bool CanReject { get; set; }
     public bool CanMarkInTransit { get; set; }
@@ -28,4 +33,5 @@ public class ReturnDetailDto : ReturnDto
     public bool CanCancel { get; set; }
     public List<ReturnLineItemDto> LineItems { get; set; } = [];
     public List<ReturnRefundablePaymentDto> RefundablePayments { get; set; } = [];
+    public List<ReturnCustomerGiftCardDto> CustomerStoreCreditCards { get; set; } = [];
 }

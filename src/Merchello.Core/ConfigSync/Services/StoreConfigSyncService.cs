@@ -11,6 +11,7 @@ using Merchello.Core.Email.Models;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Factories;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -33,7 +34,8 @@ public class StoreConfigSyncService(
     MerchelloStoreFactory? storeFactory = null,
     MarketFactory? marketFactory = null,
     CustomOrderStatusFactory? customOrderStatusFactory = null,
-    DocumentTemplateFactory? documentTemplateFactory = null) : IStoreConfigSyncService
+    DocumentTemplateFactory? documentTemplateFactory = null,
+    ReturnFactory? returnFactory = null) : IStoreConfigSyncService
 {
     public async Task<StoreConfigSnapshotDto> ExportAsync(CancellationToken ct = default)
     {
@@ -72,6 +74,13 @@ public class StoreConfigSyncService(
                 .Where(c => !targetStoreId.HasValue || c.StoreId == targetStoreId || (isDefault && c.StoreId == null))
                 .OrderBy(c => c.SortOrder)
                 .ThenBy(c => c.Alias)
+                .ToListAsync(ct);
+
+            var returnReasons = await db.ReturnReasons
+                .AsNoTracking()
+                .Where(r => !targetStoreId.HasValue || r.StoreId == targetStoreId || (isDefault && r.StoreId == null))
+                .OrderBy(r => r.SortOrder)
+                .ThenBy(r => r.Name)
                 .ToListAsync(ct);
 
             var documentTemplates = await db.DocumentTemplates
@@ -119,7 +128,8 @@ public class StoreConfigSyncService(
                     TaxCalculationSource = (store?.TaxCalculationSource ?? TaxCalculationSource.Destination).ToString(),
                     MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
                     HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false,
-                    Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings()
+                    Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings(),
+                    Returns = store?.Returns ?? new MerchelloStoreReturnsSettings()
                 },
                 TaxGroups = taxGroups.Select(tg => new ConfigSyncTaxGroupDto
                 {
@@ -164,6 +174,15 @@ public class StoreConfigSyncService(
                     IsActive = c.IsActive,
                     TriggerEmailTopic = c.TriggerEmailTopic,
                     TriggerWebhookTopic = c.TriggerWebhookTopic
+                }).ToList(),
+                ReturnReasons = returnReasons.Select(r => new ConfigSyncReturnReasonDto
+                {
+                    Id = r.Id,
+                    Name = r.Name,
+                    Description = r.Description,
+                    RequiresCustomerComment = r.RequiresCustomerComment,
+                    IsActive = r.IsActive,
+                    SortOrder = r.SortOrder
                 }).ToList(),
                 DocumentTemplates = documentTemplates.Select(d => new ConfigSyncDocumentTemplateDto
                 {
@@ -222,6 +241,7 @@ public class StoreConfigSyncService(
             IncludeTaxGroups = request.IncludeTaxGroups,
             IncludeMarkets = request.IncludeMarkets,
             IncludeCustomOrderStatuses = request.IncludeCustomOrderStatuses,
+            IncludeReturnReasons = request.IncludeReturnReasons,
             IncludeDocumentTemplates = request.IncludeDocumentTemplates,
             IncludeEmailTemplates = request.IncludeEmailTemplates
         };
@@ -949,6 +969,79 @@ public class StoreConfigSyncService(
                     }
                 }
 
+                // 7. Return Reasons (strictly scoped to the target store)
+                if (request.IncludeReturnReasons && snapshot.ReturnReasons is { Count: > 0 })
+                {
+                    var existingReasons = await db.ReturnReasons
+                        .Where(r => !scopedStoreId.HasValue || r.StoreId == scopedStoreId || (scopedStoreIsDefault && r.StoreId == null))
+                        .ToListAsync(ct);
+                    foreach (var rDto in snapshot.ReturnReasons)
+                    {
+                        if (string.IsNullOrWhiteSpace(rDto.Name))
+                        {
+                            continue;
+                        }
+
+                        var trimmedName = rDto.Name.Trim();
+                        var existing = existingReasons.FirstOrDefault(r =>
+                            r.Id == rDto.Id ||
+                            string.Equals(r.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
+
+                        if (existing == null)
+                        {
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "ReturnReason",
+                                EntityKey = trimmedName,
+                                DisplayName = trimmedName,
+                                ChangeType = "Create"
+                            });
+
+                            if (persist)
+                            {
+                                var effectiveReturnFactory = returnFactory ?? new ReturnFactory();
+                                var reasonId = rDto.Id != Guid.Empty && !await db.ReturnReasons.AnyAsync(r => r.Id == rDto.Id, ct)
+                                    ? rDto.Id
+                                    : GuidExtensions.NewSequentialGuid;
+                                var created = effectiveReturnFactory.CreateReturnReason(
+                                    name: trimmedName,
+                                    description: rDto.Description,
+                                    requiresCustomerComment: rDto.RequiresCustomerComment,
+                                    isActive: rDto.IsActive,
+                                    sortOrder: rDto.SortOrder,
+                                    storeId: scopedStoreId);
+                                created.Id = reasonId;
+                                db.ReturnReasons.Add(created);
+                                existingReasons.Add(created);
+                            }
+                        }
+                        else
+                        {
+                            var changed = existing.Name != trimmedName ||
+                                          existing.Description != rDto.Description ||
+                                          existing.RequiresCustomerComment != rDto.RequiresCustomerComment ||
+                                          existing.IsActive != rDto.IsActive ||
+                                          existing.SortOrder != rDto.SortOrder;
+                            report.Items.Add(new ConfigSyncDiffItemDto
+                            {
+                                EntityType = "ReturnReason",
+                                EntityKey = existing.Name,
+                                DisplayName = trimmedName,
+                                ChangeType = changed ? "Update" : "Unchanged"
+                            });
+
+                            if (persist && changed)
+                            {
+                                existing.Name = trimmedName.Length <= 200 ? trimmedName : trimmedName[..200];
+                                existing.Description = rDto.Description;
+                                existing.RequiresCustomerComment = rDto.RequiresCustomerComment;
+                                existing.IsActive = rDto.IsActive;
+                                existing.SortOrder = rDto.SortOrder;
+                            }
+                        }
+                    }
+                }
+
                 if (persist)
                 {
                     await db.SaveChangesAsync(ct);
@@ -1095,6 +1188,10 @@ public class StoreConfigSyncService(
                 (dto.Reviews != null && !string.Equals(
                     System.Text.Json.JsonSerializer.Serialize(store.Reviews ?? new MerchelloStoreReviewsSettings()),
                     System.Text.Json.JsonSerializer.Serialize(dto.Reviews),
+                    StringComparison.Ordinal)) ||
+                (dto.Returns != null && !string.Equals(
+                    System.Text.Json.JsonSerializer.Serialize(store.Returns ?? new MerchelloStoreReturnsSettings()),
+                    System.Text.Json.JsonSerializer.Serialize(dto.Returns),
                     StringComparison.Ordinal));
     }
 
@@ -1161,6 +1258,24 @@ public class StoreConfigSyncService(
                 ReminderDelayDays = Math.Clamp(dto.Reviews.ReminderDelayDays, 1, 90),
                 RequireMarketingConsent = dto.Reviews.RequireMarketingConsent,
                 DefaultSort = dto.Reviews.DefaultSort
+            };
+        }
+
+        if (dto.Returns != null)
+        {
+            store.Returns = new MerchelloStoreReturnsSettings
+            {
+                EnableCustomerSelfServiceReturns = dto.Returns.EnableCustomerSelfServiceReturns,
+                ReturnWindowDays = Math.Clamp(dto.Returns.ReturnWindowDays, 0, 3650),
+                RequireShippedForSelfService = dto.Returns.RequireShippedForSelfService,
+                DefaultRestockingFeePercentage = Math.Clamp(dto.Returns.DefaultRestockingFeePercentage, 0m, 100m),
+                AllowRefundResolution = dto.Returns.AllowRefundResolution,
+                AllowStoreCreditResolution = dto.Returns.AllowStoreCreditResolution,
+                AllowExchangeResolution = dto.Returns.AllowExchangeResolution,
+                AutoRestockResellableByDefault = dto.Returns.AutoRestockResellableByDefault,
+                ReturnAddressOverride = string.IsNullOrWhiteSpace(dto.Returns.ReturnAddressOverride)
+                    ? null
+                    : dto.Returns.ReturnAddressOverride.Trim()
             };
         }
     }

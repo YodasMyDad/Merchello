@@ -1,6 +1,8 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
   ReturnLineItemCondition,
@@ -29,7 +31,7 @@ export class MerchelloReturnLineItemsElement extends UmbElementMixin(LitElement)
     }
   }
 
-  private _getConditionColor(condition: ReturnLineItemCondition): "default" | "positive" | "warning" | "danger" {
+  private _getConditionBadgeClass(condition: ReturnLineItemCondition): string {
     switch (condition) {
       case ReturnLineItemCondition.New:
       case ReturnLineItemCondition.LikeNew:
@@ -54,39 +56,42 @@ export class MerchelloReturnLineItemsElement extends UmbElementMixin(LitElement)
     }
 
     return html`
-      <div class="table-wrapper">
+      <div class="table-container">
         <uui-table>
           <uui-table-head>
             <uui-table-head-cell>${localizeTerm(this, "merchelloReturns_colItem", "Item")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloReturns_colReason", "Reason")}</uui-table-head-cell>
-            <uui-table-head-cell>${localizeTerm(this, "merchelloReturns_colQuantities", "Req / Rec / Restock")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloReturns_colRequestedQty", "Requested")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloReturns_colReceivedQty", "Received")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloReturns_colRestockedQty", "Restocked")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloReturns_colCondition", "Condition")}</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloReturns_colUnitPrice", "Unit Price")}</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloReturns_colRefund", "Refund")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloReturns_colUnitPrice", "Unit Price")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloReturns_colRefund", "Refund")}</uui-table-head-cell>
           </uui-table-head>
           ${this.items.map(
             (li) => html`
               <uui-table-row>
                 <uui-table-cell>
                   <div class="item-name">${li.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</div>
-                  ${li.sku ? html`<div class="item-sku">${li.sku}</div>` : nothing}
+                  <div class="item-meta-line">
+                    ${li.sku ? html`<span class="item-sku">${li.sku}</span>` : nothing}
+                    ${li.warehouseName ? html`<span class="item-warehouse">${li.warehouseName}</span>` : nothing}
+                  </div>
                 </uui-table-cell>
                 <uui-table-cell>
                   <div>${li.returnReasonName || "—"}</div>
                   ${li.customerComments ? html`<div class="item-comment">"${li.customerComments}"</div>` : nothing}
                 </uui-table-cell>
-                <uui-table-cell>
-                  <span class="qty-summary">
-                    ${li.quantityRequested} / ${li.quantityReceived} / ${li.quantityRestocked}
+                <uui-table-cell class="numeric-col">${li.quantityRequested}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${li.quantityReceived}</uui-table-cell>
+                <uui-table-cell class="numeric-col">${li.quantityRestocked}</uui-table-cell>
+                <uui-table-cell class="nowrap-col">
+                  <span class="badge ${this._getConditionBadgeClass(li.condition)}">
+                    ${this._getConditionLabel(li.condition, li.conditionLabel)}
                   </span>
                 </uui-table-cell>
-                <uui-table-cell>
-                  <uui-tag color=${this._getConditionColor(li.condition)} look="secondary">
-                    ${this._getConditionLabel(li.condition, li.conditionLabel)}
-                  </uui-tag>
-                </uui-table-cell>
-                <uui-table-cell class="num-col">${li.formattedUnitPrice}</uui-table-cell>
-                <uui-table-cell class="num-col"><strong>${li.formattedRefundAmount}</strong></uui-table-cell>
+                <uui-table-cell class="numeric-col">${li.formattedUnitPrice}</uui-table-cell>
+                <uui-table-cell class="numeric-col"><strong>${li.formattedRefundAmount}</strong></uui-table-cell>
               </uui-table-row>
             `,
           )}
@@ -95,60 +100,52 @@ export class MerchelloReturnLineItemsElement extends UmbElementMixin(LitElement)
     `;
   }
 
-  static override readonly styles = css`
-    :host {
-      display: block;
-    }
+  static override readonly styles = [
+    merchelloTableStyles,
+    badgeStyles,
+    css`
+      :host {
+        display: block;
+      }
 
-    .table-wrapper {
-      overflow-x: auto;
-      width: 100%;
-    }
+      .item-name {
+        font-weight: 600;
+        color: var(--uui-color-text);
+      }
 
-    uui-table {
-      width: 100%;
-    }
+      .item-meta-line {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        margin-top: 2px;
+      }
 
-    uui-table-head-cell,
-    uui-table-cell {
-      padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      min-width: 0;
-    }
+      .item-sku {
+        font-size: 0.78rem;
+        color: var(--uui-color-text-alt);
+        font-family: var(--uui-font-monospace, monospace);
+      }
 
-    .item-name {
-      font-weight: 600;
-      word-break: break-word;
-    }
+      .item-warehouse {
+        font-size: 0.75rem;
+        color: var(--uui-color-text-alt);
+      }
 
-    .item-sku {
-      font-size: 0.78rem;
-      color: var(--uui-color-text-alt);
-      font-family: var(--uui-font-monospace, monospace);
-    }
+      .item-comment {
+        font-size: 0.8125rem;
+        color: var(--uui-color-text-alt);
+        font-style: italic;
+        margin-top: 2px;
+      }
 
-    .item-comment {
-      font-size: 0.8125rem;
-      color: var(--uui-color-text-alt);
-      font-style: italic;
-      margin-top: 2px;
-    }
-
-    .qty-summary {
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-
-    .num-col {
-      text-align: end;
-      white-space: nowrap;
-    }
-
-    .empty {
-      color: var(--uui-color-text-alt);
-      font-style: italic;
-      margin: 0;
-    }
-  `;
+      .empty {
+        color: var(--uui-color-text-alt);
+        font-style: italic;
+        margin: 0;
+      }
+    `,
+  ];
 }
 
 export default MerchelloReturnLineItemsElement;

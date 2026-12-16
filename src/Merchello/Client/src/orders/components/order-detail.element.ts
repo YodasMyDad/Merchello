@@ -29,7 +29,7 @@ import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-
 import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-modal.token.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
-import type { ReturnListItemDto } from "@returns/types/return.types.js";
+import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { formatCurrency, formatDateTime, formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
@@ -172,6 +172,19 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const { data } = await MerchelloApi.getCustomOrderStatuses();
     if (data) {
       this._customStatuses = data.filter((s) => s.isActive);
+    }
+  }
+
+  private _localizeReturnType(type: ReturnType, fallback?: string): string {
+    switch (type) {
+      case ReturnType.Refund:
+        return localizeTerm(this, "merchelloReturns_typeRefundShort", "Refund");
+      case ReturnType.Exchange:
+        return localizeTerm(this, "merchelloReturns_typeExchange", "Exchange");
+      case ReturnType.StoreCredit:
+        return localizeTerm(this, "merchelloReturns_typeStoreCreditShort", "Store Credit");
+      default:
+        return fallback || "";
     }
   }
 
@@ -2283,7 +2296,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                               <div class="return-row-main">
                                 <a class="return-rma-link" href=${getReturnDetailHref(ret.id)}>${ret.rmaNumber}</a>
                                 <span class="badge ${ret.statusCssClass}">${localizeStatusLabel(this, ret.statusLabel)}</span>
-                                <span class="muted">${ret.returnTypeLabel}</span>
+                                <span class="muted">${this._localizeReturnType(ret.returnType, ret.returnTypeLabel)}</span>
                               </div>
                               <div class="return-row-meta">
                                 <span>${formatItemCount(ret.itemCount)}</span>
@@ -4099,6 +4112,10 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       align-items: center;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+
+    .return-row-meta {
+      font-variant-numeric: tabular-nums;
     }
 
     .return-rma-link {

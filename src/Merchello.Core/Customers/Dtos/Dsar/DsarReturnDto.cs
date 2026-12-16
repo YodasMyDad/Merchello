@@ -29,5 +29,9 @@ public class DsarReturnDto
 
     public DateTime DateRequestedUtc { get; set; }
 
+    public DateTime? DateInTransitUtc { get; set; }
+
     public DateTime? DateCompletedUtc { get; set; }
+
+    public List<DsarReturnLineItemDto> LineItems { get; set; } = [];
 }

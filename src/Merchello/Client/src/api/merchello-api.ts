@@ -25,6 +25,7 @@ import type {
   ReturnPageDto,
   ReturnQueryParams,
   ReturnReasonDto,
+  ReturnStatsDto,
   UpdateReturnReasonDto,
 } from "@returns/types/return.types.js";
 
@@ -1203,6 +1204,18 @@ export interface StoreConfigurationUcpDto {
   webhookTimeoutSeconds?: number | null;
 }
 
+export interface StoreConfigurationReturnsDto {
+  enableCustomerSelfServiceReturns: boolean;
+  returnWindowDays: number;
+  requireShippedForSelfService: boolean;
+  defaultRestockingFeePercentage: number;
+  allowRefundResolution: boolean;
+  allowStoreCreditResolution: boolean;
+  allowExchangeResolution: boolean;
+  autoRestockResellableByDefault: boolean;
+  returnAddressOverride?: string | null;
+}
+
 export interface StoreConfigurationDto {
   storeKey: string;
   store: StoreConfigurationStorePanelDto;
@@ -1214,6 +1227,7 @@ export interface StoreConfigurationDto {
   ucp: StoreConfigurationUcpDto;
   mcp?: StoreConfigurationMcpDto;
   reviews?: StoreConfigurationReviewsDto;
+  returns?: StoreConfigurationReturnsDto;
 }
 
 export type { StoreConfigurationReviewsDto };
@@ -1758,6 +1772,8 @@ export const MerchelloApi = {
   updateCustomOrderStatus: (id: string, data: UpdateCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto>(`custom-order-statuses/${id}`, data),
   deleteCustomOrderStatus: (id: string) => apiDelete(`custom-order-statuses/${id}`),
+  reorderCustomOrderStatuses: (orderedIds: string[]) =>
+    apiPut<void>('custom-order-statuses/reorder', { orderedIds }),
   assignOrderCustomStatus: (orderId: string, data: AssignCustomOrderStatusDto) =>
     apiPut<CustomOrderStatusDto | undefined>(`orders/${orderId}/custom-status`, data),
 
@@ -4058,8 +4074,14 @@ export const MerchelloApi = {
     return apiGet<ReturnPageDto>(`returns${queryString ? `?${queryString}` : ''}`);
   },
 
+  getReturnStats: () =>
+    apiGet<ReturnStatsDto>('returns/stats'),
+
   getReturn: (id: string) =>
     apiGet<ReturnDetailDto>(`returns/${encodeURIComponent(id)}`),
+
+  updateReturnNotes: (id: string, staffNotes: string | null) =>
+    apiPut<ReturnDetailDto>(`returns/${encodeURIComponent(id)}/notes`, { staffNotes }),
 
   getReturnByRmaNumber: (rmaNumber: string) =>
     apiGet<ReturnDetailDto>(`returns/by-rma/${encodeURIComponent(rmaNumber)}`),
@@ -4102,6 +4124,9 @@ export const MerchelloApi = {
 
   updateReturnReason: (id: string, dto: UpdateReturnReasonDto) =>
     apiPut<ReturnReasonDto>(`return-reasons/${encodeURIComponent(id)}`, dto),
+
+  reorderReturnReasons: (orderedIds: string[]) =>
+    apiPut<void>('return-reasons/reorder', { orderedIds }),
 
   deleteReturnReason: (id: string) =>
     apiDelete(`return-reasons/${encodeURIComponent(id)}`),

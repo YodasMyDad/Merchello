@@ -14,4 +14,9 @@ public class CreateReturnRequestParameters
     public bool IsCustomerSelfService { get; init; }
     public bool AutoApprove { get; init; }
     public string? ApprovedBy { get; init; }
+
+    /// <summary>
+    /// Backoffice staff override permitting return creation on orders not yet marked shipped.
+    /// </summary>
+    public bool AllowUnshippedOverride { get; init; }
 }

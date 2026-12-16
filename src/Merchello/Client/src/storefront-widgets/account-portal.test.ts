@@ -869,4 +869,258 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     );
     expect(el.shadowRoot?.textContent).toContain("Return tracking details updated.");
   });
+
+  it("hides Request Return on cancelled orders, restricts allowed return types, shows estimated refund, and displays Update Return Tracking & cancellation reason", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.includes("/orders/inv-cancelled")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-cancelled",
+              invoiceNumber: "INV-2001",
+              dateCreated: "2026-04-01T10:00:00Z",
+              currencyCode: "USD",
+              currencySymbol: "$",
+              subTotal: 40,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 40,
+              formattedTotal: "$40.00",
+              paymentStatus: "Refunded",
+              fulfillmentStatus: "Cancelled",
+              isCancelled: true,
+              itemCount: 1,
+              lineItems: [{ id: "li-c", name: "Cancelled Hat", sku: "HAT-1", quantity: 1, unitPrice: 40, total: 40 }],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders/inv-open/return-eligibility")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              invoiceId: "inv-open",
+              invoiceNumber: "INV-2002",
+              isEligible: true,
+              currencyCode: "USD",
+              currencySymbol: "$",
+              returnWindowDays: 30,
+              allowedReturnTypes: [3],
+              lineItems: [
+                {
+                  lineItemId: "li-open",
+                  name: "Canvas Tote",
+                  sku: "TOTE-1",
+                  quantityOrdered: 2,
+                  quantityAlreadyReturned: 0,
+                  quantityReturnable: 2,
+                  effectiveRefundableUnitAmount: 25,
+                  formattedEffectiveRefundableUnitAmount: "$25.00",
+                  isEligible: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders/inv-open")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-open",
+              invoiceNumber: "INV-2002",
+              dateCreated: "2026-04-02T10:00:00Z",
+              currencyCode: "USD",
+              currencySymbol: "$",
+              subTotal: 50,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 50,
+              formattedTotal: "$50.00",
+              paymentStatus: "Paid",
+              fulfillmentStatus: "Completed",
+              isCancelled: false,
+              itemCount: 2,
+              lineItems: [{ id: "li-open", name: "Canvas Tote", sku: "TOTE-1", quantity: 2, unitPrice: 25, total: 50 }],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/return-reasons")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ id: "reason-1", name: "Changed mind", requiresCustomerComment: false }]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/returns?page=")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "ret-tracked",
+                  invoiceId: "inv-open",
+                  invoiceNumber: "INV-2002",
+                  rmaNumber: "RMA-2026-0099",
+                  status: 50,
+                  statusLabel: "In Transit",
+                  statusCssClass: "return-in-transit",
+                  returnType: 3,
+                  returnTypeLabel: "Store Credit",
+                  customerNotes: "",
+                  carrier: "UPS",
+                  trackingNumber: "1ZTRACK",
+                  cancellationReason: null,
+                  refundAmount: 25,
+                  formattedRefundAmount: "$25.00",
+                  restockingFee: 0,
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  canSubmitTracking: true,
+                  canCancel: false,
+                  dateRequested: "2026-04-03T10:00:00Z",
+                  lineItems: [],
+                },
+                {
+                  id: "ret-cancelled",
+                  invoiceId: "inv-open",
+                  invoiceNumber: "INV-2002",
+                  rmaNumber: "RMA-2026-0100",
+                  status: 90,
+                  statusLabel: "Cancelled",
+                  statusCssClass: "return-cancelled",
+                  returnType: 1,
+                  returnTypeLabel: "Refund",
+                  customerNotes: "",
+                  cancellationReason: "Decided to keep item",
+                  refundAmount: 25,
+                  formattedRefundAmount: "$25.00",
+                  restockingFee: 0,
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  canSubmitTracking: false,
+                  canCancel: false,
+                  dateRequested: "2026-04-03T11:00:00Z",
+                  lineItems: [],
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders?page=")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-cancelled",
+                  invoiceNumber: "INV-2001",
+                  dateCreated: "2026-04-01T10:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 40,
+                  formattedTotal: "$40.00",
+                  paymentStatus: "Refunded",
+                  fulfillmentStatus: "Cancelled",
+                  isCancelled: true,
+                  itemCount: 1,
+                },
+                {
+                  id: "inv-open",
+                  invoiceNumber: "INV-2002",
+                  dateCreated: "2026-04-02T10:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 50,
+                  formattedTotal: "$50.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Completed",
+                  isCancelled: false,
+                  itemCount: 2,
+                },
+              ],
+              totalOrders: 2,
+              page: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    // 1. Open cancelled order -> Request Return MUST be hidden
+    const viewButtons = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "View Details",
+    ) as HTMLButtonElement[];
+    viewButtons[0].click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).toContain("Order INV-2001");
+    expect(el.shadowRoot?.textContent).not.toContain("Request Return");
+
+    // 2. Back to orders and open non-cancelled order -> Request Return form shows only Store Credit & live estimate
+    const backBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.includes("Back to Orders"),
+    ) as HTMLButtonElement;
+    backBtn.click();
+    await el.updateComplete;
+
+    const viewButtons2 = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "View Details",
+    ) as HTMLButtonElement[];
+    viewButtons2[1].click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const requestBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Request Return",
+    ) as HTMLButtonElement;
+    expect(requestBtn).toBeDefined();
+    requestBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const resolutionSelect = el.shadowRoot?.querySelector<HTMLSelectElement>("form.return-request-card select");
+    expect(resolutionSelect).not.toBeNull();
+    expect(Array.from(resolutionSelect!.options).map((o) => o.value)).toEqual(["3"]);
+
+    const itemCheckbox = el.shadowRoot?.querySelector<HTMLInputElement>('form.return-request-card input[type="checkbox"]');
+    expect(itemCheckbox).not.toBeNull();
+    itemCheckbox!.checked = true;
+    itemCheckbox!.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).toContain("Estimated refund");
+    expect(el.shadowRoot?.textContent).toContain("$25.00");
+
+    // 3. Switch to Returns tab -> verify Update Return Tracking & cancellation reason display
+    const returnsTab = Array.from(el.shadowRoot?.querySelectorAll("button.tab") ?? []).find(
+      (b) => b.textContent?.trim() === "Returns",
+    ) as HTMLButtonElement;
+    returnsTab.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).toContain("Update Return Tracking");
+    expect(el.shadowRoot?.textContent).toContain("Cancellation reason: Decided to keep item");
+  });
 });

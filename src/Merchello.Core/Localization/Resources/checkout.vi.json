@@ -723,5 +723,22 @@
   "account.returns": "Trả hàng",
   "account.saveTracking": "Lưu mã vận đơn",
   "account.submitReturnRequest": "Gửi yêu cầu trả hàng",
-  "account.submitReturnTracking": "Thêm mã vận đơn trả hàng"
+  "account.submitReturnTracking": "Thêm mã vận đơn trả hàng",
+  "account.cancelReturnReasonPlaceholder": "Lý do hủy tùy chọn...",
+  "account.returnCancellationReason": "Lý do hủy: {0}",
+  "account.returnCancelledByCustomer": "Khách hàng đã hủy",
+  "account.returnEstimatedRefund": "Số tiền hoàn dự kiến",
+  "account.returnNoReasonsAvailable": "Hiện không thể gửi yêu cầu hoàn trả vì chưa có lý do hoàn trả nào được cấu hình.",
+  "account.returnStatusApproved": "Đã duyệt",
+  "account.returnStatusCancelled": "Đã hủy",
+  "account.returnStatusCompleted": "Hoàn tất",
+  "account.returnStatusInTransit": "Đang vận chuyển",
+  "account.returnStatusPending": "Chờ xử lý",
+  "account.returnStatusProcessing": "Đang xử lý",
+  "account.returnStatusReceived": "Đã nhận",
+  "account.returnStatusRejected": "Từ chối",
+  "account.returnStatusRequested": "Đã yêu cầu",
+  "account.returnTypeRefundShort": "Hoàn tiền",
+  "account.returnWindowNotice": "Chấp nhận hoàn trả trong vòng {0} ngày kể từ khi đặt hàng.",
+  "account.updateReturnTracking": "Cập nhật vận đơn hoàn trả"
 }

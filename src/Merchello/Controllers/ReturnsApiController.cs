@@ -4,13 +4,13 @@ using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.GiftCards.Services.Interfaces;
-using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Returns.Dtos;
 using Merchello.Core.Returns.Extensions;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Returns.Services.Interfaces;
 using Merchello.Core.Returns.Services.Parameters;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -27,10 +27,13 @@ namespace Merchello.Controllers;
 public class ReturnsApiController(
     IReturnService returnService,
     ICurrencyService currencyService,
+#pragma warning disable CS9113 // Retained for DI constructor compatibility
     IPaymentProviderManager? paymentProviderManager = null,
     IGiftCardService? giftCardService = null,
+#pragma warning restore CS9113
     IRefundAuthorizationService? refundAuthorizationService = null,
-    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     [HttpGet("returns")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
@@ -49,6 +52,9 @@ public class ReturnsApiController(
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
     {
+        var effectivePage = Math.Max(1, page);
+        var effectivePageSize = Math.Clamp(pageSize, 1, 100);
+
         var paged = await returnService.QueryReturnsAsync(new ReturnQueryParameters
         {
             Status = status,
@@ -60,12 +66,43 @@ public class ReturnsApiController(
             DateTo = dateTo,
             SortBy = sortBy,
             SortDirection = sortDirection,
-            Page = page,
-            PageSize = pageSize
+            Page = effectivePage,
+            PageSize = effectivePageSize
         }, ct);
 
-        var items = paged.Items.Select(MapListItem).ToList();
-        return Ok(new ReturnPageDto(items, paged.TotalItems, paged.PageIndex, pageSize));
+        var storeNames = await GetStoreNameLookupAsync(ct);
+        var items = paged.Items.Select(r => MapListItem(r, storeNames)).ToList();
+        return Ok(new ReturnPageDto(items, paged.TotalItems, paged.PageIndex, effectivePageSize));
+    }
+
+    [HttpGet("returns/stats")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<ReturnStatsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetReturnStats(CancellationToken ct = default)
+    {
+        var stats = await returnService.GetReturnStatsAsync(ct);
+        var symbol = !string.IsNullOrWhiteSpace(stats.StoreCurrencySymbol)
+            ? stats.StoreCurrencySymbol
+            : currencyService.GetCurrency(stats.StoreCurrencyCode).Symbol;
+
+        return Ok(new ReturnStatsDto
+        {
+            TotalCount = stats.TotalCount,
+            RequestedCount = stats.RequestedCount,
+            ApprovedCount = stats.ApprovedCount,
+            InTransitCount = stats.InTransitCount,
+            ReceivedCount = stats.ReceivedCount,
+            CompletedCount = stats.CompletedCount,
+            RejectedCount = stats.RejectedCount,
+            CancelledCount = stats.CancelledCount,
+            OpenCount = stats.OpenCount,
+            TotalRefundedInStoreCurrency = stats.TotalRefundedInStoreCurrency,
+            FormattedTotalRefunded = currencyService.FormatWithSymbol(stats.TotalRefundedInStoreCurrency, symbol),
+            TotalRestockingFeesInStoreCurrency = stats.TotalRestockingFeesInStoreCurrency,
+            FormattedTotalRestockingFees = currencyService.FormatWithSymbol(stats.TotalRestockingFeesInStoreCurrency, symbol),
+            StoreCurrencyCode = stats.StoreCurrencyCode,
+            StoreCurrencySymbol = symbol
+        });
     }
 
     [HttpGet("returns/{id:guid}")]
@@ -80,7 +117,7 @@ public class ReturnsApiController(
             return NotFound();
         }
 
-        return Ok(await MapDetailAsync(ret, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(ret, ct));
     }
 
     [HttpGet("returns/by-rma/{rmaNumber}")]
@@ -95,7 +132,7 @@ public class ReturnsApiController(
             return NotFound();
         }
 
-        return Ok(await MapDetailAsync(ret, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(ret, ct));
     }
 
     [HttpGet("invoices/{invoiceId:guid}/returns")]
@@ -104,7 +141,8 @@ public class ReturnsApiController(
     public async Task<IActionResult> GetInvoiceReturns(Guid invoiceId, CancellationToken ct = default)
     {
         var items = await returnService.GetReturnsForInvoiceAsync(invoiceId, ct);
-        return Ok(items.Select(MapListItem).ToList());
+        var storeNames = await GetStoreNameLookupAsync(ct);
+        return Ok(items.Select(r => MapListItem(r, storeNames)).ToList());
     }
 
     [HttpGet("invoices/{invoiceId:guid}/return-eligibility")]
@@ -143,7 +181,8 @@ public class ReturnsApiController(
             AutoApprove = dto.AutoApprove,
             ApprovedBy = User?.Identity?.Name ?? "Backoffice",
             IsCustomerSelfService = false,
-            LineItems = dto.LineItems.Select(li => new CreateReturnLineItemParameters
+            AllowUnshippedOverride = true,
+            LineItems = (dto.LineItems ?? []).Select(li => new CreateReturnLineItemParameters
             {
                 OriginalLineItemId = li.OriginalLineItemId,
                 QuantityRequested = li.QuantityRequested,
@@ -157,8 +196,32 @@ public class ReturnsApiController(
             return error;
         }
 
-        var detail = await MapDetailAsync(result.ResultObject!, ct);
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
         return CreatedAtAction(nameof(GetReturn), new { id = detail.Id }, detail);
+    }
+
+    [HttpPut("returns/{id:guid}/notes")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<ReturnDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateReturnNotes(
+        Guid id,
+        [FromBody] UpdateReturnNotesDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await returnService.UpdateReturnNotesAsync(new UpdateReturnNotesParameters
+        {
+            ReturnId = id,
+            StaffNotes = dto.StaffNotes
+        }, ct);
+
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/approve")]
@@ -186,7 +249,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/reject")]
@@ -212,7 +275,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/in-transit")]
@@ -239,7 +302,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/receive")]
@@ -258,7 +321,7 @@ public class ReturnsApiController(
             StaffNotes = dto.StaffNotes,
             AutoRestock = dto.AutoRestock,
             ReceivedBy = User?.Identity?.Name ?? "Backoffice",
-            LineItems = dto.LineItems.Select(li => new ReceiveReturnLineItemParameters
+            LineItems = (dto.LineItems ?? []).Select(li => new ReceiveReturnLineItemParameters
             {
                 ReturnLineItemId = li.ReturnLineItemId,
                 QuantityReceived = li.QuantityReceived,
@@ -272,7 +335,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/refund")]
@@ -294,34 +357,29 @@ public class ReturnsApiController(
 
         var currentUser = currentUserPermissionService?.GetCurrentUser();
         var effectiveType = dto?.ReturnTypeOverride ?? existing.ReturnType;
+        var itemsTotal = existing.GetItemsRefundTotal();
+        var restockingFee = dto?.RestockingFee ?? existing.RestockingFee;
+        var requestedAmount = dto?.OverrideRefundAmount
+            ?? (effectiveType == ReturnType.Exchange && dto?.PaymentId is null && dto?.GiftCardId is null
+                ? 0m
+                : Math.Max(0m, itemsTotal - restockingFee));
 
-        // Pre-validate per-group store-currency refund cap before mutating payment/store credit
-        if (refundAuthorizationService != null && effectiveType is ReturnType.Refund or ReturnType.StoreCredit)
+        // Pre-validate cumulative per-group store-currency refund cap for ANY monetary settlement (Refund, StoreCredit, or Exchange with positive difference)
+        if (refundAuthorizationService != null &&
+            (effectiveType is ReturnType.Refund or ReturnType.StoreCredit || requestedAmount > 0m))
         {
             if (currentUser == null)
             {
                 return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
             }
 
-            var payments = existing.Invoice?.Payments ?? [];
-            var targetPayment = dto?.PaymentId.HasValue == true
-                ? payments.FirstOrDefault(p => p.Id == dto.PaymentId.Value)
-                : payments.FirstOrDefault(p =>
-                    p.PaymentType == PaymentType.Payment &&
-                    p.PaymentSuccess &&
-                    p.CaptureStatus == PaymentCaptureStatus.Captured);
-
-            if (targetPayment != null)
+            if (requestedAmount > 0m)
             {
-                var itemsTotal = existing.GetItemsRefundTotal();
-                var restockingFee = dto?.RestockingFee ?? existing.RestockingFee;
-                var requestedAmount = dto?.OverrideRefundAmount ?? Math.Max(0m, itemsTotal - restockingFee);
-
-                var decision = await refundAuthorizationService.AuthorizeRefundAsync(
-                    new AuthorizeRefundParameters
+                var decision = await refundAuthorizationService.AuthorizeInvoiceSettlementAsync(
+                    new AuthorizeInvoiceSettlementParameters
                     {
                         User = currentUser,
-                        PaymentId = targetPayment.Id,
+                        InvoiceId = existing.InvoiceId,
                         RequestedAmount = requestedAmount
                     },
                     ct);
@@ -332,7 +390,7 @@ public class ReturnsApiController(
                     {
                         Status = StatusCodes.Status403Forbidden,
                         Title = "Refund limit exceeded",
-                        Detail = decision.DenialReason ?? "You are not authorized to issue a refund of this amount."
+                        Detail = decision.DenialReason ?? "You are not authorized to issue a refund or store credit of this amount."
                     });
                 }
             }
@@ -359,7 +417,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/restock")]
@@ -389,7 +447,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpPost("returns/{id:guid}/cancel")]
@@ -415,7 +473,7 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await MapDetailAsync(result.ResultObject!, ct));
+        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
     }
 
     [HttpGet("return-reasons")]
@@ -483,6 +541,23 @@ public class ReturnsApiController(
         return Ok(MapReason(result.ResultObject!));
     }
 
+    [HttpPut("return-reasons/reorder")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReorderReturnReasons(
+        [FromBody] ReorderReturnReasonsDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await returnService.ReorderReturnReasonsAsync(dto.OrderedIds ?? [], ct);
+        if (CrudError(result) is { } error)
+        {
+            return error;
+        }
+
+        return NoContent();
+    }
+
     [HttpDelete("return-reasons/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -499,13 +574,25 @@ public class ReturnsApiController(
         return NoContent();
     }
 
-    private ReturnListItemDto MapListItem(Return ret)
+    private async Task<Dictionary<Guid, string>> GetStoreNameLookupAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            return [];
+        }
+
+        var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+        return stores.ToDictionary(s => s.Id, s => s.DisplayName);
+    }
+
+    private ReturnListItemDto MapListItem(Return ret, Dictionary<Guid, string> storeNames)
     {
         var symbol = ret.Invoice?.CurrencySymbol ?? currencyService.GetCurrency(ret.CurrencyCode).Symbol;
-        var items = ret.LineItems ?? [];
         return new ReturnListItemDto
         {
             Id = ret.Id,
+            StoreId = ret.StoreId,
+            StoreName = ret.StoreId.HasValue && storeNames.TryGetValue(ret.StoreId.Value, out var name) ? name : null,
             InvoiceId = ret.InvoiceId,
             InvoiceNumber = ret.Invoice?.InvoiceNumber ?? string.Empty,
             CustomerId = ret.CustomerId,
@@ -530,149 +617,6 @@ public class ReturnsApiController(
         };
     }
 
-    private async Task<ReturnDetailDto> MapDetailAsync(Return ret, CancellationToken ct)
-    {
-        var symbol = ret.Invoice?.CurrencySymbol ?? currencyService.GetCurrency(ret.CurrencyCode).Symbol;
-        var storeCurrencyCode = ret.Invoice?.StoreCurrencyCode ?? ret.CurrencyCode;
-        var storeSymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol;
-        var items = ret.LineItems ?? [];
-
-        string? giftCardMaskedCode = null;
-        if (ret.GiftCardId.HasValue && giftCardService != null)
-        {
-            var card = await giftCardService.GetGiftCardAsync(ret.GiftCardId.Value, ct);
-            if (card != null)
-            {
-                giftCardMaskedCode = giftCardService.MaskCode(card.Code);
-            }
-        }
-
-        var refundablePayments = new List<ReturnRefundablePaymentDto>();
-        foreach (var payment in (ret.Invoice?.Payments ?? [])
-            .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess && p.CaptureStatus == PaymentCaptureStatus.Captured))
-        {
-            var remaining = payment.GetRemainingRefundableAmount(currencyService);
-            if (remaining <= 0m)
-            {
-                continue;
-            }
-
-            var supportsAuto = false;
-            var supportsPartial = true;
-            if (paymentProviderManager != null && !string.IsNullOrWhiteSpace(payment.PaymentProviderAlias))
-            {
-                var provider = await paymentProviderManager.GetProviderAsync(payment.PaymentProviderAlias, requireEnabled: false, ct);
-                if (provider != null)
-                {
-                    supportsAuto = provider.Metadata.SupportsRefunds;
-                    supportsPartial = provider.Metadata.SupportsPartialRefunds;
-                }
-            }
-
-            refundablePayments.Add(new ReturnRefundablePaymentDto
-            {
-                PaymentId = payment.Id,
-                ProviderAlias = payment.PaymentProviderAlias,
-                PaymentMethod = payment.PaymentMethod,
-                TransactionId = payment.TransactionId,
-                OriginalAmount = payment.Amount,
-                RefundableAmount = remaining,
-                FormattedRefundableAmount = currencyService.FormatWithSymbol(remaining, symbol),
-                CurrencyCode = payment.CurrencyCode,
-                SupportsAutomaticRefund = supportsAuto,
-                SupportsPartialRefunds = supportsPartial,
-                DateCreated = payment.DateCreated
-            });
-        }
-
-        var canRestockAny = ret.Status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed &&
-            items.Any(li => li.ShouldRestock && li.Condition.IsResellable() && li.ProductId.HasValue && li.QuantityReceived > li.QuantityRestocked);
-
-        return new ReturnDetailDto
-        {
-            Id = ret.Id,
-            InvoiceId = ret.InvoiceId,
-            InvoiceNumber = ret.Invoice?.InvoiceNumber ?? string.Empty,
-            OrderId = ret.OrderId,
-            CustomerId = ret.CustomerId,
-            CustomerName = ret.Invoice?.BillingAddress?.Name,
-            CustomerEmail = ret.Invoice?.BillingAddress?.Email,
-            RmaNumber = ret.RmaNumber,
-            Status = ret.Status,
-            StatusLabel = ret.Status.GetStatusLabel(),
-            StatusCssClass = ret.Status.GetStatusCssClass(),
-            ReturnType = ret.ReturnType,
-            ReturnTypeLabel = ret.ReturnType.GetReturnTypeLabel(),
-            CustomerNotes = ret.CustomerNotes,
-            StaffNotes = ret.StaffNotes,
-            ApprovedBy = ret.ApprovedBy,
-            RejectionReason = ret.RejectionReason,
-            CancellationReason = ret.CancellationReason,
-            Carrier = ret.Carrier,
-            TrackingNumber = ret.TrackingNumber,
-            RefundAmount = ret.RefundAmount,
-            FormattedRefundAmount = currencyService.FormatWithSymbol(ret.RefundAmount, symbol),
-            RestockingFee = ret.RestockingFee,
-            FormattedRestockingFee = currencyService.FormatWithSymbol(ret.RestockingFee, symbol),
-            CurrencyCode = ret.CurrencyCode,
-            CurrencySymbol = symbol,
-            StoreCurrencyCode = storeCurrencyCode,
-            StoreCurrencySymbol = storeSymbol,
-            RefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency,
-            FormattedRefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency.HasValue
-                ? currencyService.FormatWithSymbol(ret.RefundAmountInStoreCurrency.Value, storeSymbol)
-                : null,
-            PricesIncludeTax = ret.Invoice?.PricesIncludeTax ?? false,
-            RefundPaymentId = ret.RefundPaymentId,
-            RefundTransactionId = ret.RefundPayment?.TransactionId,
-            GiftCardId = ret.GiftCardId,
-            GiftCardMaskedCode = giftCardMaskedCode,
-            ExchangeInvoiceId = ret.ExchangeInvoiceId,
-            ItemCount = ret.GetRequestedItemCount(),
-            DateRequested = ret.DateRequested,
-            DateApproved = ret.DateApproved,
-            DateRejected = ret.DateRejected,
-            DateReceived = ret.DateReceived,
-            DateCompleted = ret.DateCompleted,
-            DateCancelled = ret.DateCancelled,
-            CanApprove = ret.Status is ReturnStatus.Requested or ReturnStatus.Pending,
-            CanReject = ret.Status is ReturnStatus.Requested or ReturnStatus.Pending,
-            CanMarkInTransit = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,
-            CanReceive = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,
-            CanRestock = canRestockAny,
-            CanRefund = ret.Status is ReturnStatus.Received or ReturnStatus.Processing && !ret.RefundPaymentId.HasValue && !ret.GiftCardId.HasValue,
-            CanCancel = ret.Status is not (ReturnStatus.Completed or ReturnStatus.Rejected or ReturnStatus.Cancelled),
-            LineItems = items.Select(li => new ReturnLineItemDto
-            {
-                Id = li.Id,
-                OriginalLineItemId = li.OriginalLineItemId,
-                ProductId = li.ProductId,
-                WarehouseId = li.WarehouseId,
-                Sku = li.Sku,
-                Name = li.Name,
-                QuantityRequested = li.QuantityRequested,
-                QuantityReceived = li.QuantityReceived,
-                QuantityRestocked = li.QuantityRestocked,
-                UnitPrice = li.UnitPrice,
-                FormattedUnitPrice = currencyService.FormatWithSymbol(li.UnitPrice, symbol),
-                RefundAmount = li.RefundAmount,
-                FormattedRefundAmount = currencyService.FormatWithSymbol(li.RefundAmount, symbol),
-                ReturnReasonId = li.ReturnReasonId,
-                ReturnReasonName = li.ReturnReason?.Name,
-                CustomerComments = li.CustomerComments,
-                Condition = li.Condition,
-                ConditionLabel = li.Condition.GetConditionLabel(),
-                ShouldRestock = li.ShouldRestock,
-                CanRestock = ret.Status is ReturnStatus.Received or ReturnStatus.Processing or ReturnStatus.Completed &&
-                             li.ShouldRestock &&
-                             li.Condition.IsResellable() &&
-                             li.ProductId.HasValue &&
-                             li.QuantityReceived > li.QuantityRestocked
-            }).ToList(),
-            RefundablePayments = refundablePayments
-        };
-    }
-
     private ReturnEligibilityDto MapEligibility(ReturnEligibility eligibility)
     {
         var symbol = !string.IsNullOrWhiteSpace(eligibility.CurrencySymbol)
@@ -690,6 +634,11 @@ public class ReturnsApiController(
             PricesIncludeTax = eligibility.PricesIncludeTax,
             RemainingRefundablePaymentAmount = eligibility.RemainingRefundablePaymentAmount,
             FormattedRemainingRefundablePaymentAmount = currencyService.FormatWithSymbol(eligibility.RemainingRefundablePaymentAmount, symbol),
+            RemainingUnsettledInvoiceAmount = eligibility.RemainingUnsettledInvoiceAmount,
+            FormattedRemainingUnsettledInvoiceAmount = currencyService.FormatWithSymbol(eligibility.RemainingUnsettledInvoiceAmount, symbol),
+            SelfServiceEnabled = eligibility.SelfServiceEnabled,
+            ReturnWindowDays = eligibility.ReturnWindowDays,
+            AllowedReturnTypes = eligibility.AllowedReturnTypes,
             LineItems = eligibility.LineItems.Select(li => new ReturnLineItemEligibilityDto
             {
                 LineItemId = li.LineItemId,
@@ -704,6 +653,7 @@ public class ReturnsApiController(
                 UnitPrice = li.UnitPrice,
                 EffectiveRefundableUnitAmount = li.EffectiveRefundableUnitAmount,
                 FormattedEffectiveRefundableUnitAmount = currencyService.FormatWithSymbol(li.EffectiveRefundableUnitAmount, symbol),
+                IsOrderShipped = li.IsOrderShipped,
                 IsEligible = li.IsEligible,
                 IneligibleReason = li.IneligibleReason
             }).ToList()

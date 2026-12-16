@@ -723,5 +723,22 @@
   "account.returns": "Retouren",
   "account.saveTracking": "Sendungsdaten speichern",
   "account.submitReturnRequest": "Retourenanfrage senden",
-  "account.submitReturnTracking": "Retouren-Sendungsnummer hinzufügen"
+  "account.submitReturnTracking": "Retouren-Sendungsnummer hinzufügen",
+  "account.cancelReturnReasonPlaceholder": "Optionaler Grund für die Stornierung...",
+  "account.returnCancellationReason": "Stornierungsgrund: {0}",
+  "account.returnCancelledByCustomer": "Vom Kunden storniert",
+  "account.returnEstimatedRefund": "Geschätzte Erstattung",
+  "account.returnNoReasonsAvailable": "Rücksendungen können derzeit nicht eingereicht werden, da keine Rücksendegründe konfiguriert sind.",
+  "account.returnStatusApproved": "Genehmigt",
+  "account.returnStatusCancelled": "Storniert",
+  "account.returnStatusCompleted": "Abgeschlossen",
+  "account.returnStatusInTransit": "Unterwegs",
+  "account.returnStatusPending": "Ausstehend",
+  "account.returnStatusProcessing": "In Bearbeitung",
+  "account.returnStatusReceived": "Erhalten",
+  "account.returnStatusRejected": "Abgelehnt",
+  "account.returnStatusRequested": "Angefordert",
+  "account.returnTypeRefundShort": "Erstattung",
+  "account.returnWindowNotice": "Rücksendungen werden innerhalb von {0} Tagen nach Bestelldatum akzeptiert.",
+  "account.updateReturnTracking": "Rücksendungsverfolgung aktualisieren"
 }

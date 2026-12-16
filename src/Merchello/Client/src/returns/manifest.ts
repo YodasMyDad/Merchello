@@ -32,6 +32,12 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@returns/modals/process-return-refund-modal.element.js"),
   },
   {
+    type: "modal",
+    alias: "Merchello.RestockReturn.Modal",
+    name: "Merchello Restock Return Modal",
+    js: () => import("@returns/modals/restock-return-modal.element.js"),
+  },
+  {
     type: "workspace",
     kind: "routable",
     alias: "Merchello.Returns.Workspace",

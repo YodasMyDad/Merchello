@@ -38,6 +38,11 @@ public class EmailStoreContext
     public Address? Address { get; set; }
 
     /// <summary>
+    /// Return shipping / warehouse address for RMA instructions (override or fallback to store address).
+    /// </summary>
+    public string? ReturnAddress { get; set; }
+
+    /// <summary>
     /// Currency code (e.g., "GBP", "USD").
     /// </summary>
     public string? CurrencyCode { get; set; }

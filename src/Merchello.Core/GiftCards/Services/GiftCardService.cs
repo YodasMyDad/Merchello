@@ -104,6 +104,27 @@ public class GiftCardService(
             using var scope = efCoreScopeProvider.CreateScope();
             var saved = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                if (parameters.ReturnId.HasValue)
+                {
+                    var existingReturnTx = await db.GiftCardTransactions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(
+                            t => t.ReturnId == parameters.ReturnId.Value &&
+                                 t.TransactionType == GiftCardTransactionType.Refund,
+                            cancellationToken);
+                    if (existingReturnTx != null)
+                    {
+                        var existingReturnCard = await db.GiftCards
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(g => g.Id == existingReturnTx.GiftCardId, cancellationToken);
+                        if (existingReturnCard != null)
+                        {
+                            result.ResultObject = existingReturnCard;
+                            return false;
+                        }
+                    }
+                }
+
                 if (card.SourceInvoiceId.HasValue &&
                     card.SourceLineItemId.HasValue &&
                     card.IssuanceIndex.HasValue)
@@ -163,6 +184,35 @@ public class GiftCardService(
         }
         catch (DbUpdateException ex)
         {
+            if (parameters.ReturnId.HasValue)
+            {
+                using var returnLookupScope = efCoreScopeProvider.CreateScope();
+                var concurrentReturnCard = await returnLookupScope.ExecuteWithContextAsync(async db =>
+                {
+                    var existingReturnTx = await db.GiftCardTransactions
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(
+                            t => t.ReturnId == parameters.ReturnId.Value &&
+                                 t.TransactionType == GiftCardTransactionType.Refund,
+                            cancellationToken);
+                    if (existingReturnTx == null)
+                    {
+                        return null;
+                    }
+
+                    return await db.GiftCards
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(g => g.Id == existingReturnTx.GiftCardId, cancellationToken);
+                });
+                returnLookupScope.Complete();
+
+                if (concurrentReturnCard != null)
+                {
+                    result.ResultObject = concurrentReturnCard;
+                    return result;
+                }
+            }
+
             if (card.SourceInvoiceId.HasValue &&
                 card.SourceLineItemId.HasValue &&
                 card.IssuanceIndex.HasValue)
@@ -933,9 +983,15 @@ public class GiftCardService(
                                 }
                             }
 
-                            if (tracked.Status == GiftCardStatus.Cancelled)
+                            if (tracked.Status is GiftCardStatus.Cancelled or GiftCardStatus.Suspended or GiftCardStatus.Expired)
                             {
-                                result.AddErrorMessage("Cannot refund to a cancelled gift card.");
+                                result.AddErrorMessage($"Cannot refund to a {tracked.Status.ToString().ToLowerInvariant()} gift card.");
+                                return false;
+                            }
+
+                            if (tracked.ExpirationDate.HasValue && tracked.ExpirationDate.Value <= DateTime.UtcNow)
+                            {
+                                result.AddErrorMessage("Cannot refund to an expired gift card.");
                                 return false;
                             }
 
@@ -978,6 +1034,49 @@ public class GiftCardService(
                 catch (DbUpdateConcurrencyException) when (attempt < 2)
                 {
                     logger.LogWarning("Concurrency conflict refunding gift card {GiftCardId}; retrying attempt {Attempt}", parameters.GiftCardId, attempt + 1);
+                }
+                catch (DbUpdateException) when (!string.IsNullOrWhiteSpace(parameters.TransactionReference) || parameters.ReturnId.HasValue)
+                {
+                    // Replay lookup if a concurrent node already inserted this idempotent refund transaction
+                    using var lookupScope = efCoreScopeProvider.CreateScope();
+                    var (replayCard, replayTx) = await lookupScope.ExecuteWithContextAsync(async db =>
+                    {
+                        var existingTx = !string.IsNullOrWhiteSpace(parameters.TransactionReference)
+                            ? await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(
+                                    t => t.GiftCardId == parameters.GiftCardId &&
+                                         t.TransactionType == GiftCardTransactionType.Refund &&
+                                         t.TransactionReference == parameters.TransactionReference,
+                                    cancellationToken)
+                            : await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .FirstOrDefaultAsync(
+                                    t => t.ReturnId == parameters.ReturnId &&
+                                         t.TransactionType == GiftCardTransactionType.Refund,
+                                    cancellationToken);
+
+                        if (existingTx == null)
+                        {
+                            return ((GiftCard?)null, (GiftCardTransaction?)null);
+                        }
+
+                        var existingCard = await db.GiftCards
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(g => g.Id == existingTx.GiftCardId, cancellationToken);
+                        return (existingCard, existingTx);
+                    });
+                    lookupScope.Complete();
+
+                    if (replayCard != null && replayTx != null)
+                    {
+                        updated = replayCard;
+                        tx = replayTx;
+                        wasIdempotentReplay = true;
+                        break;
+                    }
+
+                    throw;
                 }
             }
         }

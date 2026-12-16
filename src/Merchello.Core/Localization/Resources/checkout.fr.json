@@ -723,5 +723,22 @@
   "account.returns": "Retours",
   "account.saveTracking": "Enregistrer le suivi",
   "account.submitReturnRequest": "Envoyer la demande de retour",
-  "account.submitReturnTracking": "Ajouter le suivi de retour"
+  "account.submitReturnTracking": "Ajouter le suivi de retour",
+  "account.cancelReturnReasonPlaceholder": "Motif facultatif d'annulation...",
+  "account.returnCancellationReason": "Motif d'annulation : {0}",
+  "account.returnCancelledByCustomer": "Annulé par le client",
+  "account.returnEstimatedRefund": "Remboursement estimé",
+  "account.returnNoReasonsAvailable": "Les retours ne peuvent pas être soumis pour le moment car aucun motif de retour n'est configuré.",
+  "account.returnStatusApproved": "Approuvé",
+  "account.returnStatusCancelled": "Annulé",
+  "account.returnStatusCompleted": "Terminé",
+  "account.returnStatusInTransit": "En transit",
+  "account.returnStatusPending": "En attente",
+  "account.returnStatusProcessing": "En traitement",
+  "account.returnStatusReceived": "Reçu",
+  "account.returnStatusRejected": "Refusé",
+  "account.returnStatusRequested": "Demandé",
+  "account.returnTypeRefundShort": "Remboursement",
+  "account.returnWindowNotice": "Les retours sont acceptés sous {0} jours après la commande.",
+  "account.updateReturnTracking": "Mettre à jour le suivi du retour"
 }

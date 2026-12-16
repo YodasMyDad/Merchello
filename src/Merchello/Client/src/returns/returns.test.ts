@@ -6,6 +6,7 @@ import {
   ReturnType,
 } from "@returns/types/return.types.js";
 import { manifests as returnsManifests } from "@returns/manifest.js";
+import { manifests as settingsManifests } from "@settings/manifest.js";
 import {
   getReturnDetailHref,
   getReturnsListHref,
@@ -23,7 +24,7 @@ describe("Returns (RMA) frontend contracts and helpers", () => {
     expect(isConditionResellable(ReturnLineItemCondition.Unknown)).toBe(false);
   });
 
-  it("registers the returns workspace, list view, and all 5 workflow modals", () => {
+  it("registers the returns workspace, list view, and all 6 workflow modals including partial restock", () => {
     const aliases = returnsManifests.map((m) => m.alias);
     expect(aliases).toContain("Merchello.Returns.Workspace");
     expect(aliases).toContain("Merchello.Returns.ListView");
@@ -31,7 +32,14 @@ describe("Returns (RMA) frontend contracts and helpers", () => {
     expect(aliases).toContain("Merchello.ApproveReturn.Modal");
     expect(aliases).toContain("Merchello.RejectReturn.Modal");
     expect(aliases).toContain("Merchello.ReceiveReturn.Modal");
+    expect(aliases).toContain("Merchello.RestockReturn.Modal");
     expect(aliases).toContain("Merchello.ProcessReturnRefund.Modal");
+  });
+
+  it("registers sidebar modals for Return Reasons and Custom Order Statuses in settings manifests", () => {
+    const aliases = settingsManifests.map((m) => m.alias);
+    expect(aliases).toContain("Merchello.ReturnReason.Modal");
+    expect(aliases).toContain("Merchello.CustomOrderStatus.Modal");
   });
 
   it("builds canonical workspace navigation URLs for returns list and detail", () => {
@@ -59,5 +67,6 @@ describe("Returns (RMA) frontend contracts and helpers", () => {
     expect(localizeStatusLabel(undefined, "Approved")).toBe("Approved");
     expect(localizeStatusLabel(undefined, "In Transit")).toBe("In Transit");
     expect(localizeStatusLabel(undefined, "Received")).toBe("Received");
+    expect(localizeStatusLabel(undefined, "Cancelled")).toBe("Cancelled");
   });
 });

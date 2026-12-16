@@ -14,6 +14,8 @@ import {
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-document-templates-tab")
@@ -412,104 +414,120 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
           : nothing}
 
         ${this._isLoading
-          ? html`<uui-loader></uui-loader>`
+          ? html`<div class="loading"><uui-loader></uui-loader></div>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colTemplate", "Template")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colFormat", "Format")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                  ${this._canWrite
-                    ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
-                        this,
-                        "merchelloCommon_actions",
-                        "Actions",
-                      )}</uui-table-head-cell>`
-                    : nothing}
-                </uui-table-head>
-                ${this._templates.map(
-                  (tpl) => html`
-                    <uui-table-row>
-                      <uui-table-cell>
-                        <div class="tpl-name">
-                          <strong>${tpl.name}</strong>
-                          ${tpl.isBuiltIn
-                            ? html`<uui-tag look="secondary">${localizeTerm(
-                                this,
-                                "merchelloSettings_builtInTag",
-                                "Built-in",
-                              )}</uui-tag>`
-                            : nothing}
-                          ${tpl.isDefault
-                            ? html`<uui-tag color="positive" look="secondary">${localizeTerm(
-                                this,
-                                "merchelloCommon_default",
-                                "Default",
-                              )}</uui-tag>`
-                            : nothing}
-                        </div>
-                        ${tpl.description ? html`<div class="tpl-desc">${tpl.description}</div>` : nothing}
-                      </uui-table-cell>
-                      <uui-table-cell><code>${tpl.alias}</code></uui-table-cell>
-                      <uui-table-cell>
-                        ${tpl.templateType === DocumentTemplateType.Print
-                          ? localizeTerm(this, "merchelloSettings_categoryPrint", "Print")
-                          : localizeTerm(this, "merchelloCommon_export", "Export")}
-                      </uui-table-cell>
-                      <uui-table-cell>${this._getFormatLabel(tpl.outputFormat)}</uui-table-cell>
-                      <uui-table-cell>
-                        ${tpl.isEnabled
-                          ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
-                          : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
-                      </uui-table-cell>
-                      ${this._canWrite
-                        ? html`
-                            <uui-table-cell class="actions-col">
-                              ${!tpl.isBuiltIn
-                                ? html`
-                                    <uui-button
-                                      compact
-                                      look="secondary"
-                                      label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                                      @click=${() => this._openForm(tpl)}>
-                                      <uui-icon name="icon-edit"></uui-icon>
-                                    </uui-button>
-                                    <uui-button
-                                      compact
-                                      look="secondary"
-                                      color="danger"
-                                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                                      @click=${() => this._deleteTemplate(tpl)}>
-                                      <uui-icon name="icon-trash"></uui-icon>
-                                    </uui-button>
-                                  `
-                                : html`<span class="muted">${localizeTerm(
-                                    this,
-                                    "merchelloSettings_systemLabel",
-                                    "System",
-                                  )}</span>`}
-                            </uui-table-cell>
-                          `
-                        : nothing}
-                    </uui-table-row>
-                  `
-                )}
-              </uui-table>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colTemplate", "Template")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_alias", "Alias")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_category", "Category")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_colFormat", "Format")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                    ${this._canWrite
+                      ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
+                          this,
+                          "merchelloCommon_actions",
+                          "Actions",
+                        )}</uui-table-head-cell>`
+                      : nothing}
+                  </uui-table-head>
+                  ${this._templates.map(
+                    (tpl) => html`
+                      <uui-table-row>
+                        <uui-table-cell>
+                          <div class="tpl-name">
+                            <strong>${tpl.name}</strong>
+                            ${tpl.isBuiltIn
+                              ? html`<uui-tag look="secondary">${localizeTerm(
+                                  this,
+                                  "merchelloSettings_builtInTag",
+                                  "Built-in",
+                                )}</uui-tag>`
+                              : nothing}
+                            ${tpl.isDefault
+                              ? html`<uui-tag color="positive" look="secondary">${localizeTerm(
+                                  this,
+                                  "merchelloCommon_default",
+                                  "Default",
+                                )}</uui-tag>`
+                              : nothing}
+                          </div>
+                          ${tpl.description ? html`<div class="tpl-desc">${tpl.description}</div>` : nothing}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col"><code>${tpl.alias}</code></uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          ${tpl.templateType === DocumentTemplateType.Print
+                            ? localizeTerm(this, "merchelloSettings_categoryPrint", "Print")
+                            : localizeTerm(this, "merchelloCommon_export", "Export")}
+                        </uui-table-cell>
+                        <uui-table-cell class="nowrap-col">${this._getFormatLabel(tpl.outputFormat)}</uui-table-cell>
+                        <uui-table-cell class="nowrap-col">
+                          <span class="badge ${tpl.isEnabled ? "positive" : "default"}">
+                            ${tpl.isEnabled
+                              ? localizeTerm(this, "merchelloCommon_enabled", "Enabled")
+                              : localizeTerm(this, "merchelloCommon_disabled", "Disabled")}
+                          </span>
+                        </uui-table-cell>
+                        ${this._canWrite
+                          ? html`
+                              <uui-table-cell class="actions-col">
+                                <div class="actions-cell">
+                                  ${!tpl.isBuiltIn
+                                    ? html`
+                                        <uui-button
+                                          compact
+                                          look="secondary"
+                                          label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                          @click=${() => this._openForm(tpl)}>
+                                          <uui-icon name="icon-edit"></uui-icon>
+                                        </uui-button>
+                                        <uui-button
+                                          compact
+                                          look="secondary"
+                                          color="danger"
+                                          label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                          @click=${() => this._deleteTemplate(tpl)}>
+                                          <uui-icon name="icon-trash"></uui-icon>
+                                        </uui-button>
+                                      `
+                                    : html`<span class="muted">${localizeTerm(
+                                        this,
+                                        "merchelloSettings_systemLabel",
+                                        "System",
+                                      )}</span>`}
+                                </div>
+                              </uui-table-cell>
+                            `
+                          : nothing}
+                      </uui-table-row>
+                    `
+                  )}
+                </uui-table>
+              </div>
             `}
       </uui-box>
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    merchelloTableStyles,
+    badgeStyles,
+    css`
     :host {
       display: block;
+      min-width: 0;
+      max-width: 100%;
     }
     .intro {
       margin: 0 0 var(--uui-size-space-4) 0;
       color: var(--uui-color-text-alt);
       font-size: 0.875rem;
+    }
+    .loading {
+      display: flex;
+      justify-content: center;
+      padding: var(--uui-size-space-5);
     }
     .toolbar {
       margin-bottom: var(--uui-size-space-4);
@@ -528,6 +546,10 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: var(--uui-size-space-3);
+    }
+    .form-grid uui-input,
+    .form-grid uui-select {
+      width: 100%;
     }
     .editor-footer {
       display: flex;
@@ -554,15 +576,12 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
       color: var(--uui-color-text-alt);
       margin-top: 2px;
     }
-    .actions-col {
-      width: 110px;
-      text-align: end;
-    }
     .muted {
       color: var(--uui-color-text-alt);
       font-size: 0.8125rem;
     }
-  `;
+  `,
+  ];
 }
 
 declare global {

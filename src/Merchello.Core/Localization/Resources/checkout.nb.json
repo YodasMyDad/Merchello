@@ -723,5 +723,22 @@
   "account.returns": "Returer",
   "account.saveTracking": "Lagre sporing",
   "account.submitReturnRequest": "Send returforespørsel",
-  "account.submitReturnTracking": "Legg til retursporing"
+  "account.submitReturnTracking": "Legg til retursporing",
+  "account.cancelReturnReasonPlaceholder": "Valgfri årsak til avbrytelse...",
+  "account.returnCancellationReason": "Årsak til avbrytelse: {0}",
+  "account.returnCancelledByCustomer": "Avbrutt av kunde",
+  "account.returnEstimatedRefund": "Estimert refusjon",
+  "account.returnNoReasonsAvailable": "Returer kan ikke sendes inn nå fordi ingen returårsaker er konfigurert.",
+  "account.returnStatusApproved": "Godkjent",
+  "account.returnStatusCancelled": "Avbrutt",
+  "account.returnStatusCompleted": "Fullført",
+  "account.returnStatusInTransit": "Under transport",
+  "account.returnStatusPending": "Venter",
+  "account.returnStatusProcessing": "Behandles",
+  "account.returnStatusReceived": "Mottatt",
+  "account.returnStatusRejected": "Avvist",
+  "account.returnStatusRequested": "Forespurt",
+  "account.returnTypeRefundShort": "Refusjon",
+  "account.returnWindowNotice": "Returer godtas innen {0} dager etter bestilling.",
+  "account.updateReturnTracking": "Oppdater retursporing"
 }

@@ -723,5 +723,22 @@
   "account.returns": "İadeler",
   "account.saveTracking": "Takibi Kaydet",
   "account.submitReturnRequest": "İade Talebini Gönder",
-  "account.submitReturnTracking": "İade Takibi Ekle"
+  "account.submitReturnTracking": "İade Takibi Ekle",
+  "account.cancelReturnReasonPlaceholder": "İsteğe bağlı iptal nedeni...",
+  "account.returnCancellationReason": "İptal nedeni: {0}",
+  "account.returnCancelledByCustomer": "Müşteri tarafından iptal edildi",
+  "account.returnEstimatedRefund": "Tahmini iade tutarı",
+  "account.returnNoReasonsAvailable": "Hiçbir iade nedeni yapılandırılmadığı için şu anda iade gönderilemiyor.",
+  "account.returnStatusApproved": "Onaylandı",
+  "account.returnStatusCancelled": "İptal Edildi",
+  "account.returnStatusCompleted": "Tamamlandı",
+  "account.returnStatusInTransit": "Yolda",
+  "account.returnStatusPending": "Beklemede",
+  "account.returnStatusProcessing": "İşleniyor",
+  "account.returnStatusReceived": "Teslim Alındı",
+  "account.returnStatusRejected": "Reddedildi",
+  "account.returnStatusRequested": "Talep Edildi",
+  "account.returnTypeRefundShort": "Para İadesi",
+  "account.returnWindowNotice": "İadeler sipariş tarihinden itibaren {0} gün içinde kabul edilir.",
+  "account.updateReturnTracking": "İade Takibini Güncelle"
 }

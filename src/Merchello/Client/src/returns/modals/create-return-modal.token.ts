@@ -2,7 +2,7 @@ import { UmbModalToken } from "@umbraco-cms/backoffice/modal";
 import type { ReturnDetailDto } from "@returns/types/return.types.js";
 
 export interface CreateReturnModalData {
-  invoiceId: string;
+  invoiceId?: string;
   invoiceNumber?: string;
 }
 

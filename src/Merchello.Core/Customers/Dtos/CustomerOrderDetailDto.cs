@@ -26,5 +26,6 @@ public class CustomerOrderDetailDto
     public string FormattedTotal { get; set; } = string.Empty;
     public string PaymentStatus { get; set; } = string.Empty;
     public string FulfillmentStatus { get; set; } = string.Empty;
+    public bool IsCancelled { get; set; }
     public List<CustomerShipmentDto> Shipments { get; set; } = [];
 }

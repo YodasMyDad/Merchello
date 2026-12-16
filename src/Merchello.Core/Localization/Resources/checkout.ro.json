@@ -723,5 +723,22 @@
   "account.returns": "Retururi",
   "account.saveTracking": "Salvează urmărirea",
   "account.submitReturnRequest": "Trimite solicitarea de retur",
-  "account.submitReturnTracking": "Adaugă urmărire retur"
+  "account.submitReturnTracking": "Adaugă urmărire retur",
+  "account.cancelReturnReasonPlaceholder": "Motiv opțional pentru anulare...",
+  "account.returnCancellationReason": "Motivul anulării: {0}",
+  "account.returnCancelledByCustomer": "Anulat de client",
+  "account.returnEstimatedRefund": "Rambursare estimată",
+  "account.returnNoReasonsAvailable": "Retururile nu pot fi trimise acum deoarece nu sunt configurate motive de retur.",
+  "account.returnStatusApproved": "Aprobat",
+  "account.returnStatusCancelled": "Anulat",
+  "account.returnStatusCompleted": "Finalizat",
+  "account.returnStatusInTransit": "În tranzit",
+  "account.returnStatusPending": "În așteptare",
+  "account.returnStatusProcessing": "În procesare",
+  "account.returnStatusReceived": "Primit",
+  "account.returnStatusRejected": "Respins",
+  "account.returnStatusRequested": "Solicitat",
+  "account.returnTypeRefundShort": "Rambursare",
+  "account.returnWindowNotice": "Retururile sunt acceptate în termen de {0} zile de la plasarea comenzii.",
+  "account.updateReturnTracking": "Actualizează urmărirea returului"
 }

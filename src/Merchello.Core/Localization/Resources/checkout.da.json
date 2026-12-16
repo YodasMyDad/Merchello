@@ -723,5 +723,22 @@
   "account.returns": "Returneringer",
   "account.saveTracking": "Gem sporing",
   "account.submitReturnRequest": "Indsend returneringsanmodning",
-  "account.submitReturnTracking": "Tilføj retursporing"
+  "account.submitReturnTracking": "Tilføj retursporing",
+  "account.cancelReturnReasonPlaceholder": "Valgfri årsag til annullering...",
+  "account.returnCancellationReason": "Annulleringsårsag: {0}",
+  "account.returnCancelledByCustomer": "Annulleret af kunde",
+  "account.returnEstimatedRefund": "Anslået refusion",
+  "account.returnNoReasonsAvailable": "Returneringer kan ikke indsendes lige nu, fordi der ikke er konfigureret nogen returårsager.",
+  "account.returnStatusApproved": "Godkendt",
+  "account.returnStatusCancelled": "Annulleret",
+  "account.returnStatusCompleted": "Gennemført",
+  "account.returnStatusInTransit": "Under transport",
+  "account.returnStatusPending": "Afventer",
+  "account.returnStatusProcessing": "Behandles",
+  "account.returnStatusReceived": "Modtaget",
+  "account.returnStatusRejected": "Afvist",
+  "account.returnStatusRequested": "Anmodet",
+  "account.returnTypeRefundShort": "Refusion",
+  "account.returnWindowNotice": "Returneringer accepteres inden for {0} dage efter ordredatoen.",
+  "account.updateReturnTracking": "Opdater retursporing"
 }

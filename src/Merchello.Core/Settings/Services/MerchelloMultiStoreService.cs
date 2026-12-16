@@ -1118,6 +1118,16 @@ public class MerchelloMultiStoreService(
             {
                 db.EmailConfigurations.Add(storeFactory.CloneEmailConfiguration(e, newStoreId));
             }
+
+            var reasons = await db.ReturnReasons
+                .AsNoTracking()
+                .Where(r => sourceIsDefault ? (r.StoreId == null || r.StoreId == sourceId) : r.StoreId == sourceId)
+                .ToListAsync(ct);
+
+            foreach (var r in reasons)
+            {
+                db.ReturnReasons.Add(storeFactory.CloneReturnReason(r, newStoreId));
+            }
         }
         catch (Exception ex)
         {

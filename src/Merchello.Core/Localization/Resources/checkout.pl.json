@@ -723,5 +723,22 @@
   "account.returns": "Zwroty",
   "account.saveTracking": "Zapisz śledzenie",
   "account.submitReturnRequest": "Wyślij zgłoszenie zwrotu",
-  "account.submitReturnTracking": "Dodaj śledzenie zwrotu"
+  "account.submitReturnTracking": "Dodaj śledzenie zwrotu",
+  "account.cancelReturnReasonPlaceholder": "Opcjonalny powód anulowania...",
+  "account.returnCancellationReason": "Powód anulowania: {0}",
+  "account.returnCancelledByCustomer": "Anulowano przez klienta",
+  "account.returnEstimatedRefund": "Szacowany zwrot",
+  "account.returnNoReasonsAvailable": "Nie można teraz przesłać zwrotów, ponieważ nie skonfigurowano żadnych powodów zwrotu.",
+  "account.returnStatusApproved": "Zatwierdzono",
+  "account.returnStatusCancelled": "Anulowano",
+  "account.returnStatusCompleted": "Zakończono",
+  "account.returnStatusInTransit": "W drodze",
+  "account.returnStatusPending": "Oczekuje",
+  "account.returnStatusProcessing": "W trakcie realizacji",
+  "account.returnStatusReceived": "Otrzymano",
+  "account.returnStatusRejected": "Odrzucono",
+  "account.returnStatusRequested": "Zgłoszono",
+  "account.returnTypeRefundShort": "Zwrot pieniędzy",
+  "account.returnWindowNotice": "Zwroty są przyjmowane w ciągu {0} dni od złożenia zamówienia.",
+  "account.updateReturnTracking": "Zaktualizuj śledzenie zwrotu"
 }

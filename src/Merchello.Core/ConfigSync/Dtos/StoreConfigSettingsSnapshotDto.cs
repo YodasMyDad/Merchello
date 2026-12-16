@@ -24,4 +24,5 @@ public class StoreConfigSettingsSnapshotDto
     public string MeasurementSystem { get; set; } = "Metric";
     public bool? HeadlessCatalogRequireApiKey { get; set; }
     public MerchelloStoreReviewsSettings? Reviews { get; set; }
+    public MerchelloStoreReturnsSettings? Returns { get; set; }
 }

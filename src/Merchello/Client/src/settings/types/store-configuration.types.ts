@@ -8,6 +8,7 @@ import type {
   StoreConfigurationMcpDto,
   StoreConfigurationOrderTermsDto,
   StoreConfigurationPoliciesDto,
+  StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
   StoreConfigurationStorePanelDto,
   StoreConfigurationUcpDto,
@@ -25,6 +26,7 @@ export type {
   StoreConfigurationEmailThemeDto,
   StoreConfigurationUcpDto,
   StoreConfigurationMcpDto,
+  StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
 };
 

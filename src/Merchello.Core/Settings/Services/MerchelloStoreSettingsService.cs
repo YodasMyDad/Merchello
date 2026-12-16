@@ -120,6 +120,7 @@ public class MerchelloStoreSettingsService(
         var ucpSection = store.Ucp ?? new MerchelloStoreUcpSettings();
         var mcpSection = store.Mcp ?? new MerchelloStoreMcpSettings();
         var reviewsSection = store.Reviews ?? new MerchelloStoreReviewsSettings();
+        var returnsSection = store.Returns ?? new MerchelloStoreReturnsSettings();
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
             policiesSection.TermsUrl,
@@ -239,7 +240,8 @@ public class MerchelloStoreSettingsService(
             Policies = runtimePolicies,
             Ucp = runtimeUcp,
             Mcp = CloneMcpSettings(mcpSection),
-            Reviews = CloneReviewsSettings(reviewsSection)
+            Reviews = CloneReviewsSettings(reviewsSection),
+            Returns = CloneReturnsSettings(returnsSection)
         };
 
         RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
@@ -1039,6 +1041,7 @@ public class MerchelloStoreSettingsService(
         var ucp = store.Ucp;
         var mcp = store.Mcp ?? new MerchelloStoreMcpSettings();
         var reviews = store.Reviews ?? new MerchelloStoreReviewsSettings();
+        var returns = store.Returns ?? new MerchelloStoreReturnsSettings();
         var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
@@ -1207,6 +1210,18 @@ public class MerchelloStoreSettingsService(
                 ReminderDelayDays = Math.Clamp(reviews.ReminderDelayDays, 1, 90),
                 RequireMarketingConsent = reviews.RequireMarketingConsent,
                 DefaultSort = reviews.DefaultSort
+            },
+            Returns = new StoreConfigurationReturnsDto
+            {
+                EnableCustomerSelfServiceReturns = returns.EnableCustomerSelfServiceReturns,
+                ReturnWindowDays = Math.Clamp(returns.ReturnWindowDays, 0, 3650),
+                RequireShippedForSelfService = returns.RequireShippedForSelfService,
+                DefaultRestockingFeePercentage = Math.Clamp(returns.DefaultRestockingFeePercentage, 0m, 100m),
+                AllowRefundResolution = returns.AllowRefundResolution,
+                AllowStoreCreditResolution = returns.AllowStoreCreditResolution,
+                AllowExchangeResolution = returns.AllowExchangeResolution,
+                AutoRestockResellableByDefault = returns.AutoRestockResellableByDefault,
+                ReturnAddressOverride = returns.ReturnAddressOverride
             }
         };
     }
@@ -1559,6 +1574,33 @@ public class MerchelloStoreSettingsService(
             if (reviews.ReminderDelayDays is < 1 or > 90)
             {
                 result.AddErrorMessage("Review reminder delay must be between 1 and 90 days.");
+            }
+        }
+
+        var returns = configuration.Returns;
+        if (returns != null)
+        {
+            if (returns.ReturnWindowDays is < 0 or > 3650)
+            {
+                result.AddErrorMessage("Return window must be between 0 and 3,650 days (0 = unlimited).");
+            }
+
+            if (returns.DefaultRestockingFeePercentage is < 0m or > 100m)
+            {
+                result.AddErrorMessage("Default restocking fee percentage must be between 0 and 100.");
+            }
+
+            if (returns.EnableCustomerSelfServiceReturns &&
+                !returns.AllowRefundResolution &&
+                !returns.AllowStoreCreditResolution &&
+                !returns.AllowExchangeResolution)
+            {
+                result.AddErrorMessage("Enable at least one return resolution type (Refund, Store Credit, or Exchange) when customer self-service returns are enabled.");
+            }
+
+            if (!string.IsNullOrEmpty(returns.ReturnAddressOverride) && returns.ReturnAddressOverride.Trim().Length > 2000)
+            {
+                result.AddErrorMessage("Return address override cannot exceed 2,000 characters.");
             }
         }
     }
@@ -1941,6 +1983,22 @@ public class MerchelloStoreSettingsService(
                 DefaultSort = configuration.Reviews.DefaultSort
             };
         }
+
+        if (configuration.Returns != null)
+        {
+            store.Returns = new MerchelloStoreReturnsSettings
+            {
+                EnableCustomerSelfServiceReturns = configuration.Returns.EnableCustomerSelfServiceReturns,
+                ReturnWindowDays = Math.Clamp(configuration.Returns.ReturnWindowDays, 0, 3650),
+                RequireShippedForSelfService = configuration.Returns.RequireShippedForSelfService,
+                DefaultRestockingFeePercentage = Math.Clamp(configuration.Returns.DefaultRestockingFeePercentage, 0m, 100m),
+                AllowRefundResolution = configuration.Returns.AllowRefundResolution,
+                AllowStoreCreditResolution = configuration.Returns.AllowStoreCreditResolution,
+                AllowExchangeResolution = configuration.Returns.AllowExchangeResolution,
+                AutoRestockResellableByDefault = configuration.Returns.AutoRestockResellableByDefault,
+                ReturnAddressOverride = NullIfWhiteSpace(configuration.Returns.ReturnAddressOverride)
+            };
+        }
     }
 
     private static LogoPosition ParseLogoPosition(string? value)
@@ -2265,6 +2323,27 @@ public class MerchelloStoreSettingsService(
             ReminderDelayDays = Math.Clamp(source.ReminderDelayDays, 1, 90),
             RequireMarketingConsent = source.RequireMarketingConsent,
             DefaultSort = source.DefaultSort
+        };
+    }
+
+    private static MerchelloStoreReturnsSettings CloneReturnsSettings(MerchelloStoreReturnsSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreReturnsSettings();
+        }
+
+        return new MerchelloStoreReturnsSettings
+        {
+            EnableCustomerSelfServiceReturns = source.EnableCustomerSelfServiceReturns,
+            ReturnWindowDays = Math.Clamp(source.ReturnWindowDays, 0, 3650),
+            RequireShippedForSelfService = source.RequireShippedForSelfService,
+            DefaultRestockingFeePercentage = Math.Clamp(source.DefaultRestockingFeePercentage, 0m, 100m),
+            AllowRefundResolution = source.AllowRefundResolution,
+            AllowStoreCreditResolution = source.AllowStoreCreditResolution,
+            AllowExchangeResolution = source.AllowExchangeResolution,
+            AutoRestockResellableByDefault = source.AutoRestockResellableByDefault,
+            ReturnAddressOverride = source.ReturnAddressOverride
         };
     }
 

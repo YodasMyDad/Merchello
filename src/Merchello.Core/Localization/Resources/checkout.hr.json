@@ -723,5 +723,22 @@
   "account.returns": "Povrati",
   "account.saveTracking": "Spremi praćenje",
   "account.submitReturnRequest": "Pošalji zahtjev za povrat",
-  "account.submitReturnTracking": "Dodaj praćenje povrata"
+  "account.submitReturnTracking": "Dodaj praćenje povrata",
+  "account.cancelReturnReasonPlaceholder": "Opcionalni razlog otkazivanja...",
+  "account.returnCancellationReason": "Razlog otkazivanja: {0}",
+  "account.returnCancelledByCustomer": "Otkazao kupac",
+  "account.returnEstimatedRefund": "Procijenjeni povrat",
+  "account.returnNoReasonsAvailable": "Povrati se trenutno ne mogu poslati jer nisu konfigurirani razlozi povrata.",
+  "account.returnStatusApproved": "Odobreno",
+  "account.returnStatusCancelled": "Otkazano",
+  "account.returnStatusCompleted": "Dovršeno",
+  "account.returnStatusInTransit": "U tranzitu",
+  "account.returnStatusPending": "Na čekanju",
+  "account.returnStatusProcessing": "U obradi",
+  "account.returnStatusReceived": "Primljeno",
+  "account.returnStatusRejected": "Odbijeno",
+  "account.returnStatusRequested": "Zatraženo",
+  "account.returnTypeRefundShort": "Povrat novca",
+  "account.returnWindowNotice": "Povrati se prihvaćaju unutar {0} dana od kreiranja narudžbe.",
+  "account.updateReturnTracking": "Ažuriraj praćenje povrata"
 }

@@ -723,5 +723,22 @@
   "account.returns": "退貨",
   "account.saveTracking": "儲存追蹤資訊",
   "account.submitReturnRequest": "提交退貨申請",
-  "account.submitReturnTracking": "新增退貨追蹤資訊"
+  "account.submitReturnTracking": "新增退貨追蹤資訊",
+  "account.cancelReturnReasonPlaceholder": "選填的取消原因...",
+  "account.returnCancellationReason": "取消原因：{0}",
+  "account.returnCancelledByCustomer": "客戶已取消",
+  "account.returnEstimatedRefund": "預估退款金額",
+  "account.returnNoReasonsAvailable": "由於尚未設定退貨原因，目前無法提交退貨申請。",
+  "account.returnStatusApproved": "已核准",
+  "account.returnStatusCancelled": "已取消",
+  "account.returnStatusCompleted": "已完成",
+  "account.returnStatusInTransit": "退回途中",
+  "account.returnStatusPending": "待處理",
+  "account.returnStatusProcessing": "處理中",
+  "account.returnStatusReceived": "已收貨",
+  "account.returnStatusRejected": "已拒絕",
+  "account.returnStatusRequested": "已申請",
+  "account.returnTypeRefundShort": "退款",
+  "account.returnWindowNotice": "下單後 {0} 天內接受退貨。",
+  "account.updateReturnTracking": "更新退貨物流追蹤"
 }

@@ -2768,6 +2768,18 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.HasIndex("GiftCardId");
 
+                    b.HasIndex("ReturnId");
+
+                    b.HasIndex("ReturnId", "TransactionType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCardTransactions_ReturnId_Type")
+                        .HasFilter("[ReturnId] IS NOT NULL");
+
+                    b.HasIndex("GiftCardId", "TransactionType", "TransactionReference")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCardTransactions_Card_Type_Ref")
+                        .HasFilter("[TransactionReference] IS NOT NULL");
+
                     b.ToTable("merchelloGiftCardTransactions", (string)null);
                 });
 
@@ -4904,6 +4916,14 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
                         .HasMaxLength(3)
@@ -4927,6 +4947,9 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("DateCreated")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DateInTransit")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("DateReceived")
@@ -5111,7 +5134,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("nvarchar(1000)");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
@@ -5126,7 +5148,24 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturnReasons_Name_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.HasIndex("StoreId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturnReasons_StoreId_Name")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloReturnReasons", (string)null);
                 });
@@ -5574,6 +5613,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("Returns")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("ReturnsJson");
 
                     b.Property<string>("Reviews")
                         .IsRequired()

@@ -2763,6 +2763,18 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("GiftCardId");
 
+                    b.HasIndex("ReturnId");
+
+                    b.HasIndex("ReturnId", "TransactionType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCardTransactions_ReturnId_Type")
+                        .HasFilter("[ReturnId] IS NOT NULL");
+
+                    b.HasIndex("GiftCardId", "TransactionType", "TransactionReference")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloGiftCardTransactions_Card_Type_Ref")
+                        .HasFilter("[TransactionReference] IS NOT NULL");
+
                     b.ToTable("merchelloGiftCardTransactions", (string)null);
                 });
 
@@ -4899,6 +4911,14 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<string>("CurrencyCode")
                         .IsRequired()
                         .HasMaxLength(3)
@@ -4922,6 +4942,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("DateCreated")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DateInTransit")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("DateReceived")
@@ -5106,7 +5129,6 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
 
@@ -5121,7 +5143,24 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturnReasons_Name_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.HasIndex("StoreId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloReturnReasons_StoreId_Name")
+                        .HasFilter("[StoreId] IS NOT NULL");
 
                     b.ToTable("merchelloReturnReasons", (string)null);
                 });
@@ -5569,6 +5608,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("Returns")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("ReturnsJson");
 
                     b.Property<string>("Reviews")
                         .IsRequired()

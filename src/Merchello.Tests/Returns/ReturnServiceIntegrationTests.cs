@@ -549,6 +549,7 @@ public class ReturnServiceIntegrationTests : IClassFixture<ServiceTestFixture>
         storeBInvoice.StoreId = storeB.Id;
         var storeBOrder = builder.CreateOrder(storeBInvoice, warehouse, shippingOption, OrderStatus.Completed);
         var storeBLineItem = builder.CreateLineItem(storeBOrder, name: "Store B Hat", quantity: 1, amount: 60m, isTaxable: false, taxRate: 0m);
+        builder.CreatePayment(storeBInvoice, amount: 60m, currencyCode: "USD");
 
         var legacyReturn = new Return
         {
@@ -566,7 +567,7 @@ public class ReturnServiceIntegrationTests : IClassFixture<ServiceTestFixture>
         await builder.SaveChangesAsync();
         _fixture.DbContext.ChangeTracker.Clear();
 
-        var reason = await EnsureReasonAsync("Changed mind");
+        var storeAReason = await EnsureReasonAsync("Changed mind");
 
         // Under Default Store A: legacy null-StoreId return IS visible and actionable
         using (_storeContext.BeginScope(storeA!.Id, storeA.StoreKey, isDefaultStore: true))
@@ -582,6 +583,27 @@ public class ReturnServiceIntegrationTests : IClassFixture<ServiceTestFixture>
             var crossStoreFetch = await _returnService.GetReturnAsync(legacyReturn.Id);
             crossStoreFetch.ShouldBeNull();
 
+            // Using Store A's ReturnReason inside Store B MUST be rejected
+            var crossStoreReasonRes = await _returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
+            {
+                InvoiceId = storeBInvoice.Id,
+                ReturnType = ReturnType.Refund,
+                LineItems =
+                [
+                    new CreateReturnLineItemParameters
+                    {
+                        OriginalLineItemId = storeBLineItem.Id,
+                        QuantityRequested = 1,
+                        ReturnReasonId = storeAReason.Id
+                    }
+                ]
+            });
+            crossStoreReasonRes.Success.ShouldBeFalse();
+
+            // Store B can create its own ReturnReason with the exact same name (paired filtered unique index)
+            var storeBReason = await EnsureReasonAsync("Changed mind");
+            storeBReason.StoreId.ShouldBe(storeB.Id);
+
             // Create Store B return and verify Store A cannot see it
             var storeBReturnRes = await _returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
             {
@@ -593,7 +615,7 @@ public class ReturnServiceIntegrationTests : IClassFixture<ServiceTestFixture>
                     {
                         OriginalLineItemId = storeBLineItem.Id,
                         QuantityRequested = 1,
-                        ReturnReasonId = reason.Id
+                        ReturnReasonId = storeBReason.Id
                     }
                 ]
             });

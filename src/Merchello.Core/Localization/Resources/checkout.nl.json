@@ -723,5 +723,22 @@
   "account.returns": "Retouren",
   "account.saveTracking": "Tracking opslaan",
   "account.submitReturnRequest": "Retourverzoek indienen",
-  "account.submitReturnTracking": "Retourtracking toevoegen"
+  "account.submitReturnTracking": "Retourtracking toevoegen",
+  "account.cancelReturnReasonPlaceholder": "Optionele reden voor annulering...",
+  "account.returnCancellationReason": "Reden van annulering: {0}",
+  "account.returnCancelledByCustomer": "Geannuleerd door klant",
+  "account.returnEstimatedRefund": "Geschatte terugbetaling",
+  "account.returnNoReasonsAvailable": "Retouren kunnen momenteel niet worden ingediend omdat er geen retourredenen zijn geconfigureerd.",
+  "account.returnStatusApproved": "Goedgekeurd",
+  "account.returnStatusCancelled": "Geannuleerd",
+  "account.returnStatusCompleted": "Voltooid",
+  "account.returnStatusInTransit": "Onderweg",
+  "account.returnStatusPending": "In afwachting",
+  "account.returnStatusProcessing": "In behandeling",
+  "account.returnStatusReceived": "Ontvangen",
+  "account.returnStatusRejected": "Afgewezen",
+  "account.returnStatusRequested": "Aangevraagd",
+  "account.returnTypeRefundShort": "Terugbetaling",
+  "account.returnWindowNotice": "Retouren worden geaccepteerd binnen {0} dagen na het plaatsen van de bestelling.",
+  "account.updateReturnTracking": "Retourtracking bijwerken"
 }

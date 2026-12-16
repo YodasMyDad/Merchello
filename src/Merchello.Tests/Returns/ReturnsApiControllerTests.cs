@@ -98,7 +98,7 @@ public class ReturnsApiControllerTests : IClassFixture<ServiceTestFixture>
 
         var mockRefundAuth = new Mock<IRefundAuthorizationService>();
         mockRefundAuth
-            .Setup(s => s.AuthorizeRefundAsync(It.IsAny<AuthorizeRefundParameters>(), It.IsAny<CancellationToken>()))
+            .Setup(s => s.AuthorizeInvoiceSettlementAsync(It.IsAny<AuthorizeInvoiceSettlementParameters>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new RefundAuthorizationDecision
             {
                 IsAllowed = false,

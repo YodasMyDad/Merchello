@@ -723,5 +723,22 @@
   "account.returns": "المرتجعات",
   "account.saveTracking": "حفظ التتبع",
   "account.submitReturnRequest": "إرسال طلب الإرجاع",
-  "account.submitReturnTracking": "إضافة تتبع الإرجاع"
+  "account.submitReturnTracking": "إضافة تتبع الإرجاع",
+  "account.cancelReturnReasonPlaceholder": "سبب اختياري للإلغاء...",
+  "account.returnCancellationReason": "سبب الإلغاء: {0}",
+  "account.returnCancelledByCustomer": "ألغاه العميل",
+  "account.returnEstimatedRefund": "الاسترداد المقدر",
+  "account.returnNoReasonsAvailable": "لا يمكن إرسال المرتجعات حالياً لعدم تكوين أسباب الإرجاع.",
+  "account.returnStatusApproved": "تمت الموافقة",
+  "account.returnStatusCancelled": "ملغى",
+  "account.returnStatusCompleted": "مكتمل",
+  "account.returnStatusInTransit": "قيد الشحن",
+  "account.returnStatusPending": "قيد الانتظار",
+  "account.returnStatusProcessing": "قيد المعالجة",
+  "account.returnStatusReceived": "تم الاستلام",
+  "account.returnStatusRejected": "مرفوض",
+  "account.returnStatusRequested": "مطلوب",
+  "account.returnTypeRefundShort": "استرداد",
+  "account.returnWindowNotice": "تُقبل المرتجعات خلال {0} يوماً من تقديم الطلب.",
+  "account.updateReturnTracking": "تحديث تتبع الإرجاع"
 }

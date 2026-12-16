@@ -723,5 +723,22 @@
   "account.returns": "Повернення",
   "account.saveTracking": "Зберегти відстеження",
   "account.submitReturnRequest": "Надіслати запит на повернення",
-  "account.submitReturnTracking": "Додати трек-номер повернення"
+  "account.submitReturnTracking": "Додати трек-номер повернення",
+  "account.cancelReturnReasonPlaceholder": "Необов'язкова причина скасування...",
+  "account.returnCancellationReason": "Причина скасування: {0}",
+  "account.returnCancelledByCustomer": "Скасовано клієнтом",
+  "account.returnEstimatedRefund": "Орієнтовне повернення",
+  "account.returnNoReasonsAvailable": "Зараз неможливо подати повернення, оскільки не налаштовано причин повернення.",
+  "account.returnStatusApproved": "Схвалено",
+  "account.returnStatusCancelled": "Скасовано",
+  "account.returnStatusCompleted": "Завершено",
+  "account.returnStatusInTransit": "У дорозі",
+  "account.returnStatusPending": "Очікує",
+  "account.returnStatusProcessing": "В обробці",
+  "account.returnStatusReceived": "Отримано",
+  "account.returnStatusRejected": "Відхилено",
+  "account.returnStatusRequested": "Запитано",
+  "account.returnTypeRefundShort": "Повернення коштів",
+  "account.returnWindowNotice": "Повернення приймаються протягом {0} днів із моменту оформлення замовлення.",
+  "account.updateReturnTracking": "Оновити відстеження повернення"
 }

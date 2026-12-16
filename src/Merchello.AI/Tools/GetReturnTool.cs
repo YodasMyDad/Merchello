@@ -99,6 +99,7 @@ public sealed class GetReturnTool(
             dateRequestedUtc = ret.DateRequested,
             dateApprovedUtc = ret.DateApproved,
             dateRejectedUtc = ret.DateRejected,
+            dateInTransitUtc = ret.DateInTransit,
             dateReceivedUtc = ret.DateReceived,
             dateCompletedUtc = ret.DateCompleted,
             dateCancelledUtc = ret.DateCancelled,

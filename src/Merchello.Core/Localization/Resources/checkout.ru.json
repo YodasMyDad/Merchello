@@ -723,5 +723,22 @@
   "account.returns": "Возвраты",
   "account.saveTracking": "Сохранить трек-номер",
   "account.submitReturnRequest": "Отправить запрос на возврат",
-  "account.submitReturnTracking": "Добавить отслеживание возврата"
+  "account.submitReturnTracking": "Добавить отслеживание возврата",
+  "account.cancelReturnReasonPlaceholder": "Необязательная причина отмены...",
+  "account.returnCancellationReason": "Причина отмены: {0}",
+  "account.returnCancelledByCustomer": "Отменено клиентом",
+  "account.returnEstimatedRefund": "Ориентировочная сумма возврата",
+  "account.returnNoReasonsAvailable": "Сейчас невозможно оформить возврат, так как причины возврата не настроены.",
+  "account.returnStatusApproved": "Одобрено",
+  "account.returnStatusCancelled": "Отменено",
+  "account.returnStatusCompleted": "Завершено",
+  "account.returnStatusInTransit": "В пути",
+  "account.returnStatusPending": "Ожидает",
+  "account.returnStatusProcessing": "В обработке",
+  "account.returnStatusReceived": "Получено",
+  "account.returnStatusRejected": "Отклонено",
+  "account.returnStatusRequested": "Запрошено",
+  "account.returnTypeRefundShort": "Возврат средств",
+  "account.returnWindowNotice": "Возврат принимается в течение {0} дней с момента оформления заказа.",
+  "account.updateReturnTracking": "Обновить отслеживание возврата"
 }

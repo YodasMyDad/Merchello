@@ -8,6 +8,7 @@ public class ReturnLineItemDto
     public Guid OriginalLineItemId { get; set; }
     public Guid? ProductId { get; set; }
     public Guid? WarehouseId { get; set; }
+    public string? WarehouseName { get; set; }
     public string? Sku { get; set; }
     public string? Name { get; set; }
     public int QuantityRequested { get; set; }
@@ -23,5 +24,6 @@ public class ReturnLineItemDto
     public ReturnLineItemCondition Condition { get; set; }
     public string ConditionLabel { get; set; } = string.Empty;
     public bool ShouldRestock { get; set; }
+    public bool IsOrderShipped { get; set; }
     public bool CanRestock { get; set; }
 }

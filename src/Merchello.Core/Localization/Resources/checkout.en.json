@@ -723,5 +723,22 @@
   "account.returns": "Returns",
   "account.saveTracking": "Save Tracking",
   "account.submitReturnRequest": "Submit Return Request",
-  "account.submitReturnTracking": "Add Return Tracking"
+  "account.submitReturnTracking": "Add Return Tracking",
+  "account.cancelReturnReasonPlaceholder": "Optional reason for cancelling...",
+  "account.returnCancellationReason": "Cancellation reason: {0}",
+  "account.returnCancelledByCustomer": "Cancelled by customer",
+  "account.returnEstimatedRefund": "Estimated refund",
+  "account.returnNoReasonsAvailable": "Returns cannot be submitted right now because no return reasons are configured.",
+  "account.returnStatusApproved": "Approved",
+  "account.returnStatusCancelled": "Cancelled",
+  "account.returnStatusCompleted": "Completed",
+  "account.returnStatusInTransit": "In Transit",
+  "account.returnStatusPending": "Pending",
+  "account.returnStatusProcessing": "Processing",
+  "account.returnStatusReceived": "Received",
+  "account.returnStatusRejected": "Rejected",
+  "account.returnStatusRequested": "Requested",
+  "account.returnTypeRefundShort": "Refund",
+  "account.returnWindowNotice": "Returns are accepted within {0} days of order placement.",
+  "account.updateReturnTracking": "Update Return Tracking"
 }

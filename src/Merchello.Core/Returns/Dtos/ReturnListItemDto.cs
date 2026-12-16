@@ -5,6 +5,8 @@ namespace Merchello.Core.Returns.Dtos;
 public class ReturnListItemDto
 {
     public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
+    public string? StoreName { get; set; }
     public Guid InvoiceId { get; set; }
     public string InvoiceNumber { get; set; } = string.Empty;
     public Guid CustomerId { get; set; }

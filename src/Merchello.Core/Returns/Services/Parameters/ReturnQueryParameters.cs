@@ -15,4 +15,9 @@ public class ReturnQueryParameters
     public string? SortDirection { get; init; }
     public int Page { get; init; } = 1;
     public int PageSize { get; init; } = 25;
+
+    /// <summary>
+    /// When false, search term matching excludes customer billing email addresses (used by AI/MCP tools when caller lacks PII permission).
+    /// </summary>
+    public bool CanSearchCustomerEmail { get; init; } = true;
 }

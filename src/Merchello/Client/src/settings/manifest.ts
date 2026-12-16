@@ -2,6 +2,18 @@
 import { MERCHELLO_ROOT_ENTITY_TYPE } from "@tree/types/tree.types.js";
 
 export const manifests: Array<UmbExtensionManifest> = [
+  {
+    type: "modal",
+    alias: "Merchello.ReturnReason.Modal",
+    name: "Merchello Return Reason Modal",
+    js: () => import("@settings/modals/return-reason-modal.element.js"),
+  },
+  {
+    type: "modal",
+    alias: "Merchello.CustomOrderStatus.Modal",
+    name: "Merchello Custom Order Status Modal",
+    js: () => import("@settings/modals/custom-order-status-modal.element.js"),
+  },
   // Workspace for root (when clicking "Merchello" in tree)
   {
     type: "workspace",

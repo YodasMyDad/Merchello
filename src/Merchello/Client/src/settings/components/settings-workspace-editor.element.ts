@@ -14,6 +14,9 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
   @state()
   private _canSave = false;
 
+  @state()
+  private _showFooter = true;
+
   #permissions = new MerchelloPermissionsController(this);
   #storeController = new MerchelloActiveStoreController(this);
 
@@ -29,9 +32,10 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
     window.removeEventListener("merchello:store-changed", this.#onStoreChanged);
   }
 
-  #onSaveStateChange = (e: CustomEvent<{ isSaving: boolean; canSave: boolean }>): void => {
+  #onSaveStateChange = (e: CustomEvent<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }>): void => {
     this._isSaving = e.detail.isSaving;
     this._canSave = e.detail.canSave;
+    this._showFooter = e.detail.showFooter ?? true;
   };
 
   #onStoreChanged = (): void => {
@@ -61,7 +65,7 @@ export class MerchelloSettingsWorkspaceEditorElement extends UmbLitElement {
             activeStore.displayName,
           )
         : localizeTerm(this, "merchello_storeSettings", "Store Settings");
-    const showSaveFooter = canWriteSettings && !(isMultiStore && isAllStores);
+    const showSaveFooter = this._showFooter && canWriteSettings && !(isMultiStore && isAllStores);
     const saveButtonText = this._isSaving
       ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
       : isMultiStore && activeStore

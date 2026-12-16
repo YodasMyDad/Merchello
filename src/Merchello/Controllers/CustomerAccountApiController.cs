@@ -610,14 +610,22 @@ public class CustomerAccountApiController(
     [HttpGet("returns")]
     [ProducesResponseType<List<CustomerReturnDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> GetReturns(CancellationToken ct = default)
+    public async Task<IActionResult> GetReturns(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
         if (customer == null) return Unauthorized(new { error = "Sign in required." });
         if (returnService == null) return Ok(new List<CustomerReturnDto>());
 
-        var returns = await returnService.GetReturnsForCustomerAsync(customer.Id, ct);
-        return Ok(returns.Select(MapCustomerReturn).ToList());
+        var paged = await returnService.QueryReturnsAsync(new ReturnQueryParameters
+        {
+            CustomerId = customer.Id,
+            Page = Math.Max(1, page),
+            PageSize = Math.Clamp(pageSize, 1, 100)
+        }, ct);
+        return Ok(paged.Items.Select(MapCustomerReturn).ToList());
     }
 
     [HttpGet("returns/{id:guid}")]
@@ -659,7 +667,7 @@ public class CustomerAccountApiController(
     }
 
     [HttpGet("orders/{invoiceId:guid}/return-eligibility")]
-    [ProducesResponseType<ReturnEligibilityDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<CustomerReturnEligibilityDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetOrderReturnEligibility(Guid invoiceId, CancellationToken ct = default)
@@ -672,12 +680,16 @@ public class CustomerAccountApiController(
         var orderDetail = await customerAccountService.GetOrderDetailAsync(customer.Id, invoiceId, ct);
         if (orderDetail == null) return NotFound();
 
-        var eligibility = await returnService.GetReturnEligibilityAsync(invoiceId, ct);
+        var eligibility = await returnService.GetReturnEligibilityAsync(new GetReturnEligibilityParameters
+        {
+            InvoiceId = invoiceId,
+            IsCustomerSelfService = true
+        }, ct);
         var symbol = !string.IsNullOrWhiteSpace(eligibility.CurrencySymbol)
             ? eligibility.CurrencySymbol
             : (currencyService?.GetCurrency(eligibility.CurrencyCode).Symbol ?? "$");
 
-        return Ok(new ReturnEligibilityDto
+        return Ok(new CustomerReturnEligibilityDto
         {
             InvoiceId = eligibility.InvoiceId,
             InvoiceNumber = eligibility.InvoiceNumber,
@@ -686,20 +698,16 @@ public class CustomerAccountApiController(
             CurrencyCode = eligibility.CurrencyCode,
             CurrencySymbol = symbol,
             PricesIncludeTax = eligibility.PricesIncludeTax,
-            RemainingRefundablePaymentAmount = eligibility.RemainingRefundablePaymentAmount,
-            FormattedRemainingRefundablePaymentAmount = FormatCustomerMoney(eligibility.RemainingRefundablePaymentAmount, symbol),
-            LineItems = eligibility.LineItems.Select(li => new ReturnLineItemEligibilityDto
+            ReturnWindowDays = eligibility.ReturnWindowDays,
+            AllowedReturnTypes = eligibility.AllowedReturnTypes,
+            LineItems = eligibility.LineItems.Select(li => new CustomerReturnLineItemEligibilityDto
             {
                 LineItemId = li.LineItemId,
-                OrderId = li.OrderId,
-                ProductId = li.ProductId,
-                WarehouseId = li.WarehouseId,
                 Sku = li.Sku,
                 Name = li.Name,
                 QuantityOrdered = li.QuantityOrdered,
                 QuantityAlreadyReturned = li.QuantityAlreadyReturned,
                 QuantityReturnable = li.QuantityReturnable,
-                UnitPrice = li.UnitPrice,
                 EffectiveRefundableUnitAmount = li.EffectiveRefundableUnitAmount,
                 FormattedEffectiveRefundableUnitAmount = FormatCustomerMoney(li.EffectiveRefundableUnitAmount, symbol),
                 IsEligible = li.IsEligible,
@@ -738,7 +746,7 @@ public class CustomerAccountApiController(
             CustomerNotes = dto.CustomerNotes,
             IsCustomerSelfService = true,
             AutoApprove = false,
-            LineItems = dto.LineItems.Select(li => new CreateReturnLineItemParameters
+            LineItems = (dto.LineItems ?? []).Select(li => new CreateReturnLineItemParameters
             {
                 OriginalLineItemId = li.OriginalLineItemId,
                 QuantityRequested = li.QuantityRequested,
@@ -857,6 +865,7 @@ public class CustomerAccountApiController(
             DateRequested = ret.DateRequested,
             DateApproved = ret.DateApproved,
             DateRejected = ret.DateRejected,
+            DateInTransit = ret.DateInTransit,
             DateReceived = ret.DateReceived,
             DateCompleted = ret.DateCompleted,
             DateCancelled = ret.DateCancelled,

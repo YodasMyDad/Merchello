@@ -53,5 +53,8 @@
   "account.selectRegion": "Select state / region (optional)",
   "account.regionPlaceholder": "State / Region (optional)",
   "account.returnCancelNetworkError": "Network error canceling return request.",
-  "account.returnCancelled": "Return request canceled."
+  "account.returnCancelled": "Return request canceled.",
+  "account.cancelReturnReasonPlaceholder": "Optional reason for canceling...",
+  "account.returnCancelledByCustomer": "Canceled by customer",
+  "account.returnStatusCancelled": "Canceled"
 }

@@ -688,9 +688,14 @@ public class CustomerPrivacyService(
                     .OrderByDescending(d => d.DateCreatedUtc)
                     .ToList();
 
-                var returns = await db.Returns.AsNoTracking()
+                var returnEntities = await db.Returns.AsNoTracking()
+                    .Include(r => r.LineItems!)
+                        .ThenInclude(li => li.ReturnReason)
                     .Where(r => r.CustomerId == customer.Id)
                     .OrderByDescending(r => r.DateRequested)
+                    .ToListAsync(ct);
+
+                var returns = returnEntities
                     .Select(r => new DsarReturnDto
                     {
                         Id = r.Id,
@@ -705,9 +710,20 @@ public class CustomerPrivacyService(
                         Carrier = r.Carrier,
                         TrackingNumber = r.TrackingNumber,
                         DateRequestedUtc = r.DateRequested,
-                        DateCompletedUtc = r.DateCompleted
+                        DateInTransitUtc = r.DateInTransit,
+                        DateCompletedUtc = r.DateCompleted,
+                        LineItems = (r.LineItems ?? []).Select(li => new DsarReturnLineItemDto
+                        {
+                            Id = li.Id,
+                            Sku = li.Sku,
+                            Name = li.Name,
+                            QuantityRequested = li.QuantityRequested,
+                            QuantityReceived = li.QuantityReceived,
+                            ReturnReasonName = li.ReturnReason?.Name,
+                            CustomerComments = li.CustomerComments
+                        }).ToList()
                     })
-                    .ToListAsync(ct);
+                    .ToList();
 
                 var subscriptions = await db.Subscriptions.AsNoTracking()
                     .Where(s => s.CustomerId == customer.Id)

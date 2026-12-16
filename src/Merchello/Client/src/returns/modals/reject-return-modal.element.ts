@@ -24,7 +24,8 @@ export class MerchelloRejectReturnModalElement extends UmbModalBaseElement<
     this._staffNotes = this.data?.returnData?.staffNotes ?? "";
   }
 
-  private async _handleSubmit(): Promise<void> {
+  private async _handleSubmit(e: Event): Promise<void> {
+    e.preventDefault();
     const ret = this.data?.returnData;
     if (this._isSaving || !ret) return;
 
@@ -71,62 +72,75 @@ export class MerchelloRejectReturnModalElement extends UmbModalBaseElement<
 
     return html`
       <umb-body-layout headline=${headline}>
-        <div class="modal-body">
+        <div id="main">
           ${this._errorMessage
             ? html`<div class="error-banner" role="alert"><uui-icon name="icon-alert"></uui-icon><span>${this._errorMessage}</span></div>`
             : nothing}
 
-          <uui-form-layout-item>
-            <uui-label slot="label" required>
-              ${localizeTerm(this, "merchelloReturns_rejectionReasonLabel", "Rejection Reason (Visible to Customer)")}
-            </uui-label>
-            <uui-textarea
-              label=${localizeTerm(this, "merchelloReturns_rejectionReasonLabel", "Rejection Reason (Visible to Customer)")}
-              placeholder=${localizeTerm(
-                this,
-                "merchelloReturns_rejectionReasonPlaceholder",
-                "Explain why this return cannot be approved...",
-              )}
-              .value=${this._rejectionReason}
-              @input=${(e: Event) => {
-                this._rejectionReason = (e.target as HTMLTextAreaElement).value;
-                this._errorMessage = null;
-              }}
-            ></uui-textarea>
-          </uui-form-layout-item>
+          <uui-box>
+            <uui-form>
+              <form id="reject-return-form" @submit=${this._handleSubmit}>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="reject-reason" required>
+                    ${localizeTerm(this, "merchelloReturns_rejectionReasonLabel", "Rejection Reason (Visible to Customer)")}
+                  </uui-label>
+                  <uui-textarea
+                    id="reject-reason"
+                    rows="3"
+                    required
+                    label=${localizeTerm(this, "merchelloReturns_rejectionReasonLabel", "Rejection Reason (Visible to Customer)")}
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloReturns_rejectionReasonPlaceholder",
+                      "Explain why this return cannot be approved...",
+                    )}
+                    .value=${this._rejectionReason}
+                    @input=${(e: Event) => {
+                      this._rejectionReason = (e.target as HTMLTextAreaElement).value;
+                      this._errorMessage = null;
+                    }}
+                  ></uui-textarea>
+                </uui-form-layout-item>
 
-          <uui-form-layout-item>
-            <uui-label slot="label">
-              ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
-            </uui-label>
-            <uui-textarea
-              label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
-              .value=${this._staffNotes}
-              @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
-            ></uui-textarea>
-          </uui-form-layout-item>
+                <uui-form-layout-item>
+                  <uui-label slot="label" for="reject-notes">
+                    ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                  </uui-label>
+                  <uui-textarea
+                    id="reject-notes"
+                    rows="3"
+                    label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                    .value=${this._staffNotes}
+                    @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
+                  ></uui-textarea>
+                </uui-form-layout-item>
+              </form>
+            </uui-form>
+          </uui-box>
         </div>
 
-        <uui-button
-          slot="actions"
-          look="secondary"
-          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-          @click=${this._handleCancel}
-        >
-          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-        </uui-button>
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="danger"
-          label=${localizeTerm(this, "merchelloReturns_rejectReturnButton", "Reject Return")}
-          ?disabled=${this._isSaving || !this._rejectionReason.trim()}
-          @click=${() => void this._handleSubmit()}
-        >
-          ${this._isSaving
-            ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-            : localizeTerm(this, "merchelloReturns_rejectReturnButton", "Reject Return")}
-        </uui-button>
+        <div slot="actions">
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._handleCancel}
+          >
+            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
+          <uui-button
+            type="submit"
+            form="reject-return-form"
+            look="primary"
+            color="danger"
+            label=${localizeTerm(this, "merchelloReturns_rejectReturnButton", "Reject Return")}
+            .state=${this._isSaving ? "waiting" : undefined}
+            ?disabled=${this._isSaving || !this._rejectionReason.trim()}
+          >
+            ${this._isSaving
+              ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+              : localizeTerm(this, "merchelloReturns_rejectReturnButton", "Reject Return")}
+          </uui-button>
+        </div>
       </umb-body-layout>
     `;
   }
@@ -134,17 +148,21 @@ export class MerchelloRejectReturnModalElement extends UmbModalBaseElement<
   static override readonly styles = [
     modalLayoutStyles,
     css`
-      .modal-body {
+      :host {
+        --merchello-modal-min-width: 100%;
+      }
+
+      form {
         display: flex;
         flex-direction: column;
-        gap: var(--uui-size-space-4);
+        gap: var(--uui-size-space-2);
       }
 
       .error-banner {
         display: flex;
         align-items: center;
         gap: var(--uui-size-space-2);
-        padding: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
         border-radius: var(--uui-border-radius);
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);

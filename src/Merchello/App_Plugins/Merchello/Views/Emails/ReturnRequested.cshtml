@@ -1,5 +1,6 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Return
+@using Merchello.Core.Returns.Extensions
 @using Merchello.Email.Extensions
 @model EmailModel<ReturnRequestedNotification>
 @{
@@ -35,12 +36,12 @@
       </tr>
       <tr>
         <td style="padding: 6px 0; color: #666666;">Resolution Type</td>
-        <td style="padding: 6px 0; text-align: right;">@ret.ReturnType</td>
+        <td style="padding: 6px 0; text-align: right;">@ret.ReturnType.GetReturnTypeLabel()</td>
       </tr>
       @foreach (var item in ret.LineItems ?? [])
       {
       <tr>
-        <td style="padding: 6px 0; color: #333333;">@item.Name (@item.Sku)</td>
+        <td style="padding: 6px 0; color: #333333;">@item.Name@(!string.IsNullOrWhiteSpace(item.Sku) ? $" ({item.Sku})" : string.Empty)</td>
         <td style="padding: 6px 0; text-align: right;">Qty @item.QuantityRequested</td>
       </tr>
       }

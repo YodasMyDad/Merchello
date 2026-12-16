@@ -723,5 +723,22 @@
   "account.returns": "החזרות",
   "account.saveTracking": "שמור מעקב",
   "account.submitReturnRequest": "שלח בקשת החזרה",
-  "account.submitReturnTracking": "הוסף פרטי מעקב להחזרה"
+  "account.submitReturnTracking": "הוסף פרטי מעקב להחזרה",
+  "account.cancelReturnReasonPlaceholder": "סיבה אופציונלית לביטול...",
+  "account.returnCancellationReason": "סיבת ביטול: {0}",
+  "account.returnCancelledByCustomer": "בוטל על ידי הלקוח",
+  "account.returnEstimatedRefund": "החזר כספי משוער",
+  "account.returnNoReasonsAvailable": "לא ניתן להגיש החזרות כרגע מאחר שלא הוגדרו סיבות החזרה.",
+  "account.returnStatusApproved": "אושר",
+  "account.returnStatusCancelled": "בוטל",
+  "account.returnStatusCompleted": "הושלם",
+  "account.returnStatusInTransit": "בדרך",
+  "account.returnStatusPending": "ממתין",
+  "account.returnStatusProcessing": "בטיפול",
+  "account.returnStatusReceived": "התקבל",
+  "account.returnStatusRejected": "נדחה",
+  "account.returnStatusRequested": "התבקש",
+  "account.returnTypeRefundShort": "החזר כספי",
+  "account.returnWindowNotice": "החזרות מתקבלות בתוך {0} ימים ממועד ביצוע ההזמנה.",
+  "account.updateReturnTracking": "עדכן מעקב החזרה"
 }

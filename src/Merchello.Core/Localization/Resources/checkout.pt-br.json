@@ -723,5 +723,22 @@
   "account.returns": "Devoluções",
   "account.saveTracking": "Salvar rastreamento",
   "account.submitReturnRequest": "Enviar solicitação de devolução",
-  "account.submitReturnTracking": "Adicionar rastreamento de devolução"
+  "account.submitReturnTracking": "Adicionar rastreamento de devolução",
+  "account.cancelReturnReasonPlaceholder": "Motivo opcional do cancelamento...",
+  "account.returnCancellationReason": "Motivo do cancelamento: {0}",
+  "account.returnCancelledByCustomer": "Cancelado pelo cliente",
+  "account.returnEstimatedRefund": "Reembolso estimado",
+  "account.returnNoReasonsAvailable": "Não é possível enviar devoluções no momento porque nenhum motivo de devolução está configurado.",
+  "account.returnStatusApproved": "Aprovado",
+  "account.returnStatusCancelled": "Cancelado",
+  "account.returnStatusCompleted": "Concluído",
+  "account.returnStatusInTransit": "Em trânsito",
+  "account.returnStatusPending": "Pendente",
+  "account.returnStatusProcessing": "Processando",
+  "account.returnStatusReceived": "Recebido",
+  "account.returnStatusRejected": "Rejeitado",
+  "account.returnStatusRequested": "Solicitado",
+  "account.returnTypeRefundShort": "Reembolso",
+  "account.returnWindowNotice": "Devoluções são aceitas em até {0} dias após a realização do pedido.",
+  "account.updateReturnTracking": "Atualizar rastreamento da devolução"
 }

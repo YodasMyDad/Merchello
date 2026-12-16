@@ -1228,13 +1228,29 @@ public class EmailService(
 
     private async Task<EmailStoreContext> GetStoreContextAsync(CancellationToken ct)
     {
-        var merchello = await GetEffectiveMerchelloSettingsAsync(ct);
-        return BuildStoreContext(merchello);
+        if (_storeSettingsService != null)
+        {
+            try
+            {
+                var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+                return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Failed to resolve DB-backed Merchello settings for email context, falling back to appsettings.");
+            }
+        }
+
+        return BuildStoreContext(merchelloSettings.Value, returnAddressOverride: null);
     }
 
-    private EmailStoreContext BuildStoreContext(MerchelloSettings merchello)
+    private EmailStoreContext BuildStoreContext(MerchelloSettings merchello, string? returnAddressOverride = null)
     {
         var store = merchello.Store ?? _store;
+        var resolvedReturnAddress = !string.IsNullOrWhiteSpace(returnAddressOverride)
+            ? returnAddressOverride.Trim()
+            : (!string.IsNullOrWhiteSpace(store.Address) ? store.Address.Trim() : null);
 
         return new EmailStoreContext
         {
@@ -1244,6 +1260,7 @@ public class EmailService(
             WebsiteUrl = store.WebsiteUrl,
             Phone = store.Phone,
             Address = ParseStoreAddress(store.Address),
+            ReturnAddress = resolvedReturnAddress,
             CurrencyCode = merchello.StoreCurrencyCode,
             CurrencySymbol = merchello.CurrencySymbol
         };

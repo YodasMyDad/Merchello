@@ -12,6 +12,7 @@ import { MERCHELLO_RETURNS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { MerchelloTreeExpansionController } from "@tree/services/tree-expansion.controller.js";
 import type { ReturnDetailDto } from "@returns/types/return.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 export const MERCHELLO_RETURNS_WORKSPACE_ALIAS = "Merchello.Returns.Workspace";
@@ -46,8 +47,16 @@ export class MerchelloReturnsWorkspaceContext
   #loadError = new UmbStringState<string | undefined>(undefined);
   readonly loadError = this.#loadError.asObservable();
 
+  #handleStoreChanged = (): void => {
+    if (this.#returnId) {
+      void this.load(this.#returnId);
+    }
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
+
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
 
     this.#entityContext.setEntityType(MERCHELLO_RETURNS_ENTITY_TYPE);
     this.#entityContext.setUnique("returns");
@@ -154,6 +163,11 @@ export class MerchelloReturnsWorkspaceContext
     if (this.#returnId) {
       await this.load(this.#returnId);
     }
+  }
+
+  override destroy(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    super.destroy();
   }
 
   #setActiveIdentity(id: string): void {

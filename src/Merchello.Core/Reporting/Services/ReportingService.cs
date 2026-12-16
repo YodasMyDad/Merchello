@@ -549,12 +549,14 @@ public class ReportingService(
         }
 
         var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode)
-            .Concat(currentRaw.Refunds.Select(r => r.StoreCurrencyCode));
+            .Concat(currentRaw.Refunds.Select(r => r.StoreCurrencyCode))
+            .Concat(currentRaw.CompletedReturns.Select(r => r.StoreCurrencyCode));
         if (comparisonRaw != null)
         {
             sourceCurrencies = sourceCurrencies
                 .Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode))
-                .Concat(comparisonRaw.Refunds.Select(r => r.StoreCurrencyCode));
+                .Concat(comparisonRaw.Refunds.Select(r => r.StoreCurrencyCode))
+                .Concat(comparisonRaw.CompletedReturns.Select(r => r.StoreCurrencyCode));
         }
 
         var fx = await BuildReportingCurrencyConverterAsync(sourceCurrencies, reportingCurrencyCode, cancellationToken);
@@ -723,11 +725,33 @@ public class ReportingService(
                 p.Invoice.PricingExchangeRate))
             .ToListAsync(cancellationToken);
 
+        // Completed RMA returns in period: captures restocking fees and non-payment Store Credit settlements
+        var completedReturns = await db.Returns
+            .AsNoTracking()
+            .ApplyStoreScope(storeContext, r => r.StoreId)
+            .Where(r => r.Status == Returns.Models.ReturnStatus.Completed &&
+                        r.DateCompleted.HasValue &&
+                        r.DateCompleted.Value >= start &&
+                        r.DateCompleted.Value <= end &&
+                        r.Invoice != null &&
+                        !r.Invoice.IsDeleted &&
+                        !r.Invoice.IsCancelled)
+            .Select(r => new BreakdownCompletedReturnProjection(
+                r.InvoiceId,
+                r.RefundAmount,
+                r.RefundAmountInStoreCurrency,
+                r.RestockingFee,
+                r.GiftCardId.HasValue && !r.RefundPaymentId.HasValue,
+                string.IsNullOrEmpty(r.CurrencyCode) ? r.Invoice!.CurrencyCode : r.CurrencyCode,
+                r.Invoice!.StoreCurrencyCode,
+                r.Invoice.PricingExchangeRate))
+            .ToListAsync(cancellationToken);
+
         if (invoices.Count == 0)
         {
-            return refundPayments.Count == 0
+            return refundPayments.Count == 0 && completedReturns.Count == 0
                 ? BreakdownPeriodRaw.Empty
-                : new BreakdownPeriodRaw([], [], refundPayments, [], [], null, []);
+                : new BreakdownPeriodRaw([], [], refundPayments, completedReturns, [], [], null, []);
         }
 
         // Owning stores' ShippingPricesIncludeTax (fallback when a gross invoice carries no locked snapshot/override).
@@ -821,6 +845,7 @@ public class ReportingService(
             invoices,
             orders,
             refundPayments,
+            completedReturns,
             costLines,
             storeShippingPricesIncludeTax,
             defaultStoreShippingPricesIncludeTax,
@@ -832,7 +857,7 @@ public class ReportingService(
         ReportingCurrencyConverter fx,
         bool runtimeShippingPricesIncludeTax)
     {
-        if (raw.Invoices.Count == 0 && raw.Refunds.Count == 0)
+        if (raw.Invoices.Count == 0 && raw.Refunds.Count == 0 && raw.CompletedReturns.Count == 0)
         {
             return BreakdownData.Empty;
         }
@@ -1044,11 +1069,52 @@ public class ReportingService(
             returns += Math.Abs(converted.Value);
         }
 
-        // Return fees are typically 0 unless you have a specific return fee model
         var returnFees = 0m;
+        foreach (var completedReturn in raw.CompletedReturns)
+        {
+            var retStoreCurrency = string.IsNullOrWhiteSpace(completedReturn.StoreCurrencyCode)
+                ? reportingCurrencyCode
+                : completedReturn.StoreCurrencyCode;
+
+            // Store credit settlements have no Payment refund row, so include them in Returns
+            if (completedReturn.IsStoreCreditWithoutPayment && completedReturn.RefundAmount > 0m)
+            {
+                var creditConverted = ResolveReportingAmount(
+                    completedReturn.CurrencyCode,
+                    retStoreCurrency,
+                    completedReturn.PricingExchangeRate,
+                    completedReturn.RefundAmountInStoreCurrency,
+                    completedReturn.RefundAmount,
+                    fx,
+                    recordSkipped: false);
+                if (creditConverted.HasValue)
+                {
+                    returns += Math.Abs(creditConverted.Value);
+                }
+            }
+
+            // Restocking fees represent retained return fee revenue: add to gross Returns and offset in ReturnFees
+            if (completedReturn.RestockingFee > 0m)
+            {
+                var feeConverted = ResolveReportingAmount(
+                    completedReturn.CurrencyCode,
+                    retStoreCurrency,
+                    completedReturn.PricingExchangeRate,
+                    null,
+                    completedReturn.RestockingFee,
+                    fx,
+                    recordSkipped: false);
+                if (feeConverted.HasValue)
+                {
+                    var feeAbs = Math.Abs(feeConverted.Value);
+                    returns += feeAbs;
+                    returnFees += feeAbs;
+                }
+            }
+        }
 
         var netSales = grossSales - discounts - returns;
-        var totalSales = netSales + shippingCharges + paymentFees + taxes - returnFees;
+        var totalSales = netSales + shippingCharges + paymentFees + taxes + returnFees;
         var grossProfit = netSales - totalCost;
         var grossProfitMargin = netSales > 0 ? Math.Round(grossProfit / netSales * 100, 2) : 0;
 
@@ -1117,6 +1183,16 @@ public class ReportingService(
         string StoreCurrencyCode,
         decimal? PricingExchangeRate);
 
+    private sealed record BreakdownCompletedReturnProjection(
+        Guid InvoiceId,
+        decimal RefundAmount,
+        decimal? RefundAmountInStoreCurrency,
+        decimal RestockingFee,
+        bool IsStoreCreditWithoutPayment,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate);
+
     private sealed record BreakdownCostProjection(
         Guid InvoiceId,
         decimal Cost,
@@ -1127,12 +1203,13 @@ public class ReportingService(
         List<BreakdownInvoiceProjection> Invoices,
         List<BreakdownOrderProjection> Orders,
         List<BreakdownRefundProjection> Refunds,
+        List<BreakdownCompletedReturnProjection> CompletedReturns,
         List<BreakdownCostProjection> CostLines,
         Dictionary<Guid, bool> StoreShippingPricesIncludeTax,
         bool? DefaultStoreShippingPricesIncludeTax,
         Dictionary<Guid, List<LineItem>> DiscountLinesByInvoice)
     {
-        public static BreakdownPeriodRaw Empty { get; } = new([], [], [], [], [], null, []);
+        public static BreakdownPeriodRaw Empty { get; } = new([], [], [], [], [], [], null, []);
     }
 
     private static (DateTime start, DateTime end) NormalizeDateRange(DateTime startDate, DateTime endDate)

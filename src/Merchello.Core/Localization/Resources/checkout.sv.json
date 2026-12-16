@@ -723,5 +723,22 @@
   "account.returns": "Returer",
   "account.saveTracking": "Spara spårning",
   "account.submitReturnRequest": "Skicka returförfrågan",
-  "account.submitReturnTracking": "Lägg till returspårning"
+  "account.submitReturnTracking": "Lägg till returspårning",
+  "account.cancelReturnReasonPlaceholder": "Valfri orsak till avbrytande...",
+  "account.returnCancellationReason": "Orsak till avbrytande: {0}",
+  "account.returnCancelledByCustomer": "Avbruten av kund",
+  "account.returnEstimatedRefund": "Uppskattad återbetalning",
+  "account.returnNoReasonsAvailable": "Returer kan inte skickas in just nu eftersom inga returorsaker är konfigurerade.",
+  "account.returnStatusApproved": "Godkänd",
+  "account.returnStatusCancelled": "Avbruten",
+  "account.returnStatusCompleted": "Slutförd",
+  "account.returnStatusInTransit": "Under transport",
+  "account.returnStatusPending": "Väntande",
+  "account.returnStatusProcessing": "Behandlas",
+  "account.returnStatusReceived": "Mottagen",
+  "account.returnStatusRejected": "Avvisad",
+  "account.returnStatusRequested": "Begärd",
+  "account.returnTypeRefundShort": "Återbetalning",
+  "account.returnWindowNotice": "Returer accepteras inom {0} dagar från beställning.",
+  "account.updateReturnTracking": "Uppdatera returspårning"
 }

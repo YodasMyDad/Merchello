@@ -5,6 +5,8 @@ namespace Merchello.Core.Returns.Dtos;
 public class ReturnDto
 {
     public Guid Id { get; set; }
+    public Guid? StoreId { get; set; }
+    public string? StoreName { get; set; }
     public Guid InvoiceId { get; set; }
     public string InvoiceNumber { get; set; } = string.Empty;
     public Guid? OrderId { get; set; }
@@ -27,6 +29,7 @@ public class ReturnDto
     public DateTime DateRequested { get; set; }
     public DateTime? DateApproved { get; set; }
     public DateTime? DateRejected { get; set; }
+    public DateTime? DateInTransit { get; set; }
     public DateTime? DateReceived { get; set; }
     public DateTime? DateCompleted { get; set; }
     public DateTime? DateCancelled { get; set; }

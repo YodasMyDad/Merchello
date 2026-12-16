@@ -50,6 +50,18 @@ export class MerchelloReturnTimelineElement extends UmbElementMixin(LitElement) 
       });
     }
 
+    if (ret.dateInTransit) {
+      events.push({
+        label: localizeTerm(this, "merchelloReturns_timelineInTransit", "Return shipped / in transit"),
+        timestamp: ret.dateInTransit,
+        detail:
+          ret.carrier || ret.trackingNumber
+            ? [ret.carrier, ret.trackingNumber].filter(Boolean).join(" — ")
+            : undefined,
+        tone: "default",
+      });
+    }
+
     if (ret.dateReceived) {
       events.push({
         label: localizeTerm(this, "merchelloReturns_timelineReceived", "Items received & inspected"),

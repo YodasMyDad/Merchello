@@ -254,6 +254,20 @@ public class EmailNotificationHandler(
             var storeScopeTarget = await ResolvePaymentStoreScopeTargetAsync(notification.RefundPayment, ct);
             using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+            // Prevent duplicate refund emails when an RMA return refund triggers both PaymentRefunded and ReturnRefunded
+            if (!string.IsNullOrWhiteSpace(notification.RefundPayment.IdempotencyKey) &&
+                notification.RefundPayment.IdempotencyKey.StartsWith("return-refund-", StringComparison.OrdinalIgnoreCase))
+            {
+                var returnRefundedConfigs = await configurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ReturnRefunded, ct);
+                if (returnRefundedConfigs.Count > 0)
+                {
+                    logger.LogDebug(
+                        "Skipping generic PaymentRefunded/InvoiceRefunded emails for RMA refund {PaymentId} because an enabled return.refunded email exists.",
+                        notification.RefundPayment.Id);
+                    return;
+                }
+            }
+
             // Dispatch to both payment and invoice topics so either configuration works
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.PaymentRefunded, notification, notification.RefundPayment.Id, "Payment", ct);
             await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.InvoiceRefunded, notification, notification.RefundPayment.InvoiceId, "Invoice", ct);
@@ -399,7 +413,22 @@ public class EmailNotificationHandler(
     #region Returns
 
     public Task HandleAsync(ReturnRequestedNotification notification, CancellationToken ct)
-        => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnRequested, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);
+    {
+        // When a return is auto-approved during creation, skip sending a separate "Return Requested" email
+        // because "Return Approved" is immediately queued for the same RMA.
+        if (notification.IsAutoApproved)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ProcessEmailsForStoreAsync(
+            Constants.EmailTopics.ReturnRequested,
+            notification,
+            notification.Return.Id,
+            "Return",
+            notification.Return.StoreId ?? notification.Return.Invoice?.StoreId,
+            ct);
+    }
 
     public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.ReturnApproved, notification, notification.Return.Id, "Return", notification.Return.StoreId ?? notification.Return.Invoice?.StoreId, ct);

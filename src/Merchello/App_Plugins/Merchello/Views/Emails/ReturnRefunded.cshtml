@@ -1,6 +1,7 @@
 @using System.Globalization
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Return
+@using Merchello.Core.Returns.Extensions
 @using Merchello.Core.Returns.Models
 @using Merchello.Email.Extensions
 @model EmailModel<ReturnRefundedNotification>
@@ -11,8 +12,11 @@
     var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there";
     var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol) ? invoice.CurrencySymbol : "$";
     var currencyCode = !string.IsNullOrWhiteSpace(ret.CurrencyCode) ? ret.CurrencyCode.ToUpperInvariant() : string.Empty;
-    var formattedRefund = $"{currencySymbol}{Model.Notification.RefundAmount.ToString("N2", CultureInfo.InvariantCulture)}" +
+    var zeroDecimalCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "JPY", "KRW", "VND", "CLP", "ISK", "HUF", "TWD", "UGX" };
+    var numberFormat = zeroDecimalCurrencies.Contains(currencyCode) ? "N0" : "N2";
+    var formattedRefund = $"{currencySymbol}{Model.Notification.RefundAmount.ToString(numberFormat, CultureInfo.InvariantCulture)}" +
                           (!string.IsNullOrWhiteSpace(currencyCode) ? $" {currencyCode}" : string.Empty);
+    var formattedRestockingFee = $"{currencySymbol}{ret.RestockingFee.ToString(numberFormat, CultureInfo.InvariantCulture)}";
 }
 
 @Html.Mjml().EmailStart(
@@ -36,7 +40,7 @@
     <mj-table>
       <tr>
         <td style="padding: 6px 0; color: #666666;">Resolution</td>
-        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@ret.ReturnType</td>
+        <td style="padding: 6px 0; text-align: right; font-weight: bold;">@ret.ReturnType.GetReturnTypeLabel()</td>
       </tr>
       @if (Model.Notification.RefundAmount > 0m)
       {
@@ -49,7 +53,7 @@
       {
       <tr>
         <td style="padding: 6px 0; color: #666666;">Restocking Fee</td>
-        <td style="padding: 6px 0; text-align: right;">@currencySymbol@ret.RestockingFee.ToString("N2", CultureInfo.InvariantCulture)</td>
+        <td style="padding: 6px 0; text-align: right;">@formattedRestockingFee</td>
       </tr>
       }
       @if (Model.Notification.GiftCard != null && !string.IsNullOrWhiteSpace(Model.Notification.GiftCard.Code))

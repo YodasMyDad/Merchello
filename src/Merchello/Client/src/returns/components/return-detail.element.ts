@@ -9,12 +9,15 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
 import {
+  getMerchelloWorkspaceHref,
   getOrderDetailHref,
   getReturnsListHref,
   navigateToReturnsList,
 } from "@shared/utils/navigation.js";
+import { MERCHELLO_CUSTOMERS_ENTITY_TYPE, MERCHELLO_GIFT_CARDS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import type { MerchelloReturnsWorkspaceContext } from "@returns/contexts/returns-workspace.context.js";
 import { ReturnType, type ReturnDetailDto } from "@returns/types/return.types.js";
@@ -22,6 +25,7 @@ import { MERCHELLO_APPROVE_RETURN_MODAL } from "@returns/modals/approve-return-m
 import { MERCHELLO_REJECT_RETURN_MODAL } from "@returns/modals/reject-return-modal.token.js";
 import { MERCHELLO_RECEIVE_RETURN_MODAL } from "@returns/modals/receive-return-modal.token.js";
 import { MERCHELLO_PROCESS_RETURN_REFUND_MODAL } from "@returns/modals/process-return-refund-modal.token.js";
+import { MERCHELLO_RESTOCK_RETURN_MODAL } from "@returns/modals/restock-return-modal.token.js";
 import "@returns/components/return-line-items.element.js";
 import "@returns/components/return-timeline.element.js";
 
@@ -30,7 +34,6 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
   @state() private _returnData: ReturnDetailDto | null = null;
   @state() private _isLoading = true;
   @state() private _loadError: string | null = null;
-  @state() private _isRestocking = false;
   @state() private _showTransitForm = false;
   @state() private _transitCarrier = "";
   @state() private _transitTracking = "";
@@ -38,6 +41,9 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
   @state() private _showCancelForm = false;
   @state() private _cancelReason = "";
   @state() private _isCancelling = false;
+  @state() private _isEditingNotes = false;
+  @state() private _staffNotesDraft = "";
+  @state() private _isSavingNotes = false;
 
   #workspaceContext?: MerchelloReturnsWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
@@ -55,6 +61,8 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
             this._returnData = data ?? null;
             this._showTransitForm = false;
             this._showCancelForm = false;
+            this._isEditingNotes = false;
+            this._staffNotesDraft = data?.staffNotes ?? "";
           },
           "_returnData",
         );
@@ -168,6 +176,31 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _openRestockModal(): Promise<void> {
+    if (!this._returnData || !this.#modalManager) return;
+    const modal = this.#modalManager.open(this, MERCHELLO_RESTOCK_RETURN_MODAL, {
+      data: { returnData: this._returnData },
+    });
+    try {
+      const val = await modal.onSubmit();
+      if (val?.restocked) {
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloReturns_restockedHeadline", "Items Restocked"),
+            message: localizeTerm(
+              this,
+              "merchelloReturns_restockedMessage",
+              "Eligible received items have been returned to warehouse inventory.",
+            ),
+          },
+        });
+        await this.#workspaceContext?.reload();
+      }
+    } catch {
+      // Cancelled
+    }
+  }
+
   private async _openProcessRefundModal(): Promise<void> {
     if (!this._returnData || !this.#modalManager) return;
     const modal = this.#modalManager.open(this, MERCHELLO_PROCESS_RETURN_REFUND_MODAL, {
@@ -192,32 +225,6 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     } catch {
       // Cancelled
     }
-  }
-
-  private async _handleRestockAll(): Promise<void> {
-    if (!this._returnData || this._isRestocking) return;
-    this._isRestocking = true;
-    const { error } = await MerchelloApi.restockReturnItems(this._returnData.id, {});
-    this._isRestocking = false;
-
-    if (error) {
-      this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
-      });
-      return;
-    }
-
-    this.#notificationContext?.peek("positive", {
-      data: {
-        headline: localizeTerm(this, "merchelloReturns_restockedHeadline", "Items Restocked"),
-        message: localizeTerm(
-          this,
-          "merchelloReturns_restockedMessage",
-          "Eligible received items have been returned to warehouse inventory.",
-        ),
-      },
-    });
-    await this.#workspaceContext?.reload();
   }
 
   private async _handleSaveInTransit(): Promise<void> {
@@ -286,6 +293,32 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     await this.#workspaceContext?.reload();
   }
 
+  private async _handleSaveStaffNotes(): Promise<void> {
+    if (!this._returnData || this._isSavingNotes || !this._canWrite) return;
+    this._isSavingNotes = true;
+    const { error } = await MerchelloApi.updateReturnNotes(
+      this._returnData.id,
+      this._staffNotesDraft.trim() || null,
+    );
+    this._isSavingNotes = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+      });
+      return;
+    }
+
+    this._isEditingNotes = false;
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloSettings_savedHeadline", "Saved"),
+        message: localizeTerm(this, "merchelloReturns_staffNotesSaved", "Staff notes updated."),
+      },
+    });
+    await this.#workspaceContext?.reload();
+  }
+
   private _getReturnTypeLabel(type: ReturnType, fallback: string): string {
     switch (type) {
       case ReturnType.Refund:
@@ -329,6 +362,8 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
 
     const ret = this._returnData;
     const backLabel = localizeTerm(this, "merchelloReturns_backToReturns", "Back to Returns");
+    const customersHref = getMerchelloWorkspaceHref(MERCHELLO_CUSTOMERS_ENTITY_TYPE, "edit/customers");
+    const giftCardsHref = getMerchelloWorkspaceHref(MERCHELLO_GIFT_CARDS_ENTITY_TYPE, "edit/gift-cards");
 
     return html`
       <umb-body-layout header-fit-height>
@@ -345,12 +380,13 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
           <div class="header-main">
             <div class="header-title-row">
               <h1>${ret.rmaNumber}</h1>
-              <span class="status-badge ${ret.statusCssClass}">
+              <span class="badge ${ret.statusCssClass}">
                 ${localizeStatusLabel(this, ret.statusLabel)}
               </span>
               <uui-tag look="secondary">
                 ${this._getReturnTypeLabel(ret.returnType, ret.returnTypeLabel)}
               </uui-tag>
+              ${ret.storeName ? html`<uui-tag look="outline">${ret.storeName}</uui-tag>` : nothing}
             </div>
             <div class="header-meta">
               <span>${localizeTerm(this, "merchelloReturns_requestedOn", "Requested %0%", formatDateTime(ret.dateRequested))}</span>
@@ -417,12 +453,9 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                   <uui-button
                     look="secondary"
                     label=${localizeTerm(this, "merchelloReturns_restockItemsButton", "Restock Items")}
-                    ?disabled=${this._isRestocking}
-                    @click=${() => void this._handleRestockAll()}
+                    @click=${() => void this._openRestockModal()}
                   >
-                    ${this._isRestocking
-                      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-                      : localizeTerm(this, "merchelloReturns_restockItemsButton", "Restock Items")}
+                    ${localizeTerm(this, "merchelloReturns_restockItemsButton", "Restock Items")}
                   </uui-button>
                 `
               : nothing}
@@ -460,39 +493,51 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
           ${this._showTransitForm && this._canWrite
             ? html`
                 <uui-box headline=${localizeTerm(this, "merchelloReturns_markInTransitHeadline", "Update Return Shipment Tracking")}>
-                  <div class="inline-form">
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
-                      placeholder=${localizeTerm(this, "merchelloReturns_carrierPlaceholder", "e.g., UPS, Royal Mail, DHL")}
-                      .value=${this._transitCarrier}
-                      @input=${(e: Event) => (this._transitCarrier = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
-                      placeholder=${localizeTerm(this, "merchelloReturns_trackingPlaceholder", "Tracking number")}
-                      .value=${this._transitTracking}
-                      @input=${(e: Event) => (this._transitTracking = (e.target as HTMLInputElement).value)}
-                    ></uui-input>
-                    <div class="inline-actions">
-                      <uui-button
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                        @click=${() => (this._showTransitForm = false)}
-                      >
-                        ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                      </uui-button>
-                      <uui-button
-                        look="primary"
-                        color="positive"
-                        label=${localizeTerm(this, "merchelloCommon_save", "Save")}
-                        ?disabled=${this._isSavingTransit}
-                        @click=${() => void this._handleSaveInTransit()}
-                      >
-                        ${this._isSavingTransit
-                          ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-                          : localizeTerm(this, "merchelloCommon_save", "Save")}
-                      </uui-button>
-                    </div>
+                  <div class="inline-form-grid">
+                    <uui-form-layout-item>
+                      <uui-label slot="label" for="transit-carrier">
+                        ${localizeTerm(this, "merchelloReturns_carrierLabel", "Carrier")}
+                      </uui-label>
+                      <uui-input
+                        id="transit-carrier"
+                        label=${localizeTerm(this, "merchelloReturns_returnCarrierLabel", "Return Carrier (Optional)")}
+                        placeholder=${localizeTerm(this, "merchelloReturns_carrierPlaceholder", "e.g., UPS, Royal Mail, DHL")}
+                        .value=${this._transitCarrier}
+                        @input=${(e: Event) => (this._transitCarrier = (e.target as HTMLInputElement).value)}
+                      ></uui-input>
+                    </uui-form-layout-item>
+                    <uui-form-layout-item>
+                      <uui-label slot="label" for="transit-tracking">
+                        ${localizeTerm(this, "merchelloReturns_trackingLabel", "Tracking")}
+                      </uui-label>
+                      <uui-input
+                        id="transit-tracking"
+                        label=${localizeTerm(this, "merchelloReturns_returnTrackingLabel", "Return Tracking Number (Optional)")}
+                        placeholder=${localizeTerm(this, "merchelloReturns_trackingPlaceholder", "Tracking number")}
+                        .value=${this._transitTracking}
+                        @input=${(e: Event) => (this._transitTracking = (e.target as HTMLInputElement).value)}
+                      ></uui-input>
+                    </uui-form-layout-item>
+                  </div>
+                  <div class="inline-actions">
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                      @click=${() => (this._showTransitForm = false)}
+                    >
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                    </uui-button>
+                    <uui-button
+                      look="primary"
+                      color="positive"
+                      label=${localizeTerm(this, "merchelloCommon_save", "Save")}
+                      ?disabled=${this._isSavingTransit || (!this._transitCarrier.trim() && !this._transitTracking.trim())}
+                      @click=${() => void this._handleSaveInTransit()}
+                    >
+                      ${this._isSavingTransit
+                        ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                        : localizeTerm(this, "merchelloCommon_save", "Save")}
+                    </uui-button>
                   </div>
                 </uui-box>
               `
@@ -501,44 +546,48 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
           ${this._showCancelForm && this._canWrite
             ? html`
                 <uui-box headline=${localizeTerm(this, "merchelloReturns_cancelReturnHeadline", "Cancel Return")}>
-                  <div class="inline-form">
+                  <uui-form-layout-item>
+                    <uui-label slot="label" for="cancel-reason" required>
+                      ${localizeTerm(this, "merchelloReturns_cancellationReasonLabel", "Cancellation Reason")}
+                    </uui-label>
                     <uui-input
+                      id="cancel-reason"
                       label=${localizeTerm(this, "merchelloReturns_cancellationReasonLabel", "Cancellation Reason")}
                       placeholder=${localizeTerm(this, "merchelloReturns_cancellationReasonPlaceholder", "Reason for cancelling this return...")}
                       .value=${this._cancelReason}
                       @input=${(e: Event) => (this._cancelReason = (e.target as HTMLInputElement).value)}
                     ></uui-input>
-                    <div class="inline-actions">
-                      <uui-button
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                        @click=${() => (this._showCancelForm = false)}
-                      >
-                        ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                      </uui-button>
-                      <uui-button
-                        look="primary"
-                        color="danger"
-                        label=${localizeTerm(this, "merchelloReturns_confirmCancelButton", "Confirm Cancellation")}
-                        ?disabled=${this._isCancelling || !this._cancelReason.trim()}
-                        @click=${() => void this._handleConfirmCancel()}
-                      >
-                        ${this._isCancelling
-                          ? localizeTerm(this, "merchelloCommon_cancelling", "Cancelling...")
-                          : localizeTerm(this, "merchelloReturns_confirmCancelButton", "Confirm Cancellation")}
-                      </uui-button>
-                    </div>
+                  </uui-form-layout-item>
+                  <div class="inline-actions">
+                    <uui-button
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                      @click=${() => (this._showCancelForm = false)}
+                    >
+                      ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                    </uui-button>
+                    <uui-button
+                      look="primary"
+                      color="danger"
+                      label=${localizeTerm(this, "merchelloReturns_confirmCancelButton", "Confirm Cancellation")}
+                      ?disabled=${this._isCancelling || !this._cancelReason.trim()}
+                      @click=${() => void this._handleConfirmCancel()}
+                    >
+                      ${this._isCancelling
+                        ? localizeTerm(this, "merchelloCommon_cancelling", "Cancelling...")
+                        : localizeTerm(this, "merchelloReturns_confirmCancelButton", "Confirm Cancellation")}
+                    </uui-button>
                   </div>
                 </uui-box>
               `
             : nothing}
 
+          <uui-box headline=${localizeTerm(this, "merchelloReturns_returnedItemsHeadline", "Returned Items")}>
+            <merchello-return-line-items .items=${ret.lineItems}></merchello-return-line-items>
+          </uui-box>
+
           <div class="detail-grid">
             <div class="main-col">
-              <uui-box headline=${localizeTerm(this, "merchelloReturns_returnedItemsHeadline", "Returned Items")}>
-                <merchello-return-line-items .items=${ret.lineItems}></merchello-return-line-items>
-              </uui-box>
-
               <uui-box headline=${localizeTerm(this, "merchelloReturns_timelineHeadline", "Return Timeline")}>
                 <merchello-return-timeline .returnData=${ret}></merchello-return-timeline>
               </uui-box>
@@ -553,17 +602,17 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                   </div>
                   <div class="kv-row">
                     <dt>${localizeTerm(this, "merchelloReturns_restockingFeeLabel", "Restocking fee")}</dt>
-                    <dd>${ret.formattedRestockingFee}</dd>
+                    <dd class="tabular">${ret.formattedRestockingFee}</dd>
                   </div>
                   <div class="kv-row total">
                     <dt>${localizeTerm(this, "merchelloReturns_totalRefundLabel", "Refund / Credit Total")}</dt>
-                    <dd><strong>${ret.formattedRefundAmount}</strong></dd>
+                    <dd class="tabular"><strong>${ret.formattedRefundAmount}</strong></dd>
                   </div>
                   ${ret.formattedRefundAmountInStoreCurrency && ret.storeCurrencyCode !== ret.currencyCode
                     ? html`
                         <div class="kv-row">
                           <dt>${localizeTerm(this, "merchelloReturns_storeCurrencyEquivalent", "Store Currency")}</dt>
-                          <dd>${ret.formattedRefundAmountInStoreCurrency}</dd>
+                          <dd class="tabular">${ret.formattedRefundAmountInStoreCurrency}</dd>
                         </div>
                       `
                     : nothing}
@@ -579,7 +628,11 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                     ? html`
                         <div class="kv-row">
                           <dt>${localizeTerm(this, "merchelloReturns_storeCreditCardLabel", "Store Credit Card")}</dt>
-                          <dd><code>${ret.giftCardMaskedCode}</code></dd>
+                          <dd>
+                            <a class="order-link" href=${giftCardsHref}>
+                              <code>${ret.giftCardMaskedCode}</code>
+                            </a>
+                          </dd>
                         </div>
                       `
                     : nothing}
@@ -589,7 +642,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                           <dt>${localizeTerm(this, "merchelloReturns_exchangeOrderLabel", "Exchange Order")}</dt>
                           <dd>
                             <a class="order-link" href=${getOrderDetailHref(ret.exchangeInvoiceId)}>
-                              ${localizeTerm(this, "merchelloReturns_viewExchangeOrder", "View exchange order")}
+                              ${ret.exchangeInvoiceNumber || localizeTerm(this, "merchelloReturns_viewExchangeOrder", "View exchange order")}
                             </a>
                           </dd>
                         </div>
@@ -602,7 +655,11 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                 <dl class="kv-list">
                   <div class="kv-row">
                     <dt>${localizeTerm(this, "merchelloReturns_colCustomer", "Customer")}</dt>
-                    <dd>${ret.customerName || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</dd>
+                    <dd>
+                      <a class="order-link" href=${customersHref}>
+                        ${ret.customerName || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}
+                      </a>
+                    </dd>
                   </div>
                   ${ret.customerEmail
                     ? html`
@@ -631,44 +688,101 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                 </dl>
               </uui-box>
 
-              ${ret.customerNotes || ret.staffNotes || ret.rejectionReason || ret.cancellationReason
-                ? html`
-                    <uui-box headline=${localizeTerm(this, "merchelloCommon_notes", "Notes")}>
-                      ${ret.customerNotes
-                        ? html`
-                            <div class="note-block">
-                              <span class="note-label">${localizeTerm(this, "merchelloReturns_customerNotesLabel", "Customer Notes")}</span>
-                              <p>${ret.customerNotes}</p>
-                            </div>
-                          `
-                        : nothing}
-                      ${ret.staffNotes
-                        ? html`
-                            <div class="note-block">
-                              <span class="note-label">${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}</span>
-                              <p>${ret.staffNotes}</p>
-                            </div>
-                          `
-                        : nothing}
-                      ${ret.rejectionReason
-                        ? html`
-                            <div class="note-block danger">
-                              <span class="note-label">${localizeTerm(this, "merchelloReturns_rejectionReasonShort", "Rejection Reason")}</span>
-                              <p>${ret.rejectionReason}</p>
-                            </div>
-                          `
-                        : nothing}
-                      ${ret.cancellationReason
-                        ? html`
-                            <div class="note-block danger">
-                              <span class="note-label">${localizeTerm(this, "merchelloReturns_cancellationReasonLabel", "Cancellation Reason")}</span>
-                              <p>${ret.cancellationReason}</p>
-                            </div>
-                          `
-                        : nothing}
-                    </uui-box>
-                  `
-                : nothing}
+              <uui-box headline=${localizeTerm(this, "merchelloCommon_notes", "Notes")}>
+                ${this._canWrite && !this._isEditingNotes
+                  ? html`
+                      <div slot="header-actions">
+                        <uui-button
+                          compact
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloReturns_editStaffNotes", "Edit Staff Notes")}
+                          @click=${() => {
+                            this._staffNotesDraft = ret.staffNotes ?? "";
+                            this._isEditingNotes = true;
+                          }}
+                        >
+                          <uui-icon name="icon-edit"></uui-icon>
+                        </uui-button>
+                      </div>
+                    `
+                  : nothing}
+
+                ${ret.customerNotes
+                  ? html`
+                      <div class="note-block">
+                        <span class="note-label">${localizeTerm(this, "merchelloReturns_customerNotesLabel", "Customer Notes")}</span>
+                        <p>${ret.customerNotes}</p>
+                      </div>
+                    `
+                  : nothing}
+
+                ${this._isEditingNotes
+                  ? html`
+                      <div class="note-editor">
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="staff-notes-input">
+                            ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                          </uui-label>
+                          <uui-textarea
+                            id="staff-notes-input"
+                            rows="4"
+                            label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
+                            .value=${this._staffNotesDraft}
+                            @input=${(e: Event) => (this._staffNotesDraft = (e.target as HTMLTextAreaElement).value)}
+                          ></uui-textarea>
+                        </uui-form-layout-item>
+                        <div class="inline-actions">
+                          <uui-button
+                            compact
+                            look="secondary"
+                            label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                            @click=${() => (this._isEditingNotes = false)}
+                          >
+                            ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                          </uui-button>
+                          <uui-button
+                            compact
+                            look="primary"
+                            color="positive"
+                            label=${localizeTerm(this, "merchelloCommon_save", "Save")}
+                            ?disabled=${this._isSavingNotes}
+                            @click=${() => void this._handleSaveStaffNotes()}
+                          >
+                            ${this._isSavingNotes
+                              ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                              : localizeTerm(this, "merchelloCommon_save", "Save")}
+                          </uui-button>
+                        </div>
+                      </div>
+                    `
+                  : ret.staffNotes
+                    ? html`
+                        <div class="note-block">
+                          <span class="note-label">${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}</span>
+                          <p>${ret.staffNotes}</p>
+                        </div>
+                      `
+                    : !ret.customerNotes && !ret.rejectionReason && !ret.cancellationReason
+                      ? html`<p class="muted-note">${localizeTerm(this, "merchelloReturns_noNotesYet", "No notes recorded.")}</p>`
+                      : nothing}
+
+                ${ret.rejectionReason
+                  ? html`
+                      <div class="note-block danger">
+                        <span class="note-label">${localizeTerm(this, "merchelloReturns_rejectionReasonShort", "Rejection Reason")}</span>
+                        <p>${ret.rejectionReason}</p>
+                      </div>
+                    `
+                  : nothing}
+                ${ret.cancellationReason
+                  ? html`
+                      <div class="note-block danger">
+                        <span class="note-label">${localizeTerm(this, "merchelloReturns_cancellationReasonLabel", "Cancellation Reason")}</span>
+                        <p>${ret.cancellationReason}</p>
+                      </div>
+                    `
+                  : nothing}
+              </uui-box>
             </div>
           </div>
         </div>
@@ -676,216 +790,197 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     `;
   }
 
-  static override readonly styles = css`
-    :host {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-
-    .loading {
-      display: flex;
-      justify-content: center;
-      padding: var(--uui-size-layout-2);
-    }
-
-    .error-state {
-      padding: var(--uui-size-layout-1);
-      max-width: 560px;
-    }
-
-    .detail-header {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: var(--uui-size-space-3);
-      width: 100%;
-      padding: var(--uui-size-space-2) 0;
-    }
-
-    .header-main {
-      flex: 1;
-      min-width: 220px;
-    }
-
-    .header-title-row {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: var(--uui-size-space-2);
-    }
-
-    .header-title-row h1 {
-      margin: 0;
-      font-size: var(--uui-type-h5-size);
-      font-weight: 700;
-    }
-
-    .header-meta {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-      font-size: 0.8125rem;
-      color: var(--uui-color-text-alt);
-      margin-top: 2px;
-    }
-
-    .header-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--uui-size-space-2);
-    }
-
-    .detail-body {
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-4);
-    }
-
-    .detail-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
-      gap: var(--uui-size-space-4);
-    }
-
-    @media (max-width: 960px) {
-      .detail-grid {
-        grid-template-columns: 1fr;
+  static override readonly styles = [
+    badgeStyles,
+    css`
+      :host {
+        display: block;
+        width: 100%;
+        height: 100%;
       }
-    }
 
-    .main-col,
-    .side-col {
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-4);
-      min-width: 0;
-    }
+      .loading {
+        display: flex;
+        justify-content: center;
+        padding: var(--uui-size-layout-2);
+      }
 
-    .inline-form {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: var(--uui-size-space-3);
-    }
+      .error-state {
+        padding: var(--uui-size-layout-1);
+        max-width: 560px;
+      }
 
-    .inline-form uui-input {
-      flex: 1;
-      min-width: 200px;
-    }
+      .detail-header {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-3);
+        width: 100%;
+        padding: var(--uui-size-space-2) 0;
+      }
 
-    .inline-actions {
-      display: flex;
-      gap: var(--uui-size-space-2);
-    }
+      .header-main {
+        flex: 1;
+        min-width: 220px;
+      }
 
-    .kv-list {
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-2);
-    }
+      .header-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
 
-    .kv-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: var(--uui-size-space-3);
-      font-size: 0.875rem;
-    }
+      .header-title-row h1 {
+        margin: 0;
+        font-size: var(--uui-type-h5-size);
+        font-weight: 700;
+      }
 
-    .kv-row dt {
-      color: var(--uui-color-text-alt);
-    }
+      .header-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        font-size: 0.8125rem;
+        color: var(--uui-color-text-alt);
+        margin-top: 2px;
+      }
 
-    .kv-row dd {
-      margin: 0;
-      text-align: end;
-      word-break: break-word;
-    }
+      .header-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
 
-    .kv-row.total {
-      padding-top: var(--uui-size-space-2);
-      border-top: 1px solid var(--uui-color-border);
-      font-size: 0.95rem;
-    }
+      .detail-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-4);
+      }
 
-    .order-link {
-      color: var(--uui-color-interactive);
-      text-decoration: none;
-      font-weight: 600;
-    }
+      .detail-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+        gap: var(--uui-size-space-4);
+      }
 
-    .order-link:hover {
-      text-decoration: underline;
-    }
+      @media (max-width: 960px) {
+        .detail-grid {
+          grid-template-columns: 1fr;
+        }
+      }
 
-    .note-block {
-      margin-bottom: var(--uui-size-space-3);
-    }
+      .main-col,
+      .side-col {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-4);
+        min-width: 0;
+      }
 
-    .note-block:last-child {
-      margin-bottom: 0;
-    }
+      .inline-form-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: var(--uui-size-space-3);
+      }
 
-    .note-label {
-      display: block;
-      font-size: 0.78rem;
-      font-weight: 600;
-      color: var(--uui-color-text-alt);
-      margin-bottom: 2px;
-    }
+      .inline-form-grid uui-input,
+      uui-input,
+      uui-textarea {
+        width: 100%;
+      }
 
-    .note-block p {
-      margin: 0;
-      font-size: 0.875rem;
-      white-space: pre-wrap;
-    }
+      .inline-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--uui-size-space-2);
+        margin-top: var(--uui-size-space-3);
+      }
 
-    .note-block.danger p {
-      color: var(--uui-color-danger-standalone);
-    }
+      .kv-list {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
 
-    .status-badge {
-      display: inline-block;
-      padding: 2px 10px;
-      border-radius: 12px;
-      font-size: 0.75rem;
-      font-weight: 600;
-      background: var(--uui-color-surface-alt);
-      color: var(--uui-color-text);
-    }
+      .kv-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: var(--uui-size-space-3);
+        font-size: 0.875rem;
+      }
 
-    .status-badge.warning,
-    .status-badge.return-pending,
-    .status-badge.return-received,
-    .status-badge.return-processing {
-      background: var(--merchello-color-warning-status-background, #8a6500);
-      color: #fff;
-    }
+      .kv-row dt {
+        color: var(--uui-color-text-alt);
+      }
 
-    .status-badge.info,
-    .status-badge.return-requested,
-    .status-badge.return-approved,
-    .status-badge.return-in-transit {
-      background: var(--uui-color-interactive);
-      color: var(--uui-color-selected-contrast, #fff);
-    }
+      .kv-row dd {
+        margin: 0;
+        text-align: end;
+        word-break: break-word;
+      }
 
-    .status-badge.positive,
-    .status-badge.return-completed {
-      background: var(--uui-color-positive-standalone);
-      color: var(--uui-color-positive-contrast);
-    }
+      .kv-row.total {
+        padding-top: var(--uui-size-space-2);
+        border-top: 1px solid var(--uui-color-border);
+        font-size: 0.95rem;
+      }
 
-    .status-badge.danger,
-    .status-badge.cancelled,
-    .status-badge.return-rejected,
-    .status-badge.return-cancelled {
-      background: var(--uui-color-danger-standalone);
-      color: var(--uui-color-danger-contrast);
-    }
-  `;
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .order-link {
+        color: var(--uui-color-interactive);
+        text-decoration: none;
+        font-weight: 600;
+      }
+
+      .order-link:hover {
+        text-decoration: underline;
+      }
+
+      .note-block {
+        padding: var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        margin-bottom: var(--uui-size-space-3);
+      }
+
+      .note-block:last-child {
+        margin-bottom: 0;
+      }
+
+      .note-block.danger {
+        border-inline-start: 3px solid var(--uui-color-danger-standalone);
+      }
+
+      .note-label {
+        display: block;
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: var(--uui-color-text-alt);
+        margin-bottom: 4px;
+      }
+
+      .note-block p {
+        margin: 0;
+        font-size: 0.875rem;
+        white-space: pre-wrap;
+      }
+
+      .muted-note {
+        margin: 0;
+        font-size: 0.85rem;
+        color: var(--uui-color-text-alt);
+        font-style: italic;
+      }
+    `,
+  ];
 }
 
 export default MerchelloReturnDetailElement;

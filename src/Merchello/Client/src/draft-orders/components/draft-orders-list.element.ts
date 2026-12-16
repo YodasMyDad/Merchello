@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
@@ -1188,33 +1189,38 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
         ${this._showCreateForm ? this._renderCreateForm() : nothing}
 
-        <div class="layout">
+        <div class="layout ${this._selected ? "has-detail" : ""}">
           <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_headline", "Draft Orders & Quotes")}>
             ${this._isLoading
               ? html`<uui-loader-bar></uui-loader-bar>`
               : this._items.length === 0
                 ? html`<p class="empty">${localizeTerm(this, "merchelloDraftOrders_emptyMessage", "No draft orders found. Create a draft quote above.")}</p>`
                 : html`
-                    <uui-table>
-                      <uui-table-head>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colDraftNumber", "Draft #")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colItems", "Items")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
-                      </uui-table-head>
-                      ${this._items.map(
-                        (item) => html`
-                          <uui-table-row class="clickable" @click=${() => void this._selectDraft(item.id)}>
-                            <uui-table-cell><strong>${item.draftNumber}</strong></uui-table-cell>
-                            <uui-table-cell><uui-tag>${this._localizeDraftStatus(item.status, item.statusLabel)}</uui-tag></uui-table-cell>
-                            <uui-table-cell>${item.customerName || item.customerEmail || "—"}</uui-table-cell>
-                            <uui-table-cell>${item.itemCount}</uui-table-cell>
-                            <uui-table-cell>${item.formattedTotal}</uui-table-cell>
-                          </uui-table-row>
-                        `,
-                      )}
-                    </uui-table>
+                    <div class="table-container">
+                      <uui-table>
+                        <uui-table-head>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colDraftNumber", "Draft #")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloDraftOrders_colItems", "Items")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
+                        </uui-table-head>
+                        ${this._items.map(
+                          (item) => html`
+                            <uui-table-row
+                              class="clickable ${this._selected?.id === item.id ? "selected-row" : ""}"
+                              @click=${() => void this._selectDraft(item.id)}
+                            >
+                              <uui-table-cell class="nowrap-col"><strong>${item.draftNumber}</strong></uui-table-cell>
+                              <uui-table-cell class="nowrap-col"><uui-tag>${this._localizeDraftStatus(item.status, item.statusLabel)}</uui-tag></uui-table-cell>
+                              <uui-table-cell>${item.customerName || item.customerEmail || "—"}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${item.itemCount}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${item.formattedTotal}</uui-table-cell>
+                            </uui-table-row>
+                          `,
+                        )}
+                      </uui-table>
+                    </div>
                     <merchello-pagination
                       .state=${{
                         page: this._page,
@@ -1522,6 +1528,18 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_detailHeadline", "Draft %0%", draft.draftNumber)}>
+        <div slot="header-actions">
+          <uui-button
+            compact
+            look="outline"
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            @click=${() => {
+              this._selected = null;
+            }}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
+          </uui-button>
+        </div>
         <div class="detail-meta">
           <div class="detail-badges">
             <strong>${localizeTerm(this, "merchelloCommon_status", "Status")}:</strong>
@@ -1622,6 +1640,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     css`
       :host { display: block; height: 100%; }
       .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
@@ -1649,8 +1668,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .catalog-tag { flex-shrink: 0; }
       .checkbox-row { display: flex; gap: 16px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
       .form-actions, .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
-      .layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
-      @media (min-width: 1100px) { .layout { grid-template-columns: 1.4fr 1fr; align-items: start; } }
+      .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+      @media (min-width: 1100px) { .layout.has-detail { grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr); align-items: start; } }
+      uui-table-row.selected-row { background: color-mix(in srgb, var(--uui-color-selected, #3544b1) 8%, transparent); }
       .clickable { cursor: pointer; }
       .detail-meta { display: flex; flex-direction: column; gap: 6px; }
       .detail-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

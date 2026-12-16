@@ -79,6 +79,7 @@ public sealed class SearchReturnsTool(
         }
 
         var returnService = scope.ServiceProvider.GetRequiredService<IReturnService>();
+        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
         var page = Math.Max(1, args.Page);
         var pageSize = Math.Clamp(args.PageSize, 1, 50);
 
@@ -91,11 +92,10 @@ public sealed class SearchReturnsTool(
                 InvoiceId = args.InvoiceId,
                 CustomerId = args.CustomerId,
                 Page = page,
-                PageSize = pageSize
+                PageSize = pageSize,
+                CanSearchCustomerEmail = canReadCustomerPii
             },
             cancellationToken);
-
-        var canReadCustomerPii = authorizer.HasPermission(MerchelloPermissions.Customers.Read);
 
         var items = results.Items.Select(ret => new
         {
@@ -104,7 +104,7 @@ public sealed class SearchReturnsTool(
             invoiceId = ret.InvoiceId,
             invoiceNumber = ret.Invoice?.InvoiceNumber,
             customerId = ret.CustomerId,
-            customerName = MerchelloAIOutputSanitizer.WrapText(ret.Invoice?.BillingAddress?.Name),
+            customerName = canReadCustomerPii ? MerchelloAIOutputSanitizer.WrapText(ret.Invoice?.BillingAddress?.Name) : null,
             customerEmail = MerchelloAIOutputSanitizer.FormatCustomerEmail(ret.Invoice?.BillingAddress?.Email, canReadCustomerPii),
             status = ret.Status.ToString(),
             statusLabel = ret.Status.GetStatusLabel(),

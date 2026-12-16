@@ -6,6 +6,7 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import {
   getActiveBackofficeLocale,
@@ -564,22 +565,24 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
                     "Save or copy these codes and one-time PINs now — PINs are hashed and cannot be displayed again.",
                   )}
                 </p>
-                <uui-table>
-                  <uui-table-head>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_code", "Code")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_oneTimePin", "One-Time PIN")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_initialBalance", "Initial Balance")}</uui-table-head-cell>
-                  </uui-table-head>
-                  ${this._bulkGeneratedResult.giftCards.map(
-                    (gc) => html`
-                      <uui-table-row>
-                        <uui-table-cell><code>${gc.code}</code></uui-table-cell>
-                        <uui-table-cell>${gc.generatedPin ? html`<code>${gc.generatedPin}</code>` : "—"}</uui-table-cell>
-                        <uui-table-cell>${formatCurrency(gc.initialBalance, gc.currencyCode)}</uui-table-cell>
-                      </uui-table-row>
-                    `,
-                  )}
-                </uui-table>
+                <div class="table-container">
+                  <uui-table>
+                    <uui-table-head>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_code", "Code")}</uui-table-head-cell>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_oneTimePin", "One-Time PIN")}</uui-table-head-cell>
+                      <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloGiftCards_initialBalance", "Initial Balance")}</uui-table-head-cell>
+                    </uui-table-head>
+                    ${this._bulkGeneratedResult.giftCards.map(
+                      (gc) => html`
+                        <uui-table-row>
+                          <uui-table-cell class="nowrap-col"><code>${gc.code}</code></uui-table-cell>
+                          <uui-table-cell class="nowrap-col">${gc.generatedPin ? html`<code>${gc.generatedPin}</code>` : "—"}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${formatCurrency(gc.initialBalance, gc.currencyCode)}</uui-table-cell>
+                        </uui-table-row>
+                      `,
+                    )}
+                  </uui-table>
+                </div>
                 <div style="margin-top: var(--uui-size-space-3); display: flex; gap: var(--uui-size-space-2);">
                   <uui-button
                     look="secondary"
@@ -612,52 +615,54 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
             `
           : nothing}
 
-        <div class="layout">
+        <div class="layout ${this._selectedCard ? "has-detail" : ""}">
           <uui-box headline=${localizeTerm(this, "merchelloGiftCards_issuedGiftCards", "Issued Gift Cards")}>
             ${this._isLoading
               ? html`<uui-loader-bar></uui-loader-bar>`
               : this._items.length === 0
                 ? html`<p class="empty">${localizeTerm(this, "merchelloGiftCards_emptyMessage", "No gift cards found. Issue your first gift card above.")}</p>`
                 : html`
-                    <uui-table>
-                      <uui-table-head>
-                        <uui-table-head-cell style="width: 36px;"></uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_code", "Code")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_recipient", "Recipient")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_balance", "Balance")}</uui-table-head-cell>
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_created", "Created")}</uui-table-head-cell>
-                      </uui-table-head>
-                      ${this._items.map(
-                        (item) => html`
-                          <uui-table-row
-                            class="clickable"
-                            @click=${() => void this._selectCard(item.id)}
-                          >
-                            <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
-                              <uui-checkbox
-                                aria-label=${localizeTerm(this, "merchelloGiftCards_selectCard", "Select %0%", item.maskedCode)}
-                                .checked=${this._selectedIds.includes(item.id)}
-                                @change=${(e: Event) =>
-                                  this._toggleSelectedId(item.id, (e.target as HTMLInputElement).checked)}
-                              ></uui-checkbox>
-                            </uui-table-cell>
-                            <uui-table-cell><code>${item.maskedCode}</code></uui-table-cell>
-                            <uui-table-cell>
-                              <uui-tag>
-                                ${localizeStatusLabel(this, item.statusLabel || normalizeGiftCardStatus(item.status), item.statusCssClass)}
-                              </uui-tag>
-                            </uui-table-cell>
-                            <uui-table-cell>${item.recipientEmail || item.recipientName || "—"}</uui-table-cell>
-                            <uui-table-cell>
-                              <strong>${formatCurrency(item.currentBalance, item.currencyCode)}</strong>
-                              / ${formatCurrency(item.initialBalance, item.currencyCode)}
-                            </uui-table-cell>
-                            <uui-table-cell>${new Date(item.dateCreated).toLocaleDateString(activeLocale)}</uui-table-cell>
-                          </uui-table-row>
-                        `,
-                      )}
-                    </uui-table>
+                    <div class="table-container">
+                      <uui-table>
+                        <uui-table-head>
+                          <uui-table-head-cell style="width: 36px;"></uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_code", "Code")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloGiftCards_recipient", "Recipient")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloGiftCards_balance", "Balance")}</uui-table-head-cell>
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_created", "Created")}</uui-table-head-cell>
+                        </uui-table-head>
+                        ${this._items.map(
+                          (item) => html`
+                            <uui-table-row
+                              class="clickable ${this._selectedCard?.id === item.id ? "selected-row" : ""}"
+                              @click=${() => void this._selectCard(item.id)}
+                            >
+                              <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+                                <uui-checkbox
+                                  aria-label=${localizeTerm(this, "merchelloGiftCards_selectCard", "Select %0%", item.maskedCode)}
+                                  .checked=${this._selectedIds.includes(item.id)}
+                                  @change=${(e: Event) =>
+                                    this._toggleSelectedId(item.id, (e.target as HTMLInputElement).checked)}
+                                ></uui-checkbox>
+                              </uui-table-cell>
+                              <uui-table-cell class="nowrap-col"><code>${item.maskedCode}</code></uui-table-cell>
+                              <uui-table-cell class="nowrap-col">
+                                <uui-tag>
+                                  ${localizeStatusLabel(this, item.statusLabel || normalizeGiftCardStatus(item.status), item.statusCssClass)}
+                                </uui-tag>
+                              </uui-table-cell>
+                              <uui-table-cell>${item.recipientEmail || item.recipientName || "—"}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                <strong>${formatCurrency(item.currentBalance, item.currencyCode)}</strong>
+                                / ${formatCurrency(item.initialBalance, item.currencyCode)}
+                              </uui-table-cell>
+                              <uui-table-cell class="nowrap-col">${new Date(item.dateCreated).toLocaleDateString(activeLocale)}</uui-table-cell>
+                            </uui-table-row>
+                          `,
+                        )}
+                      </uui-table>
+                    </div>
                     <merchello-pagination
                       .state=${{
                         page: this._page,
@@ -807,6 +812,19 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
     const activeLocale = getActiveBackofficeLocale(this);
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloGiftCards_detailHeadline", "Gift Card %0%", card.maskedCode)}>
+        <div slot="header-actions">
+          <uui-button
+            compact
+            look="outline"
+            label=${localizeTerm(this, "merchelloCommon_close", "Close")}
+            @click=${() => {
+              this._selectedCard = null;
+              this._oneTimePin = null;
+            }}
+          >
+            ${localizeTerm(this, "merchelloCommon_close", "Close")}
+          </uui-button>
+        </div>
         ${this._oneTimePin
           ? html`
               <div class="pin-banner" role="status">
@@ -891,6 +909,7 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     css`
       :host { display: block; height: 100%; }
       .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
@@ -901,8 +920,9 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
       .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
       .grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; }
       .checkbox-row { display: flex; gap: 16px; margin-top: 12px; }
-      .layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
-      @media (min-width: 1100px) { .layout { grid-template-columns: 1.4fr 1fr; align-items: start; } }
+      .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+      @media (min-width: 1100px) { .layout.has-detail { grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr); align-items: start; } }
+      uui-table-row.selected-row { background: color-mix(in srgb, var(--uui-color-selected, #3544b1) 8%, transparent); }
       .clickable { cursor: pointer; }
       .pin-banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--uui-color-positive-standalone); border-radius: var(--uui-border-radius); background: var(--uui-color-surface-alt); }
       .detail-meta { display: flex; flex-direction: column; gap: 6px; font-size: var(--uui-type-default-size); }

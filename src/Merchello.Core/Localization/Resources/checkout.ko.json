@@ -723,5 +723,22 @@
   "account.returns": "반품",
   "account.saveTracking": "운송장 저장",
   "account.submitReturnRequest": "반품 요청 제출",
-  "account.submitReturnTracking": "반품 운송장 추가"
+  "account.submitReturnTracking": "반품 운송장 추가",
+  "account.cancelReturnReasonPlaceholder": "취소 사유 (선택)...",
+  "account.returnCancellationReason": "취소 사유: {0}",
+  "account.returnCancelledByCustomer": "고객이 취소함",
+  "account.returnEstimatedRefund": "예상 환불 금액",
+  "account.returnNoReasonsAvailable": "반품 사유가 구성되지 않아 현재 반품을 제출할 수 없습니다.",
+  "account.returnStatusApproved": "승인됨",
+  "account.returnStatusCancelled": "취소됨",
+  "account.returnStatusCompleted": "완료됨",
+  "account.returnStatusInTransit": "반송 중",
+  "account.returnStatusPending": "대기 중",
+  "account.returnStatusProcessing": "처리 중",
+  "account.returnStatusReceived": "수령됨",
+  "account.returnStatusRejected": "거절됨",
+  "account.returnStatusRequested": "요청됨",
+  "account.returnTypeRefundShort": "환불",
+  "account.returnWindowNotice": "주문일로부터 {0}일 이내에 반품이 가능합니다.",
+  "account.updateReturnTracking": "반송 추적 업데이트"
 }

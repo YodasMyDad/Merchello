@@ -27,6 +27,8 @@ export enum ReturnLineItemCondition {
 
 export interface ReturnListItemDto {
   id: string;
+  storeId?: string | null;
+  storeName?: string | null;
   invoiceId: string;
   invoiceNumber: string;
   customerId: string;
@@ -59,11 +61,41 @@ export interface ReturnPageDto {
   hasNextPage: boolean;
 }
 
+export interface ReturnStatsDto {
+  totalCount: number;
+  requestedCount: number;
+  approvedCount: number;
+  inTransitCount: number;
+  receivedCount: number;
+  completedCount: number;
+  rejectedCount: number;
+  cancelledCount: number;
+  openCount: number;
+  totalRefundedInStoreCurrency: number;
+  formattedTotalRefunded: string;
+  totalRestockingFeesInStoreCurrency: number;
+  formattedTotalRestockingFees: string;
+  storeCurrencyCode: string;
+  storeCurrencySymbol: string;
+}
+
+export interface ReturnCustomerGiftCardDto {
+  id: string;
+  maskedCode: string;
+  currentBalance: number;
+  formattedBalance: string;
+  currencyCode: string;
+  status: number;
+  cardType: number;
+  isReloadable: boolean;
+}
+
 export interface ReturnLineItemDto {
   id: string;
   originalLineItemId: string;
   productId?: string | null;
   warehouseId?: string | null;
+  warehouseName?: string | null;
   sku?: string | null;
   name?: string | null;
   quantityRequested: number;
@@ -79,6 +111,7 @@ export interface ReturnLineItemDto {
   condition: ReturnLineItemCondition;
   conditionLabel: string;
   shouldRestock: boolean;
+  isOrderShipped?: boolean;
   canRestock: boolean;
 }
 
@@ -98,6 +131,8 @@ export interface ReturnRefundablePaymentDto {
 
 export interface ReturnDetailDto {
   id: string;
+  storeId?: string | null;
+  storeName?: string | null;
   invoiceId: string;
   invoiceNumber: string;
   orderId?: string | null;
@@ -133,10 +168,16 @@ export interface ReturnDetailDto {
   giftCardId?: string | null;
   giftCardMaskedCode?: string | null;
   exchangeInvoiceId?: string | null;
+  exchangeInvoiceNumber?: string | null;
+  defaultRestockingFeePercentage?: number;
+  autoRestockResellableByDefault?: boolean;
+  remainingUnsettledInvoiceAmount?: number;
+  formattedRemainingUnsettledInvoiceAmount?: string;
   itemCount: number;
   dateRequested: string;
   dateApproved?: string | null;
   dateRejected?: string | null;
+  dateInTransit?: string | null;
   dateReceived?: string | null;
   dateCompleted?: string | null;
   dateCancelled?: string | null;
@@ -149,6 +190,7 @@ export interface ReturnDetailDto {
   canCancel: boolean;
   lineItems: ReturnLineItemDto[];
   refundablePayments: ReturnRefundablePaymentDto[];
+  customerStoreCreditCards?: ReturnCustomerGiftCardDto[];
 }
 
 export interface ReturnReasonDto {
@@ -174,6 +216,7 @@ export interface ReturnLineItemEligibilityDto {
   unitPrice: number;
   effectiveRefundableUnitAmount: number;
   formattedEffectiveRefundableUnitAmount: string;
+  isOrderShipped?: boolean;
   isEligible: boolean;
   ineligibleReason?: string | null;
 }
@@ -188,6 +231,11 @@ export interface ReturnEligibilityDto {
   pricesIncludeTax: boolean;
   remainingRefundablePaymentAmount: number;
   formattedRemainingRefundablePaymentAmount: string;
+  remainingUnsettledInvoiceAmount?: number;
+  formattedRemainingUnsettledInvoiceAmount?: string;
+  selfServiceEnabled?: boolean;
+  returnWindowDays?: number;
+  allowedReturnTypes?: ReturnType[];
   lineItems: ReturnLineItemEligibilityDto[];
 }
 

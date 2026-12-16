@@ -723,5 +723,22 @@
   "account.returns": "Resi",
   "account.saveTracking": "Salva tracciamento",
   "account.submitReturnRequest": "Invia richiesta di reso",
-  "account.submitReturnTracking": "Aggiungi tracciamento reso"
+  "account.submitReturnTracking": "Aggiungi tracciamento reso",
+  "account.cancelReturnReasonPlaceholder": "Motivo opzionale dell'annullamento...",
+  "account.returnCancellationReason": "Motivo annullamento: {0}",
+  "account.returnCancelledByCustomer": "Annullato dal cliente",
+  "account.returnEstimatedRefund": "Rimborso stimato",
+  "account.returnNoReasonsAvailable": "Impossibile inviare resi al momento perché non sono configurati motivi di reso.",
+  "account.returnStatusApproved": "Approvato",
+  "account.returnStatusCancelled": "Annullato",
+  "account.returnStatusCompleted": "Completato",
+  "account.returnStatusInTransit": "In transito",
+  "account.returnStatusPending": "In attesa",
+  "account.returnStatusProcessing": "In elaborazione",
+  "account.returnStatusReceived": "Ricevuto",
+  "account.returnStatusRejected": "Rifiutato",
+  "account.returnStatusRequested": "Richiesto",
+  "account.returnTypeRefundShort": "Rimborso",
+  "account.returnWindowNotice": "I resi sono accettati entro {0} giorni dall'ordine.",
+  "account.updateReturnTracking": "Aggiorna tracciamento reso"
 }

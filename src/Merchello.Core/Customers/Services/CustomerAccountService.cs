@@ -192,6 +192,7 @@ public class CustomerAccountService(
                 CurrencySymbol = inv.CurrencySymbol,
                 PaymentStatus = payStatus.StatusDisplay,
                 FulfillmentStatus = ResolveFulfillmentSummary(orderList),
+                IsCancelled = inv.IsCancelled,
                 ItemCount = itemCount
             };
         }).ToList();
@@ -313,6 +314,7 @@ public class CustomerAccountService(
             FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol),
             PaymentStatus = payStatus.StatusDisplay,
             FulfillmentStatus = ResolveFulfillmentSummary(orders),
+            IsCancelled = invoice.IsCancelled,
             Shipments = shipments
         };
     }

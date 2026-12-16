@@ -29,6 +29,7 @@ import type {
   SettingsTabKey,
   StoreConfigurationDto,
   StoreConfigurationMcpDto,
+  StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
@@ -80,6 +81,25 @@ const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
 };
 
 const handledDeepLinkProposalIds = new Set<string>();
+const SELF_SAVING_TABS: ReadonlySet<SettingsTabKey> = new Set([
+  "return-reasons",
+  "order-statuses",
+  "document-templates",
+  "search",
+  "config-sync",
+]);
+
+const DEFAULT_RETURNS_CONFIG: StoreConfigurationReturnsDto = {
+  enableCustomerSelfServiceReturns: true,
+  returnWindowDays: 30,
+  requireShippedForSelfService: true,
+  defaultRestockingFeePercentage: 0,
+  allowRefundResolution: true,
+  allowStoreCreditResolution: true,
+  allowExchangeResolution: true,
+  autoRestockResellableByDefault: true,
+  returnAddressOverride: null,
+};
 
 @customElement("merchello-store-configuration-tabs")
 export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitElement) {
@@ -532,14 +552,41 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   #dispatchSaveState(): void {
+    const showFooter = !SELF_SAVING_TABS.has(this._activeTab);
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
         detail: {
           isSaving: this._isSaving,
-          canSave: Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+          canSave: showFooter && Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+          showFooter,
         },
       }),
     );
+  }
+
+  private _setActiveTab(tab: SettingsTabKey): void {
+    if (this._activeTab === tab) return;
+    this._activeTab = tab;
+    this.#dispatchSaveState();
+  }
+
+  private _getReturnsConfig(): StoreConfigurationReturnsDto {
+    return {
+      ...DEFAULT_RETURNS_CONFIG,
+      ...(this._configuration?.returns ?? {}),
+    };
+  }
+
+  private _updateReturnsConfig(patch: Partial<StoreConfigurationReturnsDto>): void {
+    if (!this._configuration) return;
+    this._configuration = {
+      ...this._configuration,
+      returns: {
+        ...this._getReturnsConfig(),
+        ...patch,
+      },
+    };
+    this._isDirty = true;
   }
 
   private _toPropertyValueMap(values: UmbPropertyValueData[]): Record<string, unknown> {
@@ -1914,6 +1961,248 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             .config=${this._descriptionEditorConfig}>
           </umb-property>
         </umb-property-dataset>
+      </uui-box>
+
+      ${this._renderReturnsPolicyBox()}
+    `;
+  }
+
+  private _renderReturnsPolicyBox(): unknown {
+    const returns = this._getReturnsConfig();
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+
+    return html`
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_returnsPolicyHeadline",
+          "Returns & RMA Policy",
+        )}
+      >
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_enableSelfServiceReturnsLabel",
+            "Customer Self-Service Returns",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_enableSelfServiceReturnsDescription",
+            "Allow signed-in customers to request returns and submit return tracking from the Account Portal.",
+          )}
+        >
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_enableSelfServiceReturnsLabel",
+                "Customer Self-Service Returns",
+              )}
+              .checked=${returns.enableCustomerSelfServiceReturns}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  enableCustomerSelfServiceReturns: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(this, "merchelloSettings_returnWindowDaysLabel", "Return Window (Days)")}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_returnWindowDaysDescription",
+            "Number of days after delivery or shipment that customers can request a return. Set to 0 for no time limit.",
+          )}
+        >
+          <div slot="editor">
+            <uui-input
+              type="number"
+              min="0"
+              max="3650"
+              label=${localizeTerm(this, "merchelloSettings_returnWindowDaysLabel", "Return Window (Days)")}
+              .value=${String(returns.returnWindowDays)}
+              ?disabled=${!canWriteSettings}
+              @input=${(e: Event) => {
+                const raw = (e.target as HTMLInputElement).value.trim();
+                if (raw === "") return;
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 3650) {
+                  this._updateReturnsConfig({ returnWindowDays: parsed });
+                }
+              }}
+            ></uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_requireShippedForSelfServiceLabel",
+            "Require Order Shipped",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_requireShippedForSelfServiceDescription",
+            "Only allow customer self-service returns once the order has been shipped or completed.",
+          )}
+        >
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_requireShippedForSelfServiceLabel",
+                "Require Order Shipped",
+              )}
+              .checked=${returns.requireShippedForSelfService}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  requireShippedForSelfService: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_defaultRestockingFeeLabel",
+            "Default Restocking Fee (%)",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_defaultRestockingFeeDescription",
+            "Optional percentage (0–100) pre-filled when settling returns in the backoffice.",
+          )}
+        >
+          <div slot="editor">
+            <uui-input
+              type="number"
+              step="0.5"
+              min="0"
+              max="100"
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_defaultRestockingFeeLabel",
+                "Default Restocking Fee (%)",
+              )}
+              .value=${String(returns.defaultRestockingFeePercentage)}
+              ?disabled=${!canWriteSettings}
+              @input=${(e: Event) => {
+                const raw = (e.target as HTMLInputElement).value.trim();
+                if (raw === "") return;
+                const parsed = Number.parseFloat(raw);
+                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+                  this._updateReturnsConfig({ defaultRestockingFeePercentage: parsed });
+                }
+              }}
+            ></uui-input>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_allowedReturnResolutionsLabel",
+            "Allowed Self-Service Resolutions",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_allowedReturnResolutionsDescription",
+            "Choose which return resolution types customers may request in the Account Portal.",
+          )}
+        >
+          <div slot="editor" class="returns-resolution-toggles">
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloReturns_typeRefund", "Refund")}
+              .checked=${returns.allowRefundResolution}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  allowRefundResolution: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloReturns_typeStoreCredit", "Store Credit")}
+              .checked=${returns.allowStoreCreditResolution}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  allowStoreCreditResolution: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+            <uui-toggle
+              label=${localizeTerm(this, "merchelloReturns_typeExchange", "Exchange")}
+              .checked=${returns.allowExchangeResolution}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  allowExchangeResolution: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_autoRestockDefaultLabel",
+            "Auto-Restock Resellable Items by Default",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_autoRestockDefaultDescription",
+            "Default state for automatically restocking resellable items during return inspection.",
+          )}
+        >
+          <div slot="editor">
+            <uui-toggle
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_autoRestockDefaultLabel",
+                "Auto-Restock Resellable Items by Default",
+              )}
+              .checked=${returns.autoRestockResellableByDefault}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateReturnsConfig({
+                  autoRestockResellableByDefault: (e.target as HTMLInputElement).checked,
+                })}
+            ></uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${localizeTerm(
+            this,
+            "merchelloSettings_returnAddressOverrideLabel",
+            "Return Shipping Address Override",
+          )}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_returnAddressOverrideDescription",
+            "Optional warehouse/returns address printed in Return Approved emails. Leave blank to use your main Store Address.",
+          )}
+        >
+          <div slot="editor">
+            <uui-textarea
+              rows="3"
+              label=${localizeTerm(
+                this,
+                "merchelloSettings_returnAddressOverrideLabel",
+                "Return Shipping Address Override",
+              )}
+              .value=${returns.returnAddressOverride ?? ""}
+              ?disabled=${!canWriteSettings}
+              @input=${(e: Event) => {
+                const val = (e.target as HTMLTextAreaElement).value;
+                this._updateReturnsConfig({ returnAddressOverride: val.trim() ? val : null });
+              }}
+            ></uui-textarea>
+          </div>
+        </umb-property-layout>
       </uui-box>
     `;
   }
@@ -4204,40 +4493,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         : nothing}
 
       <uui-tab-group class="tabs">
-        <uui-tab label=${tabStoreLabel} ?active=${this._activeTab === "store"} @click=${() => (this._activeTab = "store")}>
+        <uui-tab label=${tabStoreLabel} ?active=${this._activeTab === "store"} @click=${() => this._setActiveTab("store")}>
           ${tabStoreLabel}
         </uui-tab>
-        <uui-tab label=${tabPoliciesLabel} ?active=${this._activeTab === "policies"} @click=${() => (this._activeTab = "policies")}>
+        <uui-tab label=${tabPoliciesLabel} ?active=${this._activeTab === "policies"} @click=${() => this._setActiveTab("policies")}>
           ${tabPoliciesLabel}
         </uui-tab>
-        <uui-tab label=${tabCheckoutLabel} ?active=${this._activeTab === "checkout"} @click=${() => (this._activeTab = "checkout")}>
+        <uui-tab label=${tabCheckoutLabel} ?active=${this._activeTab === "checkout"} @click=${() => this._setActiveTab("checkout")}>
           ${tabCheckoutLabel}
         </uui-tab>
-        <uui-tab label=${tabEmailLabel} ?active=${this._activeTab === "email"} @click=${() => (this._activeTab = "email")}>
+        <uui-tab label=${tabEmailLabel} ?active=${this._activeTab === "email"} @click=${() => this._setActiveTab("email")}>
           ${tabEmailLabel}
         </uui-tab>
-        <uui-tab label=${tabReviewsLabel} ?active=${this._activeTab === "reviews"} @click=${() => (this._activeTab = "reviews")}>
+        <uui-tab label=${tabReviewsLabel} ?active=${this._activeTab === "reviews"} @click=${() => this._setActiveTab("reviews")}>
           ${tabReviewsLabel}
         </uui-tab>
-        <uui-tab .label=${tabUcpLabel} ?active=${this._activeTab === "ucp"} @click=${() => (this._activeTab = "ucp")}>
+        <uui-tab .label=${tabUcpLabel} ?active=${this._activeTab === "ucp"} @click=${() => this._setActiveTab("ucp")}>
           ${tabUcpLabel}
         </uui-tab>
-        <uui-tab label=${tabMcpLabel} ?active=${this._activeTab === "mcp"} @click=${() => (this._activeTab = "mcp")}>
+        <uui-tab label=${tabMcpLabel} ?active=${this._activeTab === "mcp"} @click=${() => this._setActiveTab("mcp")}>
           ${tabMcpLabel}
         </uui-tab>
-        <uui-tab label=${tabOrderStatusesLabel} ?active=${this._activeTab === "order-statuses"} @click=${() => (this._activeTab = "order-statuses")}>
+        <uui-tab label=${tabOrderStatusesLabel} ?active=${this._activeTab === "order-statuses"} @click=${() => this._setActiveTab("order-statuses")}>
           ${tabOrderStatusesLabel}
         </uui-tab>
-        <uui-tab label=${tabReturnReasonsLabel} ?active=${this._activeTab === "return-reasons"} @click=${() => (this._activeTab = "return-reasons")}>
+        <uui-tab label=${tabReturnReasonsLabel} ?active=${this._activeTab === "return-reasons"} @click=${() => this._setActiveTab("return-reasons")}>
           ${tabReturnReasonsLabel}
         </uui-tab>
-        <uui-tab label=${tabDocumentTemplatesLabel} ?active=${this._activeTab === "document-templates"} @click=${() => (this._activeTab = "document-templates")}>
+        <uui-tab label=${tabDocumentTemplatesLabel} ?active=${this._activeTab === "document-templates"} @click=${() => this._setActiveTab("document-templates")}>
           ${tabDocumentTemplatesLabel}
         </uui-tab>
-        <uui-tab label=${tabSearchProvidersLabel} ?active=${this._activeTab === "search"} @click=${() => (this._activeTab = "search")}>
+        <uui-tab label=${tabSearchProvidersLabel} ?active=${this._activeTab === "search"} @click=${() => this._setActiveTab("search")}>
           ${tabSearchProvidersLabel}
         </uui-tab>
-        <uui-tab label=${tabConfigSyncLabel} ?active=${this._activeTab === "config-sync"} @click=${() => (this._activeTab = "config-sync")}>
+        <uui-tab label=${tabConfigSyncLabel} ?active=${this._activeTab === "config-sync"} @click=${() => this._setActiveTab("config-sync")}>
           ${tabConfigSyncLabel}
         </uui-tab>
       </uui-tab-group>
@@ -4272,6 +4561,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       display: flex;
       justify-content: flex-end;
       gap: var(--uui-size-space-3);
+    }
+
+    .returns-resolution-toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-4);
+      align-items: center;
     }
 
     .color-picker-field {

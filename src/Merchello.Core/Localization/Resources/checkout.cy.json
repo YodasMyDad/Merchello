@@ -723,5 +723,22 @@
   "account.returns": "Dychweliadau",
   "account.saveTracking": "Cadw Olrhain",
   "account.submitReturnRequest": "Cyflwyno Cais Dychwelyd",
-  "account.submitReturnTracking": "Ychwanegu Olrhain Dychweliad"
+  "account.submitReturnTracking": "Ychwanegu Olrhain Dychweliad",
+  "account.cancelReturnReasonPlaceholder": "Rheswm dewisol dros ganslo...",
+  "account.returnCancellationReason": "Rheswm canslo: {0}",
+  "account.returnCancelledByCustomer": "Canslwyd gan y cwsmer",
+  "account.returnEstimatedRefund": "Ad-daliad amcangyfrifedig",
+  "account.returnNoReasonsAvailable": "Ni ellir cyflwyno dychweliadau ar hyn o bryd gan nad oes rhesymau dychwelyd wedi'u ffurfweddu.",
+  "account.returnStatusApproved": "Cymeradwywyd",
+  "account.returnStatusCancelled": "Canslwyd",
+  "account.returnStatusCompleted": "Cwblhawyd",
+  "account.returnStatusInTransit": "Ar y Ffordd",
+  "account.returnStatusPending": "Yn Disgwyl",
+  "account.returnStatusProcessing": "Yn Prosesu",
+  "account.returnStatusReceived": "Dderbyniwyd",
+  "account.returnStatusRejected": "Gwrthodwyd",
+  "account.returnStatusRequested": "Gofynnwyd",
+  "account.returnTypeRefundShort": "Ad-daliad",
+  "account.returnWindowNotice": "Derbynnir dychweliadau o fewn {0} diwrnod o osod yr archeb.",
+  "account.updateReturnTracking": "Diweddaru Olrhain Dychweliad"
 }

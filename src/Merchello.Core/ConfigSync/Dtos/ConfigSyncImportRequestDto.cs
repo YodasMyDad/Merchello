@@ -8,6 +8,7 @@ public class ConfigSyncImportRequestDto
     public bool IncludeTaxGroups { get; set; } = true;
     public bool IncludeMarkets { get; set; } = true;
     public bool IncludeCustomOrderStatuses { get; set; } = true;
+    public bool IncludeReturnReasons { get; set; } = true;
     public bool IncludeDocumentTemplates { get; set; } = true;
     public bool IncludeEmailTemplates { get; set; } = true;
 }

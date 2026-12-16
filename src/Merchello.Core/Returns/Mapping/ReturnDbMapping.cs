@@ -39,6 +39,19 @@ public class ReturnDbMapping : IEntityTypeConfiguration<Return>
         // Extended data
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
 
+        // Optimistic concurrency token for multi-node settlement/transition safety
+        builder.Property(x => x.ConcurrencyStamp)
+            .IsRequired()
+            .HasMaxLength(64)
+            .HasDefaultValue("")
+            .IsConcurrencyToken();
+
+        // Dates
+        builder.Property(x => x.DateInTransit)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+
         // Relationships
         builder.HasOne(x => x.Invoice)
             .WithMany()

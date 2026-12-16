@@ -723,5 +723,22 @@
   "account.returns": "退货",
   "account.saveTracking": "保存物流追踪",
   "account.submitReturnRequest": "提交退货申请",
-  "account.submitReturnTracking": "添加退货物流单号"
+  "account.submitReturnTracking": "添加退货物流单号",
+  "account.cancelReturnReasonPlaceholder": "可选的取消原因...",
+  "account.returnCancellationReason": "取消原因：{0}",
+  "account.returnCancelledByCustomer": "客户已取消",
+  "account.returnEstimatedRefund": "预计退款金额",
+  "account.returnNoReasonsAvailable": "由于尚未配置退货原因，目前无法提交退货申请。",
+  "account.returnStatusApproved": "已批准",
+  "account.returnStatusCancelled": "已取消",
+  "account.returnStatusCompleted": "已完成",
+  "account.returnStatusInTransit": "退回途中",
+  "account.returnStatusPending": "待处理",
+  "account.returnStatusProcessing": "处理中",
+  "account.returnStatusReceived": "已收货",
+  "account.returnStatusRejected": "已拒绝",
+  "account.returnStatusRequested": "已申请",
+  "account.returnTypeRefundShort": "退款",
+  "account.returnWindowNotice": "下单后 {0} 天内支持退货。",
+  "account.updateReturnTracking": "更新退货物流追踪"
 }
