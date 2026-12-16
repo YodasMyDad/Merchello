@@ -12,7 +12,7 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 
 | Wave | Domain | Capability | Existing Foundation (`2.x`/`3.x`) |
 | --- | --- | --- | --- |
-| **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | 6 summary endpoints; `CostInStoreCurrency`, `Settlement*`, `InventoryMovement` persisted |
+| **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | **Shipped in `2.x` (Phase 7):** `IFinancialReportingService`, `IReportExportService`, 7-tab Analytics UI, streaming CSV/OpenXML XLSX *(scheduled email digest optional future follow-up)* |
 | **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([audit-trail.md](audit-trail.md)) | `merchelloAuditTrailEntries` & `AuditTrailEntryFactory` active for MCP/GDPR/Merge |
 | **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | Tags/Vendor only in `ExtendedData`; no clone/bulk APIs |
 | **Wave 1** | Catalog | Automatic 301 URL Redirects & Virtual Product Sitemap (§2.2) | `ProductContentFinder` virtual routing; no redirect table or sitemap |
@@ -36,14 +36,14 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 
 ## Wave 1: Reporting, Catalog & Order Operations
 
-### 1.1 Deep Financial & Operational Reporting + Exports
-Expand `IReportingService` & `ReportingApiController` (concrete `*PageDto`/`*ReportDto`, SQLite-safe in-memory aggregation — no EF `Min()`/`Max()`):
-1. **Tax Liability Report:** Net/taxable/exempt sales & tax collected by Country, Region, Tax Group, Rate, and VAT Reverse-Charge status.
-2. **Product Performance & Margin:** Units sold, gross/net revenue, discounts, COGS (`LineItem.CostInStoreCurrency`), gross profit/margin %, and return rate by SKU, ProductRoot, Collection, Vendor.
-3. **Payment, Refund, Settlement & FX Variance Reconciliation:** Captured/refunded/disputed totals, `Payment.SettlementAmount`, and realized FX variance (`SettlementExchangeRate` vs `PricingExchangeRate`) by provider & currency.
-4. **Inventory Valuation, Sell-Through, Low Stock & Dead Stock:** On-hand × `CostOfGoods` per warehouse, sell-through rate, reorder alerts, zero-sales aged stock.
-5. **Customer LTV, Cohort Retention & Dimensional Breakdowns:** First-time vs returning, cohort retention matrix, LTV percentiles, sliced by Channel (`Invoice.Source`), Store, Market, Country, Currency, Discount Code, Vendor.
-- Add streaming `format=csv|xlsx` export on all reports + optional scheduled email delivery (`SchedulingPublisher` job).
+### 1.1 Deep Financial & Operational Reporting + Exports *(Shipped in `2.x` Phase 7)*
+Implemented via companion services `IFinancialReportingService` & `IReportExportService`, extended `ReportingService` (`TimeSeriesGranularity`), `ReportingApiController` (concrete OpenAPI-safe `*ReportDto`s, SQLite-safe in-memory aggregation), pure-BCL streaming CSV + OpenXML `.xlsx` (`OpenXmlWorkbookWriter`), and the 7-tab Backoffice Analytics workspace:
+1. **Tax Liability Report:** Net/taxable/exempt/zero-rated sales & tax collected by Country, Region, Tax Group, Rate, and VAT Reverse-Charge status (with shipping tax reconciliation).
+2. **Product Performance & Margin + Best Sellers:** Units sold, gross/net revenue, discounts, COGS (`LineItem.CostInStoreCurrency`), gross profit/margin %, and RMA return rate by SKU, ProductRoot, Collection, Vendor.
+3. **Payment, Refund, Settlement & FX Variance Reconciliation:** Captured/authorized/refunded/charged-back/disputed totals, `Payment.SettlementAmount`, and realized FX variance (`SettlementAmount` vs expected store currency) by provider & currency.
+4. **Inventory Valuation, Sell-Through, Low Stock & Dead Stock:** On-hand × `CostOfGoods` & retail value per warehouse, sell-through rate, days of inventory remaining, reorder alerts, zero-sales aged stock (with multi-store catalog/warehouse isolation).
+5. **Customer LTV, Cohort Retention & Dimensional Breakdowns:** First-time vs returning, monthly cohort retention matrix, LTV percentiles (P50/P75/P90), plus 8-dimension sales breakdown (`Channel`, `Store`, `Market`, `Country`, `Currency`, `PaymentProvider`, `DiscountCode`, `Vendor`).
+- Streaming `format=csv|xlsx` export on all report endpoints + unified `/reporting/export/{reportType}` with UTF-8 BOM & formula-injection sanitization *(optional scheduled email digest delivery remains a future follow-up)*.
 
 ### 2.1 First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit
 - Promote indexed `Vendor` (`string(200)?`) onto `ProductRoot` (backfilling from `ExtendedData["Vendor"|"VendorId"]`) and add normalized `ProductTag` + `ProductRootTag` tables.

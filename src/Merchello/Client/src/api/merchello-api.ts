@@ -795,7 +795,20 @@ import type {
   AnalyticsSummaryDto,
   TimeSeriesDataPointDto,
   TimeSeriesResultDto,
+  TimeSeriesGranularity,
   SalesBreakdownDto,
+  BestSellersReportDto,
+  TaxLiabilityReportDto,
+  ProductPerformanceGroupBy,
+  ProductPerformanceReportDto,
+  SalesDimension,
+  DimensionalSalesReportDto,
+  PaymentReconciliationReportDto,
+  InventoryHealthFilter,
+  InventoryValuationReportDto,
+  CustomerCohortReportDto,
+  ReportExportFormat,
+  ReportExportType,
 } from '@analytics/types/analytics.types.js';
 
 // Import tax types
@@ -1447,12 +1460,14 @@ function buildAnalyticsUrl(
   compareMode?: string,
   comparisonStartDate?: string,
   comparisonEndDate?: string,
+  granularity?: TimeSeriesGranularity,
 ): string {
-  let url = `reporting/${endpoint}?startDate=${startDate}&endDate=${endDate}`;
-  if (compareMode) url += `&compareMode=${compareMode}`;
-  if (comparisonStartDate) url += `&comparisonStartDate=${comparisonStartDate}`;
-  if (comparisonEndDate) url += `&comparisonEndDate=${comparisonEndDate}`;
-  return url;
+  const params = new URLSearchParams({ startDate, endDate });
+  if (compareMode) params.set('compareMode', compareMode);
+  if (comparisonStartDate) params.set('comparisonStartDate', comparisonStartDate);
+  if (comparisonEndDate) params.set('comparisonEndDate', comparisonEndDate);
+  if (granularity) params.set('granularity', granularity);
+  return `reporting/${endpoint}?${params.toString()}`;
 }
 
 // API methods
@@ -3032,34 +3047,183 @@ export const MerchelloApi = {
   // ============================================
 
   /** Get analytics summary for KPI cards */
-  getAnalyticsSummary: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<AnalyticsSummaryDto>(buildAnalyticsUrl("summary", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getAnalyticsSummary: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<AnalyticsSummaryDto>(
+      buildAnalyticsUrl("summary", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
   /** Get daily sales time series data */
   getSalesTimeSeries: (startDate: string, endDate: string) =>
     apiGet<TimeSeriesDataPointDto[]>(`reporting/sales-timeseries?startDate=${startDate}&endDate=${endDate}`),
 
   /**
-   * Get daily sales time series data with backend-calculated totals and percent change.
+   * Get sales time series data with backend-calculated totals, percent change, and granularity.
    * Preferred over getSalesTimeSeries - avoids frontend calculation of aggregates.
    */
-  getSalesTimeSeriesWithTotals: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<TimeSeriesResultDto>(buildAnalyticsUrl("sales-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getSalesTimeSeriesWithTotals: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<TimeSeriesResultDto>(
+      buildAnalyticsUrl("sales-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
   /** Get daily average order value time series data */
   getAovTimeSeries: (startDate: string, endDate: string) =>
     apiGet<TimeSeriesDataPointDto[]>(`reporting/aov-timeseries?startDate=${startDate}&endDate=${endDate}`),
 
   /**
-   * Get daily AOV time series data with backend-calculated totals and percent change.
+   * Get AOV time series data with backend-calculated totals, percent change, and granularity.
    * Preferred over getAovTimeSeries - avoids frontend calculation of aggregates.
    */
-  getAovTimeSeriesWithTotals: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<TimeSeriesResultDto>(buildAnalyticsUrl("aov-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  getAovTimeSeriesWithTotals: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<TimeSeriesResultDto>(
+      buildAnalyticsUrl("aov-timeseries-with-totals", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
 
-  /** Get sales breakdown (gross, discounts, returns, net, shipping, taxes) */
-  getSalesBreakdown: (startDate: string, endDate: string, compareMode?: string, comparisonStartDate?: string, comparisonEndDate?: string) =>
-    apiGet<SalesBreakdownDto>(buildAnalyticsUrl("breakdown", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate)),
+  /** Get sales breakdown (gross, discounts, returns, net, shipping, taxes, COGS, gross profit, margin) */
+  getSalesBreakdown: (
+    startDate: string,
+    endDate: string,
+    compareMode?: string,
+    comparisonStartDate?: string,
+    comparisonEndDate?: string,
+    granularity?: TimeSeriesGranularity,
+  ) =>
+    apiGet<SalesBreakdownDto>(
+      buildAnalyticsUrl("breakdown", startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity),
+    ),
+
+  /** Get best-selling products report */
+  getBestSellersReport: (startDate: string, endDate: string, take = 10) =>
+    apiGet<BestSellersReportDto>(`reporting/best-sellers?${buildQueryString({ startDate, endDate, take })}`),
+
+  /** Get Tax Liability report */
+  getTaxLiabilityReport: (query: {
+    startDate: string;
+    endDate: string;
+    countryCode?: string;
+    regionCode?: string;
+    taxGroupId?: string;
+    taxStatus?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<TaxLiabilityReportDto>(`reporting/tax-liability?${buildQueryString(query)}`),
+
+  /** Get Product & SKU Performance report */
+  getProductPerformanceReport: (query: {
+    startDate: string;
+    endDate: string;
+    groupBy?: ProductPerformanceGroupBy;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<ProductPerformanceReportDto>(`reporting/product-performance?${buildQueryString(query)}`),
+
+  /** Get Dimensional Sales report */
+  getDimensionalSalesReport: (query: {
+    startDate: string;
+    endDate: string;
+    dimension?: SalesDimension;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<DimensionalSalesReportDto>(`reporting/sales-by-dimension?${buildQueryString(query)}`),
+
+  /** Get Payment, Refund & Settlement FX Reconciliation report */
+  getPaymentReconciliationReport: (query: {
+    startDate: string;
+    endDate: string;
+    paymentProviderAlias?: string;
+    currencyCode?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<PaymentReconciliationReportDto>(`reporting/payment-reconciliation?${buildQueryString(query)}`),
+
+  /** Get Inventory Valuation, Sell-Through, Low Stock & Dead Stock report */
+  getInventoryValuationReport: (query: {
+    startDate: string;
+    endDate: string;
+    warehouseId?: string;
+    filter?: InventoryHealthFilter;
+    deadStockDays?: number;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    apiGet<InventoryValuationReportDto>(`reporting/inventory-valuation?${buildQueryString(query)}`),
+
+  /** Get Customer LTV & Monthly Cohort Retention report */
+  getCustomerCohortReport: (query: {
+    startDate: string;
+    endDate: string;
+    maxCohortMonths?: number;
+  }) =>
+    apiGet<CustomerCohortReportDto>(`reporting/customer-cohorts?${buildQueryString(query)}`),
+
+  /** Download any analytics report as streaming CSV or XLSX */
+  downloadAnalyticsReportExport: (query: {
+    reportType: ReportExportType;
+    format: ReportExportFormat;
+    startDate: string;
+    endDate: string;
+    compareMode?: string;
+    comparisonStartDate?: string;
+    comparisonEndDate?: string;
+    granularity?: TimeSeriesGranularity;
+    take?: number;
+    countryCode?: string;
+    regionCode?: string;
+    taxGroupId?: string;
+    taxStatus?: string;
+    groupBy?: ProductPerformanceGroupBy;
+    dimension?: SalesDimension;
+    paymentProviderAlias?: string;
+    currencyCode?: string;
+    warehouseId?: string;
+    filter?: InventoryHealthFilter;
+    deadStockDays?: number;
+    maxCohortMonths?: number;
+    search?: string;
+    sortBy?: string;
+    sortDir?: string;
+  }) => {
+    const { reportType, ...rest } = query;
+    const qs = buildQueryString(rest);
+    const fallback = `merchello-${reportType.toLowerCase()}-${query.startDate}-to-${query.endDate}.${query.format}`;
+    return apiDownloadBlob('GET', `reporting/export/${encodeURIComponent(reportType)}?${qs}`, fallback);
+  },
 
   // ============================================
   // Exchange Rate Providers API

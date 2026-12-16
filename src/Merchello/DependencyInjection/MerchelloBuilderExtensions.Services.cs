@@ -457,6 +457,8 @@ internal static partial class MerchelloBuilderExtensions
 
         // Reporting
         builder.Services.AddScoped<IReportingService, ReportingService>();
+        builder.Services.AddScoped<IFinancialReportingService, FinancialReportingService>();
+        builder.Services.AddScoped<IReportExportService, ReportExportService>();
 
         // Returns (RMA)
         builder.Services.AddScoped<IReturnService, ReturnService>();

@@ -16,6 +16,8 @@ interface BreakdownRow {
   change: number;
   isNegative?: boolean;
   isBold?: boolean;
+  isPercent?: boolean;
+  isSectionStart?: boolean;
 }
 
 @customElement("merchello-analytics-breakdown")
@@ -47,45 +49,53 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
       { label: localizeTerm(this, "merchelloAnalytics_returnFees", "Return fees"), value: this.data.returnFees, change: this.data.returnFeesChange },
       { label: localizeTerm(this, "merchelloAnalytics_taxes", "Taxes"), value: this.data.taxes, change: this.data.taxesChange },
       { label: localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales"), value: this.data.totalSales, change: this.data.totalSalesChange, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_totalCost", "Cost of goods sold (COGS)"), value: this.data.totalCost ?? 0, change: this.data.totalCostChange ?? 0, isNegative: true, isSectionStart: true },
+      { label: localizeTerm(this, "merchelloAnalytics_grossProfit", "Gross profit"), value: this.data.grossProfit ?? 0, change: this.data.grossProfitChange ?? 0, isBold: true },
+      { label: localizeTerm(this, "merchelloAnalytics_grossProfitMargin", "Gross profit margin"), value: this.data.grossProfitMargin ?? 0, change: this.data.grossProfitMarginChange ?? 0, isPercent: true, isBold: true },
     ];
   }
 
-  private _formatCurrency(value: number, isNegative?: boolean): string {
-    const absValue = Math.abs(value);
+  private _formatValue(row: BreakdownRow): string {
+    if (row.isPercent) {
+      return `${formatNumber(row.value, 2)}%`;
+    }
+
+    const absValue = Math.abs(row.value);
     const formatted = formatCurrency(absValue, this.currencyCode || undefined, this.currencySymbol || undefined);
-    const prefix = isNegative && value > 0 ? "-" : "";
+    const prefix = row.isNegative && row.value > 0 ? "-" : row.value < 0 ? "-" : "";
     return `${prefix}${formatted}`;
   }
 
-  private _renderChangeIndicator(change: number, invertPolarity = false): unknown {
-    if (change === 0) {
+  private _renderChangeIndicator(row: BreakdownRow): unknown {
+    if (row.change === 0) {
       return html`<span class="change neutral">—</span>`;
     }
 
-    const isUp = change > 0;
-    const isFavorable = invertPolarity ? !isUp : isUp;
-    const absChange = Math.abs(change);
+    const isUp = row.change > 0;
+    const isFavorable = row.isNegative ? !isUp : isUp;
+    const absChange = Math.abs(row.change);
     const formattedChange = formatNumber(absChange, Number.isInteger(absChange) ? 0 : 1);
+    const unit = row.isPercent ? localizeTerm(this, "merchelloAnalytics_percentagePoints", "pp") : "%";
     return html`
       <span class="change ${isFavorable ? "positive" : "negative"}">
-        ${isUp ? "↑" : "↓"} ${formattedChange}%
+        ${isUp ? "↑" : "↓"} ${formattedChange}${unit}
       </span>
     `;
   }
 
   private _renderRow(row: BreakdownRow): unknown {
     return html`
-      <uui-table-row>
+      <uui-table-row class="${row.isSectionStart ? "section-start" : ""}">
         <uui-table-cell class="${row.isBold ? "bold" : ""}">
           ${row.label}
         </uui-table-cell>
         <uui-table-cell class="value-cell ${row.isBold ? "bold" : ""}">
-          ${this._formatCurrency(row.value, row.isNegative)}
+          ${this._formatValue(row)}
         </uui-table-cell>
         ${this.showChange
           ? html`
               <uui-table-cell class="change-cell">
-                ${this._renderChangeIndicator(row.change, row.isNegative)}
+                ${this._renderChangeIndicator(row)}
               </uui-table-cell>
             `
           : ""}
@@ -146,6 +156,10 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
       border-bottom: 1px solid var(--uui-color-border);
     }
 
+    uui-table-row.section-start {
+      border-top: 2px solid var(--uui-color-border-standalone, var(--uui-color-border));
+    }
+
     uui-table-row:last-child {
       border-bottom: none;
     }
@@ -166,7 +180,7 @@ export class MerchelloAnalyticsBreakdown extends UmbElementMixin(LitElement) {
 
     .change-cell {
       text-align: end;
-      width: 80px;
+      width: 90px;
     }
 
     .change {

@@ -1,10 +1,16 @@
 ---
-description: Merchello reporting and analytics API reference covering store-currency KPIs, sales/COGS breakdowns, time-series validation, best sellers, and order CSV exports.
+description: Merchello reporting and analytics API reference covering store-currency KPIs, multi-granularity time series, COGS/margin breakdowns, tax liability, product performance, dimensional sales, payment/FX reconciliation, inventory valuation, customer LTV/cohorts, and streaming CSV/XLSX exports.
 ---
 
 # Reporting and Analytics
 
-All reporting queries run through [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) and aggregate monetary values in **store currency** (`*InStoreCurrency` fields on invoices, orders, payments, and line items). Backoffice endpoints live under `/umbraco/api/v1` on [`ReportingApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs) and [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs).
+Merchello's reporting layer runs through three services registered in DI:
+
+- [`IReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportingService.cs)) — KPI summaries, sparklines, multi-granularity sales & AOV time series, sales/COGS/profit breakdowns, order/dashboard stats, and invoice CSV export rows.
+- [`IFinancialReportingService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IFinancialReportingService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/FinancialReportingService.cs)) — Best Sellers, Tax Liability, Product & SKU Performance (with RMA return rates), 8-Dimension Sales Breakdown, Payment/Dispute/Settlement FX Reconciliation, Inventory Valuation/Sell-Through/Dead Stock, and Customer LTV Percentiles & Monthly Cohort Retention.
+- [`IReportExportService`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Interfaces/IReportExportService.cs) ([implementation](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/ReportExportService.cs)) — Streaming UTF-8 BOM CSV and dependency-free OpenXML `.xlsx` workbook exports with formula-injection neutralization.
+
+All monetary values normalize to **store currency** (using locked `*InStoreCurrency` fields and `ReportingCurrencyConverter` across stores/currencies — never silently assuming 1:1 FX when no rate exists). Backoffice endpoints live under `/umbraco/api/v1` on [`ReportingApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/ReportingApiController.cs) (protected by `Merchello.Reports.Read`) and [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs).
 
 <figure class="merch-shot" markdown="1">
 <div class="merch-shot__chrome">
@@ -15,12 +21,12 @@ All reporting queries run through [`IReportingService`](https://github.com/Yodas
 
 ![Merchello Analytics Dashboard](../assets/screenshots/backoffice-analytics.png){ loading=lazy }
 
-<figcaption><strong>Analytics Workspace:</strong> Gross sales, returning customer rate, orders fulfilled, daily sparklines, period-over-period revenue curves, AOV trends, and COGS/margin breakdowns. All normalized to store currency.</figcaption>
+<figcaption><strong>Analytics Workspace:</strong> Seven interactive tabs (Overview, Tax liability, Products &amp; SKUs, Sales breakdown, Payments &amp; FX, Inventory, Customers &amp; cohorts) with inclusive date presets, hourly/daily/weekly/monthly granularity, COGS &amp; gross profit margin breakdowns, Best Sellers, and one-click CSV/XLSX downloads.</figcaption>
 </figure>
 
-## Period Comparison (`compareMode`)
+## Period Comparison (`compareMode`) & Granularity (`granularity`)
 
-Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`, `endDate`, `compareMode` ([`CompareMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Parameters/CompareMode.cs)), and optional `comparisonStartDate`/`comparisonEndDate`:
+Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`, `endDate`, `compareMode` ([`CompareMode.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Parameters/CompareMode.cs)), optional `comparisonStartDate`/`comparisonEndDate`, and optional `granularity` ([`TimeSeriesGranularity.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Reporting/Services/Parameters/TimeSeriesGranularity.cs)):
 
 | `compareMode` | Behavior |
 | --- | --- |
@@ -29,84 +35,151 @@ Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`,
 | `Custom` | Explicit `comparisonStartDate` and `comparisonEndDate` (falls back to `Previous` if omitted) |
 | `None` | Disables comparison (deltas return `0` or `null`) |
 
-!!! warning "Date Range Validation (`400 Bad Request`)"
-    Every `/umbraco/api/v1/reporting/*` endpoint validates date ranges strictly and returns **`400 Bad Request`** (`{ "error": "..." }`) rather than silently clamping when `endDate < startDate`, `(endDate - startDate) > 730 days`, a custom comparison range is reversed or exceeds 730 days, or `startDate` is too early for the requested `compareMode`.
+| `granularity` | Bucketing Behavior |
+| --- | --- |
+| `Auto` | `Hourly` for 1-day ranges (`Today`), `Daily` for 2–90 days, `Weekly` for 91–365 days, `Monthly` for >365 days |
+| `Hourly` | 24 UTC hour buckets per day (clamps to `Daily` if range exceeds 31 days; also drives hourly KPI sparklines) |
+| `Daily` | Calendar day buckets (UTC) — also the legacy default when `granularity` is omitted |
+| `Weekly` | Monday-anchored 7-day buckets |
+| `Monthly` | Calendar month buckets |
 
-## KPI Summary
+!!! warning "Date Range & Parameter Validation (`400 Bad Request`)"
+    Every `/umbraco/api/v1/reporting/*` endpoint validates parameters strictly and returns **`400 Bad Request`** (`{ "error": "..." }`) rather than silently clamping when `endDate < startDate`, `(endDate - startDate) > 730 days`, a custom comparison range is reversed or exceeds 730 days, `startDate` is too early for `compareMode`, or `format`/`groupBy`/`dimension`/`filter`/`reportType` is invalid.
 
-```http
-GET /umbraco/api/v1/reporting/summary?startDate=2025-01-01&endDate=2025-01-31&compareMode=Previous
-```
-
-Returns `AnalyticsSummaryDto` containing:
-
-- `GrossSales`, `ReturningCustomerRate` (% of customers in period who ordered before `startDate`), `OrdersFulfilled`, `TotalOrders`
-- Percentage deltas: `GrossSalesChange`, `ReturningCustomerRateChange`, `OrdersFulfilledChange`, `TotalOrdersChange`
-- Daily sparkline arrays: `GrossSalesSparkline`, `ReturningCustomerSparkline`, `OrdersFulfilledSparkline`, `TotalOrdersSparkline`
-
-## Sales Breakdown
+## KPI Summary & Sales Breakdown
 
 ```http
-GET /umbraco/api/v1/reporting/breakdown?startDate=2025-01-01&endDate=2025-01-31&compareMode=Previous
+GET /umbraco/api/v1/reporting/summary?startDate=2026-12-16&endDate=2026-12-16&compareMode=Previous&granularity=Auto
+GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&compareMode=Previous
 ```
 
-Returns `SalesBreakdownDto` (each metric also has a `*Change` comparison field):
+- **`/reporting/summary`** returns `AnalyticsSummaryDto`: `GrossSales`, `ReturningCustomerRate`, `OrdersFulfilled`, `TotalOrders`, percentage deltas (`*Change`), and daily or hourly sparklines (`*Sparkline`).
+- **`/reporting/breakdown`** returns `SalesBreakdownDto` (plus optional `?format=csv|xlsx`):
 
 | Field | Calculation |
 | --- | --- |
-| `GrossSales` | Sum of invoice subtotals (store currency) |
-| `Discounts` | Sum of invoice discounts |
-| `Returns` | Absolute sum of successful refund, partial-refund, and lost-chargeback (`PaymentType.Chargeback`) payments attributed by `Payment.DateCreated` (so closed prior periods never shift retroactively) |
+| `GrossSales` | Sum of ex-VAT invoice subtotals (store currency) |
+| `Discounts` | Sum of ex-VAT invoice discounts |
+| `Returns` | Absolute sum of successful refunds, partial refunds, lost chargebacks (`PaymentType.Chargeback`), store-credit RMA settlements, and restocking-fee adjustments attributed by payment/return date |
 | `NetSales` | `GrossSales - Discounts - Returns` |
-| `ShippingCharges` | Sum of order shipping costs |
-| `ReturnFees` | Return fees (currently `0`) |
+| `ShippingCharges` | Sum of ex-VAT order shipping costs |
+| `ReturnFees` | Retained restocking fees on completed returns |
 | `Taxes` | Sum of invoice taxes |
-| `TotalSales` | `NetSales + ShippingCharges + Taxes - ReturnFees` |
-| `TotalCost` | COGS across `Product`, `Addon`, and `Custom` line items (`Cost * Quantity`) |
+| `TotalSales` | `NetSales + ShippingCharges + PaymentFees + Taxes + ReturnFees` |
+| `TotalCost` | COGS across `Product`, `Addon`, and `Custom` line items (`CostInStoreCurrency * Quantity`) |
 | `GrossProfit` | `NetSales - TotalCost` |
-| `GrossProfitMargin` | `(GrossProfit / NetSales) * 100` (`GrossProfitMarginChange` is percentage-point delta) |
+| `GrossProfitMargin` | `(GrossProfit / NetSales) * 100` (`GrossProfitMarginChange` is percentage-point delta `pp`) |
 
 ## Time Series Data
 
-Prefer the `-with-totals` endpoints. They return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`) calculated server-side so clients do not duplicate aggregation math:
+Prefer the `-with-totals` endpoints. They return `TimeSeriesResultDto` (`DataPoints`, `PeriodTotal`, `ComparisonTotal`, `PercentChange`, `Granularity`) calculated server-side:
 
 ```http
-GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
-GET /umbraco/api/v1/reporting/aov-timeseries-with-totals?startDate=2025-01-01&endDate=2025-01-31
+GET /umbraco/api/v1/reporting/sales-timeseries-with-totals?startDate=2026-12-16&endDate=2026-12-16&granularity=Auto
+GET /umbraco/api/v1/reporting/aov-timeseries-with-totals?startDate=2026-11-17&endDate=2026-12-16&granularity=Weekly
 ```
 
-Raw point-only endpoints (`/sales-timeseries` and `/aov-timeseries`) return `List<TimeSeriesDataPointDto>` (`Date`, `Value`, `ComparisonValue`) and enforce the same **730-day maximum** (`400 Bad Request` if exceeded).
+Legacy raw point-only endpoints (`/sales-timeseries` and `/aov-timeseries`) remain available for backward compatibility and return `List<TimeSeriesDataPointDto>`.
 
-## Best Sellers (Service Only)
+## Financial & Operational Reports (`IFinancialReportingService`)
 
-`IReportingService.GetBestSellersAsync()` ranks products by total quantity sold across confirmed orders (`Processing` through `Completed`, excluding `Cancelled` and `OnHold`). It is not exposed as a dedicated REST endpoint:
+Every report below returns a concrete OpenAPI-safe `*ReportDto` (never a closed generic `PaginatedList<T>`), respects active Multi-Store scope (`IStoreContext`), and accepts optional `?format=csv|xlsx` for full-result streaming downloads.
 
-```csharp
-var bestSellers = await reportingService.GetBestSellersAsync(
-    take: 8,
-    fromDate: DateTime.UtcNow.AddDays(-30),
-    toDate: DateTime.UtcNow,
-    cancellationToken: ct);
+### 1. Best Sellers
+
+```http
+GET /umbraco/api/v1/reporting/best-sellers?startDate=2026-11-17&endDate=2026-12-16&take=10
 ```
 
-## Order Stats, Dashboard Stats & CSV Export
+Returns `BestSellersReportDto` ranked by units sold with `Sku`, `Name`, `VariantName`, `Vendor`, `UnitsSold`, `OrderCount`, `GrossRevenue`, `Discounts`, `NetRevenue`, `TotalCost`, `GrossProfit`, and `GrossMarginPercent`. (`IReportingService.GetBestSellersAsync()` remains available for existing service callers.)
+
+### 2. Tax Liability Report
+
+```http
+GET /umbraco/api/v1/reporting/tax-liability?startDate=2026-11-01&endDate=2026-11-30&countryCode=GB&taxStatus=Taxable
+```
+
+Returns `TaxLiabilityReportDto` breaking down `NetSales`, `TaxableSales`, `ExemptSales`, `TaxCollected`, and `GrossTotal` by **Country**, **Region**, **Tax Group**, **Tax Rate**, and **Tax Status** (`Taxable`, `ReverseCharge`, `TaxExempt`, `ZeroRated`), reconciling shipping tax and line-level tax against authoritative `Invoice.Tax`.
+
+### 3. Product & SKU Performance
+
+```http
+GET /umbraco/api/v1/reporting/product-performance?startDate=2026-11-01&endDate=2026-11-30&groupBy=Sku&search=jacket&sortBy=netrevenue&sortDir=desc
+```
+
+Returns `ProductPerformanceReportDto` grouped by `Sku`, `Product` (`ProductRoot`), `Collection`, or `Vendor`, with `UnitsSold`, `OrderCount`, `GrossRevenue`, `Discounts`, `ReturnsAmount`, `NetRevenue`, `TotalCost`, `GrossProfit`, `GrossMarginPercent`, `UnitsReturned` (from completed RMA `ReturnLineItem`s), and `ReturnRatePercent`.
+
+### 4. Sales by Dimension
+
+```http
+GET /umbraco/api/v1/reporting/sales-by-dimension?startDate=2026-11-01&endDate=2026-11-30&dimension=Channel
+```
+
+Returns `DimensionalSalesReportDto` sliced across 8 dimensions (`Channel` via `Invoice.Source`, `Store`, `Market`, `Country`, `Currency` with native currency totals, `PaymentProvider`, `DiscountCode` including pooled coupon codes, and `Vendor`), reporting orders, units, gross/discounts/returns/net/shipping/taxes/total sales, AOV, and `%` share of sales.
+
+### 5. Payment, Refund, Dispute & Settlement FX Reconciliation
+
+```http
+GET /umbraco/api/v1/reporting/payment-reconciliation?startDate=2026-11-01&endDate=2026-11-30
+```
+
+Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `SettledAmount`, `RealizedFxVariance` (`SettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate`.
+
+### 6. Inventory Valuation, Sell-Through, Low Stock & Dead Stock
+
+```http
+GET /umbraco/api/v1/reporting/inventory-valuation?startDate=2026-11-01&endDate=2026-11-30&filter=DeadStock&deadStockDays=60
+```
+
+Returns `InventoryValuationReportDto` across non-digital warehouse stock rows (honoring multi-store catalog & warehouse allow-lists) with `OnHand`, `Reserved`, `Available`, `EffectiveReorderPoint`, `InventoryCostValue` (`OnHand × CostOfGoods`), `InventoryRetailValue`, `UnitsSoldInPeriod`, `SellThroughRatePercent`, `DaysOfInventoryRemaining`, `DaysSinceLastSale`, and health filters (`All`, `LowStock`, `OutOfStock`, `DeadStock`, `Healthy`).
+
+### 7. Customer LTV Percentiles & Monthly Cohort Retention
+
+```http
+GET /umbraco/api/v1/reporting/customer-cohorts?startDate=2026-11-01&endDate=2026-11-30&maxCohortMonths=12
+```
+
+Returns `CustomerCohortReportDto` with selected-period first-time vs returning customer counts, orders, revenue, and AOV; all-time LTV distribution (`AverageLtv`, `MedianLtv` P50, `P75Ltv`, `P90Ltv`, `AverageOrdersPerCustomer`, `RepeatPurchaseRatePercent`); and a monthly acquisition cohort retention matrix (`M+0` .. `M+N` active counts, retention %, and monthly revenue).
+
+## Streaming CSV & OpenXML XLSX Exports
+
+Append `?format=csv` or `?format=xlsx` to any report endpoint, or call the unified export route directly:
+
+```http
+GET /umbraco/api/v1/reporting/export/{reportType}?format=xlsx&startDate=2026-11-01&endDate=2026-11-30
+```
+
+Supported `reportType` values: `SalesBreakdown`, `BestSellers`, `TaxLiability`, `ProductPerformance`, `SalesByDimension`, `PaymentReconciliation`, `InventoryValuation`, `CustomerCohorts`.
+
+- **CSV (`text/csv; charset=utf-8`):** Streams directly to `Response.Body` with UTF-8 BOM for Excel compatibility and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`).
+- **XLSX (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`):** Generated via dependency-free BCL OpenXML (`ZipArchive` + `XmlWriter`) buffered through `FileBufferingWriteStream` (spills to temp file above 1 MB) with frozen header rows, styled totals, numeric cell formatting, and formula-injection sanitization. `SalesBreakdown` exports two sheets (`Sales Breakdown` + `Sales Over Time`) and `CustomerCohorts` exports two sheets (`Customer LTV Summary` + `Cohort Retention`).
+
+## Order Stats, Dashboard Stats & Invoice CSV Export
 
 Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/OrdersApiController.cs):
 
 - **`GET /umbraco/api/v1/orders/stats`** → `OrderStatsDto`: `OrdersToday`, `ItemsOrderedToday`, `OrdersFulfilledToday`, `TotalOutstandingValue`, `OutstandingInvoiceCount`, `OverdueInvoiceCount`, `CurrencyCode`.
 - **`GET /umbraco/api/v1/orders/dashboard-stats`** → `DashboardStatsDto`: `StoreCurrencyCode`, `StoreCurrencySymbol`, `OrdersThisMonth`, `OrdersChangePercent`, `RevenueThisMonth`, `RevenueChangePercent`, `ProductCount`, `ProductCountChange`, `CustomerCount`, `CustomerCountChange`.
-- **`POST /umbraco/api/v1/orders/export`** → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields: `InvoiceNumber`, `InvoiceDate`, `PaymentStatus`, `BillingName`, `SubTotal`, `Tax`, `Shipping`, `Total`, `CurrencyCode`, `StoreCurrencyCode`, and `*InStoreCurrency` equivalents.
+- **`POST /umbraco/api/v1/orders/export`** → accepts `{ "fromDate": "...", "toDate": "..." }` (`ExportOrderDto`) and returns `List<OrderExportItemDto>` with invoice-level CSV fields.
 
 ## API Summary
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/umbraco/api/v1/reporting/summary` | KPI summary, deltas, and sparklines |
-| `GET` | `/umbraco/api/v1/reporting/breakdown` | Sales, COGS, and profit breakdown |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Daily sales points (`400` if range > 730 days) |
-| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Daily sales with server totals & comparison (`400` if range > 730 days) |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Daily AOV points (`400` if range > 730 days) |
-| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Daily AOV with server totals & comparison (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/summary` | KPI summary, deltas, and daily/hourly sparklines |
+| `GET` | `/umbraco/api/v1/reporting/breakdown` | Sales, COGS, gross profit & margin breakdown (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries` | Legacy daily sales points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/sales-timeseries-with-totals` | Multi-granularity sales series with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries` | Legacy daily AOV points (`400` if range > 730 days) |
+| `GET` | `/umbraco/api/v1/reporting/aov-timeseries-with-totals` | Multi-granularity AOV series with server totals & comparison |
+| `GET` | `/umbraco/api/v1/reporting/best-sellers` | Best-selling products with COGS, profit & margin (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/tax-liability` | Tax liability by country, region, tax group, rate & VAT reverse charge (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/product-performance` | Product performance & RMA return rate by SKU/Product/Collection/Vendor (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/sales-by-dimension` | 8-dimension sales breakdown (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/payment-reconciliation` | Payments, refunds, chargebacks, disputes & settlement FX variance (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/inventory-valuation` | Warehouse inventory valuation, sell-through, low/out/dead stock (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/customer-cohorts` | First-time vs returning, LTV percentiles & monthly cohort retention matrix (`?format=csv\|xlsx`) |
+| `GET` | `/umbraco/api/v1/reporting/export/{reportType}` | Unified streaming CSV/XLSX download for any report |
 | `GET` | `/umbraco/api/v1/orders/stats` | Today's order counts and unpaid/overdue totals |
 | `GET` | `/umbraco/api/v1/orders/dashboard-stats` | Monthly dashboard stats with percent change |
 | `POST` | `/umbraco/api/v1/orders/export` | Invoice-level rows for CSV export |
@@ -114,5 +187,6 @@ Exposed on [`OrdersApiController.cs`](https://github.com/YodasMyDad/Merchello/bl
 ## Related Topics
 
 - [Orders Overview](../orders/orders-overview.md)
+- [Returns & Exchanges (RMA)](../orders/returns-and-rma.md)
 - [Background Jobs](../background-jobs/background-jobs.md)
 - [Admin API](../api/admin-api.md)

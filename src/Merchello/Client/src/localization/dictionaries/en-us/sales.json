@@ -87,5 +87,9 @@
     "cancelledHeadline": "Return Canceled",
     "cancelledMessage": "Return has been canceled.",
     "timelineCancelled": "Return canceled"
+  },
+  "merchelloAnalytics": {
+    "authorizedPending": "Authorized",
+    "realizedFxVariance": "Realized FX variance"
   }
 }

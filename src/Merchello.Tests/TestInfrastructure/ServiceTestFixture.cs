@@ -638,6 +638,8 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IDsarExportContributor, GiftCardDsarExportContributor>();
         services.AddScoped<IDsarExportContributor, DraftOrderDsarExportContributor>();
         services.AddScoped<IReportingService, ReportingService>();
+        services.AddScoped<IFinancialReportingService, FinancialReportingService>();
+        services.AddScoped<IReportExportService, ReportExportService>();
         services.AddScoped<IDiscountService, DiscountService>();
         services.AddScoped<IDiscountRuleProviderRegistry, DiscountRuleProviderRegistry>();
         services.AddScoped<IDiscountEngine, DiscountEngine>();

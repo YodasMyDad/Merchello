@@ -8,15 +8,38 @@ import {
 } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
-import type { DateRange, DateRangePreset, ComparePreset, CompareState, DateRangeChangeDetail } from "@analytics/types/analytics.types.js";
+import type {
+  DateRange,
+  DateRangePreset,
+  ComparePreset,
+  CompareState,
+  DateRangeChangeDetail,
+  TimeSeriesGranularity,
+  ReportExportFormat,
+  ReportExportRequestDetail,
+} from "@analytics/types/analytics.types.js";
+import {
+  formatDateForApi,
+  getInclusiveDayCount,
+  getPresetDateRange,
+} from "@analytics/utils/date-range.utils.js";
 
 @customElement("merchello-analytics-header")
 export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   @property({ type: Object })
-  dateRange: DateRange = this._getDefaultDateRange();
+  dateRange: DateRange = getPresetDateRange("last30days");
 
   @property({ type: Object })
   compareState: CompareState = { isEnabled: true, preset: "previous" };
+
+  @property({ type: String })
+  granularity: TimeSeriesGranularity = "Auto";
+
+  @property({ type: Boolean })
+  showCompareControls = true;
+
+  @property({ type: Boolean })
+  isExporting = false;
 
   @state()
   private _activePreset: DateRangePreset = "last30days";
@@ -51,13 +74,6 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   @state()
   private _compareCustomDateError: string | null = null;
 
-  private _getDefaultDateRange(): DateRange {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(start.getDate() - 30);
-    return { startDate: start, endDate: end };
-  }
-
   private _formatDateRange(): string {
     const locale = getActiveBackofficeLocale(this);
     const options: Intl.DateTimeFormatOptions = {
@@ -87,9 +103,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     };
 
     if (this._comparePreset === "previous") {
-      const periodDays = Math.round(
-        (this.dateRange.endDate.getTime() - this.dateRange.startDate.getTime()) / (1000 * 60 * 60 * 24)
-      ) + 1;
+      const periodDays = getInclusiveDayCount(this.dateRange.startDate, this.dateRange.endDate);
       const compEnd = new Date(this.dateRange.startDate);
       compEnd.setDate(compEnd.getDate() - 1);
       const compStart = new Date(compEnd);
@@ -147,43 +161,15 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
     if (preset === "custom") {
       if (!this._customStartDate) {
-        this._customStartDate = this._formatDateForInput(this.dateRange.startDate);
+        this._customStartDate = formatDateForApi(this.dateRange.startDate);
       }
       if (!this._customEndDate) {
-        this._customEndDate = this._formatDateForInput(this.dateRange.endDate);
+        this._customEndDate = formatDateForApi(this.dateRange.endDate);
       }
     } else {
-      const { startDate, endDate } = this._getPresetDateRange(preset);
+      const { startDate, endDate } = getPresetDateRange(preset);
       this._emitDateRangeChange(startDate, endDate, preset);
     }
-  }
-
-  private _getPresetDateRange(preset: DateRangePreset): DateRange {
-    const end = new Date();
-    const start = new Date();
-
-    switch (preset) {
-      case "today":
-        break;
-      case "last7days":
-        start.setDate(start.getDate() - 7);
-        break;
-      case "last30days":
-        start.setDate(start.getDate() - 30);
-        break;
-      case "thisMonth":
-        start.setDate(1);
-        break;
-      case "lastMonth": {
-        const firstDayOfLastMonth = new Date(end.getFullYear(), end.getMonth() - 1, 1);
-        const lastDayOfLastMonth = new Date(end.getFullYear(), end.getMonth(), 0);
-        return { startDate: firstDayOfLastMonth, endDate: lastDayOfLastMonth };
-      }
-      default:
-        start.setDate(start.getDate() - 30);
-    }
-
-    return { startDate: start, endDate: end };
   }
 
   private _handleCustomStartChange(e: Event): void {
@@ -199,8 +185,8 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   }
 
   private _tryApplyCustomRange(): void {
-    const startStr = this._customStartDate || this._formatDateForInput(this.dateRange.startDate);
-    const endStr = this._customEndDate || this._formatDateForInput(this.dateRange.endDate);
+    const startStr = this._customStartDate || formatDateForApi(this.dateRange.startDate);
+    const endStr = this._customEndDate || formatDateForApi(this.dateRange.endDate);
     this._customStartDate = startStr;
     this._customEndDate = endStr;
 
@@ -234,18 +220,16 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
     if (preset === "custom") {
       if (!this._compareCustomStartDate || !this._compareCustomEndDate) {
-        const periodDays = Math.round(
-          (this.dateRange.endDate.getTime() - this.dateRange.startDate.getTime()) / (1000 * 60 * 60 * 24)
-        ) + 1;
+        const periodDays = getInclusiveDayCount(this.dateRange.startDate, this.dateRange.endDate);
         const compEnd = new Date(this.dateRange.startDate);
         compEnd.setDate(compEnd.getDate() - 1);
         const compStart = new Date(compEnd);
         compStart.setDate(compStart.getDate() - periodDays + 1);
         if (!this._compareCustomStartDate) {
-          this._compareCustomStartDate = this._formatDateForInput(compStart);
+          this._compareCustomStartDate = formatDateForApi(compStart);
         }
         if (!this._compareCustomEndDate) {
-          this._compareCustomEndDate = this._formatDateForInput(compEnd);
+          this._compareCustomEndDate = formatDateForApi(compEnd);
         }
       }
     } else {
@@ -283,6 +267,25 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _handleGranularityChange(e: Event): void {
+    const select = e.target as HTMLSelectElement;
+    const value = select.value as TimeSeriesGranularity;
+    if (value) {
+      this.granularity = value;
+      this._emitCurrentState();
+    }
+  }
+
+  private _handleExport(format: ReportExportFormat): void {
+    this.dispatchEvent(
+      new CustomEvent<ReportExportRequestDetail>("report-export", {
+        detail: { format },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
   private _getCompareState(): CompareState {
     return {
       isEnabled: this._compareEnabled,
@@ -307,7 +310,13 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   private _emitDateRangeChange(startDate: Date, endDate: Date, preset: DateRangePreset): void {
     this.dispatchEvent(
       new CustomEvent<DateRangeChangeDetail>("date-range-change", {
-        detail: { startDate, endDate, preset, compare: this._getCompareState() },
+        detail: {
+          startDate,
+          endDate,
+          preset,
+          compare: this._getCompareState(),
+          granularity: this.granularity,
+        },
         bubbles: true,
         composed: true,
       })
@@ -322,11 +331,20 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     return new Date(dateStr);
   }
 
-  private _formatDateForInput(date: Date): string {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
+  private _getGranularityOptions(): Array<{ name: string; value: TimeSeriesGranularity; selected: boolean }> {
+    const options: Array<[TimeSeriesGranularity, string, string]> = [
+      ["Auto", "merchelloAnalytics_granularityAuto", "Auto"],
+      ["Hourly", "merchelloAnalytics_granularityHourly", "Hourly"],
+      ["Daily", "merchelloAnalytics_granularityDaily", "Daily"],
+      ["Weekly", "merchelloAnalytics_granularityWeekly", "Weekly"],
+      ["Monthly", "merchelloAnalytics_granularityMonthly", "Monthly"],
+    ];
+
+    return options.map(([value, key, fallback]) => ({
+      name: localizeTerm(this, key, fallback),
+      value,
+      selected: this.granularity === value,
+    }));
   }
 
   override render() {
@@ -341,148 +359,187 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     const previousPeriodLabel = localizeTerm(this, "merchelloAnalytics_previousPeriod", "Previous period");
     const previousYearLabel = localizeTerm(this, "merchelloAnalytics_previousYear", "Previous year");
     const toLabel = localizeTerm(this, "merchelloAnalytics_dateRangeTo", "to");
+    const granularityLabel = localizeTerm(this, "merchelloAnalytics_granularity", "Granularity");
+    const exportCsvLabel = localizeTerm(this, "merchelloAnalytics_exportCsv", "Export CSV");
+    const exportXlsxLabel = localizeTerm(this, "merchelloAnalytics_exportXlsx", "Export XLSX");
 
     return html`
       <div class="header">
-        <div class="controls">
-          <div class="preset-buttons">
-            <uui-button
-              look=${this._activePreset === "today" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("today")}
-              label=${todayLabel}>
-              ${todayLabel}
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "last7days" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("last7days")}
-              label=${last7DaysLabel}>
-              ${last7DaysLabel}
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "last30days" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("last30days")}
-              label=${last30DaysLabel}>
-              ${last30DaysLabel}
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("thisMonth")}
-              label=${thisMonthLabel}>
-              ${thisMonthLabel}
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "lastMonth" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("lastMonth")}
-              label=${lastMonthLabel}>
-              ${lastMonthLabel}
-            </uui-button>
-            <uui-button
-              look=${this._activePreset === "custom" ? "primary" : "secondary"}
-              compact
-              @click=${() => this._handlePresetClick("custom")}
-              label=${customLabel}>
-              ${customLabel}
-            </uui-button>
+        <div class="top-bar">
+          <div class="controls">
+            <div class="preset-buttons">
+              <uui-button
+                look=${this._activePreset === "today" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("today")}
+                label=${todayLabel}>
+                ${todayLabel}
+              </uui-button>
+              <uui-button
+                look=${this._activePreset === "last7days" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("last7days")}
+                label=${last7DaysLabel}>
+                ${last7DaysLabel}
+              </uui-button>
+              <uui-button
+                look=${this._activePreset === "last30days" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("last30days")}
+                label=${last30DaysLabel}>
+                ${last30DaysLabel}
+              </uui-button>
+              <uui-button
+                look=${this._activePreset === "thisMonth" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("thisMonth")}
+                label=${thisMonthLabel}>
+                ${thisMonthLabel}
+              </uui-button>
+              <uui-button
+                look=${this._activePreset === "lastMonth" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("lastMonth")}
+                label=${lastMonthLabel}>
+                ${lastMonthLabel}
+              </uui-button>
+              <uui-button
+                look=${this._activePreset === "custom" ? "primary" : "secondary"}
+                compact
+                @click=${() => this._handlePresetClick("custom")}
+                label=${customLabel}>
+                ${customLabel}
+              </uui-button>
+            </div>
+
+            ${this._showCustomPicker
+              ? html`
+                  <div class="custom-picker">
+                    <uui-input
+                      type="date"
+                      .value=${this._customStartDate || formatDateForApi(this.dateRange.startDate)}
+                      @change=${this._handleCustomStartChange}
+                      label=${localizeTerm(this, "merchelloAnalytics_startDate", "Start date")}>
+                    </uui-input>
+                    <span class="date-separator">${toLabel}</span>
+                    <uui-input
+                      type="date"
+                      .value=${this._customEndDate || formatDateForApi(this.dateRange.endDate)}
+                      @change=${this._handleCustomEndChange}
+                      label=${localizeTerm(this, "merchelloAnalytics_endDate", "End date")}>
+                    </uui-input>
+                    ${this._customDateError
+                      ? html`<span class="date-error" role="alert">${this._customDateError}</span>`
+                      : ""}
+                  </div>
+                `
+              : html`
+                  <div class="date-display">
+                    <uui-icon name="icon-calendar"></uui-icon>
+                    <span>${this._formatDateRange()}</span>
+                  </div>
+                `}
           </div>
 
-          ${this._showCustomPicker
-            ? html`
-                <div class="custom-picker">
-                  <uui-input
-                    type="date"
-                    .value=${this._customStartDate || this._formatDateForInput(this.dateRange.startDate)}
-                    @change=${this._handleCustomStartChange}
-                    label=${localizeTerm(this, "merchelloAnalytics_startDate", "Start date")}>
-                  </uui-input>
-                  <span class="date-separator">${toLabel}</span>
-                  <uui-input
-                    type="date"
-                    .value=${this._customEndDate || this._formatDateForInput(this.dateRange.endDate)}
-                    @change=${this._handleCustomEndChange}
-                    label=${localizeTerm(this, "merchelloAnalytics_endDate", "End date")}>
-                  </uui-input>
-                  ${this._customDateError
-                    ? html`<span class="date-error" role="alert">${this._customDateError}</span>`
-                    : ""}
-                </div>
-              `
-            : html`
-                <div class="date-display">
-                  <uui-icon name="icon-calendar"></uui-icon>
-                  <span>${this._formatDateRange()}</span>
-                </div>
-              `}
+          <div class="export-actions">
+            <uui-button
+              look="outline"
+              compact
+              ?disabled=${this.isExporting}
+              @click=${() => this._handleExport("csv")}
+              label=${exportCsvLabel}>
+              <uui-icon name="icon-download-alt"></uui-icon>
+              ${exportCsvLabel}
+            </uui-button>
+            <uui-button
+              look="secondary"
+              compact
+              ?disabled=${this.isExporting}
+              @click=${() => this._handleExport("xlsx")}
+              label=${exportXlsxLabel}>
+              <uui-icon name="icon-download-alt"></uui-icon>
+              ${exportXlsxLabel}
+            </uui-button>
+          </div>
         </div>
 
-        <div class="compare-row">
-          <uui-toggle
-            class="compare-toggle"
-            .checked=${this._compareEnabled}
-            @change=${this._handleCompareToggle}
-            label=${compareLabel}>
-            ${compareLabel}
-          </uui-toggle>
+        ${this.showCompareControls
+          ? html`
+              <div class="compare-row">
+                <uui-toggle
+                  class="compare-toggle"
+                  .checked=${this._compareEnabled}
+                  @change=${this._handleCompareToggle}
+                  label=${compareLabel}>
+                  ${compareLabel}
+                </uui-toggle>
 
-          ${this._compareEnabled
-            ? html`
-                <div class="compare-options">
-                  <uui-button
-                    look=${this._comparePreset === "previous" ? "primary" : "secondary"}
-                    compact
-                    @click=${() => this._handleComparePreset("previous")}
-                    label=${previousPeriodLabel}>
-                    ${previousPeriodLabel}
-                  </uui-button>
-                  <uui-button
-                    look=${this._comparePreset === "previousYear" ? "primary" : "secondary"}
-                    compact
-                    @click=${() => this._handleComparePreset("previousYear")}
-                    label=${previousYearLabel}>
-                    ${previousYearLabel}
-                  </uui-button>
-                  <uui-button
-                    look=${this._comparePreset === "custom" ? "primary" : "secondary"}
-                    compact
-                    @click=${() => this._handleComparePreset("custom")}
-                    label=${customLabel}>
-                    ${customLabel}
-                  </uui-button>
+                ${this._compareEnabled
+                  ? html`
+                      <div class="compare-options">
+                        <uui-button
+                          look=${this._comparePreset === "previous" ? "primary" : "secondary"}
+                          compact
+                          @click=${() => this._handleComparePreset("previous")}
+                          label=${previousPeriodLabel}>
+                          ${previousPeriodLabel}
+                        </uui-button>
+                        <uui-button
+                          look=${this._comparePreset === "previousYear" ? "primary" : "secondary"}
+                          compact
+                          @click=${() => this._handleComparePreset("previousYear")}
+                          label=${previousYearLabel}>
+                          ${previousYearLabel}
+                        </uui-button>
+                        <uui-button
+                          look=${this._comparePreset === "custom" ? "primary" : "secondary"}
+                          compact
+                          @click=${() => this._handleComparePreset("custom")}
+                          label=${customLabel}>
+                          ${customLabel}
+                        </uui-button>
 
-                  ${this._showCompareCustomPicker
-                    ? html`
-                        <div class="custom-picker">
-                          <uui-input
-                            type="date"
-                            .value=${this._compareCustomStartDate}
-                            @change=${this._handleCompareCustomStartChange}
-                            label=${localizeTerm(this, "merchelloAnalytics_compareStartDate", "Compare start date")}>
-                          </uui-input>
-                          <span class="date-separator">${toLabel}</span>
-                          <uui-input
-                            type="date"
-                            .value=${this._compareCustomEndDate}
-                            @change=${this._handleCompareCustomEndChange}
-                            label=${localizeTerm(this, "merchelloAnalytics_compareEndDate", "Compare end date")}>
-                          </uui-input>
-                          ${this._compareCustomDateError
-                            ? html`<span class="date-error" role="alert">${this._compareCustomDateError}</span>`
-                            : ""}
-                        </div>
-                      `
-                    : ""}
+                        ${this._showCompareCustomPicker
+                          ? html`
+                              <div class="custom-picker">
+                                <uui-input
+                                  type="date"
+                                  .value=${this._compareCustomStartDate}
+                                  @change=${this._handleCompareCustomStartChange}
+                                  label=${localizeTerm(this, "merchelloAnalytics_compareStartDate", "Compare start date")}>
+                                </uui-input>
+                                <span class="date-separator">${toLabel}</span>
+                                <uui-input
+                                  type="date"
+                                  .value=${this._compareCustomEndDate}
+                                  @change=${this._handleCompareCustomEndChange}
+                                  label=${localizeTerm(this, "merchelloAnalytics_compareEndDate", "Compare end date")}>
+                                </uui-input>
+                                ${this._compareCustomDateError
+                                  ? html`<span class="date-error" role="alert">${this._compareCustomDateError}</span>`
+                                  : ""}
+                              </div>
+                            `
+                          : ""}
 
-                  ${comparisonLabel && !this._showCompareCustomPicker
-                    ? html`<span class="comparison-label">${comparisonLabel}</span>`
-                    : ""}
+                        ${comparisonLabel && !this._showCompareCustomPicker
+                          ? html`<span class="comparison-label">${comparisonLabel}</span>`
+                          : ""}
+                      </div>
+                    `
+                  : ""}
+
+                <div class="granularity-control">
+                  <span class="granularity-label">${granularityLabel}:</span>
+                  <uui-select
+                    label=${granularityLabel}
+                    .options=${this._getGranularityOptions()}
+                    @change=${this._handleGranularityChange}>
+                  </uui-select>
                 </div>
-              `
-            : ""}
-        </div>
+              </div>
+            `
+          : ""}
       </div>
     `;
   }
@@ -498,11 +555,27 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       gap: var(--uui-size-space-3);
     }
 
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
     .controls {
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-4);
       flex-wrap: wrap;
+    }
+
+    .export-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-inline-start: auto;
+      flex-shrink: 0;
     }
 
     .preset-buttons {
@@ -558,6 +631,22 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       align-items: center;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+
+    .granularity-control {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-inline-start: auto;
+    }
+
+    .granularity-label {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+    }
+
+    .granularity-control uui-select {
+      min-width: 120px;
     }
 
     .comparison-label {

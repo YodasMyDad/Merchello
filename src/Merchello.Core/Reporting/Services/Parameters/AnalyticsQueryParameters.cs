@@ -30,4 +30,9 @@ public class AnalyticsQueryParameters
     /// End of custom comparison period. Required when <see cref="CompareMode"/> is <see cref="Parameters.CompareMode.Custom"/>.
     /// </summary>
     public DateTime? ComparisonEndDate { get; init; }
+
+    /// <summary>
+    /// Optional time series bucket granularity. Null preserves legacy Daily bucketing for existing callers.
+    /// </summary>
+    public TimeSeriesGranularity? Granularity { get; init; }
 }

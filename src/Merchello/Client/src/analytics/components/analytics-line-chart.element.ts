@@ -9,7 +9,8 @@ import {
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { getActiveBackofficeLocale, localizeTerm } from "@localization/utils/localize.js";
 import { Chart, registerables } from "chart.js";
-import type { TimeSeriesDataPointDto } from "@analytics/types/analytics.types.js";
+import type { TimeSeriesDataPointDto, TimeSeriesGranularity } from "@analytics/types/analytics.types.js";
+import { formatTimeSeriesLabel } from "@analytics/utils/date-range.utils.js";
 import { formatCurrency, formatNumber, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 
 // Register all Chart.js components
@@ -34,6 +35,9 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
 
   @property({ type: Boolean })
   isLoading = false;
+
+  @property({ type: String })
+  granularity: TimeSeriesGranularity = "Daily";
 
   /**
    * Period total from backend (required).
@@ -66,7 +70,8 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
       changedProps.has("isLoading") ||
       changedProps.has("showComparison") ||
       changedProps.has("valuePrefix") ||
-      changedProps.has("currencyCode")
+      changedProps.has("currencyCode") ||
+      changedProps.has("granularity")
     ) {
       if (this.isLoading || this.data.length === 0) {
         this._destroyChart();
@@ -214,11 +219,7 @@ export class MerchelloAnalyticsLineChart extends UmbElementMixin(LitElement) {
   }
 
   private _formatDate(dateStr: string): string {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
-    const date = match
-      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-      : new Date(dateStr);
-    return date.toLocaleDateString(getActiveBackofficeLocale(this), { month: "short", day: "numeric" });
+    return formatTimeSeriesLabel(dateStr, this.granularity, getActiveBackofficeLocale(this));
   }
 
   private _formatDisplayValue(value: number): string {

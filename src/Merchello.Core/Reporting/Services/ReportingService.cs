@@ -69,6 +69,7 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var effectiveGranularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
         var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
 
         List<AnalyticsInvoiceProjection> rawCurrentInvoices;
@@ -163,7 +164,7 @@ public class ReportingService(
                     .Where(o => o.Invoice != null && !o.Invoice.IsDeleted && !o.Invoice.IsCancelled
                         && o.CompletedDate >= start && o.CompletedDate <= end
                         && o.Status == OrderStatus.Completed)
-                    .Select(o => o.CompletedDate!.Value.Date)
+                    .Select(o => o.CompletedDate!.Value)
                     .ToListAsync(cancellationToken);
 
                 return (current, comparison, currentFulfilled, compFulfilled, priorEmails, compPriorEmails, fulfilled);
@@ -241,27 +242,31 @@ public class ReportingService(
             returningRateChange = CalculatePercentChange(returningRate, comparisonReturningRate);
         }
 
-        // Sparkline data - daily values for the period
-        var grossSalesSparkline = GetDailySparklineData(currentInvoices, start, end, i => i.SubTotal);
-        var totalOrdersSparkline = GetDailySparklineData(currentInvoices, start, end, _ => 1m);
+        // Sparkline data - hourly for hourly granularity (e.g. Today), daily otherwise
+        var sparklineGranularity = effectiveGranularity == TimeSeriesGranularity.Hourly
+            ? TimeSeriesGranularity.Hourly
+            : TimeSeriesGranularity.Daily;
+        var sparklineBuckets = GenerateTimeBuckets(start, end, sparklineGranularity);
 
-        var fulfilledByDay = fulfilledOrders
-            .GroupBy(d => d)
+        var grossSalesSparkline = GetSparklineData(currentInvoices, sparklineBuckets, sparklineGranularity, i => i.SubTotal);
+        var totalOrdersSparkline = GetSparklineData(currentInvoices, sparklineBuckets, sparklineGranularity, _ => 1m);
+
+        var fulfilledByBucket = fulfilledOrders
+            .GroupBy(d => GetTimeBucketKey(d, sparklineGranularity))
             .ToDictionary(g => g.Key, g => g.Count());
 
-        List<decimal> ordersFulfilledSparkline = [];
-        for (var date = start; date <= end; date = date.AddDays(1))
+        List<decimal> ordersFulfilledSparkline = new(sparklineBuckets.Count);
+        foreach (var bucket in sparklineBuckets)
         {
-            var count = fulfilledByDay.GetValueOrDefault(date, 0);
-            ordersFulfilledSparkline.Add(count);
+            ordersFulfilledSparkline.Add(fulfilledByBucket.GetValueOrDefault(bucket, 0));
         }
 
-        // Daily returning customer rate sparkline (real data)
-        var returningCustomerSparkline = GetDailyReturningCustomerSparkline(
+        // Returning customer rate sparkline (real data)
+        var returningCustomerSparkline = GetReturningCustomerSparkline(
             currentInvoices,
             priorReturningEmails,
-            start,
-            end);
+            sparklineBuckets,
+            sparklineGranularity);
 
         fx.LogSkipped(logger, "Analytics summary");
 
@@ -291,7 +296,7 @@ public class ReportingService(
         var comparisonRange = TryCreatePreviousPeriodRange(start, periodLength);
 
         var result = await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: false, cancellationToken);
+            start, end, comparisonRange, isAverage: false, TimeSeriesGranularity.Daily, cancellationToken);
         return result.DataPoints;
     }
 
@@ -305,7 +310,7 @@ public class ReportingService(
         var comparisonRange = TryCreatePreviousPeriodRange(start, periodLength);
 
         var result = await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: true, cancellationToken);
+            start, end, comparisonRange, isAverage: true, TimeSeriesGranularity.Daily, cancellationToken);
         return result.DataPoints;
     }
 
@@ -325,9 +330,10 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var granularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
 
         return await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: false, cancellationToken);
+            start, end, comparisonRange, isAverage: false, granularity, cancellationToken);
     }
 
     public Task<TimeSeriesResultDto> GetAverageOrderValueTimeSeriesWithTotalsAsync(
@@ -346,9 +352,10 @@ public class ReportingService(
     {
         var (start, end) = NormalizeDateRange(parameters.StartDate, parameters.EndDate);
         var comparisonRange = ResolveComparisonRange(start, end, parameters);
+        var granularity = ResolveEffectiveGranularity(start, end, parameters.Granularity);
 
         return await GetInvoiceTimeSeriesWithTotalsInternalAsync(
-            start, end, comparisonRange, isAverage: true, cancellationToken);
+            start, end, comparisonRange, isAverage: true, granularity, cancellationToken);
     }
 
     private async Task<TimeSeriesResultDto> GetInvoiceTimeSeriesWithTotalsInternalAsync(
@@ -356,6 +363,7 @@ public class ReportingService(
         DateTime end,
         (DateTime comparisonStart, DateTime comparisonEnd)? comparisonRange,
         bool isAverage,
+        TimeSeriesGranularity granularity,
         CancellationToken cancellationToken)
     {
         var reportingCurrencyCode = await GetStoreCurrencyCodeAsync(cancellationToken);
@@ -429,7 +437,7 @@ public class ReportingService(
             .ToList();
 
         var currentData = currentInvoices
-            .GroupBy(i => i.DateCreated.Date)
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(
                 g => g.Key,
                 g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
@@ -440,8 +448,9 @@ public class ReportingService(
             : periodSum;
 
         Dictionary<DateTime, decimal>? comparisonData = null;
+        List<DateTime>? comparisonBuckets = null;
         decimal comparisonTotal = 0m;
-        if (comparisonRange.HasValue)
+        if (comparisonRange is { } compRange)
         {
             var comparisonInvoices = rawComparisonInvoices
                 .Select(i => new
@@ -460,10 +469,11 @@ public class ReportingService(
                 .ToList();
 
             comparisonData = comparisonInvoices
-                .GroupBy(i => i.DateCreated.Date)
+                .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
                 .ToDictionary(
                     g => g.Key,
                     g => isAverage ? g.Average(i => i.Total) : g.Sum(i => i.Total));
+            comparisonBuckets = GenerateTimeBuckets(compRange.comparisonStart, compRange.comparisonEnd, granularity);
 
             var compSum = comparisonInvoices.Sum(i => i.Total);
             comparisonTotal = isAverage
@@ -471,22 +481,22 @@ public class ReportingService(
                 : compSum;
         }
 
-        List<TimeSeriesDataPointDto> dataPoints = [];
-        var dayIndex = 0;
+        var currentBuckets = GenerateTimeBuckets(start, end, granularity);
+        List<TimeSeriesDataPointDto> dataPoints = new(currentBuckets.Count);
 
-        for (var date = start; date <= end; date = date.AddDays(1))
+        for (var i = 0; i < currentBuckets.Count; i++)
         {
-            var currentValue = currentData.GetValueOrDefault(date, 0);
+            var bucketDate = currentBuckets[i];
+            var currentValue = currentData.GetValueOrDefault(bucketDate, 0);
             decimal? comparisonValue = null;
 
-            if (comparisonRange is { } cr && comparisonData != null)
+            if (comparisonData != null && comparisonBuckets != null && i < comparisonBuckets.Count)
             {
-                var comparisonDate = cr.comparisonStart.AddDays(dayIndex);
+                var comparisonDate = comparisonBuckets[i];
                 comparisonValue = comparisonData.TryGetValue(comparisonDate, out var val) ? val : null;
             }
 
-            dataPoints.Add(new TimeSeriesDataPointDto(date, currentValue, comparisonValue));
-            dayIndex++;
+            dataPoints.Add(new TimeSeriesDataPointDto(bucketDate, currentValue, comparisonValue));
         }
 
         var hasComparison = dataPoints.Any(d => d.ComparisonValue.HasValue);
@@ -501,7 +511,10 @@ public class ReportingService(
             PeriodTotal: periodTotal,
             ComparisonTotal: hasComparison ? comparisonTotal : null,
             PercentChange: percentChange
-        );
+        )
+        {
+            Granularity = granularity
+        };
     }
 
     public Task<SalesBreakdownDto> GetSalesBreakdownAsync(
@@ -1311,53 +1324,143 @@ public class ReportingService(
         return priorEmails;
     }
 
-    private static List<decimal> GetDailySparklineData(
-        List<InvoiceSummary> items,
+    internal static TimeSeriesGranularity ResolveEffectiveGranularity(
         DateTime start,
         DateTime end,
+        TimeSeriesGranularity? requested)
+    {
+        if (!requested.HasValue)
+        {
+            return TimeSeriesGranularity.Daily;
+        }
+
+        var totalDays = (end.Date - start.Date).Days + 1;
+        return requested.Value switch
+        {
+            TimeSeriesGranularity.Auto when totalDays <= 1 => TimeSeriesGranularity.Hourly,
+            TimeSeriesGranularity.Auto when totalDays <= 90 => TimeSeriesGranularity.Daily,
+            TimeSeriesGranularity.Auto when totalDays <= 365 => TimeSeriesGranularity.Weekly,
+            TimeSeriesGranularity.Auto => TimeSeriesGranularity.Monthly,
+            TimeSeriesGranularity.Hourly when totalDays > 31 => TimeSeriesGranularity.Daily,
+            _ => requested.Value
+        };
+    }
+
+    internal static DateTime GetTimeBucketKey(DateTime timestamp, TimeSeriesGranularity granularity)
+    {
+        return granularity switch
+        {
+            TimeSeriesGranularity.Hourly => new DateTime(timestamp.Year, timestamp.Month, timestamp.Day, timestamp.Hour, 0, 0, DateTimeKind.Utc),
+            TimeSeriesGranularity.Weekly => GetMondayOfWeek(timestamp.Date),
+            TimeSeriesGranularity.Monthly => new DateTime(timestamp.Year, timestamp.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+            _ => new DateTime(timestamp.Year, timestamp.Month, timestamp.Day, 0, 0, 0, DateTimeKind.Utc)
+        };
+    }
+
+    internal static List<DateTime> GenerateTimeBuckets(DateTime start, DateTime end, TimeSeriesGranularity granularity)
+    {
+        List<DateTime> buckets = [];
+        switch (granularity)
+        {
+            case TimeSeriesGranularity.Hourly:
+            {
+                var startHour = new DateTime(start.Year, start.Month, start.Day, 0, 0, 0, DateTimeKind.Utc);
+                var endHour = new DateTime(end.Year, end.Month, end.Day, 23, 0, 0, DateTimeKind.Utc);
+                for (var dt = startHour; dt <= endHour; dt = dt.AddHours(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            case TimeSeriesGranularity.Weekly:
+            {
+                var startWeek = GetMondayOfWeek(start.Date);
+                var endWeek = GetMondayOfWeek(end.Date);
+                for (var dt = startWeek; dt <= endWeek; dt = dt.AddDays(7))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            case TimeSeriesGranularity.Monthly:
+            {
+                var startMonth = new DateTime(start.Year, start.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+                var endMonth = new DateTime(end.Year, end.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+                for (var dt = startMonth; dt <= endMonth; dt = dt.AddMonths(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+            default:
+            {
+                var startDay = new DateTime(start.Year, start.Month, start.Day, 0, 0, 0, DateTimeKind.Utc);
+                var endDay = new DateTime(end.Year, end.Month, end.Day, 0, 0, 0, DateTimeKind.Utc);
+                for (var dt = startDay; dt <= endDay; dt = dt.AddDays(1))
+                {
+                    buckets.Add(dt);
+                }
+                break;
+            }
+        }
+
+        return buckets;
+    }
+
+    private static DateTime GetMondayOfWeek(DateTime date)
+    {
+        var diff = ((int)date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        var monday = date.AddDays(-diff);
+        return new DateTime(monday.Year, monday.Month, monday.Day, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    private static List<decimal> GetSparklineData(
+        List<InvoiceSummary> items,
+        List<DateTime> buckets,
+        TimeSeriesGranularity granularity,
         Func<InvoiceSummary, decimal> valueSelector)
     {
-        var totalsByDay = items
-            .GroupBy(i => i.DateCreated.Date)
+        var totalsByBucket = items
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(g => g.Key, g => g.Sum(valueSelector));
 
-        List<decimal> result = [];
-        for (var date = start; date <= end; date = date.AddDays(1))
+        List<decimal> result = new(buckets.Count);
+        foreach (var bucket in buckets)
         {
-            result.Add(totalsByDay.GetValueOrDefault(date, 0m));
+            result.Add(totalsByBucket.GetValueOrDefault(bucket, 0m));
         }
 
         return result;
     }
 
-    private static List<decimal> GetDailyReturningCustomerSparkline(
+    private static List<decimal> GetReturningCustomerSparkline(
         List<InvoiceSummary> items,
         HashSet<string> priorReturningEmails,
-        DateTime start,
-        DateTime end)
+        List<DateTime> buckets,
+        TimeSeriesGranularity granularity)
     {
-        var emailsByDay = items
+        var emailsByBucket = items
             .Where(i => !string.IsNullOrWhiteSpace(i.Email))
-            .GroupBy(i => i.DateCreated.Date)
+            .GroupBy(i => GetTimeBucketKey(i.DateCreated, granularity))
             .ToDictionary(
                 g => g.Key,
                 g => g.Select(i => i.Email!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
 
         var seenInPeriod = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        List<decimal> result = [];
+        List<decimal> result = new(buckets.Count);
 
-        for (var date = start; date <= end; date = date.AddDays(1))
+        foreach (var bucket in buckets)
         {
-            if (!emailsByDay.TryGetValue(date, out var dayEmails) || dayEmails.Count == 0)
+            if (!emailsByBucket.TryGetValue(bucket, out var bucketEmails) || bucketEmails.Count == 0)
             {
                 result.Add(0m);
                 continue;
             }
 
-            var returningCount = dayEmails.Count(e => priorReturningEmails.Contains(e) || seenInPeriod.Contains(e));
-            result.Add(Math.Round((decimal)returningCount / dayEmails.Count * 100, 1));
+            var returningCount = bucketEmails.Count(e => priorReturningEmails.Contains(e) || seenInPeriod.Contains(e));
+            result.Add(Math.Round((decimal)returningCount / bucketEmails.Count * 100, 1));
 
-            foreach (var email in dayEmails)
+            foreach (var email in bucketEmails)
             {
                 seenInPeriod.Add(email);
             }
