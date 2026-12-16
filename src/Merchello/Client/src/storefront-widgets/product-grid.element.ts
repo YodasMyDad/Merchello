@@ -42,6 +42,15 @@ export interface GridProductItem {
   variantCount?: number;
 }
 
+export interface GridCollectionHeader {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  productCount: number;
+}
+
 export class MerchelloProductGridElement extends LitElement {
   @property({ type: String, attribute: "api-base" })
   public apiBase = "/api/merchello/storefront/catalog";
@@ -62,7 +71,10 @@ export class MerchelloProductGridElement extends LitElement {
   public query = "";
 
   @property({ type: String, attribute: "sort-by" })
-  public sortBy = "name-asc";
+  public sortBy = "";
+
+  @property({ type: Boolean, attribute: "show-collection-header", converter: booleanAttrConverter })
+  public showCollectionHeader = false;
 
   @property({ type: Number, attribute: "page-size" })
   public pageSize = 8;
@@ -104,6 +116,7 @@ export class MerchelloProductGridElement extends LitElement {
   @state() private _errorMessage = "";
   @state() private _addError = "";
   @state() private _items: GridProductItem[] = [];
+  @state() private _collectionHeader: GridCollectionHeader | null = null;
   @state() private _currentPage = 1;
   @state() private _totalPages = 1;
   @state() private _totalItems = 0;
@@ -194,7 +207,7 @@ export class MerchelloProductGridElement extends LitElement {
     if (changed.has("culture")) {
       void this._loadLocalization();
     }
-    const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey", "culture"];
+    const reloadProps = ["collectionSlug", "collectionId", "productType", "query", "sortBy", "pageSize", "inStockOnly", "storeKey", "culture", "showCollectionHeader"];
     if (reloadProps.some((p) => changed.has(p)) && this.isConnected) {
       this._currentPage = 1;
       this.page = 1;
@@ -239,7 +252,12 @@ export class MerchelloProductGridElement extends LitElement {
     const params = new URLSearchParams();
     params.set("page", String(requestedPage));
     params.set("pageSize", String(effectivePageSize));
-    if (this.sortBy?.trim()) params.set("sortBy", this.sortBy.trim());
+    const hasExplicitSort = Boolean(this.sortBy?.trim());
+    if (hasExplicitSort) {
+      params.set("sortBy", this.sortBy.trim());
+    } else if (!this.collectionSlug?.trim()) {
+      params.set("sortBy", "name-asc");
+    }
     if (this.query?.trim()) params.set("q", this.query.trim());
     if (this.inStockOnly) params.set("inStockOnly", "true");
     if (this.productType?.trim()) params.set("productTypeAlias", this.productType.trim());
@@ -247,11 +265,36 @@ export class MerchelloProductGridElement extends LitElement {
     if (culture) params.set("culture", culture);
 
     let url: string;
-    if (this.collectionSlug?.trim()) {
-      url = `${base}/collections/${encodeURIComponent(this.collectionSlug.trim())}/products?${params.toString()}`;
+    const slug = this.collectionSlug?.trim() || "";
+    if (slug) {
+      url = `${base}/collections/${encodeURIComponent(slug)}/products?${params.toString()}`;
     } else {
       if (this.collectionId?.trim()) params.set("collectionId", this.collectionId.trim());
       url = `${base}/products?${params.toString()}`;
+    }
+
+    if (this.showCollectionHeader && (slug || this.collectionId?.trim())) {
+      const target = slug || this.collectionId.trim();
+      const headerParams = new URLSearchParams();
+      if (culture) headerParams.set("culture", culture);
+      const headerUrl = `${base}/collections/${encodeURIComponent(target)}${headerParams.toString() ? `?${headerParams.toString()}` : ""}`;
+      void fetch(
+        headerUrl,
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
+      )
+        .then((r) => (r.ok ? (r.json() as Promise<GridCollectionHeader>) : null))
+        .then((headerData) => {
+          if (requestId === this._refreshRequestId && !controller.signal.aborted) {
+            this._collectionHeader = headerData;
+          }
+        })
+        .catch(() => {
+          if (requestId === this._refreshRequestId && !controller.signal.aborted) {
+            this._collectionHeader = null;
+          }
+        });
+    } else {
+      this._collectionHeader = null;
     }
 
     try {
@@ -478,8 +521,24 @@ export class MerchelloProductGridElement extends LitElement {
     }
 
     const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
+    const headerImage = this._collectionHeader ? resolveSafeImageUrl(this._collectionHeader.imageUrl) : null;
 
     return html`
+      ${this.showCollectionHeader && this._collectionHeader
+        ? html`
+            <header class="collection-header" part="collection-header" dir=${this._dir}>
+              ${headerImage
+                ? html`<img class="collection-header-img" src=${headerImage} alt=${this._collectionHeader.name} loading="lazy" decoding="async" />`
+                : nothing}
+              <div class="collection-header-copy">
+                <h2 class="collection-header-title">${this._collectionHeader.name}</h2>
+                ${this._collectionHeader.description
+                  ? html`<p class="collection-header-desc">${this._collectionHeader.description}</p>`
+                  : nothing}
+              </div>
+            </header>
+          `
+        : nothing}
       ${this._addError ? html`<p class="status error" dir=${this._dir} role="alert">${this._addError}</p>` : nothing}
       <div class="grid" part="grid" dir=${this._dir} style="--merchello-grid-columns: ${colCount}">
         ${this._items.map((item) => {
@@ -720,6 +779,38 @@ export class MerchelloProductGridElement extends LitElement {
     .action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .status { text-align: center; padding: 24px 0; color: var(--merchello-muted, #6b7280); }
     .status.error { color: var(--merchello-danger, #b91c1c); }
+    .collection-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 18px;
+      margin-bottom: 22px;
+      padding: 18px;
+      border-radius: var(--merchello-radius, 12px);
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      border: 1px solid var(--merchello-border, #e5e7eb);
+    }
+    .collection-header-img {
+      width: 120px;
+      height: 120px;
+      object-fit: cover;
+      border-radius: var(--merchello-radius, 8px);
+      flex-shrink: 0;
+    }
+    .collection-header-copy {
+      flex: 1 1 240px;
+    }
+    .collection-header-title {
+      margin: 0 0 6px 0;
+      font-size: 1.4rem;
+      line-height: 1.25;
+    }
+    .collection-header-desc {
+      margin: 0;
+      font-size: 0.94rem;
+      color: var(--merchello-muted, #4b5563);
+      line-height: 1.5;
+    }
   `;
 }
 

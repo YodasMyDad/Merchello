@@ -229,14 +229,21 @@ public class ProductCatalogOpsService(
                 }
                 var uniqueRootSlug = await GenerateUniqueRootSlugAsync(db, baseRootSlug, cancellationToken);
 
-                // Collections
+                // Collections (copy only Manual collections; Automated collections materialize via ProductCreatedNotification)
                 List<ProductCollection> collections = [];
                 if (parameters.CopyCollections && source.Collections.Count > 0)
                 {
-                    var collectionIds = source.Collections.Select(c => c.Id).Distinct().ToList();
-                    collections = await db.ProductCollections
-                        .Where(c => collectionIds.Contains(c.Id))
-                        .ToListAsync(cancellationToken);
+                    var collectionIds = source.Collections
+                        .Where(c => c.CollectionType == CollectionType.Manual)
+                        .Select(c => c.Id)
+                        .Distinct()
+                        .ToList();
+                    if (collectionIds.Count > 0)
+                    {
+                        collections = await db.ProductCollections
+                            .Where(c => collectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
+                            .ToListAsync(cancellationToken);
+                    }
                 }
 
                 clonedRoot = productRootFactory.Create(
@@ -722,12 +729,12 @@ public class ProductCatalogOpsService(
                     return false;
                 }
 
-                // Preload collections to add
+                // Preload manual collections to add (automated collections are rule-managed)
                 var addCollectionIds = request.AddCollectionIds?.Distinct().ToList() ?? [];
                 var removeCollectionIds = request.RemoveCollectionIds?.Distinct().ToHashSet() ?? [];
                 var collectionsToAdd = addCollectionIds.Count > 0
                     ? await db.ProductCollections
-                        .Where(c => addCollectionIds.Contains(c.Id))
+                        .Where(c => addCollectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                         .ToDictionaryAsync(c => c.Id, cancellationToken)
                     : [];
 
@@ -837,10 +844,12 @@ public class ProductCatalogOpsService(
                         }
                     }
 
-                    // Collections: remove then add
+                    // Collections: remove then add (Manual collections only; Automated collections refresh on save)
                     if (removeCollectionIds.Count > 0)
                     {
-                        foreach (var col in root.Collections.Where(c => removeCollectionIds.Contains(c.Id)).ToList())
+                        foreach (var col in root.Collections
+                            .Where(c => c.CollectionType == CollectionType.Manual && removeCollectionIds.Contains(c.Id))
+                            .ToList())
                         {
                             root.Collections.Remove(col);
                         }

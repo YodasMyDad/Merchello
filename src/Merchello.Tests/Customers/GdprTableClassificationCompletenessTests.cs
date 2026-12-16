@@ -93,6 +93,7 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.ProductTags),
         nameof(MerchelloDbContext.ProductRootTags),
         nameof(MerchelloDbContext.ProductCollections),
+        nameof(MerchelloDbContext.ProductRootCollections),
         nameof(MerchelloDbContext.ProductFilters),
         nameof(MerchelloDbContext.ProductFilterGroups),
         nameof(MerchelloDbContext.ProductTypes),
@@ -155,7 +156,6 @@ public class GdprTableClassificationCompletenessTests
         "ProductShippingOption",
         "ProductShippingOption1",
         "merchelloProductFiltersProducts",
-        "merchelloProductRootCollections",
         "merchelloProductRootShippingOptions"
     };
 

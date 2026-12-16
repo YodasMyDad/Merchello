@@ -1,6 +1,7 @@
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
 using Umbraco.Cms.Core.Models.PublishedContent;
 using Umbraco.Cms.Core.PropertyEditors;
@@ -88,11 +89,23 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
 
         using var scope = serviceScopeFactory.CreateScope();
         var collections = LoadOrderedCollections(scope.ServiceProvider, ids);
+        var mediaUrlResolver = scope.ServiceProvider.GetService<IMediaUrlResolver>();
 
         return collections.Select(c => new DeliveryApiCollectionDto
         {
             Id = c.Id,
-            Name = c.Name
+            Name = c.Name,
+            Slug = c.Slug,
+            Description = c.Description,
+            ImageMediaKey = c.ImageMediaKey,
+            ImageUrl = c.ImageMediaKey.HasValue
+                ? mediaUrlResolver?.ResolveMediaUrl(c.ImageMediaKey.Value)
+                : null,
+            PageTitle = c.PageTitle,
+            MetaDescription = c.MetaDescription,
+            NoIndex = c.NoIndex,
+            DefaultSortOrder = c.DefaultSortOrder,
+            CollectionType = c.CollectionType
         }).ToList();
     }
 

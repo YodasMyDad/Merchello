@@ -117,8 +117,9 @@ Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / m
 | --- | --- | --- | --- |
 | `GET` | `/products` | `page` (`1`), `pageSize` (`24`), `q`, `collectionId`, `productTypeId`, `productTypeAlias`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`name-asc`), `culture`, `currency`, `country` | `CatalogProductPageDto` (`items[]` include `minPrice`, `maxPrice`, `compareAtPrice`, `formattedCompareAtPrice`, `onSale`, `discountPercentage`) |
 | `GET` | `/products/{*slugOrId}` | `culture`, `currency`, `country` | `CatalogProductDetailDto` (`404` if unpublished/missing; includes default-variant `priceTiers[]`, plus per-variant `priceTiers[]` and `bundleComponents[]`) |
-| `GET` | `/collections` | — | `CatalogCollectionDto[]` |
-| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy`, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
+| `GET` | `/collections` | `culture` | `CatalogCollectionDto[]` (includes `slug`, `description`, `imageUrl`, `pageTitle`, `metaDescription`, `noIndex`, `defaultSortOrder`, `collectionType`, `productCount`) |
+| `GET` | `/collections/{slug}` | `culture` | `CatalogCollectionDto` (`404` if collection missing; accepts slug or GUID) |
+| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` *(omit to honor collection `DefaultSortOrder`; supports `featured`, `bestselling`, `name-asc`, `name-desc`, `price-asc`, `price-desc`, `newest`, `oldest`)*, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
 | `GET` | `/product-types` | — | `CatalogProductTypeDto[]` |
 | `GET` | `/filters` | — | `CatalogFilterGroupDto[]` |
 | `GET` | `/search` | `q`, `page`, `pageSize`, `collectionId`, `productTypeId`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`relevance`), `culture`, `currency`, `country` | `CatalogSearchResultDto` (routed through active `ISearchProvider`) |

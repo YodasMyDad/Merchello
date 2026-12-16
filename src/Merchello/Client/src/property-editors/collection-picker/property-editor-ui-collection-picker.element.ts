@@ -29,6 +29,7 @@ interface SelectedCollection {
   name: string;
   productCount: number;
   notFound: boolean;
+  isAutomated?: boolean;
 }
 
 @customElement("merchello-property-editor-ui-collection-picker")
@@ -56,6 +57,9 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
 
   @state()
   private _maxItems = 1;
+
+  @state()
+  private _manualOnly = false;
 
   @state()
   private _isLoading = false;
@@ -128,6 +132,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
   public set config(config: UmbPropertyEditorConfigCollection | undefined) {
     const maxItems = config?.getValueByAlias<number>("maxItems");
     this._maxItems = maxItems === 0 ? Infinity : maxItems ?? 1;
+    this._manualOnly = Boolean(config?.getValueByAlias<boolean>("manualOnly"));
     this.#syncSorterState();
   }
 
@@ -200,6 +205,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
           name: collection.name,
           productCount: collection.productCount,
           notFound: false,
+          isAutomated: collection.collectionType === "Automated",
         });
       } else {
         // Collection was deleted - keep the ID but mark as not found
@@ -253,6 +259,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         data: {
           excludeIds: currentIds,
           multiSelect: isMultiSelect,
+          manualOnly: this._manualOnly,
         },
       })
       .onSubmit()
@@ -437,15 +444,19 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
       `;
     }
 
+    const canRemove = !this.readonly && !(this._manualOnly && item.isAutomated);
     return html`
       <div class="collection-item" data-id=${item.id}>
         <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
-        <uui-icon name="icon-folder"></uui-icon>
+        <uui-icon name=${item.isAutomated ? "icon-wand" : "icon-folder"}></uui-icon>
         <span class="collection-name">${item.name}</span>
+        ${item.isAutomated
+          ? html`<uui-tag look="secondary" color="positive">${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}</uui-tag>`
+          : nothing}
         <span class="product-count">${item.productCount === 1
           ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(item.productCount))
           : localizeTerm(this, "merchelloSettings_pickerProductCountPlural", "(%0% products)", String(item.productCount))}</span>
-        ${!this.readonly
+        ${canRemove
           ? html`
               <uui-button
                 compact

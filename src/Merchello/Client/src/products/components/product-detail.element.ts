@@ -206,6 +206,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   /** Collection picker configuration: 0 means unlimited selections */
   private readonly _collectionPickerConfig = new UmbPropertyEditorConfigCollection([
     { alias: "maxItems", value: 0 },
+    { alias: "manualOnly", value: true },
   ]);
 
   /** Element type picker: allow one optional Element Type */

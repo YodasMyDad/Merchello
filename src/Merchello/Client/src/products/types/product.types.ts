@@ -600,18 +600,162 @@ export interface ProductTypeDto {
   alias: string | null;
 }
 
+export type CollectionType = "Manual" | "Automated";
+
+export type CollectionRuleMatchMode = "All" | "Any";
+
+export type CollectionSortOrder =
+  | "Featured"
+  | "BestSelling"
+  | "TitleAsc"
+  | "TitleDesc"
+  | "PriceAsc"
+  | "PriceDesc"
+  | "Newest"
+  | "Oldest";
+
+export type CollectionRuleField =
+  | "Price"
+  | "CompareAtPrice"
+  | "OnSale"
+  | "InStock"
+  | "Tag"
+  | "Vendor"
+  | "ProductType"
+  | "Title"
+  | "DateCreated";
+
+export type CollectionRuleOperator =
+  | "Equals"
+  | "NotEquals"
+  | "GreaterThan"
+  | "LessThan"
+  | "Contains"
+  | "StartsWith";
+
+export interface CollectionRuleDto {
+  field: CollectionRuleField;
+  operator: CollectionRuleOperator;
+  value: string;
+}
+
 export interface ProductCollectionDto {
   id: string;
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  imageUrl?: string | null;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  ruleCount?: number;
+  lastEvaluatedAtUtc?: string | null;
   productCount: number;
+}
+
+export interface ProductCollectionDetailDto {
+  id: string;
+  name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  imageUrl?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex: boolean;
+  defaultSortOrder: CollectionSortOrder;
+  collectionType: CollectionType;
+  ruleMatchMode: CollectionRuleMatchMode;
+  rules: CollectionRuleDto[];
+  productCount: number;
+  lastEvaluatedAtUtc?: string | null;
+  dateCreatedUtc?: string | null;
+  dateUpdatedUtc?: string | null;
 }
 
 export interface CreateProductCollectionDto {
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex?: boolean;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  rules?: CollectionRuleDto[] | null;
 }
 
 export interface UpdateProductCollectionDto {
   name: string;
+  slug?: string | null;
+  description?: string | null;
+  imageMediaKey?: string | null;
+  clearImage?: boolean;
+  pageTitle?: string | null;
+  metaDescription?: string | null;
+  noIndex?: boolean;
+  defaultSortOrder?: CollectionSortOrder;
+  collectionType?: CollectionType;
+  ruleMatchMode?: CollectionRuleMatchMode;
+  rules?: CollectionRuleDto[] | null;
+}
+
+export interface CollectionProductItemDto {
+  productRootId: string;
+  rootName: string;
+  rootUrl?: string | null;
+  sku?: string | null;
+  imageUrl?: string | null;
+  minPrice: number;
+  maxPrice: number;
+  formattedPriceRange: string;
+  status: ProductStatus;
+  statusLabel: string;
+  statusCssClass: string;
+  vendor?: string | null;
+  productTypeName?: string | null;
+  variantCount: number;
+  inStock: boolean;
+  onSale: boolean;
+  sortOrder: number;
+  isAutomatic: boolean;
+}
+
+export interface CollectionProductsPageDto {
+  items: CollectionProductItemDto[];
+  pageIndex: number;
+  totalPages: number;
+  totalItems: number;
+  hasPreviousPage: boolean;
+  hasNextPage: boolean;
+}
+
+export interface CollectionProductMutationResultDto {
+  affectedCount: number;
+  totalProductCount: number;
+}
+
+export interface PreviewSmartCollectionRulesDto {
+  ruleMatchMode: CollectionRuleMatchMode;
+  rules: CollectionRuleDto[];
+  maxSampleItems?: number;
+}
+
+export interface SmartCollectionPreviewResultDto {
+  matchingCount: number;
+  sampleProducts: CollectionProductItemDto[];
+  validationErrors: string[];
+}
+
+export interface SmartCollectionRefreshResultDto {
+  collectionId: string;
+  addedCount: number;
+  removedCount: number;
+  totalProductCount: number;
+  evaluatedAtUtc: string;
 }
 
 export type ProductColumnKey =

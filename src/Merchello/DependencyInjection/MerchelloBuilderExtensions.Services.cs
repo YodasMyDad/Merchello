@@ -318,6 +318,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IProductFilterService, ProductFilterService>();
         builder.Services.AddScoped<IProductTypeService, ProductTypeService>();
         builder.Services.AddScoped<IProductCollectionService, ProductCollectionService>();
+        builder.Services.AddScoped<ISmartCollectionService, SmartCollectionService>();
         builder.Services.AddScoped<IGoogleShoppingCategoryService, GoogleShoppingCategoryService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
         builder.Services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();

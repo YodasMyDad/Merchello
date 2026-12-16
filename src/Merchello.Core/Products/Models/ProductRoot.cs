@@ -95,6 +95,11 @@ public class ProductRoot
     public virtual ICollection<ProductCollection> Collections { get; set; } = [];
 
     /// <summary>
+    /// Explicit collection membership links carrying merchandising sort order and automatic flags.
+    /// </summary>
+    public virtual ICollection<ProductRootCollection> ProductRootCollections { get; set; } = [];
+
+    /// <summary>
     /// Normalized product tag assignments for this product root.
     /// </summary>
     public virtual ICollection<ProductRootTag> ProductRootTags { get; set; } = [];

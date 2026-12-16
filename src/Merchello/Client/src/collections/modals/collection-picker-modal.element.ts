@@ -53,9 +53,12 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
       return;
     }
 
-    // Filter out excluded collections
+    // Filter out excluded collections (and automated collections when manualOnly is set)
     const excludeIds = this.data?.excludeIds ?? [];
-    this._collections = (data ?? []).filter((c) => !excludeIds.includes(c.id));
+    const manualOnly = Boolean(this.data?.manualOnly);
+    this._collections = (data ?? []).filter(
+      (c) => !excludeIds.includes(c.id) && (!manualOnly || c.collectionType !== "Automated"),
+    );
     this._isLoading = false;
   }
 
@@ -88,11 +91,14 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
   private _createTableItems(collections: ProductCollectionDto[]): Array<UmbTableItem> {
     return collections.map((collection) => ({
       id: collection.id,
-      icon: "icon-folder",
+      icon: collection.collectionType === "Automated" ? "icon-wand" : "icon-folder",
       data: [
         {
           columnAlias: "collectionName",
-          value: collection.name,
+          value:
+            collection.collectionType === "Automated"
+              ? `${collection.name} (${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")})`
+              : collection.name,
         },
         {
           columnAlias: "productCount",

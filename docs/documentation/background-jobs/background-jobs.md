@@ -36,6 +36,7 @@ Merchello registers **24 hosted `BackgroundService` workers** in [`MerchelloBuil
 | `GiftCardExpirationJob` | Fixed `1h` (`2m` delay, `7d` pre-expiry warning) | *(none)* | Expires overdue active gift cards per store and emits pre-expiry warning notifications |
 | `DraftOrderExpiryJob` | Fixed `15m` (`2m` delay) | *(none)* | Marks expired draft-order payment links per store and releases timed inventory holds |
 | `ProductPublishingScheduleJob` | Fixed `1m` (`45s` delay) | *(none)* | Transitions scheduled products `Draft → Active` at `PublishAtUtc` and `Active → Archived` at `UnpublishAtUtc`, updating search indexes and catalog cache |
+| `SmartCollectionReconciliationJob` | Fixed `15m` (`60s` delay) | *(none)* | Reconciles automated (Smart) product collection memberships in `merchelloProductRootCollections` (rolling `DateCreated` windows and out-of-band catalog/stock updates) |
 | `ExchangeRateRefreshJob` | `RefreshIntervalMinutes` (`60m`) | `Merchello:ExchangeRates` | Refreshes currency rates from active provider; publishes refresh/failure notifications |
 | `DiscountStatusJob` | Fixed `1m` | *(none)* | Transitions discounts `Scheduled → Active → Expired` |
 | `UpsellStatusJob` | Fixed `1m` status / `1h` cleanup | `Merchello:Upsells` | Transitions upsell rules `Scheduled → Active → Expired`, releases expired post-purchase `OnHold` orders, purges old `UpsellEvent` rows |

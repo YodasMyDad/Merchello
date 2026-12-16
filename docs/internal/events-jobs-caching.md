@@ -18,7 +18,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | Priority | Handler | Subscribed Notifications / Role |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default / startup)* | Business logic + startup/security/cache (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
+| 1000 | *(default / startup)* | Business logic + startup/security/cache (`RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `EnsureDefaultReturnReasonsHandler`, `EnsureProductVendorAndTagsBackfillHandler`, `EnsureProductCollectionSlugBackfillHandler`, `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
 | 1500 | `BackorderPromotionHandler` | `StockAdjustedNotification`, `StockReleasedNotification` (strict FIFO promotion of `OrderStatus.AwaitingStock` orders to `ReadyToFulfill` via `IBackorderPromotionService`; catches/logs, never rethrows) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
@@ -26,6 +26,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 1550 | `GiftCardPurchaseFulfilmentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (activates/issues purchased `LineItemType.GiftCard` cards) |
 | 1550 | `SubscriptionCheckoutHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (idempotently provisions `Subscription` rows for recurring items) |
 | 1600 | `PaymentDisputeOrderHoldHandler` | `PaymentDisputeOpenedNotification` (places unshipped orders `Pending`/`ReadyToFulfill`/`Processing` into `OnHold`) |
+| 1600 | `SmartCollectionSyncNotificationHandler` | `ProductCreatedNotification`, `ProductSavedNotification`, `StockAdjustedNotification`, `StockReservedNotification`, `StockAllocatedNotification`, `StockReleasedNotification` (incrementally refreshes automated Smart Collection memberships & ancestor `ExplodeComponents` bundles before Search `2150` / Webhooks `2200`; catches/logs, never rethrows) |
 | 1700 | `PaymentPostPurchaseHandler` | `PaymentCreatedNotification` (initializes post-purchase upsell hold window before fulfilment; ignores `"Post-purchase upsell"`) |
 | 1800 | `FulfilmentOrderSubmissionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (submits to 3PL / Supplier Direct per trigger policy) |
 | 1800 | `FulfilmentHoldReleaseHandler` | `OrderStatusChangedNotification` (submits paid orders on `OnHold → ReadyToFulfill` and `AwaitingStock → ReadyToFulfill`) |
@@ -97,6 +98,7 @@ All DB workers follow [ef-core-and-migrations.md](ef-core-and-migrations.md) (`H
 | `GiftCardExpirationJob` | `GiftCards` | Expires past-expiry active gift cards and emits expiring-soon notifications |
 | `DraftOrderExpiryJob` | `DraftOrders` | Expires timed draft-order payment links and releases draft inventory holds |
 | `ProductPublishingScheduleJob` | `Products` | Promotes `Scheduled` products at `PublishAtUtc` and archives past `UnpublishAtUtc` |
+| `SmartCollectionReconciliationJob` | `Products` | Periodically (`15m`, `60s` startup delay) reconciles automated Smart Collection memberships (rolling `DateCreated` windows & out-of-band catalog/stock changes) on scheduling nodes |
 | `PresenceCleanupHostedService` | `Merchello/Presence` | Sweeps stale SignalR backoffice editing-presence entries |
 
 ## 4. Caching & Rate Limiting

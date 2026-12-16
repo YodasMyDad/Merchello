@@ -4447,12 +4447,69 @@ namespace Merchello.Core.SqlServer.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("CollectionType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("DateCreatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DefaultSortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid?>("ImageMediaKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("LastEvaluatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MetaDescription")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<bool>("NoIndex")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("PageTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("RuleMatchMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("Rules")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("RulesJson");
+
+                    b.Property<string>("Slug")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("CollectionType");
+
+                    b.HasIndex("Slug")
+                        .IsUnique()
+                        .HasFilter("[Slug] IS NOT NULL");
 
                     b.ToTable("merchelloProductCollections", (string)null);
                 });
@@ -4641,6 +4698,33 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("Vendor");
 
                     b.ToTable("merchelloProductRoots", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Products.Models.ProductRootCollection", b =>
+                {
+                    b.Property<Guid>("CollectionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsAutomatic")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.HasKey("CollectionId", "ProductRootId");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("CollectionId", "SortOrder");
+
+                    b.ToTable("merchelloProductRootCollections", (string)null);
                 });
 
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductRootTag", b =>
@@ -6841,21 +6925,6 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.ToTable("merchelloProductFiltersProducts");
                 });
 
-            modelBuilder.Entity("merchelloProductRootCollections", b =>
-                {
-                    b.Property<Guid>("CollectionId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<Guid>("ProductRootId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("CollectionId", "ProductRootId");
-
-                    b.HasIndex("ProductRootId");
-
-                    b.ToTable("merchelloProductRootCollections");
-                });
-
             modelBuilder.Entity("merchelloProductRootShippingOptions", b =>
                 {
                     b.Property<Guid>("ProductRootId")
@@ -7761,6 +7830,25 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Navigation("TaxGroup");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Products.Models.ProductRootCollection", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductCollection", "Collection")
+                        .WithMany("ProductRootCollections")
+                        .HasForeignKey("CollectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany("ProductRootCollections")
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Collection");
+
+                    b.Navigation("ProductRoot");
+                });
+
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductRootTag", b =>
                 {
                     b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
@@ -8109,21 +8197,6 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("merchelloProductRootCollections", b =>
-                {
-                    b.HasOne("Merchello.Core.Products.Models.ProductCollection", null)
-                        .WithMany()
-                        .HasForeignKey("CollectionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", null)
-                        .WithMany()
-                        .HasForeignKey("ProductRootId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("merchelloProductRootShippingOptions", b =>
                 {
                     b.HasOne("Merchello.Core.Products.Models.Product", null)
@@ -8218,6 +8291,11 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Navigation("ProductWarehouses");
                 });
 
+            modelBuilder.Entity("Merchello.Core.Products.Models.ProductCollection", b =>
+                {
+                    b.Navigation("ProductRootCollections");
+                });
+
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductFilterGroup", b =>
                 {
                     b.Navigation("Filters");
@@ -8225,6 +8303,8 @@ namespace Merchello.Core.SqlServer.Migrations
 
             modelBuilder.Entity("Merchello.Core.Products.Models.ProductRoot", b =>
                 {
+                    b.Navigation("ProductRootCollections");
+
                     b.Navigation("ProductRootTags");
 
                     b.Navigation("ProductRootWarehouses");

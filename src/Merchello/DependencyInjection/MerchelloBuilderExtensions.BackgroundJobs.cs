@@ -46,6 +46,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHostedService<GiftCardExpirationJob>();
         builder.Services.AddHostedService<DraftOrderExpiryJob>();
         builder.Services.AddHostedService<Core.Products.Services.ProductPublishingScheduleJob>();
+        builder.Services.AddHostedService<Core.Products.Services.SmartCollectionReconciliationJob>();
         builder.Services.AddHostedService<ReviewInvitationJob>();
         builder.Services.AddHostedService<ReviewPhotoCleanupJob>();
         builder.Services.AddHostedService<Presence.Services.PresenceCleanupHostedService>();

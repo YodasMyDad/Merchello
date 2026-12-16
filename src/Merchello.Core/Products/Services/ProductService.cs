@@ -865,6 +865,8 @@ public class ProductService(
             ProductOrderBy.Popularity => query.OrderByDescending(p => p.DateCreated),
             // WarehousePriority is handled in QueryProductsSummary, fallback to ProductRoot for other paths
             ProductOrderBy.WarehousePriority => query.OrderBy(p => p.ProductRoot.RootName),
+            // Featured is handled when a single collection ID is provided, fallback to ProductRoot
+            ProductOrderBy.Featured => query.OrderBy(p => p.ProductRoot.RootName),
             _ => query.OrderBy(p => p.Name)
         };
     }
@@ -960,42 +962,31 @@ public class ProductService(
     /// <param name="productRootDb">Existing product root from database</param>
     private void UpdateCollections(MerchelloDbContext db, ProductRoot updatedProductRoot, ProductRoot productRootDb)
     {
-        if (updatedProductRoot.Collections.Any())
-        {
-            if (productRootDb.Collections.Any())
-            {
-                // We have collections, so we need to check which ones to add and remove
-                var itemsToRemove = productRootDb.Collections
-                    .ExceptBy(updatedProductRoot.Collections.Select(x => x.Id), x => x.Id)
-                    .ToList();
-                foreach (var productCollection in itemsToRemove)
-                {
-                    productRootDb.Collections.Remove(productCollection);
-                }
+        var desiredManualIds = updatedProductRoot.Collections
+            .Where(c => c.CollectionType == CollectionType.Manual)
+            .Select(c => c.Id)
+            .ToHashSet();
 
-                var itemsToAdd =
-                    updatedProductRoot.Collections.ExceptBy(productRootDb.Collections.Select(x => x.Id), x => x.Id);
-                foreach (var productCollection in itemsToAdd)
-                {
-                    productRootDb.Collections.Add(productCollection);
-                }
-            }
-            else
-            {
-                foreach (var productRootCollection in updatedProductRoot.Collections)
-                {
-                    var dbCol = db.ProductCollections.FirstOrDefault(x => x.Id == productRootCollection.Id);
-                    if (dbCol != null)
-                    {
-                        productRootDb.Collections.Add(dbCol);
-                    }
-                }
-            }
-        }
-        else
+        // Only remove Manual collections that were unselected; preserve Automated memberships and unchanged Manual SortOrder
+        var itemsToRemove = productRootDb.Collections
+            .Where(c => c.CollectionType == CollectionType.Manual && !desiredManualIds.Contains(c.Id))
+            .ToList();
+        foreach (var productCollection in itemsToRemove)
         {
-            // Should we use clear? Or should we loop and remove()
-            productRootDb.Collections.Clear();
+            productRootDb.Collections.Remove(productCollection);
+        }
+
+        var existingIds = productRootDb.Collections.Select(c => c.Id).ToHashSet();
+        var idsToAdd = desiredManualIds.Where(id => !existingIds.Contains(id)).ToList();
+        if (idsToAdd.Count > 0)
+        {
+            var dbCollections = db.ProductCollections
+                .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
+                .ToList();
+            foreach (var dbCol in dbCollections)
+            {
+                productRootDb.Collections.Add(dbCol);
+            }
         }
     }
 
@@ -1582,7 +1573,21 @@ public class ProductService(
                 // Standard ordering - count and paginate normally
                 totalCount = await resultQuery.Select(x => x.Id).CountAsync(cancellationToken: cancellationToken);
 
-                var orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                IQueryable<Product> orderedQuery;
+                if (parameters.OrderBy == ProductOrderBy.Featured && parameters.CollectionIds is { Count: 1 })
+                {
+                    var featuredCollectionId = parameters.CollectionIds[0];
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootCollections
+                            .Where(prc => prc.CollectionId == featuredCollectionId)
+                            .Select(prc => prc.SortOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName);
+                }
+                else
+                {
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                }
                 orderedIds = await orderedQuery
                     .Skip(pageIndex * pageSize)
                     .Take(pageSize)
@@ -1858,6 +1863,16 @@ public class ProductService(
                             .FirstOrDefault())
                         .ThenBy(p => p.ProductRoot.RootName);
                 }
+                else if (parameters.OrderBy == ProductOrderBy.Featured && parameters.CollectionIds is { Count: 1 })
+                {
+                    var featuredCollectionId = parameters.CollectionIds[0];
+                    orderedQuery = resultQuery
+                        .OrderBy(p => p.ProductRoot.ProductRootCollections
+                            .Where(prc => prc.CollectionId == featuredCollectionId)
+                            .Select(prc => prc.SortOrder)
+                            .FirstOrDefault())
+                        .ThenBy(p => p.ProductRoot.RootName);
+                }
                 else
                 {
                     orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
@@ -2060,8 +2075,11 @@ public class ProductService(
                 return false;
             }
 
+            // Only assign Manual collections explicitly; Automated collections materialize on ProductCreatedNotification
             var collections = request.CollectionIds?.Any() == true
-                ? await db.ProductCollections.Where(c => request.CollectionIds.Contains(c.Id)).ToListAsync(cancellationToken)
+                ? await db.ProductCollections
+                    .Where(c => request.CollectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
+                    .ToListAsync(cancellationToken)
                 : [];
 
             // Validate SKU uniqueness if one was provided
@@ -2532,16 +2550,26 @@ public class ProductService(
                 productRoot.ProductTypeId = request.ProductTypeId.Value;
             }
 
-            // Update collections
+            // Diff Manual collections in place so existing Featured SortOrder and Automated memberships are preserved
             if (request.CollectionIds != null)
             {
-                productRoot.Collections.Clear();
-                if (request.CollectionIds.Any())
+                var desiredIds = request.CollectionIds.Distinct().ToHashSet();
+                var manualToRemove = productRoot.Collections
+                    .Where(c => c.CollectionType == CollectionType.Manual && !desiredIds.Contains(c.Id))
+                    .ToList();
+                foreach (var collection in manualToRemove)
                 {
-                    var collections = await db.ProductCollections
-                        .Where(c => request.CollectionIds.Contains(c.Id))
+                    productRoot.Collections.Remove(collection);
+                }
+
+                var existingIds = productRoot.Collections.Select(c => c.Id).ToHashSet();
+                var idsToAdd = desiredIds.Where(id => !existingIds.Contains(id)).ToList();
+                if (idsToAdd.Count > 0)
+                {
+                    var manualToAdd = await db.ProductCollections
+                        .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                         .ToListAsync(cancellationToken);
-                    foreach (var collection in collections)
+                    foreach (var collection in manualToAdd)
                     {
                         productRoot.Collections.Add(collection);
                     }

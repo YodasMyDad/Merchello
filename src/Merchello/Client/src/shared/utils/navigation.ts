@@ -197,6 +197,37 @@ export function navigateToFiltersList(): void {
   navigateToMerchelloWorkspace(FILTERS_ENTITY_TYPE, "edit/filters");
 }
 
+/** Entity type for collections workspace (list and detail share same type for tree selection) */
+export const COLLECTIONS_ENTITY_TYPE = "merchello-collections";
+
+export function getCollectionsListHref(): string {
+  return getMerchelloWorkspaceHref(COLLECTIONS_ENTITY_TYPE, "edit/collections");
+}
+
+export function navigateToCollectionsList(): void {
+  navigateToMerchelloWorkspace(COLLECTIONS_ENTITY_TYPE, "edit/collections");
+}
+
+export function getCollectionDetailHref(collectionId: string): string {
+  return getMerchelloWorkspaceHref(COLLECTIONS_ENTITY_TYPE, `edit/collections/${collectionId}`);
+}
+
+export function navigateToCollectionDetail(collectionId: string): void {
+  navigateToMerchelloWorkspace(COLLECTIONS_ENTITY_TYPE, `edit/collections/${collectionId}`);
+}
+
+export function replaceToCollectionDetail(collectionId: string): void {
+  history.replaceState({}, "", getCollectionDetailHref(collectionId));
+}
+
+export function getCollectionCreateHref(): string {
+  return getMerchelloWorkspaceHref(COLLECTIONS_ENTITY_TYPE, "edit/collections/create");
+}
+
+export function navigateToCollectionCreate(): void {
+  navigateToMerchelloWorkspace(COLLECTIONS_ENTITY_TYPE, "edit/collections/create");
+}
+
 /**
  * Generate the URL to view/edit a product variant detail.
  * Use this in href attributes on links/buttons.

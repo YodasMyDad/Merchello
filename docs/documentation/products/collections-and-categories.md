@@ -62,36 +62,102 @@ var multipleTypes = await productService.QueryProducts(new ProductQueryParameter
 var byAlias = await productService.QueryProducts(new ProductQueryParameters { ProductTypeAlias = "digital-product" });
 ```
 
-## Product Collections
+## Product Collections (Manual & Automated Smart Collections)
 
-### Model & Service API (`IProductCollectionService`)
+Collections group `ProductRoot` entities into browsable categories and merchandising shelves. Every collection supports rich metadata (`Slug`, `Description`, `ImageMediaKey`), SEO fields (`PageTitle`, `MetaDescription`, `NoIndex`), a configurable `DefaultSortOrder` (including manual `"Featured"` merchandising order), multi-language translations, and either **Manual** curation or **Automated (Smart)** rule-based membership.
+
+### Model & Service API (`IProductCollectionService` & `ISmartCollectionService`)
 
 ```csharp
 public class ProductCollection : IEquatable<ProductCollection>
 {
     public Guid Id { get; set; }
     public string? Name { get; set; }
+    public string? Slug { get; set; }
+    public string? Description { get; set; }
+    public Guid? ImageMediaKey { get; set; }
+    public string? PageTitle { get; set; }
+    public string? MetaDescription { get; set; }
+    public bool NoIndex { get; set; }
+    public CollectionSortOrder DefaultSortOrder { get; set; } = CollectionSortOrder.Featured;
+    public CollectionType CollectionType { get; set; } = CollectionType.Manual;
+    public CollectionRuleMatchMode RuleMatchMode { get; set; } = CollectionRuleMatchMode.All;
+    public List<CollectionRule>? Rules { get; set; }
+    public DateTime? LastEvaluatedAtUtc { get; set; }
+    public DateTime? DateCreatedUtc { get; set; }
+    public DateTime? DateUpdatedUtc { get; set; }
     public virtual ICollection<ProductRoot> Products { get; set; } = default!;
+    public virtual ICollection<ProductRootCollection> ProductRootCollections { get; set; } = [];
 }
 ```
 
+Memberships are stored in `merchelloProductRootCollections` (`ProductRootCollection`) with `SortOrder` (used for `"Featured"` ordering) and `IsAutomatic` (`true` for rule-managed rows). Both Manual and Automated collections are stored in the same indexed join table, ensuring O(1) storefront reads.
+
 | Method | Purpose |
 |--------|---------|
-| `CreateProductCollection(name, ct)` | Create a new collection (`CrudResult<ProductCollection>`) |
-| `UpdateProductCollection(id, name, ct)` | Rename a collection (`CrudResult<ProductCollection>`) |
-| `DeleteProductCollection(id, ct)` | Delete a collection (`CrudResult<bool>`) |
-| `GetProductCollections(ct)` | List all collections |
-| `GetProductCollectionsWithCounts(ct)` | List collections with product counts (`ProductCollectionDto`) |
-| `GetCollection(collectionId, ct)` | Fetch a single collection |
-| `GetCollectionsByIds(collectionIds, ct)` | Batch load collections (used by value converters) |
+| `CreateCollectionAsync(parameters, ct)` | Create a Manual or Automated collection with metadata, SEO, default sort, and rules (auto-generates unique `Slug` if omitted and immediately materializes Automated memberships) |
+| `UpdateCollectionAsync(parameters, ct)` | Update metadata, SEO, default sort, or switch between Manual and Automated (switching Automated → Manual retains existing products as manual rows) |
+| `CreateProductCollection(name, ct)` / `UpdateProductCollection(id, name, ct)` | Backward-compatible shorthand helpers (renaming preserves existing metadata, slug, and rules) |
+| `DeleteProductCollection(id, ct)` | Delete a collection and its memberships (`CrudResult<bool>`) |
+| `GetProductCollections(ct)` / `GetProductCollectionsWithCounts(ct)` | List collections or rich summaries (`ProductCollectionDto`) with store-scoped product counts |
+| `GetCollection(collectionId, ct)` / `GetCollectionDetailAsync(collectionId, ct)` | Fetch a collection entity or full `ProductCollectionDetailDto` |
+| `GetCollectionBySlugAsync(slug, ct)` | Case-insensitive slug lookup (with legacy generated-slug fallback for pre-upgrade rows) |
+| `GetCollectionsByIds(collectionIds, ct)` | Batch load collections (used by value converters & Delivery API `DeliveryApiCollectionDto`) |
+| `GetCollectionProductsAsync(parameters, ct)` | Paginated, searchable, store-scoped product listing inside a collection honoring `DefaultSortOrder` or an explicit `CollectionSortOrder` |
+| `AddProductsToCollectionAsync(id, productRootIds, ct)` | Append products to a Manual collection (rejected for Automated collections) |
+| `RemoveProductsFromCollectionAsync(id, productRootIds, ct)` | Remove products from a Manual collection (rejected for Automated collections) |
+| `ReorderCollectionProductsAsync(id, orderedProductRootIds, ct)` | Persist manual `"Featured"` `SortOrder` (supported on both Manual and Automated collections) |
 
-Assign collections on `ProductRoot` via `IProductService.CreateProductRoot()` or `IProductService.UpdateProductRoot()` using `CollectionIds`:
+### Automated (Smart) Collection Rules
+
+Configure `CollectionType = CollectionType.Automated` with `RuleMatchMode.All` (`AND`) or `RuleMatchMode.Any` (`OR`) and one or more `CollectionRule` conditions:
+
+| Rule Field (`CollectionRuleField`) | Supported Operators (`CollectionRuleOperator`) | Value Format / Behavior |
+|---|---|---|
+| `Price`, `CompareAtPrice` | `Equals`, `NotEquals`, `GreaterThan`, `LessThan` | Non-negative decimal (matches across product variants) |
+| `OnSale`, `InStock` | `Equals`, `NotEquals` | `"true"` or `"false"` (`InStock` includes `ExplodeComponents` bundle stock checks) |
+| `Tag`, `Vendor`, `ProductType`, `Title` | `Equals`, `NotEquals`, `Contains`, `StartsWith` | Case-insensitive text (`ProductType` matches ID, alias, or name) |
+| `DateCreated` | `Equals`, `NotEquals`, `GreaterThan`, `LessThan` | Fixed ISO date (`YYYY-MM-DD`) or relative rolling days (`30d` / `-30d`) |
+
+Use `ISmartCollectionService` to validate/preview rules before saving or trigger an on-demand refresh:
+
+```csharp
+var preview = await smartCollectionService.PreviewRulesAsync(
+    CollectionRuleMatchMode.All,
+    [
+        new CollectionRule { Field = CollectionRuleField.OnSale, Operator = CollectionRuleOperator.Equals, Value = "true" },
+        new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "true" }
+    ],
+    maxSampleItems: 12,
+    cancellationToken: ct);
+
+var created = await productCollectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+{
+    Name = "In-Stock Sale",
+    Description = "Automatically updated with discounted items currently ready to ship.",
+    DefaultSortOrder = CollectionSortOrder.PriceAsc,
+    CollectionType = CollectionType.Automated,
+    RuleMatchMode = CollectionRuleMatchMode.All,
+    Rules =
+    [
+        new CollectionRule { Field = CollectionRuleField.OnSale, Operator = CollectionRuleOperator.Equals, Value = "true" },
+        new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "true" }
+    ]
+}, ct);
+```
+
+Automated memberships stay synchronized automatically via:
+
+- **Real-time incremental sync (`SmartCollectionSyncNotificationHandler`, priority `1600`):** Re-evaluates affected products (and ancestor `ExplodeComponents` bundles) on `ProductCreated`, `ProductSaved`, and `Stock{Adjusted,Reserved,Allocated,Released}` notifications before search indexing (`2150`) and webhooks (`2200`).
+- **Periodic cluster-safe reconciliation (`SmartCollectionReconciliationJob`):** Runs every 15 minutes on scheduling nodes to keep rolling `DateCreated` windows and any out-of-band changes aligned.
+
+You can also manage Manual collection membership directly from `ProductRoot` via `IProductService.CreateProductRoot()` or `IProductService.UpdateProductRoot()` using `CollectionIds` (updating a product's manual collections preserves existing `Featured` sort orders and leaves Automated memberships untouched):
 
 ```csharp
 var result = await productService.CreateProductRoot(new CreateProductRootDto
 {
     RootName = "Classic T-Shirt",
-    CollectionIds = [collectionId1, collectionId2],
+    CollectionIds = [manualCollectionId1, manualCollectionId2],
     // TaxGroupId, ProductTypeId, DefaultVariant, ...
 }, ct);
 ```
@@ -106,7 +172,7 @@ var products = await productService.QueryProducts(new ProductQueryParameters
     Search = searchQuery,
     MinPrice = 10m,
     MaxPrice = 100m,
-    OrderBy = ProductOrderBy.PriceAsc,
+    OrderBy = ProductOrderBy.Featured,
     CurrentPage = page,
     AmountPerPage = 12,
     AvailabilityFilter = ProductAvailabilityFilter.Available,
@@ -114,7 +180,8 @@ var products = await productService.QueryProducts(new ProductQueryParameters
 });
 ```
 
-- **Sort options (`ProductOrderBy`):** `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity` (optional `PopularityFromDate`/`PopularityToDate`), `DateCreated`, `DateUpdated`, `WarehousePriority` (requires `WarehouseId`).
+- **Sort options (`ProductOrderBy`):** `Featured` (uses collection `SortOrder` when `CollectionIds` is specified), `PriceAsc`, `PriceDesc`, `ProductRoot`, `ProductRootDesc`, `Popularity` (optional `PopularityFromDate`/`PopularityToDate`), `DateCreated`, `DateUpdated`, `WarehousePriority` (requires `WarehouseId`).
+- **Collection default sort (`CollectionSortOrder`):** `Featured`, `BestSelling`, `TitleAsc`, `TitleDesc`, `PriceAsc`, `PriceDesc`, `Newest`, `Oldest`. Honored automatically by the Headless Storefront Catalog API (`GET /api/merchello/storefront/catalog/collections/{slug}/products`) and `<merchello-product-grid collection-slug="...">` whenever `sortBy` is omitted.
 - **Availability (`ProductAvailabilityFilter`):** `All`, `Available` (`AvailableForPurchase && CanPurchase`), `Unavailable`.
 - **Stock (`ProductStockStatusFilter`):** `StockStatusFilter` (`All`, `InStock`, `LowStock`, `OutOfStock`) with `LowStockThreshold` (defaults to store's configured `LowStockThreshold`, `5`).
 - **Variant collapsing:** Returns default variants only unless `AllVariants = true`; when `FilterKeyGroups` or `FilterKeys` is set, collapses to one matching variant per root.

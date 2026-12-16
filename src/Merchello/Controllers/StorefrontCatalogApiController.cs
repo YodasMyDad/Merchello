@@ -113,7 +113,32 @@ public class StorefrontCatalogApiController(
     {
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
-        return Ok(await catalogService.GetCollectionsAsync(ResolveCulture(culture), ct));
+        var collections = await catalogService.GetCollectionsAsync(ResolveCulture(culture), ct);
+        ResolveCollectionImageUrls(collections);
+        return Ok(collections);
+    }
+
+    [HttpGet("collections/{slug}")]
+    [ProducesResponseType<CatalogCollectionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> GetCollection(
+        string slug,
+        [FromQuery] string? culture = null,
+        CancellationToken ct = default)
+    {
+        if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
+        if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
+
+        var collection = await catalogService.GetCollectionAsync(slug, ResolveCulture(culture), ct);
+        if (collection == null)
+        {
+            return NotFound();
+        }
+
+        ResolveCollectionImageUrls([collection]);
+        return Ok(collection);
     }
 
     [HttpGet("collections/{slug}/products")]
@@ -129,7 +154,7 @@ public class StorefrontCatalogApiController(
         [FromQuery] decimal? minPrice = null,
         [FromQuery] decimal? maxPrice = null,
         [FromQuery] bool? inStockOnly = null,
-        [FromQuery] string sortBy = "name-asc",
+        [FromQuery] string? sortBy = null,
         [FromQuery] string? culture = null,
         [FromQuery] string? currency = null,
         [FromQuery] string? country = null,
@@ -150,7 +175,7 @@ public class StorefrontCatalogApiController(
             MinPrice = minPrice,
             MaxPrice = maxPrice,
             InStockOnly = inStockOnly,
-            SortBy = sortBy,
+            SortBy = string.IsNullOrWhiteSpace(sortBy) ? "default" : sortBy,
             Culture = ResolveCulture(culture),
             CurrencyCode = currency,
             CountryCode = country
@@ -244,6 +269,28 @@ public class StorefrontCatalogApiController(
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
+    }
+
+    private void ResolveCollectionImageUrls(IEnumerable<CatalogCollectionDto>? collections)
+    {
+        if (collections == null)
+        {
+            return;
+        }
+
+        foreach (var collection in collections)
+        {
+            var raw = collection.ImageUrl ?? collection.ImageMediaKey?.ToString();
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                collection.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                    raw,
+                    mediaCache,
+                    mediaService,
+                    mediaUrlGenerators,
+                    width: 900);
+            }
+        }
     }
 
     private void ResolveSummaryImageUrls(IEnumerable<CatalogProductSummaryDto>? items)

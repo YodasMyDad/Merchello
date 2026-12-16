@@ -1415,9 +1415,10 @@ Embeddable client-rendered product shelf backed by `/api/merchello/storefront/ca
 | `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to product card URLs on path-prefixed multi-store sites |
 | `collection-slug` | `""` | Filter to a collection by slug (or GUID) |
 | `collection-id` | `""` | Filter by collection GUID |
+| `show-collection-header` | `false` | When `collection-slug` is set, fetch `/collections/{slug}` and render the collection title, description, and image banner above the grid |
 | `product-type` | `""` | Filter by product type alias |
 | `query` | `""` | Optional keyword filter |
-| `sort-by` | `"name-asc"` | Catalog sort order (`name-asc`, `price-asc`, `price-desc`, etc.) |
+| `sort-by` | `""` | Catalog sort order (`featured`, `bestselling`, `name-asc`, `name-desc`, `price-asc`, `price-desc`, `newest`, `oldest`). When omitted on a collection grid, honors the collection's configured `DefaultSortOrder`. |
 | `page` | `1` | Active page number (1-based; resets to `1` when filter or sort attributes change) |
 | `page-size` | `8` | Number of products to display per page (1–48) |
 | `show-pagination` | `true` | Show/hide Previous, page number, and Next pagination controls when `totalPages > 1` |
@@ -7086,8 +7087,9 @@ Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / m
 | --- | --- | --- | --- |
 | `GET` | `/products` | `page` (`1`), `pageSize` (`24`), `q`, `collectionId`, `productTypeId`, `productTypeAlias`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`name-asc`), `culture`, `currency`, `country` | `CatalogProductPageDto` (`items[]` include `minPrice`, `maxPrice`, `compareAtPrice`, `formattedCompareAtPrice`, `onSale`, `discountPercentage`) |
 | `GET` | `/products/{*slugOrId}` | `culture`, `currency`, `country` | `CatalogProductDetailDto` (`404` if unpublished/missing; includes default-variant `priceTiers[]`, plus per-variant `priceTiers[]` and `bundleComponents[]`) |
-| `GET` | `/collections` | — | `CatalogCollectionDto[]` |
-| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy`, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
+| `GET` | `/collections` | `culture` | `CatalogCollectionDto[]` (includes `slug`, `description`, `imageUrl`, `pageTitle`, `metaDescription`, `noIndex`, `defaultSortOrder`, `collectionType`, `productCount`) |
+| `GET` | `/collections/{slug}` | `culture` | `CatalogCollectionDto` (`404` if collection missing; accepts slug or GUID) |
+| `GET` | `/collections/{slug}/products` | `page`, `pageSize`, `q`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` *(omit to honor collection `DefaultSortOrder`; supports `featured`, `bestselling`, `name-asc`, `name-desc`, `price-asc`, `price-desc`, `newest`, `oldest`)*, `culture`, `currency`, `country` | `CatalogProductPageDto` (`404` if collection missing) |
 | `GET` | `/product-types` | — | `CatalogProductTypeDto[]` |
 | `GET` | `/filters` | — | `CatalogFilterGroupDto[]` |
 | `GET` | `/search` | `q`, `page`, `pageSize`, `collectionId`, `productTypeId`, `filterIds[]`, `minPrice`, `maxPrice`, `inStockOnly`, `sortBy` (`relevance`), `culture`, `currency`, `country` | `CatalogSearchResultDto` (routed through active `ISearchProvider`) |

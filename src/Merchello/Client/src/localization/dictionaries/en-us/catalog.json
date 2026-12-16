@@ -33,7 +33,9 @@
     "tagsDescription": "Add searchable tags to organize products and power filtering."
   },
   "merchelloCollections": {
-    "emptyMessage": "Create collections to organize and group your products."
+    "emptyMessage": "Create collections to organize and group your products.",
+    "seoHeadline": "Search engine optimization",
+    "slugHint": "Used in headless catalog URLs (/collections/%0%). Leave blank to generate automatically from the name."
   },
   "merchelloProductTypes": {
     "introBanner": "Product types classify products for reporting, filtering, and merchandising rules. Keep names clear and consistent across your catalog."

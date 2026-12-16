@@ -396,6 +396,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IProductCatalogOpsService, ProductCatalogOpsService>();
         services.AddScoped<IProductTypeService, ProductTypeService>();
         services.AddScoped<IProductCollectionService, ProductCollectionService>();
+        services.AddScoped<ISmartCollectionService, SmartCollectionService>();
 
         // Customer segment services
         services.AddScoped<ISegmentCriteriaEvaluator, SegmentCriteriaEvaluator>();
@@ -426,6 +427,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<PaymentPostPurchaseHandler>(services);
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
+        RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();

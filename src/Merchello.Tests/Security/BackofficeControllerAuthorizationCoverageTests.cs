@@ -111,6 +111,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         "ProductSyncApiController.ValidateImport",
         "ProductsApiController.GetVariantsByIds",
         "ProductsApiController.PreviewAddonPrice",
+        "ProductsApiController.PreviewSmartCollectionRules",
         "TaxApiController.PreviewCustomItemTax",
     };
 

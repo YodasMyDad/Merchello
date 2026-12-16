@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -180,11 +181,15 @@ public class StorefrontCatalogService(
         var normalizedSort = (parameters.SortBy ?? "name-asc").Trim().ToLowerInvariant();
 
         var isPriceSort = normalizedSort is "price-asc" or "price_asc" or "price-desc" or "price_desc";
+        var isFeaturedSort = normalizedSort is "featured" && parameters.CollectionId.HasValue;
+        var isDateOrPopularitySort = normalizedSort is "newest" or "date-desc" or "date_desc" or
+            "oldest" or "date-asc" or "date_asc" or
+            "bestselling" or "best-selling" or "best_selling" or "popularity";
         var hasPriceFilter = parameters.MinPrice.HasValue || parameters.MaxPrice.HasValue;
         var needsLocalizedSort = !string.IsNullOrWhiteSpace(normalizedCulture);
 
         // Fast pure-SQL paging path: filter, count, sort, and Skip/Take in SQL, then hydrate ONLY the pageSize winning roots.
-        if (!isPriceSort && !hasPriceFilter && !needsLocalizedSort)
+        if (!isPriceSort && !isDateOrPopularitySort && !hasPriceFilter && !needsLocalizedSort)
         {
             var canUsePureSql = true;
             var total = 0;
@@ -221,15 +226,33 @@ public class StorefrontCatalogService(
                                 new Dictionary<Guid, ProductRootTranslation>(), new Dictionary<Guid, string>());
                         }
 
-                        var orderedQuery = normalizedSort is "name-desc" or "name_desc"
-                            ? query
+                        IQueryable<ProductRoot> orderedQuery;
+                        if (isFeaturedSort)
+                        {
+                            var featuredCollectionId = parameters.CollectionId!.Value;
+                            orderedQuery = query
+                                .OrderBy(pr => pr.ProductRootCollections
+                                    .Where(prc => prc.CollectionId == featuredCollectionId)
+                                    .Select(prc => prc.SortOrder)
+                                    .FirstOrDefault())
+                                .ThenBy(pr => (pr.RootName ?? string.Empty).ToLower())
+                                .ThenBy(pr => pr.RootName ?? string.Empty)
+                                .ThenBy(pr => pr.Id);
+                        }
+                        else if (normalizedSort is "name-desc" or "name_desc")
+                        {
+                            orderedQuery = query
                                 .OrderByDescending(pr => (pr.RootName ?? string.Empty).ToLower())
                                 .ThenByDescending(pr => pr.RootName ?? string.Empty)
-                                .ThenBy(pr => pr.Id)
-                            : query
+                                .ThenBy(pr => pr.Id);
+                        }
+                        else
+                        {
+                            orderedQuery = query
                                 .OrderBy(pr => (pr.RootName ?? string.Empty).ToLower())
                                 .ThenBy(pr => pr.RootName ?? string.Empty)
                                 .ThenBy(pr => pr.Id);
+                        }
 
                         var ids = await orderedQuery
                             .Skip((page - 1) * pageSize)
@@ -253,18 +276,21 @@ public class StorefrontCatalogService(
             }
         }
 
-        // Lightweight candidate path (price sort/filter, localized name sort, or InStockOnly with explode-component bundles):
+        // Lightweight candidate path (price/date/bestselling sort, price filter, localized name sort, or InStockOnly with explode-component bundles):
         // project ONLY minimal scalar columns (no heavy includes/descriptions/JSON, no SQLite Min/Max in EF projections),
         // filter & sort lightweight candidates in memory, then hydrate ONLY the pageSize winning roots.
         List<LightweightVariantRow> variantRows;
         Dictionary<Guid, string> localizedNamesByRoot = [];
         Dictionary<Guid, List<Guid>> bundleWarehousesByRoot = [];
         Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
+        Dictionary<Guid, int> featuredOrderByRoot = [];
+        Dictionary<Guid, int> salesQtyByRoot = [];
         var requiresBundleStockEvaluation = false;
+        var isBestSellingSort = normalizedSort is "bestselling" or "best-selling" or "best_selling" or "popularity";
 
         using (var candidateScope = efCoreScopeProvider.CreateScope())
         {
-            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant) =
+            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant, featuredOrderByRoot, salesQtyByRoot) =
                 await candidateScope.ExecuteWithContextAsync(async db =>
                 {
                     var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
@@ -293,6 +319,7 @@ public class StorefrontCatalogService(
                             IsDefault = p.Default,
                             Price = p.Price,
                             PreviousPrice = p.PreviousPrice,
+                            DateCreated = p.DateCreated,
                             AvailableForPurchase = p.AvailableForPurchase,
                             CanPurchase = p.CanPurchase,
                             IsBundle = p.IsBundle,
@@ -309,7 +336,8 @@ public class StorefrontCatalogService(
                     if (rows.Count == 0)
                     {
                         return (rows, new Dictionary<Guid, string>(), false,
-                            new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>());
+                            new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>(),
+                            new Dictionary<Guid, int>(), new Dictionary<Guid, int>());
                     }
 
                     var locNames = new Dictionary<Guid, string>();
@@ -336,6 +364,49 @@ public class StorefrontCatalogService(
                             if (!string.IsNullOrWhiteSpace(chosen.RootName))
                             {
                                 locNames[group.Key] = chosen.RootName;
+                            }
+                        }
+                    }
+
+                    var featuredMap = new Dictionary<Guid, int>();
+                    if (isFeaturedSort && parameters.CollectionId.HasValue)
+                    {
+                        var featuredCollId = parameters.CollectionId.Value;
+                        var candidateRootIds = rows.Select(r => r.RootId).Distinct().ToList();
+                        var sortRows = await db.ProductRootCollections
+                            .AsNoTracking()
+                            .Where(prc => prc.CollectionId == featuredCollId && candidateRootIds.Contains(prc.ProductRootId))
+                            .Select(prc => new { prc.ProductRootId, prc.SortOrder })
+                            .ToListAsync(ct);
+                        foreach (var sr in sortRows)
+                        {
+                            featuredMap[sr.ProductRootId] = sr.SortOrder;
+                        }
+                    }
+
+                    var salesMap = new Dictionary<Guid, int>();
+                    if (isBestSellingSort)
+                    {
+                        var variantToRoot = rows.ToDictionary(r => r.VariantId, r => r.RootId);
+                        var variantIds = variantToRoot.Keys.ToList();
+                        foreach (var chunk in variantIds.Chunk(500))
+                        {
+                            var chunkList = chunk.ToList();
+                            var lineSales = await db.LineItems
+                                .AsNoTracking()
+                                .Where(li => li.LineItemType == LineItemType.Product &&
+                                             li.ProductId != null &&
+                                             chunkList.Contains(li.ProductId.Value) &&
+                                             li.Order != null &&
+                                             li.Order.Status == OrderStatus.Completed)
+                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
+                                .ToListAsync(ct);
+                            foreach (var ls in lineSales)
+                            {
+                                if (variantToRoot.TryGetValue(ls.ProductId, out var rId))
+                                {
+                                    salesMap[rId] = salesMap.GetValueOrDefault(rId) + ls.Quantity;
+                                }
                             }
                         }
                     }
@@ -381,7 +452,7 @@ public class StorefrontCatalogService(
                         }
                     }
 
-                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap);
+                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap, featuredMap, salesMap);
                 });
             candidateScope.Complete();
         }
@@ -489,11 +560,35 @@ public class StorefrontCatalogService(
                 ? localizedName
                 : (first.RootName ?? defaultVariant.VariantName ?? string.Empty);
 
-            candidates.Add(new CatalogSortCandidate(rootId, displayName, minPrice));
+            var createdAt = variants.Min(v => v.DateCreated);
+            var featuredSort = featuredOrderByRoot.GetValueOrDefault(rootId, int.MaxValue);
+            var salesQty = salesQtyByRoot.GetValueOrDefault(rootId, 0);
+
+            candidates.Add(new CatalogSortCandidate(rootId, displayName, minPrice, featuredSort, createdAt, salesQty));
         }
 
         var orderedCandidates = normalizedSort switch
         {
+            "featured" when parameters.CollectionId.HasValue => candidates
+                .OrderBy(c => c.FeaturedSortOrder)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            "bestselling" or "best-selling" or "best_selling" or "popularity" => candidates
+                .OrderByDescending(c => c.SalesQuantity)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            "newest" or "date-desc" or "date_desc" => candidates
+                .OrderByDescending(c => c.DateCreated)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            "oldest" or "date-asc" or "date_asc" => candidates
+                .OrderBy(c => c.DateCreated)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
             "price-asc" or "price_asc" => candidates
                 .OrderBy(c => c.MinPrice)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
@@ -1039,7 +1134,20 @@ public class StorefrontCatalogService(
             var collectionRows = allowedProductIds is { Count: 0 }
                 ? await db.ProductCollections
                     .AsNoTracking()
-                    .Select(c => new { c.Id, c.Name, ProductCount = 0 })
+                    .Select(c => new
+                    {
+                        c.Id,
+                        c.Name,
+                        c.Slug,
+                        c.Description,
+                        c.ImageMediaKey,
+                        c.PageTitle,
+                        c.MetaDescription,
+                        c.NoIndex,
+                        c.DefaultSortOrder,
+                        c.CollectionType,
+                        ProductCount = 0
+                    })
                     .ToListAsync(ct)
                 : allowedProductIds != null
                     ? await db.ProductCollections
@@ -1048,6 +1156,14 @@ public class StorefrontCatalogService(
                         {
                             c.Id,
                             c.Name,
+                            c.Slug,
+                            c.Description,
+                            c.ImageMediaKey,
+                            c.PageTitle,
+                            c.MetaDescription,
+                            c.NoIndex,
+                            c.DefaultSortOrder,
+                            c.CollectionType,
                             ProductCount = c.Products.Count(pr =>
                                 pr.Status == ProductStatus.Active &&
                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
@@ -1061,6 +1177,14 @@ public class StorefrontCatalogService(
                         {
                             c.Id,
                             c.Name,
+                            c.Slug,
+                            c.Description,
+                            c.ImageMediaKey,
+                            c.PageTitle,
+                            c.MetaDescription,
+                            c.NoIndex,
+                            c.DefaultSortOrder,
+                            c.CollectionType,
                             ProductCount = c.Products.Count(pr =>
                                 pr.Status == ProductStatus.Active &&
                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
@@ -1100,11 +1224,22 @@ public class StorefrontCatalogService(
             .Select(c =>
             {
                 var displayName = localizedNames.GetValueOrDefault(c.Id) ?? c.Name ?? string.Empty;
+                var effectiveSlug = !string.IsNullOrWhiteSpace(c.Slug)
+                    ? c.Slug
+                    : slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N"));
                 return new CatalogCollectionDto
                 {
                     Id = c.Id,
                     Name = displayName,
-                    Slug = slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N")),
+                    Slug = effectiveSlug,
+                    Description = c.Description,
+                    ImageMediaKey = c.ImageMediaKey,
+                    ImageUrl = c.ImageMediaKey?.ToString(),
+                    PageTitle = c.PageTitle,
+                    MetaDescription = c.MetaDescription,
+                    NoIndex = c.NoIndex,
+                    DefaultSortOrder = c.DefaultSortOrder,
+                    CollectionType = c.CollectionType,
                     ProductCount = c.ProductCount
                 };
             })
@@ -1112,26 +1247,60 @@ public class StorefrontCatalogService(
             .ToList();
     }
 
+    public async Task<CatalogCollectionDto?> GetCollectionAsync(
+        string collectionSlugOrId,
+        string? culture = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(collectionSlugOrId))
+        {
+            return null;
+        }
+
+        var collections = await GetCollectionsAsync(culture, ct);
+        var trimmed = collectionSlugOrId.Trim();
+        return Guid.TryParse(trimmed, out var id)
+            ? collections.FirstOrDefault(c => c.Id == id)
+            : collections.FirstOrDefault(c =>
+                string.Equals(c.Slug, trimmed, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
     public async Task<CatalogProductPageDto?> GetCollectionProductsAsync(
         string collectionSlugOrId,
         CatalogQueryParameters parameters,
         CancellationToken ct = default)
     {
-        var collections = await GetCollectionsAsync(parameters.Culture, ct);
-        var match = Guid.TryParse(collectionSlugOrId, out var id)
-            ? collections.FirstOrDefault(c => c.Id == id)
-            : collections.FirstOrDefault(c =>
-                string.Equals(c.Slug, collectionSlugOrId.Trim(), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(c.Name, collectionSlugOrId.Trim(), StringComparison.OrdinalIgnoreCase));
-
+        var match = await GetCollectionAsync(collectionSlugOrId, parameters.Culture, ct);
         if (match == null)
         {
             return null;
         }
 
         parameters.CollectionId = match.Id;
+        if (string.IsNullOrWhiteSpace(parameters.SortBy) ||
+            string.Equals(parameters.SortBy, "default", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(parameters.SortBy, "relevance", StringComparison.OrdinalIgnoreCase))
+        {
+            parameters.SortBy = MapCollectionDefaultSort(match.DefaultSortOrder);
+        }
+
         return await GetProductsAsync(parameters, ct);
     }
+
+    private static string MapCollectionDefaultSort(CollectionSortOrder sortOrder) =>
+        sortOrder switch
+        {
+            CollectionSortOrder.Featured => "featured",
+            CollectionSortOrder.BestSelling => "bestselling",
+            CollectionSortOrder.TitleAsc => "name-asc",
+            CollectionSortOrder.TitleDesc => "name-desc",
+            CollectionSortOrder.PriceAsc => "price-asc",
+            CollectionSortOrder.PriceDesc => "price-desc",
+            CollectionSortOrder.Newest => "newest",
+            CollectionSortOrder.Oldest => "oldest",
+            _ => "featured"
+        };
 
     public async Task<List<CatalogProductTypeDto>> GetProductTypesAsync(CancellationToken ct = default)
     {
@@ -2266,6 +2435,7 @@ public class StorefrontCatalogService(
         public bool IsDefault { get; init; }
         public decimal Price { get; init; }
         public decimal? PreviousPrice { get; init; }
+        public DateTime DateCreated { get; init; }
         public bool AvailableForPurchase { get; init; }
         public bool CanPurchase { get; init; }
         public bool IsBundle { get; init; }
@@ -2273,7 +2443,13 @@ public class StorefrontCatalogService(
         public bool HasRegularStock { get; init; }
     }
 
-    private sealed record CatalogSortCandidate(Guid RootId, string DisplayName, decimal MinPrice);
+    private sealed record CatalogSortCandidate(
+        Guid RootId,
+        string DisplayName,
+        decimal MinPrice,
+        int FeaturedSortOrder,
+        DateTime DateCreated,
+        int SalesQuantity);
 
     private sealed record PricingContext(
         string StoreCurrencyCode,

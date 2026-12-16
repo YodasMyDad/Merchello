@@ -90,7 +90,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
     ]);
 
     this._taxGroups = taxRes.data ?? [];
-    this._collections = colRes.data ?? [];
+    this._collections = (colRes.data ?? []).filter((c) => c.collectionType !== "Automated");
     this._warehouses = whRes.data ?? [];
     this._knownVendors = vendorRes.data ?? [];
     this._knownTags = tagRes.data ?? [];

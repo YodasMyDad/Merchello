@@ -612,8 +612,15 @@ import type {
   ProductListParams,
   ProductTypeDto,
   ProductCollectionDto,
+  ProductCollectionDetailDto,
   CreateProductCollectionDto,
   UpdateProductCollectionDto,
+  CollectionSortOrder,
+  CollectionProductsPageDto,
+  CollectionProductMutationResultDto,
+  PreviewSmartCollectionRulesDto,
+  SmartCollectionPreviewResultDto,
+  SmartCollectionRefreshResultDto,
   ProductRootDetailDto,
   ProductOptionSettingsDto,
   DescriptionEditorSettingsDto,
@@ -2222,17 +2229,60 @@ export const MerchelloApi = {
   /** Get all product collections with product counts */
   getProductCollections: () => apiGet<ProductCollectionDto[]>('products/collections'),
 
+  /** Get full detail for a single product collection */
+  getProductCollectionDetail: (id: string) =>
+    apiGet<ProductCollectionDetailDto>(`products/collections/${id}`),
+
   /** Create a new product collection */
   createProductCollection: (data: CreateProductCollectionDto) =>
-    apiPost<ProductCollectionDto>('products/collections', data),
+    apiPost<ProductCollectionDetailDto>('products/collections', data),
 
   /** Update a product collection */
   updateProductCollection: (id: string, data: UpdateProductCollectionDto) =>
-    apiPut<ProductCollectionDto>(`products/collections/${id}`, data),
+    apiPut<ProductCollectionDetailDto>(`products/collections/${id}`, data),
 
   /** Delete a product collection */
   deleteProductCollection: (id: string) =>
     apiDelete(`products/collections/${id}`),
+
+  /** Get paginated products belonging to a collection */
+  getCollectionProducts: (
+    id: string,
+    params?: {
+      page?: number;
+      pageSize?: number;
+      search?: string;
+      sortOrder?: CollectionSortOrder;
+    },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.pageSize) query.set("pageSize", String(params.pageSize));
+    if (params?.search?.trim()) query.set("search", params.search.trim());
+    if (params?.sortOrder) query.set("sortOrder", params.sortOrder);
+    const qs = query.toString();
+    return apiGet<CollectionProductsPageDto>(`products/collections/${id}/products${qs ? `?${qs}` : ""}`);
+  },
+
+  /** Add product roots to a manual collection */
+  addProductsToCollection: (id: string, productRootIds: string[]) =>
+    apiPost<CollectionProductMutationResultDto>(`products/collections/${id}/products`, { productRootIds }),
+
+  /** Remove a single product root from a manual collection */
+  removeProductFromCollection: (id: string, productRootId: string) =>
+    apiDelete<CollectionProductMutationResultDto>(`products/collections/${id}/products/${productRootId}`),
+
+  /** Persist manual Featured sort order for products inside a collection */
+  reorderCollectionProducts: (id: string, orderedProductRootIds: string[]) =>
+    apiPut<void>(`products/collections/${id}/products/reorder`, { orderedProductRootIds }),
+
+  /** Preview matching products for smart collection rules before saving */
+  previewSmartCollectionRules: (data: PreviewSmartCollectionRulesDto) =>
+    apiPost<SmartCollectionPreviewResultDto>('products/collections/preview-rules', data),
+
+  /** Refresh materialized memberships for an automated collection */
+  refreshSmartCollection: (id: string) =>
+    apiPost<SmartCollectionRefreshResultDto>(`products/collections/${id}/refresh`, {}),
 
   /** Get product option settings (available type and UI aliases) */
   getProductOptionSettings: () => apiGet<ProductOptionSettingsDto>('settings/product-options'),

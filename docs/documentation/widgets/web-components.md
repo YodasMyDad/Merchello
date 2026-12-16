@@ -172,9 +172,10 @@ Embeddable client-rendered product shelf backed by `/api/merchello/storefront/ca
 | `store-prefix` | Auto (`window.merchelloStore.pathPrefix`) | Prefix prepended to product card URLs on path-prefixed multi-store sites |
 | `collection-slug` | `""` | Filter to a collection by slug (or GUID) |
 | `collection-id` | `""` | Filter by collection GUID |
+| `show-collection-header` | `false` | When `collection-slug` is set, fetch `/collections/{slug}` and render the collection title, description, and image banner above the grid |
 | `product-type` | `""` | Filter by product type alias |
 | `query` | `""` | Optional keyword filter |
-| `sort-by` | `"name-asc"` | Catalog sort order (`name-asc`, `price-asc`, `price-desc`, etc.) |
+| `sort-by` | `""` | Catalog sort order (`featured`, `bestselling`, `name-asc`, `name-desc`, `price-asc`, `price-desc`, `newest`, `oldest`). When omitted on a collection grid, honors the collection's configured `DefaultSortOrder`. |
 | `page` | `1` | Active page number (1-based; resets to `1` when filter or sort attributes change) |
 | `page-size` | `8` | Number of products to display per page (1–48) |
 | `show-pagination` | `true` | Show/hide Previous, page number, and Next pagination controls when `totalPages > 1` |

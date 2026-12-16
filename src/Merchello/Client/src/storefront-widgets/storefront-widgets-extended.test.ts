@@ -1297,4 +1297,71 @@ describe("Storefront widgets utilities and extended components", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector("nav.pagination")).toBeNull();
   });
+
+  it("merchello-product-grid omits sortBy by default for collections and renders show-collection-header", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/collections/summer-sale")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "col-1",
+              name: "Summer Sale",
+              slug: "summer-sale",
+              description: "Warm weather picks",
+              imageUrl: "/media/summer.jpg",
+              defaultSortOrder: "Featured",
+              collectionType: "Manual",
+              productCount: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            page: 1,
+            pageSize: 12,
+            totalItems: 1,
+            totalPages: 1,
+            items: [
+              {
+                id: "p-1",
+                name: "Sun Hat",
+                rootUrl: "sun-hat",
+                minPrice: 30,
+                maxPrice: 30,
+                formattedMinPrice: "$30.00",
+                onSale: false,
+                inStock: true,
+                variantCount: 1,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-product-grid") as MerchelloProductGridElement;
+    el.setAttribute("collection-slug", "summer-sale");
+    el.setAttribute("show-collection-header", "");
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const productCallUrl = fetchMock.mock.calls
+      .map((c) => String(c[0]))
+      .find((u) => u.includes("/collections/summer-sale/products"));
+    expect(productCallUrl).toBeDefined();
+    expect(productCallUrl).not.toContain("sortBy=");
+
+    const header = el.shadowRoot?.querySelector(".collection-header");
+    expect(header).not.toBeNull();
+    expect(header?.textContent).toContain("Summer Sale");
+    expect(header?.textContent).toContain("Warm weather picks");
+    expect(header?.querySelector("img")?.getAttribute("src")).toBe("/media/summer.jpg");
+  });
 });
