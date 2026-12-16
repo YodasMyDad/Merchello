@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "أضف سبباً لهذا التعديل...",
     "onlyVisibleToStaff": "مرئي للموظفين فقط",
     "updateOrder": "تحديث الطلب",
-    "orderSectionHeading": "الطلب: %0%"
+    "orderSectionHeading": "الطلب: %0%",
+    "chargeback": "استرداد بنكي",
+    "totalChargedBack": "إجمالي الاستردادات البنكية"
   },
   "merchelloDraftOrders": {
     "headline": "مسودات الطلبات وعروض الأسعار",

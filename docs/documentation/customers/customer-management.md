@@ -22,8 +22,8 @@ Merchello creates and matches customers automatically at checkout (no storefront
 
 During checkout, [`ICustomerService.GetOrCreateByEmailAsync()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Services/Interfaces/ICustomerService.cs#L61) looks up the normalized lowercase billing email:
 
-- **Existing customer:** links the new invoice, backfills `FirstName`/`LastName` from `BillingAddress.Name` if empty, and ratchets `AcceptsMarketing` upward (`false → true` only; never downgrades).
-- **New customer:** creates a record from the billing email and address so guest checkout works out of the box.
+- **Existing customer:** links the new invoice, backfills `FirstName`/`LastName` from `BillingAddress.Name` if empty, and updates `AcceptsMarketing` only when an explicit marketing preference is submitted (respecting both opt-in and explicit opt-out, while preserving existing consent when omitted on non-consent flows such as sign-in, manual/draft orders, or express checkout without a checkbox). Also stamps `AcceptsMarketingUpdatedAtUtc`, `MarketingConsentSource`, and `MarketingOptInLevel`.
+- **New customer:** creates a record from the billing email and address so guest checkout works out of the box. When **Require Marketing Double Opt-In** (`Checkout.RequireMarketingDoubleOptIn`, default `false`) is enabled in **Merchello > Store Settings > Checkout**, storefront opt-ins stay in `PendingConfirmation` (`AcceptsMarketing = false`) until confirmed via the signed email link (`/marketing/confirm`).
 
 Merchello `Customer` (buyer record: invoices, tags, segments, saved payment methods, B2B terms) and Umbraco `Member` (site login) are separate entities. Link them optionally via `Customer.MemberKey` to power logged-in order history and saved payment methods.
 
@@ -48,6 +48,7 @@ public class AccountController(ICustomerService customerService)
 | `GetByMemberKeyAsync(memberKey)` | Lookup linked to an Umbraco Member |
 | `GetByIdAsync(customerId)` | Lookup by Merchello customer ID |
 | `GetOrCreateByEmailAsync(parameters)` | Checkout lookup-or-create (called by checkout pipeline; avoid calling directly from storefront views) |
+| `ConfirmMarketingOptInAsync(token)` | Validates a 7-day signed double-opt-in token and activates `AcceptsMarketing = true` (`ConfirmedOptIn`) |
 
 !!! warning "Keep storefront controllers read-only"
     Mutation methods (`CreateAsync`, `UpdateAsync`, `DeleteAsync`, tag/account updates) return `CrudResult<T>` and belong in backoffice workflows (`/umbraco/api/v1/customers*`), not public storefront controllers.
@@ -56,7 +57,7 @@ public class AccountController(ICustomerService customerService)
 
 Manage customer records in **Merchello > Customers** or via `/umbraco/api/v1/customers`:
 
-- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, `Tags`, `IsFlagged`, `AcceptsMarketing`, `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
+- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, `Tags`, `IsFlagged`, `AcceptsMarketing` (with read-only consent audit metadata showing opt-in level, source, and UTC update timestamp), `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
 - **B2B account terms & tax exemptions:** Configure `HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit` warnings (orders still proceed if exceeded), and B2B tax exemption flags (`TaxExempt`, `TaxExemptionNumber` forwarded to tax providers during checkout and invoicing; see [Tax Overview](../tax/tax-overview.md#customer-tax-exemptions)).
 - **Customer merging & GDPR privacy:** Deduplicate guest/member accounts with atomic merging, download GDPR DSAR data packages, delete zero-history customers, or execute Right-to-Erasure PII anonymization while preserving financial/tax records. See [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md).
 

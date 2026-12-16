@@ -1232,6 +1232,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("AcceptsMarketing")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("AcceptsMarketingUpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("AnonymizedBy")
                         .HasMaxLength(255)
                         .HasColumnType("TEXT");
@@ -1278,6 +1281,15 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<string>("LastName")
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("MarketingConsentSource")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("MarketingOptInLevel")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<Guid?>("MemberKey")
                         .HasColumnType("TEXT");

@@ -357,6 +357,11 @@
     "selectAllSegments": "בחר את כל הפילוחים",
     "onlyActiveSegmentsShown": "מוצגים פילוחים פעילים בלבד.",
     "availableCount": "%0% זמינים",
-    "noActiveSegmentsAvailable": "אין פילוחים פעילים זמינים."
+    "noActiveSegmentsAvailable": "אין פילוחים פעילים זמינים.",
+    "marketingOptInSingle": "הסכמה רגילה",
+    "marketingOptInConfirmed": "הסכמה מאומתת",
+    "marketingOptInPending": "ממתין לאימות",
+    "marketingConsentSource": "מקור",
+    "marketingConsentUpdated": "עודכן"
   }
 }

@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Dodajte razlog za ovo uređivanje...",
     "onlyVisibleToStaff": "Vidljivo samo osoblju",
     "updateOrder": "Ažuriraj narudžbu",
-    "orderSectionHeading": "Narudžba: %0%"
+    "orderSectionHeading": "Narudžba: %0%",
+    "chargeback": "Povrat terećenja",
+    "totalChargedBack": "Ukupno povrata terećenja"
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",

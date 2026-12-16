@@ -74,6 +74,7 @@ public class AuditBatchB27EmailUnsubscribeAbandonedAndWebhookFilterTests
     [InlineData(Constants.EmailTopics.GiftCardDelivered)]
     [InlineData(Constants.EmailTopics.DraftOrderPaymentLink)]
     [InlineData(Constants.EmailTopics.CustomerPasswordReset)]
+    [InlineData(Constants.EmailTopics.CustomerMarketingConfirmation)]
     public async Task S10_03_SensitiveTopics_EncryptAtRest_MaskWhilePending_AndRedactAfterDeliveryAndDelete(string topic)
     {
         var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();

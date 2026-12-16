@@ -357,6 +357,11 @@
     "selectAllSegments": "Alle Segmente auswählen",
     "onlyActiveSegmentsShown": "Es werden nur aktive Segmente angezeigt.",
     "availableCount": "%0% verfügbar",
-    "noActiveSegmentsAvailable": "Keine aktiven Segmente verfügbar."
+    "noActiveSegmentsAvailable": "Keine aktiven Segmente verfügbar.",
+    "marketingOptInSingle": "Einfaches Opt-in",
+    "marketingOptInConfirmed": "Bestätigtes Opt-in",
+    "marketingOptInPending": "Bestätigung ausstehend",
+    "marketingConsentSource": "Quelle",
+    "marketingConsentUpdated": "Aktualisiert"
   }
 }

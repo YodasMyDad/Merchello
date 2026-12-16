@@ -3523,7 +3523,15 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         current.BuyerLastName = updatedMetadata.BuyerLastName ?? current.BuyerLastName;
         current.BuyerEmail = updatedMetadata.BuyerEmail ?? current.BuyerEmail;
         current.BuyerPhoneNumber = updatedMetadata.BuyerPhoneNumber ?? current.BuyerPhoneNumber;
-        current.AcceptsMarketing = updatedMetadata.AcceptsMarketing || current.AcceptsMarketing;
+        var hasUpdatedMarketingConsent = updatedMetadata.BuyerConsent != null &&
+                                         updatedMetadata.BuyerConsent.ContainsKey(UcpConsentPurposeNames.Marketing);
+        current.AcceptsMarketing = hasUpdatedMarketingConsent
+            ? updatedMetadata.AcceptsMarketing
+            : (updatedMetadata.AcceptsMarketing || current.AcceptsMarketing);
+        if (hasUpdatedMarketingConsent)
+        {
+            current.HasExplicitMarketingPreference = true;
+        }
         current.SelectedDestinationId = updatedMetadata.SelectedDestinationId ?? current.SelectedDestinationId;
         current.RequestedDiscountCodes = updatedMetadata.RequestedDiscountCodes;
         current.BuyerConsent = updatedMetadata.BuyerConsent ?? current.BuyerConsent;

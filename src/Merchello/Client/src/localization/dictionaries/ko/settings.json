@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "주문이 배송 완료되었을 때",
     "reviewsTriggerOrderPaid": "주문이 결제되었을 때",
     "reviewsTriggerShipmentCreated": "배송이 생성되었을 때",
-    "tabReviews": "리뷰"
+    "tabReviews": "리뷰",
+    "requireMarketingDoubleOptInLabel": "마케팅 이중 수신 동의(Double Opt-In) 요구",
+    "requireMarketingDoubleOptInDescription": "선택 사항. 활성화하면 마케팅 수신에 동의한 고객에게 구독이 활성화되기 전 이메일 확인 링크가 발송됩니다."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "새 이메일 설정",

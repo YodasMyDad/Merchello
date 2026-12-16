@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Grund für diese Bearbeitung hinzufügen...",
     "onlyVisibleToStaff": "Nur für Mitarbeitende sichtbar",
     "updateOrder": "Bestellung aktualisieren",
-    "orderSectionHeading": "Bestellung: %0%"
+    "orderSectionHeading": "Bestellung: %0%",
+    "chargeback": "Rückbuchung",
+    "totalChargedBack": "Gesamt rückgebucht"
   },
   "merchelloDraftOrders": {
     "headline": "Bestellentwürfe & Angebote",

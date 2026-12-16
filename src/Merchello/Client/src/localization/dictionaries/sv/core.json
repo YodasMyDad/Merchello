@@ -396,6 +396,7 @@
     "lowStock": "Lågt lagersaldo",
     "outOfStock": "Slut i lager",
     "pastDue": "Förfallen",
-    "trialing": "Provperiod"
+    "trialing": "Provperiod",
+    "chargedBack": "Återkrävd (Chargeback)"
   }
 }

@@ -156,6 +156,7 @@ export interface ExpressProcessPayload {
   providerData?: Record<string, unknown>;
   acceptedTerms?: boolean;
   acceptedRecurringBilling?: boolean;
+  acceptsMarketing?: boolean;
 }
 
 export interface ExpressProcessResponse {

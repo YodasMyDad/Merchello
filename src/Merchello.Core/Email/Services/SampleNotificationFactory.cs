@@ -120,6 +120,11 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "sample-reset-token-abc123",
                 "https://example.com/reset-password?token=sample-reset-token-abc123",
                 DateTime.UtcNow.AddHours(1)),
+            [typeof(CustomerMarketingConfirmationRequestedNotification)] = () => new CustomerMarketingConfirmationRequestedNotification(
+                CreateSampleCustomer(),
+                "sample-confirm-token-abc123",
+                "https://example.com/marketing/confirm?token=sample-confirm-token-abc123",
+                DateTime.UtcNow.AddDays(7)),
 
             // Inventory notifications
             [typeof(LowStockNotification)] = () => new LowStockNotification(

@@ -59,6 +59,18 @@ public class CheckoutSession
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// Whether <see cref="AcceptsMarketing"/> reflects an explicit preference collected in this session
+    /// (true after standard checkout address save or explicit express checkout consent, false/null when
+    /// express checkout or recovery ran without presenting a marketing checkbox).
+    /// </summary>
+    public bool? HasExplicitMarketingPreference { get; set; }
+
+    /// <summary>
+    /// Optional audit source for marketing consent captured in this session (e.g., "checkout", "express_checkout").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
     /// When this checkout session was first created.
     /// Used with AbsoluteTimeoutMinutes to enforce maximum session lifetime.
     /// </summary>

@@ -212,6 +212,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Customers",
                 NotificationType = typeof(CustomerPasswordResetRequestedNotification)
             },
+            [Constants.EmailTopics.CustomerMarketingConfirmation] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.CustomerMarketingConfirmation,
+                DisplayName = "Marketing Opt-In Confirmation",
+                Description = "Triggered when double opt-in is enabled and a customer opts in to marketing communications. Contains a signed confirmation link.",
+                Category = "Customers",
+                NotificationType = typeof(CustomerMarketingConfirmationRequestedNotification)
+            },
 
             // Inventory (typically admin-only emails)
             [Constants.EmailTopics.InventoryLowStock] = new EmailTopic

@@ -357,6 +357,11 @@
     "selectAllSegments": "Välj alla segment",
     "onlyActiveSegmentsShown": "Endast aktiva segment visas.",
     "availableCount": "%0% tillgängliga",
-    "noActiveSegmentsAvailable": "Inga aktiva segment är tillgängliga."
+    "noActiveSegmentsAvailable": "Inga aktiva segment är tillgängliga.",
+    "marketingOptInSingle": "Enkel anmälan",
+    "marketingOptInConfirmed": "Bekräftad anmälan",
+    "marketingOptInPending": "Väntar på bekräftelse",
+    "marketingConsentSource": "Källa",
+    "marketingConsentUpdated": "Uppdaterad"
   }
 }

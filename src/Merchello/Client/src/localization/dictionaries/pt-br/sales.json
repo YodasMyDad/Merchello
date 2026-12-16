@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Adicione um motivo para esta edição...",
     "onlyVisibleToStaff": "Visível apenas para a equipe",
     "updateOrder": "Atualizar pedido",
-    "orderSectionHeading": "Pedido: %0%"
+    "orderSectionHeading": "Pedido: %0%",
+    "chargeback": "Chargeback",
+    "totalChargedBack": "Total em chargebacks"
   },
   "merchelloDraftOrders": {
     "headline": "Rascunhos de pedidos e orçamentos",

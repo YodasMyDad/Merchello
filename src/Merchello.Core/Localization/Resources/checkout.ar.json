@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "مشتري معتمد",
   "reviews.viewPhoto": "عرض صورة المراجعة",
   "reviews.wasHelpful": "هل كانت هذه المراجعة مفيدة؟",
-  "reviews.writeReview": "اكتب مراجعة"
+  "reviews.writeReview": "اكتب مراجعة",
+  "checkout.marketingConfirmHeading": "تأكيد اشتراكك",
+  "checkout.marketingConfirmButton": "تأكيد الاشتراك",
+  "checkout.marketingConfirmedHeading": "تم تأكيد الاشتراك",
+  "checkout.marketingConfirmFailedHeading": "تعذر تأكيد الاشتراك",
+  "account.marketingConfirmationPending": "تم تحديث الملف الشخصي. يرجى مراجعة بريدك الإلكتروني لتأكيد اشتراكك التسويقي.",
+  "account.marketingConfirmationPendingHint": "بانتظار التأكيد — يرجى مراجعة بريدك الإلكتروني لتأكيد اشتراكك."
 }

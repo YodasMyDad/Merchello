@@ -105,7 +105,7 @@ public class OrdersDtoMapper(
             IsOverdue = !invoice.IsCancelled &&
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
@@ -298,7 +298,7 @@ public class OrdersDtoMapper(
             IsOverdue = !invoice.IsCancelled &&
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
-                        paymentDetails.Status != InvoicePaymentStatus.Refunded &&
+                        paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto

@@ -78,7 +78,7 @@ public class CustomRecoveryHandler(ILogger<CustomRecoveryHandler> logger)
 }
 ```
 
-- **Unsubscribe & RFC 8058:** Every recovery notification includes a Data Protection-signed `UnsubscribeLink` (`/checkout/recovery/unsubscribe?token=...`). `CheckoutRecoveryUnsubscribeController` supports browser confirmation (`GET`/`POST /checkout/recovery/unsubscribe`) and RFC 8058 one-click (`POST` with `List-Unsubscribe=One-Click`, paired with `List-Unsubscribe` / `List-Unsubscribe-Post` headers). Unsubscribing sets `IsUnsubscribed = true` and `DateUnsubscribedUtc` across open records for that email (explicit checkout opt-in clears it).
+- **Unsubscribe & RFC 8058:** Every recovery notification includes a Data Protection-signed `UnsubscribeLink` (`/checkout/recovery/unsubscribe?token=...`). `CheckoutRecoveryUnsubscribeController` supports browser confirmation (`GET`/`POST /checkout/recovery/unsubscribe`) and RFC 8058 one-click (`POST` with `List-Unsubscribe=One-Click`, paired with `List-Unsubscribe` / `List-Unsubscribe-Post` headers). Unsubscribing sets `IsUnsubscribed = true` and `DateUnsubscribedUtc` across open records for that email **and** propagates `AcceptsMarketing = false`, `AcceptsMarketingUpdatedAtUtc`, `MarketingConsentSource = "abandoned_checkout_unsubscribe"`, and `MarketingOptInLevel = Unknown` to matching non-anonymized `Customer` records (publishing `CustomerSavedNotification`; explicit future checkout opt-in clears it).
 
 ## Basket Restoration
 

@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "הוסף סיבה לעריכה זו...",
     "onlyVisibleToStaff": "גלוי לצוות בלבד",
     "updateOrder": "עדכן הזמנה",
-    "orderSectionHeading": "הזמנה: %0%"
+    "orderSectionHeading": "הזמנה: %0%",
+    "chargeback": "הכחשת עסקה",
+    "totalChargedBack": "סה\"כ הכחשות עסקה"
   },
   "merchelloDraftOrders": {
     "headline": "טיוטות הזמנה והצעות מחיר",

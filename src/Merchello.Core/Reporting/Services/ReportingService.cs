@@ -548,10 +548,13 @@ public class ReportingService(
             (currentRaw, comparisonRaw) = dbData;
         }
 
-        var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode);
+        var sourceCurrencies = currentRaw.Invoices.Select(i => i.StoreCurrencyCode)
+            .Concat(currentRaw.Refunds.Select(r => r.StoreCurrencyCode));
         if (comparisonRaw != null)
         {
-            sourceCurrencies = sourceCurrencies.Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode));
+            sourceCurrencies = sourceCurrencies
+                .Concat(comparisonRaw.Invoices.Select(i => i.StoreCurrencyCode))
+                .Concat(comparisonRaw.Refunds.Select(r => r.StoreCurrencyCode));
         }
 
         var fx = await BuildReportingCurrencyConverterAsync(sourceCurrencies, reportingCurrencyCode, cancellationToken);
@@ -698,9 +701,33 @@ public class ReportingService(
                 i.AdjustedSubTotal))
             .ToListAsync(cancellationToken);
 
+        // Calculate returns and lost chargebacks attributed to the period when the refund/chargeback occurred
+        // (by refund/chargeback Payment.DateCreated, not original Invoice.DateCreated, so closed prior periods never shift retroactively).
+        var refundPayments = await db.Payments
+            .AsNoTracking()
+            .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
+            .Where(p => p.PaymentSuccess &&
+                        (p.PaymentType == PaymentType.Refund ||
+                         p.PaymentType == PaymentType.PartialRefund ||
+                         p.PaymentType == PaymentType.Chargeback) &&
+                        !p.Invoice.IsDeleted &&
+                        !p.Invoice.IsCancelled &&
+                        p.DateCreated >= start &&
+                        p.DateCreated <= end)
+            .Select(p => new BreakdownRefundProjection(
+                p.InvoiceId,
+                p.Amount,
+                p.AmountInStoreCurrency,
+                string.IsNullOrEmpty(p.Invoice.CurrencyCode) ? p.CurrencyCode : p.Invoice.CurrencyCode,
+                p.Invoice.StoreCurrencyCode,
+                p.Invoice.PricingExchangeRate))
+            .ToListAsync(cancellationToken);
+
         if (invoices.Count == 0)
         {
-            return BreakdownPeriodRaw.Empty;
+            return refundPayments.Count == 0
+                ? BreakdownPeriodRaw.Empty
+                : new BreakdownPeriodRaw([], [], refundPayments, [], [], null, []);
         }
 
         // Owning stores' ShippingPricesIncludeTax (fallback when a gross invoice carries no locked snapshot/override).
@@ -770,22 +797,6 @@ public class ReportingService(
                 o.ShippingCostInStoreCurrency))
             .ToListAsync(cancellationToken);
 
-        // Calculate returns (successful refunds are stored as negative amounts)
-        var refundPayments = await db.Payments
-            .AsNoTracking()
-            .ApplyStoreScope(storeContext, p => p.Invoice.StoreId)
-            .Where(p => p.PaymentSuccess &&
-                        (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
-                        !p.Invoice.IsDeleted &&
-                        !p.Invoice.IsCancelled &&
-                        p.Invoice.DateCreated >= start &&
-                        p.Invoice.DateCreated <= end)
-            .Select(p => new BreakdownRefundProjection(
-                p.InvoiceId,
-                p.Amount,
-                p.AmountInStoreCurrency))
-            .ToListAsync(cancellationToken);
-
         // Calculate cost of goods from order line items (Product, Addon, and Custom types)
         var costLines = await db.LineItems
             .AsNoTracking()
@@ -821,7 +832,7 @@ public class ReportingService(
         ReportingCurrencyConverter fx,
         bool runtimeShippingPricesIncludeTax)
     {
-        if (raw.Invoices.Count == 0)
+        if (raw.Invoices.Count == 0 && raw.Refunds.Count == 0)
         {
             return BreakdownData.Empty;
         }
@@ -829,9 +840,6 @@ public class ReportingService(
         var reportingCurrencyCode = fx.ReportingCurrencyCode;
         var ordersByInvoice = raw.Orders
             .GroupBy(o => o.InvoiceId)
-            .ToDictionary(g => g.Key, g => g.ToList());
-        var refundsByInvoice = raw.Refunds
-            .GroupBy(r => r.InvoiceId)
             .ToDictionary(g => g.Key, g => g.ToList());
         var costsByInvoice = raw.CostLines
             .GroupBy(c => c.InvoiceId)
@@ -908,15 +916,6 @@ public class ReportingService(
                 }
             }
 
-            var invoiceReturns = 0m;
-            if (refundsByInvoice.TryGetValue(inv.Id, out var invRefunds))
-            {
-                foreach (var refund in invRefunds)
-                {
-                    invoiceReturns += Math.Abs(ToReporting(refund.AmountInStoreCurrency, refund.Amount));
-                }
-            }
-
             var invoiceCost = 0m;
             if (costsByInvoice.TryGetValue(inv.Id, out var invCosts))
             {
@@ -932,7 +931,6 @@ public class ReportingService(
                 continue;
             }
 
-            returns += invoiceReturns;
             totalCost += invoiceCost;
 
             if (!inv.PricesIncludeTax)
@@ -1017,6 +1015,35 @@ public class ReportingService(
             }
         }
 
+        foreach (var refund in raw.Refunds)
+        {
+            var refundStoreCurrency = string.IsNullOrWhiteSpace(refund.StoreCurrencyCode)
+                ? reportingCurrencyCode
+                : refund.StoreCurrencyCode;
+            var converted = ResolveReportingAmount(
+                refund.CurrencyCode,
+                refundStoreCurrency,
+                refund.PricingExchangeRate,
+                refund.AmountInStoreCurrency,
+                refund.Amount,
+                fx,
+                recordSkipped: false);
+
+            if (!converted.HasValue)
+            {
+                RecordUnconvertibleInvoice(
+                    fx,
+                    refund.CurrencyCode,
+                    refundStoreCurrency,
+                    refund.PricingExchangeRate,
+                    refund.AmountInStoreCurrency,
+                    refund.Amount);
+                continue;
+            }
+
+            returns += Math.Abs(converted.Value);
+        }
+
         // Return fees are typically 0 unless you have a specific return fee model
         var returnFees = 0m;
 
@@ -1085,7 +1112,10 @@ public class ReportingService(
     private sealed record BreakdownRefundProjection(
         Guid InvoiceId,
         decimal Amount,
-        decimal? AmountInStoreCurrency);
+        decimal? AmountInStoreCurrency,
+        string CurrencyCode,
+        string StoreCurrencyCode,
+        decimal? PricingExchangeRate);
 
     private sealed record BreakdownCostProjection(
         Guid InvoiceId,
@@ -1323,12 +1353,16 @@ public class ReportingService(
                     .Where(p => p.PaymentSuccess &&
                                 ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
                                  p.PaymentType == PaymentType.Refund ||
-                                 p.PaymentType == PaymentType.PartialRefund))
+                                 p.PaymentType == PaymentType.PartialRefund ||
+                                 p.PaymentType == PaymentType.Chargeback))
                     .Select(p => new
                     {
                         p.InvoiceId,
                         PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
                         RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                            ? Math.Abs((double)p.Amount)
+                            : 0.0,
+                        ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                             ? Math.Abs((double)p.Amount)
                             : 0.0
                     })
@@ -1337,7 +1371,8 @@ public class ReportingService(
                     {
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
-                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                        TotalRefunded = g.Sum(x => x.RefundAmount),
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
                     });
 
                 var scopedInvoices = db.Invoices
@@ -1351,8 +1386,11 @@ public class ReportingService(
                     from pt in ptJoin.DefaultIfEmpty()
                     let totalPaid = (double?)pt.TotalPaid ?? 0.0
                     let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
-                    where totalPaid < (double)i.Total - eps &&
-                          !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                    let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                    let netPaid = totalPaid - totalRefunded - totalChargedBack
+                    where (totalPaid - totalChargedBack) < (double)i.Total - eps &&
+                          !(totalRefunded > eps && netPaid <= eps) &&
+                          !(totalChargedBack > eps && netPaid <= eps)
                     select new OutstandingCandidateProjection(
                         i.Id,
                         i.Total,
@@ -1975,7 +2013,7 @@ public class ReportingService(
 
     private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
     {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
         {
             return true;
         }

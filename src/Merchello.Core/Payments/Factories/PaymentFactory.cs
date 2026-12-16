@@ -200,6 +200,71 @@ public class PaymentFactory(ICurrencyService currencyService)
     }
 
     /// <summary>
+    /// Creates a chargeback debit payment record when a payment dispute is resolved as lost.
+    /// </summary>
+    public Payment CreateChargeback(
+        Payment originalPayment,
+        decimal chargebackAmount,
+        string? reason,
+        string transactionId,
+        string currencyCode,
+        string storeCurrencyCode,
+        decimal? pricingExchangeRate,
+        string? disputeId = null,
+        string? webhookEventId = null,
+        string? idempotencyKey = null)
+    {
+        var roundedChargeback = currencyService.Round(chargebackAmount, currencyCode);
+        var chargebackAmountInStoreCurrency = CalculateAmountInStoreCurrency(
+            roundedChargeback, currencyCode, storeCurrencyCode, pricingExchangeRate);
+
+        if (!chargebackAmountInStoreCurrency.HasValue &&
+            originalPayment.AmountInStoreCurrency.HasValue &&
+            originalPayment.Amount > 0m)
+        {
+            chargebackAmountInStoreCurrency = currencyService.Round(
+                originalPayment.AmountInStoreCurrency.Value * (roundedChargeback / originalPayment.Amount),
+                storeCurrencyCode);
+        }
+
+        var normalizedReason = string.IsNullOrWhiteSpace(reason)
+            ? "Chargeback lost"
+            : reason.Trim();
+        var description = string.IsNullOrWhiteSpace(disputeId)
+            ? $"Lost chargeback for payment {originalPayment.TransactionId}"
+            : $"Lost chargeback ({disputeId.Trim()}) for payment {originalPayment.TransactionId}";
+        if (description.Length > 1000)
+        {
+            description = description[..1000];
+        }
+
+        return new Payment
+        {
+            Id = GuidExtensions.NewSequentialGuid,
+            InvoiceId = originalPayment.InvoiceId,
+            Amount = -roundedChargeback, // Negative ledger debit
+            CurrencyCode = currencyCode,
+            AmountInStoreCurrency = chargebackAmountInStoreCurrency.HasValue ? -chargebackAmountInStoreCurrency.Value : null,
+            PaymentMethod = originalPayment.PaymentMethod,
+            PaymentProviderAlias = originalPayment.PaymentProviderAlias,
+            PaymentType = PaymentType.Chargeback,
+            TransactionId = transactionId.Length > 350 ? transactionId[..350] : transactionId,
+            RefundReason = normalizedReason.Length > 1000 ? normalizedReason[..1000] : normalizedReason,
+            ParentPaymentId = originalPayment.Id,
+            PaymentSuccess = true,
+            CaptureStatus = PaymentCaptureStatus.Captured,
+            WebhookEventId = string.IsNullOrWhiteSpace(webhookEventId)
+                ? null
+                : (webhookEventId.Trim().Length > 255 ? webhookEventId.Trim()[..255] : webhookEventId.Trim()),
+            IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey)
+                ? null
+                : (idempotencyKey.Trim().Length > 256 ? idempotencyKey.Trim()[..256] : idempotencyKey.Trim()),
+            Description = description,
+            DateCreated = DateTime.UtcNow
+        };
+    }
+
+    /// <summary>
     /// Creates an unpersisted Payment carrier holding a provider PaymentResult for RequiresAction / Pending states.
     /// Never saved to the database (PaymentSuccess = false).
     /// </summary>

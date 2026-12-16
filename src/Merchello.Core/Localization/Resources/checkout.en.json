@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Verified Buyer",
   "reviews.viewPhoto": "View review photo",
   "reviews.wasHelpful": "Was this helpful?",
-  "reviews.writeReview": "Write a Review"
+  "reviews.writeReview": "Write a Review",
+  "checkout.marketingConfirmHeading": "Confirm your subscription",
+  "checkout.marketingConfirmButton": "Confirm subscription",
+  "checkout.marketingConfirmedHeading": "Subscription confirmed",
+  "checkout.marketingConfirmFailedHeading": "Unable to confirm subscription",
+  "account.marketingConfirmationPending": "Profile updated. Please check your email to confirm your marketing subscription.",
+  "account.marketingConfirmationPendingHint": "Confirmation pending — please check your email to confirm your subscription."
 }

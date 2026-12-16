@@ -31,4 +31,22 @@ public class SaveSessionAddressesParameters
     /// Whether the customer accepts marketing communications.
     /// </summary>
     public bool AcceptsMarketing { get; init; }
+
+    /// <summary>
+    /// When true, preserves the checkout session's existing <c>AcceptsMarketing</c> and
+    /// <c>HasExplicitMarketingPreference</c> values instead of overwriting them with <see cref="AcceptsMarketing"/>.
+    /// Used when saving addresses from express checkout or cart recovery where no marketing choice was submitted.
+    /// </summary>
+    public bool PreserveExistingMarketingPreference { get; init; }
+
+    /// <summary>
+    /// Optional explicit flag indicating whether <see cref="AcceptsMarketing"/> came from a user-visible choice.
+    /// Defaults to <c>true</c> when <see cref="PreserveExistingMarketingPreference"/> is <c>false</c>.
+    /// </summary>
+    public bool? HasExplicitMarketingPreference { get; init; }
+
+    /// <summary>
+    /// Optional audit source for marketing consent (e.g., "checkout", "express_checkout", "ucp").
+    /// </summary>
+    public string? MarketingConsentSource { get; init; }
 }

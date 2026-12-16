@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Adăugați un motiv pentru această editare...",
     "onlyVisibleToStaff": "Vizibil doar pentru personal",
     "updateOrder": "Actualizează comanda",
-    "orderSectionHeading": "Comandă: %0%"
+    "orderSectionHeading": "Comandă: %0%",
+    "chargeback": "Refuz la plată",
+    "totalChargedBack": "Total refuzuri la plată"
   },
   "merchelloDraftOrders": {
     "headline": "Comenzi ciornă și oferte",

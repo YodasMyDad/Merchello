@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Підтверджений покупець",
   "reviews.viewPhoto": "Переглянути фото з відгуку",
   "reviews.wasHelpful": "Цей відгук був корисним?",
-  "reviews.writeReview": "Написати відгук"
+  "reviews.writeReview": "Написати відгук",
+  "checkout.marketingConfirmHeading": "Підтвердіть підписку",
+  "checkout.marketingConfirmButton": "Підтвердити підписку",
+  "checkout.marketingConfirmedHeading": "Підписку підтверджено",
+  "checkout.marketingConfirmFailedHeading": "Не вдалося підтвердити підписку",
+  "account.marketingConfirmationPending": "Профіль оновлено. Перевірте електронну пошту, щоб підтвердити маркетингову підписку.",
+  "account.marketingConfirmationPendingHint": "Очікує підтвердження — перевірте електронну пошту, щоб підтвердити підписку."
 }

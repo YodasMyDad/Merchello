@@ -357,6 +357,11 @@
     "selectAllSegments": "모든 세그먼트 선택",
     "onlyActiveSegmentsShown": "활성 세그먼트만 표시됩니다.",
     "availableCount": "%0%개 사용 가능",
-    "noActiveSegmentsAvailable": "사용 가능한 활성 세그먼트가 없습니다."
+    "noActiveSegmentsAvailable": "사용 가능한 활성 세그먼트가 없습니다.",
+    "marketingOptInSingle": "단일 수신 동의",
+    "marketingOptInConfirmed": "확인된 수신 동의",
+    "marketingOptInPending": "확인 대기 중",
+    "marketingConsentSource": "출처",
+    "marketingConsentUpdated": "업데이트됨"
   }
 }

@@ -7,6 +7,7 @@ using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Locality.Factories;
 using Merchello.Core.Payments.Dtos;
@@ -54,7 +55,8 @@ public class CheckoutStateService(
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
     IRichTextRenderer? richTextRenderer = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : ICheckoutStateService
+    IMediaUrlResolver? mediaUrlResolver = null,
+    ICustomerService? customerService = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -293,6 +295,19 @@ public class CheckoutStateService(
         var displayRemainingDue = Math.Max(0m, currencyService.Round(basketDto.DisplayTotal - displayGiftCardTotal, presentmentCurrency));
         var isFullyCoveredByGiftCards = appliedGiftCards.Count > 0 && displayRemainingDue <= 0m;
 
+        var resolvedAcceptsMarketing = session.AcceptsMarketing;
+        if (!session.HasExplicitMarketingPreference.HasValue &&
+            !session.AcceptsMarketing &&
+            currentMember != null &&
+            customerService != null)
+        {
+            var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+            if (signedInCustomer is { IsAnonymized: false })
+            {
+                resolvedAcceptsMarketing = signedInCustomer.AcceptsMarketing;
+            }
+        }
+
         return new CheckoutStateDto
         {
             StateVersion = stateVersion,
@@ -304,7 +319,7 @@ public class CheckoutStateService(
             ShippingAddress = shippingAddress,
             ShippingSameAsBilling = session.ShippingSameAsBilling,
             Email = resolvedEmail,
-            AcceptsMarketing = session.AcceptsMarketing,
+            AcceptsMarketing = resolvedAcceptsMarketing,
             CurrentStep = session.CurrentStep.ToString(),
             HasDigitalProducts = hasDigitalProducts,
             RequiresShipping = requiresShipping,

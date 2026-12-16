@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Geverifieerde koper",
   "reviews.viewPhoto": "Beoordelingsfoto bekijken",
   "reviews.wasHelpful": "Was dit nuttig?",
-  "reviews.writeReview": "Schrijf een beoordeling"
+  "reviews.writeReview": "Schrijf een beoordeling",
+  "checkout.marketingConfirmHeading": "Bevestig uw inschrijving",
+  "checkout.marketingConfirmButton": "Inschrijving bevestigen",
+  "checkout.marketingConfirmedHeading": "Inschrijving bevestigd",
+  "checkout.marketingConfirmFailedHeading": "Kan inschrijving niet bevestigen",
+  "account.marketingConfirmationPending": "Profiel bijgewerkt. Controleer uw e-mail om uw marketinginschrijving te bevestigen.",
+  "account.marketingConfirmationPendingHint": "Bevestiging in afwachting — controleer uw e-mail om uw inschrijving te bevestigen."
 }

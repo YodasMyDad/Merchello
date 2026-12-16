@@ -396,6 +396,7 @@
     "lowStock": "Stock bajo",
     "outOfStock": "Agotado",
     "pastDue": "Pago vencido",
-    "trialing": "En prueba"
+    "trialing": "En prueba",
+    "chargedBack": "Contracargo"
   }
 }

@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Añade un motivo para esta edición...",
     "onlyVisibleToStaff": "Solo visible para el personal",
     "updateOrder": "Actualizar pedido",
-    "orderSectionHeading": "Pedido: %0%"
+    "orderSectionHeading": "Pedido: %0%",
+    "chargeback": "Contracargo",
+    "totalChargedBack": "Total en contracargos"
   },
   "merchelloDraftOrders": {
     "headline": "Borradores de pedidos y presupuestos",

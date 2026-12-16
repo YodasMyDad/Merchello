@@ -357,6 +357,11 @@
     "selectAllSegments": "Tüm segmentleri seç",
     "onlyActiveSegmentsShown": "Yalnızca etkin segmentler gösterilir.",
     "availableCount": "%0% kullanılabilir",
-    "noActiveSegmentsAvailable": "Kullanılabilir etkin segment yok."
+    "noActiveSegmentsAvailable": "Kullanılabilir etkin segment yok.",
+    "marketingOptInSingle": "Tekli onay",
+    "marketingOptInConfirmed": "Doğrulanmış onay",
+    "marketingOptInPending": "Onay bekliyor",
+    "marketingConsentSource": "Kaynak",
+    "marketingConsentUpdated": "Güncellendi"
   }
 }

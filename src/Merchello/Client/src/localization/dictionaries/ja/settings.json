@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "注文が配達完了したとき",
     "reviewsTriggerOrderPaid": "注文が支払われたとき",
     "reviewsTriggerShipmentCreated": "出荷が作成されたとき",
-    "tabReviews": "レビュー"
+    "tabReviews": "レビュー",
+    "requireMarketingDoubleOptInLabel": "マーケティングのダブルオプトインを必須にする",
+    "requireMarketingDoubleOptInDescription": "任意。有効にすると、マーケティング配信を希望した顧客に確認用メールリンクが送信され、確認後に購読が有効になります。"
   },
   "merchelloEmail": {
     "newEmailConfiguration": "新しいメール設定",

@@ -876,13 +876,60 @@ public class CustomerMergeService(
                 break;
         }
 
-        // Marketing preference resolution
-        target.AcceptsMarketing = parameters.MarketingStrategy switch
+        // Marketing preference resolution (preserve consent audit trail consistently)
+        var priorTargetAcceptsMarketing = target.AcceptsMarketing;
+        var priorTargetOptInLevel = target.MarketingOptInLevel;
+        switch (parameters.MarketingStrategy)
         {
-            MergeMarketingStrategy.OptInIfEither => target.AcceptsMarketing || source.AcceptsMarketing,
-            MergeMarketingStrategy.TakeSource => source.AcceptsMarketing,
-            _ => target.AcceptsMarketing
-        };
+            case MergeMarketingStrategy.TakeSource:
+                target.AcceptsMarketing = source.AcceptsMarketing;
+                target.AcceptsMarketingUpdatedAtUtc = source.AcceptsMarketingUpdatedAtUtc
+                    ?? (source.AcceptsMarketing != priorTargetAcceptsMarketing ? mergedAtUtc : target.AcceptsMarketingUpdatedAtUtc);
+                target.MarketingConsentSource = source.MarketingConsentSource
+                    ?? (source.AcceptsMarketing != priorTargetAcceptsMarketing ? Constants.MarketingConsentSources.Merge : target.MarketingConsentSource);
+                target.MarketingOptInLevel = source.MarketingOptInLevel;
+                break;
+
+            case MergeMarketingStrategy.OptInIfEither:
+                if (!target.AcceptsMarketing && source.AcceptsMarketing)
+                {
+                    target.AcceptsMarketing = true;
+                    target.AcceptsMarketingUpdatedAtUtc = source.AcceptsMarketingUpdatedAtUtc ?? mergedAtUtc;
+                    target.MarketingConsentSource = source.MarketingConsentSource ?? Constants.MarketingConsentSources.Merge;
+                    target.MarketingOptInLevel = source.MarketingOptInLevel != MarketingOptInLevel.Unknown
+                        ? source.MarketingOptInLevel
+                        : MarketingOptInLevel.SingleOptIn;
+                }
+                else if (target.AcceptsMarketing && source.AcceptsMarketing)
+                {
+                    if (source.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn &&
+                        target.MarketingOptInLevel != MarketingOptInLevel.ConfirmedOptIn)
+                    {
+                        target.MarketingOptInLevel = MarketingOptInLevel.ConfirmedOptIn;
+                        target.AcceptsMarketingUpdatedAtUtc = source.AcceptsMarketingUpdatedAtUtc ?? target.AcceptsMarketingUpdatedAtUtc ?? mergedAtUtc;
+                        target.MarketingConsentSource = source.MarketingConsentSource ?? target.MarketingConsentSource;
+                    }
+                    else if (!target.AcceptsMarketingUpdatedAtUtc.HasValue && source.AcceptsMarketingUpdatedAtUtc.HasValue)
+                    {
+                        target.AcceptsMarketingUpdatedAtUtc = source.AcceptsMarketingUpdatedAtUtc;
+                        target.MarketingConsentSource ??= source.MarketingConsentSource;
+                    }
+                }
+                else if (!target.AcceptsMarketing &&
+                         !source.AcceptsMarketing &&
+                         priorTargetOptInLevel == MarketingOptInLevel.Unknown &&
+                         source.MarketingOptInLevel == MarketingOptInLevel.PendingConfirmation)
+                {
+                    target.MarketingOptInLevel = MarketingOptInLevel.PendingConfirmation;
+                    target.AcceptsMarketingUpdatedAtUtc = source.AcceptsMarketingUpdatedAtUtc ?? mergedAtUtc;
+                    target.MarketingConsentSource = source.MarketingConsentSource ?? Constants.MarketingConsentSources.Merge;
+                }
+                break;
+
+            default:
+                // KeepTarget: preserve target's existing marketing preference and audit fields
+                break;
+        }
 
         // Account terms & tax exemption resolution
         if (parameters.AccountTermsStrategy == MergeAccountTermsStrategy.TakeSource)
@@ -1215,6 +1262,9 @@ public class CustomerMergeService(
         Tags = customer.Tags,
         IsFlagged = customer.IsFlagged,
         AcceptsMarketing = customer.AcceptsMarketing,
+        AcceptsMarketingUpdatedAtUtc = customer.AcceptsMarketingUpdatedAtUtc,
+        MarketingConsentSource = customer.MarketingConsentSource,
+        MarketingOptInLevel = customer.MarketingOptInLevel,
         HasAccountTerms = customer.HasAccountTerms,
         PaymentTermsDays = customer.PaymentTermsDays,
         CreditLimit = customer.CreditLimit,

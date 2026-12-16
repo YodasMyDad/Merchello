@@ -11,6 +11,7 @@ export enum PaymentType {
   Payment = 0,
   Refund = 10,
   PartialRefund = 20,
+  Chargeback = 30,
 }
 
 /** Capture lifecycle status enum */
@@ -29,6 +30,7 @@ export enum InvoicePaymentStatus {
   Paid = 30,
   PartiallyRefunded = 40,
   Refunded = 50,
+  ChargedBack = 60,
 }
 
 /** Payment record DTO */
@@ -112,6 +114,8 @@ export interface PaymentStatusDto {
   hasActiveDispute?: boolean;
   totalRefunded: number;
   totalRefundedInStoreCurrency?: number | null;
+  totalChargedBack?: number;
+  totalChargedBackInStoreCurrency?: number | null;
   netPayment: number;
   netPaymentInStoreCurrency?: number | null;
   balanceDue: number;

@@ -357,6 +357,11 @@
     "selectAllSegments": "Vybrat všechny segmenty",
     "onlyActiveSegmentsShown": "Zobrazeny jsou pouze aktivní segmenty.",
     "availableCount": "K dispozici: %0%",
-    "noActiveSegmentsAvailable": "Nejsou k dispozici žádné aktivní segmenty."
+    "noActiveSegmentsAvailable": "Nejsou k dispozici žádné aktivní segmenty.",
+    "marketingOptInSingle": "Jednoduché přihlášení",
+    "marketingOptInConfirmed": "Potvrzené přihlášení",
+    "marketingOptInPending": "Čeká na potvrzení",
+    "marketingConsentSource": "Zdroj",
+    "marketingConsentUpdated": "Aktualizováno"
   }
 }

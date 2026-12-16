@@ -396,6 +396,7 @@
     "lowStock": "Stock faible",
     "outOfStock": "Rupture de stock",
     "pastDue": "En retard de paiement",
-    "trialing": "En période d'essai"
+    "trialing": "En période d'essai",
+    "chargedBack": "Rétrofacturé"
   }
 }

@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Cumpărător verificat",
   "reviews.viewPhoto": "Vezi fotografia recenziei",
   "reviews.wasHelpful": "A fost utilă?",
-  "reviews.writeReview": "Scrie o recenzie"
+  "reviews.writeReview": "Scrie o recenzie",
+  "checkout.marketingConfirmHeading": "Confirmă abonamentul",
+  "checkout.marketingConfirmButton": "Confirmă abonamentul",
+  "checkout.marketingConfirmedHeading": "Abonament confirmat",
+  "checkout.marketingConfirmFailedHeading": "Nu s-a putut confirma abonamentul",
+  "account.marketingConfirmationPending": "Profil actualizat. Verifică-ți e-mailul pentru a confirma abonamentul de marketing.",
+  "account.marketingConfirmationPendingHint": "Confirmare în așteptare — verifică-ți e-mailul pentru a confirma abonamentul."
 }

@@ -71,6 +71,18 @@ public interface ICustomerService
     /// </summary>
     Task<Customer> GetOrCreateByEmailAsync(GetOrCreateCustomerParameters parameters, CancellationToken ct = default);
 
+    /// <summary>
+    /// Confirms a customer's marketing opt-in using a signed double-opt-in token,
+    /// upgrading <see cref="Customer.AcceptsMarketing"/> to <c>true</c> and
+    /// <see cref="Customer.MarketingOptInLevel"/> to <see cref="MarketingOptInLevel.ConfirmedOptIn"/>.
+    /// </summary>
+    Task<MarketingConsentConfirmationResult> ConfirmMarketingOptInAsync(string token, CancellationToken ct = default) =>
+        Task.FromResult(new MarketingConsentConfirmationResult
+        {
+            Success = false,
+            Message = "Marketing confirmation is not supported by this implementation."
+        });
+
     // =====================================================
     // Search & Query
     // =====================================================

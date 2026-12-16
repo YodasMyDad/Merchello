@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Zweryfikowany kupujący",
   "reviews.viewPhoto": "Zobacz zdjęcie z opinii",
   "reviews.wasHelpful": "Czy ta opinia była pomocna?",
-  "reviews.writeReview": "Napisz opinię"
+  "reviews.writeReview": "Napisz opinię",
+  "checkout.marketingConfirmHeading": "Potwierdź subskrypcję",
+  "checkout.marketingConfirmButton": "Potwierdź subskrypcję",
+  "checkout.marketingConfirmedHeading": "Subskrypcja potwierdzona",
+  "checkout.marketingConfirmFailedHeading": "Nie można potwierdzić subskrypcji",
+  "account.marketingConfirmationPending": "Profil zaktualizowany. Sprawdź swoją skrzynkę e-mail, aby potwierdzić subskrypcję marketingową.",
+  "account.marketingConfirmationPendingHint": "Oczekuje na potwierdzenie — sprawdź swój e-mail, aby potwierdzić subskrypcję."
 }

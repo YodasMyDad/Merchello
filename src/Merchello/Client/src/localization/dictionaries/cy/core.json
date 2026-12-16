@@ -396,6 +396,7 @@
     "lowStock": "Stoc isel",
     "outOfStock": "Allan o stoc",
     "pastDue": "Taliad yn hwyr",
-    "trialing": "Mewn cyfnod prawf"
+    "trialing": "Mewn cyfnod prawf",
+    "chargedBack": "Ad-daliad Banc"
   }
 }

@@ -396,6 +396,7 @@
     "lowStock": "库存不足",
     "outOfStock": "缺货",
     "pastDue": "逾期未付",
-    "trialing": "试用中"
+    "trialing": "试用中",
+    "chargedBack": "已拒付"
   }
 }

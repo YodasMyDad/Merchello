@@ -987,7 +987,8 @@ public class MerchelloCheckoutController(
             Shipping = sessionShipping,
             SameAsBilling = string.IsNullOrWhiteSpace(sessionShipping.AddressOne) ||
                             string.Equals(sessionBilling.AddressOne, sessionShipping.AddressOne, StringComparison.OrdinalIgnoreCase),
-            AcceptsMarketing = false
+            PreserveExistingMarketingPreference = true,
+            HasExplicitMarketingPreference = false
         }, ct);
 
         EnsureBasketCookie(basket, merchelloSettings);

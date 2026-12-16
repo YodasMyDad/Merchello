@@ -28,6 +28,8 @@ public class PaymentStatusDto
     public bool HasActiveDispute { get; set; }
     public decimal TotalRefunded { get; set; }
     public decimal? TotalRefundedInStoreCurrency { get; set; }
+    public decimal TotalChargedBack { get; set; }
+    public decimal? TotalChargedBackInStoreCurrency { get; set; }
     public decimal NetPayment { get; set; }
     public decimal? NetPaymentInStoreCurrency { get; set; }
     public decimal BalanceDue { get; set; }

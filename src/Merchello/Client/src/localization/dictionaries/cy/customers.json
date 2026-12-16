@@ -357,6 +357,11 @@
     "selectAllSegments": "Dewis pob segment",
     "onlyActiveSegmentsShown": "Dim ond segmentau gweithredol a ddangosir.",
     "availableCount": "%0% ar gael",
-    "noActiveSegmentsAvailable": "Nid oes unrhyw segmentau gweithredol ar gael."
+    "noActiveSegmentsAvailable": "Nid oes unrhyw segmentau gweithredol ar gael.",
+    "marketingOptInSingle": "Dewis i mewn sengl",
+    "marketingOptInConfirmed": "Dewis i mewn wedi'i gadarnhau",
+    "marketingOptInPending": "Yn disgwyl cadarnhad",
+    "marketingConsentSource": "Ffynhonnell",
+    "marketingConsentUpdated": "Diweddarwyd"
   }
 }

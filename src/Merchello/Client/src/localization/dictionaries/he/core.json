@@ -396,6 +396,7 @@
     "lowStock": "מלאי נמוך",
     "outOfStock": "אזל מהמלאי",
     "pastDue": "בפיגור תשלום",
-    "trialing": "בתקופת ניסיון"
+    "trialing": "בתקופת ניסיון",
+    "chargedBack": "הכחשת עסקה"
   }
 }

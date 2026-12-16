@@ -60,6 +60,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<CustomerCreatedNotification>,
       INotificationAsyncHandler<CustomerSavedNotification>,
       INotificationAsyncHandler<CustomerPasswordResetRequestedNotification>,
+      INotificationAsyncHandler<CustomerMarketingConfirmationRequestedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentSavedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
@@ -271,6 +272,9 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(CustomerPasswordResetRequestedNotification notification, CancellationToken ct)
         => ProcessEmailsAmbientAsync(Constants.EmailTopics.CustomerPasswordReset, notification, notification.Customer.Id, "Customer", ct);
+
+    public Task HandleAsync(CustomerMarketingConfirmationRequestedNotification notification, CancellationToken ct)
+        => ProcessEmailsAmbientAsync(Constants.EmailTopics.CustomerMarketingConfirmation, notification, notification.Customer.Id, "Customer", ct);
 
     #endregion
 

@@ -396,6 +396,7 @@
     "lowStock": "Düşük Stok",
     "outOfStock": "Stokta Yok",
     "pastDue": "Ödemesi Gecikmiş",
-    "trialing": "Deneme Süresinde"
+    "trialing": "Deneme Süresinde",
+    "chargedBack": "Ters İbraz Edildi"
   }
 }

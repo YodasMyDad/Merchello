@@ -156,6 +156,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, GiftCardRefundClawbackHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, GiftCardRefundClawbackHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, DraftOrderCheckoutCompletionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, DraftOrderCheckoutCompletionHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, DraftOrderCheckoutCompletionHandler>();
@@ -221,6 +222,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerSavedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerPasswordResetRequestedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerMarketingConfirmationRequestedNotification, EmailNotificationHandler>();
         // Shipments
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<ShipmentSavedNotification, EmailNotificationHandler>();

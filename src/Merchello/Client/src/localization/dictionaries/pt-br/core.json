@@ -396,6 +396,7 @@
     "lowStock": "Estoque baixo",
     "outOfStock": "Sem estoque",
     "pastDue": "Em atraso",
-    "trialing": "Em período de teste"
+    "trialing": "Em período de teste",
+    "chargedBack": "Contestado (Chargeback)"
   }
 }

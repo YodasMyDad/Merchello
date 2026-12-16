@@ -6,12 +6,14 @@ using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Dtos;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.CheckoutNotifications;
+using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -1143,6 +1145,7 @@ public class AbandonedCheckoutService(
 
         var now = DateTime.UtcNow;
         var updatedCount = 0;
+        List<Customer> optedOutCustomers = [];
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -1154,24 +1157,72 @@ public class AbandonedCheckoutService(
                         (!string.IsNullOrWhiteSpace(email) && ac.Email != null && ac.Email.ToLower() == email))
                     .ToListAsync(ct);
 
-                if (matches.Count == 0)
+                var count = 0;
+                var hasChanges = false;
+                var matchedCustomerIds = new HashSet<Guid>();
+                var matchedEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (!string.IsNullOrWhiteSpace(email))
                 {
-                    return 0;
+                    matchedEmails.Add(email);
                 }
 
-                var count = 0;
                 foreach (var record in matches)
                 {
+                    if (record.CustomerId.HasValue)
+                    {
+                        matchedCustomerIds.Add(record.CustomerId.Value);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(record.Email))
+                    {
+                        matchedEmails.Add(record.Email.Trim().ToLowerInvariant());
+                    }
+
                     if (!record.IsUnsubscribed)
                     {
                         record.IsUnsubscribed = true;
                         record.DateUnsubscribedUtc = now;
                         record.AcceptsMarketing = false;
                         count++;
+                        hasChanges = true;
+                    }
+                    else if (record.AcceptsMarketing)
+                    {
+                        record.AcceptsMarketing = false;
+                        hasChanges = true;
                     }
                 }
 
-                if (count > 0)
+                // Propagate cart-recovery unsubscribe to matching non-anonymized Customer records
+                // so GDPR marketing consent stays consistent across the system.
+                if (matchedCustomerIds.Count > 0 || matchedEmails.Count > 0)
+                {
+                    var customerIdList = matchedCustomerIds.ToList();
+                    var normalizedEmailList = matchedEmails.Select(e => e.ToLowerInvariant()).ToList();
+
+                    var matchingCustomers = await db.Customers
+                        .Where(c => !c.IsAnonymized &&
+                                    ((customerIdList.Count > 0 && customerIdList.Contains(c.Id)) ||
+                                     (normalizedEmailList.Count > 0 && normalizedEmailList.Contains(c.Email.ToLower()))))
+                        .ToListAsync(ct);
+
+                    foreach (var customer in matchingCustomers)
+                    {
+                        if (customer.AcceptsMarketing || customer.MarketingOptInLevel != MarketingOptInLevel.Unknown)
+                        {
+                            customer.AcceptsMarketing = false;
+                            customer.AcceptsMarketingUpdatedAtUtc = now;
+                            customer.MarketingConsentSource = Constants.MarketingConsentSources.AbandonedCheckoutUnsubscribe;
+                            customer.MarketingOptInLevel = MarketingOptInLevel.Unknown;
+                            customer.DateUpdated = now;
+                            optedOutCustomers.Add(customer);
+                            hasChanges = true;
+                        }
+                    }
+                }
+
+                if (hasChanges)
                 {
                     await db.SaveChangesAsync(ct);
                 }
@@ -1179,6 +1230,21 @@ public class AbandonedCheckoutService(
                 return count;
             });
             scope.Complete();
+        }
+
+        foreach (var optedOutCustomer in optedOutCustomers)
+        {
+            try
+            {
+                await notificationPublisher.PublishAsync(new CustomerSavedNotification(optedOutCustomer), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Failed to publish CustomerSavedNotification after cart-recovery unsubscribe for customer {CustomerId}.",
+                    optedOutCustomer.Id);
+            }
         }
 
         return new AbandonedCheckoutUnsubscribeResult

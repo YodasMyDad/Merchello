@@ -1,3 +1,5 @@
+using Merchello.Core.Customers.Models;
+
 namespace Merchello.Core.Customers.Services.Parameters;
 
 /// <summary>
@@ -59,6 +61,17 @@ public class CreateCustomerParameters
     /// Whether the customer has opted into marketing communications.
     /// </summary>
     public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Optional audit source for marketing consent (e.g., "backoffice", "api").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
+    /// Optional marketing opt-in level. Defaults to <see cref="Models.MarketingOptInLevel.SingleOptIn"/>
+    /// when <see cref="AcceptsMarketing"/> is <c>true</c>.
+    /// </summary>
+    public MarketingOptInLevel? MarketingOptInLevel { get; set; }
 
     /// <summary>
     /// Whether this customer can order on account with payment terms.

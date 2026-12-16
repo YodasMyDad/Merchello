@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Tilføj en årsag til denne redigering...",
     "onlyVisibleToStaff": "Kun synlig for medarbejdere",
     "updateOrder": "Opdater ordre",
-    "orderSectionHeading": "Ordre: %0%"
+    "orderSectionHeading": "Ordre: %0%",
+    "chargeback": "Tilbageførsel",
+    "totalChargedBack": "Samlet tilbageført"
   },
   "merchelloDraftOrders": {
     "headline": "Ordrekladder og tilbud",

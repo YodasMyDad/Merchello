@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Verificeret køber",
   "reviews.viewPhoto": "Vis anmeldelsesfoto",
   "reviews.wasHelpful": "Var denne anmeldelse nyttig?",
-  "reviews.writeReview": "Skriv en anmeldelse"
+  "reviews.writeReview": "Skriv en anmeldelse",
+  "checkout.marketingConfirmHeading": "Bekræft dit abonnement",
+  "checkout.marketingConfirmButton": "Bekræft abonnement",
+  "checkout.marketingConfirmedHeading": "Abonnement bekræftet",
+  "checkout.marketingConfirmFailedHeading": "Kunne ikke bekræfte abonnement",
+  "account.marketingConfirmationPending": "Profil opdateret. Tjek venligst din e-mail for at bekræfte dit markedsføringsabonnement.",
+  "account.marketingConfirmationPendingHint": "Afventer bekræftelse — tjek venligst din e-mail for at bekræfte dit abonnement."
 }

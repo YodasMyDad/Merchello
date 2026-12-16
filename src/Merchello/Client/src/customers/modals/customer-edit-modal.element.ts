@@ -3,6 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { CustomerAddressDto } from "@customers/types/customer.types.js";
+import { MarketingOptInLevel } from "@customers/types/customer.types.js";
 import type { SubscriptionListItemDto } from "@subscriptions/types/subscription.types.js";
 import { normalizeSubscriptionStatus } from "@subscriptions/types/subscription.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
@@ -435,6 +436,48 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     return addressTypeLabel || localizeTerm(this, "merchelloCommon_address", "Address");
   }
 
+  private _formatMarketingOptInLevel(level?: MarketingOptInLevel | number | string): string | null {
+    if (level === undefined || level === null) return null;
+    if (level === MarketingOptInLevel.SingleOptIn || level === "SingleOptIn") {
+      return localizeTerm(this, "merchelloCustomers_marketingOptInSingle", "Single opt-in");
+    }
+    if (level === MarketingOptInLevel.ConfirmedOptIn || level === "ConfirmedOptIn") {
+      return localizeTerm(this, "merchelloCustomers_marketingOptInConfirmed", "Confirmed opt-in");
+    }
+    if (level === MarketingOptInLevel.PendingConfirmation || level === "PendingConfirmation") {
+      return localizeTerm(this, "merchelloCustomers_marketingOptInPending", "Pending confirmation");
+    }
+    return null;
+  }
+
+  private _renderMarketingAuditMetadata(): unknown {
+    const customer = this.data?.customer;
+    if (!customer) return nothing;
+
+    const levelLabel = this._formatMarketingOptInLevel(customer.marketingOptInLevel);
+    const source = customer.marketingConsentSource?.trim() || null;
+    const updatedAt = customer.acceptsMarketingUpdatedAtUtc
+      ? formatDateTime(customer.acceptsMarketingUpdatedAtUtc)
+      : null;
+
+    if (!levelLabel && !source && !updatedAt) {
+      return nothing;
+    }
+
+    const parts: string[] = [];
+    if (levelLabel) {
+      parts.push(levelLabel);
+    }
+    if (source) {
+      parts.push(`${localizeTerm(this, "merchelloCustomers_marketingConsentSource", "Source")}: ${source}`);
+    }
+    if (updatedAt) {
+      parts.push(`${localizeTerm(this, "merchelloCustomers_marketingConsentUpdated", "Updated")}: ${updatedAt}`);
+    }
+
+    return html`<div class="marketing-audit-meta">${parts.join(" · ")}</div>`;
+  }
+
   private _renderDescription(field: string, fallbackText: string): unknown {
     if (this._errors[field]) {
       return html`<span class="field-error" role="alert">${this._errors[field]}</span>`;
@@ -723,6 +766,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
                   </uui-toggle>
                   <div slot="description" class="hint">
                     ${localizeTerm(this, "merchelloCustomers_acceptsMarketingDescription", "Customer opted in to marketing messages.")}
+                    ${this._renderMarketingAuditMetadata()}
                   </div>
                 </uui-form-layout-item>
               </uui-box>
@@ -1054,6 +1098,12 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     }
 
     .hint {
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .marketing-audit-meta {
+      margin-top: var(--uui-size-space-1);
       color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
     }

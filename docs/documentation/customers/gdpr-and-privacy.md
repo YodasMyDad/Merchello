@@ -87,7 +87,7 @@ Content-Type: application/json
 
 | Scope | Action Taken During Erasure |
 | --- | --- |
-| **Customer record** | `IsAnonymized = true`, `DateAnonymizedUtc`, `AnonymizedBy`; `Email` replaced with `anonymized-{id:N}@deleted.invalid`; `FirstName`, `LastName`, `Phone`, `Notes`, `MemberKey`, `TagsJson`, `TaxExemptionNumber`, `ExtendedData` cleared; `AcceptsMarketing = false`. |
+| **Customer record** | `IsAnonymized = true`, `DateAnonymizedUtc`, `AnonymizedBy`; `Email` replaced with `anonymized-{id:N}@deleted.invalid`; `FirstName`, `LastName`, `Phone`, `Notes`, `MemberKey`, `TagsJson`, `TaxExemptionNumber`, `ExtendedData` cleared; `AcceptsMarketing = false`, `AcceptsMarketingUpdatedAtUtc` stamped, `MarketingConsentSource = "gdpr_erasure"`, `MarketingOptInLevel = Unknown`. |
 | **Invoices, Orders & Shipments** | Street addresses, recipient names, phone, email, company, and (by default) non-system staff/internal notes scrubbed. **Preserved:** invoice numbers, dates, line items, financial totals, locked `PricingExchangeRate` / `*InStoreCurrency` amounts, and tax jurisdiction codes (`CountryCode`, `RegionCode`). |
 | **Payments & Saved Methods** | Vaulted payment methods revoked at external providers (e.g., Stripe, Braintree, PayPal) and deleted locally; payment PII metadata scrubbed while preserving accounting amounts, currencies, and transaction references. |
 | **Addresses, Baskets, Segments, Downloads** | Saved `CustomerAddress` rows, active `Basket` rows, `CustomerSegmentMember` memberships, `DownloadLink` rows, and customer references in discount/upsell eligibility JSON rules deleted/cleaned. |
@@ -100,6 +100,24 @@ Content-Type: application/json
 
 - **Notifications & Webhooks:** Publishes cancelable `CustomerErasingNotification` and post-erasure `CustomerErasedNotification`, which dispatches the zero-PII **`customer.erased`** outbound webhook topic (intentionally skipping `CustomerSavedNotification` and `CustomerDeletedNotification` so downstream CRM/email subscribers never receive or re-store erased PII).
 - **Default exclusion everywhere:** Anonymized customers (`IsAnonymized == true`) are excluded by default from customer listings (`GET /customers`, opt-in via `?includeAnonymized=true`), customer search, customer counts, automated `SegmentCriteriaEvaluator` membership, and `CustomerDataSyncProcessor` CSV exports.
+
+---
+
+## Marketing Consent Audit &amp; Optional Double Opt-In
+
+Every `Customer` stores passive consent-audit metadata (also included in DSAR exports and displayed read-only in **Merchello > Customers**):
+
+| Field | Values / Purpose |
+| --- | --- |
+| `AcceptsMarketingUpdatedAtUtc` | UTC timestamp of the last explicit consent change (`null` on legacy rows before consent auditing). |
+| `MarketingConsentSource` | Origin of the change (e.g., `checkout`, `express_checkout`, `account_portal`, `backoffice`, `abandoned_checkout_unsubscribe`, `double_opt_in_confirmation`, `gdpr_erasure`, `import`, `ucp`). |
+| `MarketingOptInLevel` | `Unknown` (`0`), `SingleOptIn` (`10`), `ConfirmedOptIn` (`20`), or `PendingConfirmation` (`30`). |
+
+- **Immediate single-step opt-out:** Opting out at checkout, in the Account Portal, via UCP, or by clicking unsubscribe in an abandoned-cart recovery email (`AbandonedCheckoutService.UnsubscribeAsync`) immediately sets `AcceptsMarketing = false` and publishes `CustomerSavedNotification`.
+- **Optional double opt-in (off by default):** Stores that do not need double opt-in keep standard single opt-in with zero extra friction (`Checkout.RequireMarketingDoubleOptIn = false`). Merchants operating in stricter jurisdictions (e.g., DACH / GDPR double-opt-in markets) can enable **Require Marketing Double Opt-In** under **Merchello > Store Settings > Checkout**:
+  1. Opting in at checkout or in the Account Portal sets `MarketingOptInLevel = PendingConfirmation` (keeping `AcceptsMarketing = false`) and publishes `CustomerMarketingConfirmationRequestedNotification` (email topic `customer.marketing_confirmation`, starter template `CustomerMarketingConfirmation.cshtml`).
+  2. The email contains a 7-day ASP.NET Data Protection-signed link to `/marketing/confirm?token=...` (`CustomerMarketingConsentController`, rate-limited 20/min/IP).
+  3. `GET /marketing/confirm` renders a confirmation button (preventing email link-scanners from auto-confirming); `POST /marketing/confirm` validates the token and upgrades the customer to `AcceptsMarketing = true` and `MarketingOptInLevel = ConfirmedOptIn`.
 
 ---
 

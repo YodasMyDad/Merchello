@@ -43,6 +43,11 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.Property(x => x.DateUpdated);
         builder.HasIndex(x => x.DateCreated);
 
+        // GDPR marketing consent audit fields (additive: nullable / default 0 for clean upgrades)
+        builder.Property(x => x.AcceptsMarketingUpdatedAtUtc);
+        builder.Property(x => x.MarketingConsentSource).HasMaxLength(100);
+        builder.Property(x => x.MarketingOptInLevel).HasDefaultValue(MarketingOptInLevel.Unknown);
+
         // Account terms for B2B customers
         builder.Property(x => x.HasAccountTerms).HasDefaultValue(false);
         builder.Property(x => x.PaymentTermsDays);

@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Ověřený kupující",
   "reviews.viewPhoto": "Zobrazit fotografii recenze",
   "reviews.wasHelpful": "Byla tato recenze užitečná?",
-  "reviews.writeReview": "Napsat recenzi"
+  "reviews.writeReview": "Napsat recenzi",
+  "checkout.marketingConfirmHeading": "Potvrďte svůj odběr",
+  "checkout.marketingConfirmButton": "Potvrdit odběr",
+  "checkout.marketingConfirmedHeading": "Odběr potvrzen",
+  "checkout.marketingConfirmFailedHeading": "Odběr se nepodařilo potvrdit",
+  "account.marketingConfirmationPending": "Profil byl aktualizován. Zkontrolujte prosím e-mail a potvrďte svůj marketingový odběr.",
+  "account.marketingConfirmationPendingHint": "Čeká na potvrzení — zkontrolujte prosím e-mail pro potvrzení odběru."
 }

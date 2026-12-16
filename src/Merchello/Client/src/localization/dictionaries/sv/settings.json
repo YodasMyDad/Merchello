@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "När ordern har levererats",
     "reviewsTriggerOrderPaid": "När ordern är betald",
     "reviewsTriggerShipmentCreated": "När leveransen skapas",
-    "tabReviews": "Recensioner"
+    "tabReviews": "Recensioner",
+    "requireMarketingDoubleOptInLabel": "Kräv dubbel opt-in för marknadsföring",
+    "requireMarketingDoubleOptInDescription": "Valfritt. När det är aktiverat får kunder som anmäler sig till marknadsföring en bekräftelselänk via e-post innan prenumerationen aktiveras."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ny e-postkonfiguration",

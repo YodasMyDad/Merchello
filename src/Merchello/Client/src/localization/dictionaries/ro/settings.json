@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Când comanda este livrată",
     "reviewsTriggerOrderPaid": "Când comanda este plătită",
     "reviewsTriggerShipmentCreated": "Când expedierea este creată",
-    "tabReviews": "Recenzii"
+    "tabReviews": "Recenzii",
+    "requireMarketingDoubleOptInLabel": "Solicită confirmare dublă pentru marketing",
+    "requireMarketingDoubleOptInDescription": "Opțional. Când este activată, clienții care se abonează la marketing primesc un link de confirmare pe e-mail înainte de activarea abonamentului."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Configurare e-mail nouă",

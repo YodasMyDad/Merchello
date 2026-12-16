@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "이 수정에 대한 사유를 입력하세요...",
     "onlyVisibleToStaff": "관리자에게만 표시됨",
     "updateOrder": "주문 업데이트",
-    "orderSectionHeading": "주문: %0%"
+    "orderSectionHeading": "주문: %0%",
+    "chargeback": "지불 거절",
+    "totalChargedBack": "총 지불 거절액"
   },
   "merchelloDraftOrders": {
     "headline": "임시 주문 및 견적",

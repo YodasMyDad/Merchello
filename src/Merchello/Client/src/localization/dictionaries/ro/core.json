@@ -396,6 +396,7 @@
     "lowStock": "Stoc redus",
     "outOfStock": "Stoc epuizat",
     "pastDue": "Termen depășit",
-    "trialing": "Perioadă de probă"
+    "trialing": "Perioadă de probă",
+    "chargedBack": "Refuz la plată (Chargeback)"
   }
 }

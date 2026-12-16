@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "已驗證買家",
   "reviews.viewPhoto": "檢視評論照片",
   "reviews.wasHelpful": "這則評論有幫助嗎？",
-  "reviews.writeReview": "撰寫評論"
+  "reviews.writeReview": "撰寫評論",
+  "checkout.marketingConfirmHeading": "確認您的訂閱",
+  "checkout.marketingConfirmButton": "確認訂閱",
+  "checkout.marketingConfirmedHeading": "訂閱已確認",
+  "checkout.marketingConfirmFailedHeading": "無法確認訂閱",
+  "account.marketingConfirmationPending": "個人資料已更新。請查看您的電子郵件以確認行銷訂閱。",
+  "account.marketingConfirmationPendingHint": "等待確認 — 請查看您的電子郵件以確認您的訂閱。"
 }

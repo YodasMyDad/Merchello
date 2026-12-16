@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Dodajte razlog za ovu izmjenu...",
     "onlyVisibleToStaff": "Vidljivo samo osoblju",
     "updateOrder": "Ažuriraj narudžbu",
-    "orderSectionHeading": "Narudžba: %0%"
+    "orderSectionHeading": "Narudžba: %0%",
+    "chargeback": "Osporena naplata",
+    "totalChargedBack": "Ukupno osporeno"
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",

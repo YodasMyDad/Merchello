@@ -180,6 +180,11 @@ public class CheckoutPaymentGuardService(
             return "This invoice has been refunded and cannot accept new payments.";
         }
 
+        if (statusDetails.Status == InvoicePaymentStatus.ChargedBack)
+        {
+            return "This invoice has been charged back and cannot accept new payments.";
+        }
+
         if (statusDetails.Status == InvoicePaymentStatus.Paid &&
             (invoice.Total > 0m || (invoice.Payments?.Any(p => p.PaymentSuccess) == true)))
         {

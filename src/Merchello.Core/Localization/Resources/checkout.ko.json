@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "구매 인증",
   "reviews.viewPhoto": "리뷰 사진 보기",
   "reviews.wasHelpful": "이 리뷰가 도움이 되었나요?",
-  "reviews.writeReview": "리뷰 작성"
+  "reviews.writeReview": "리뷰 작성",
+  "checkout.marketingConfirmHeading": "구독 확인",
+  "checkout.marketingConfirmButton": "구독 확인하기",
+  "checkout.marketingConfirmedHeading": "구독이 확인되었습니다",
+  "checkout.marketingConfirmFailedHeading": "구독을 확인할 수 없습니다",
+  "account.marketingConfirmationPending": "프로필이 업데이트되었습니다. 이메일을 확인하여 마케팅 구독을 확정해 주세요.",
+  "account.marketingConfirmationPendingHint": "확인 대기 중 — 이메일을 확인하여 구독을 확정해 주세요."
 }

@@ -28,6 +28,8 @@ public class MerchelloStoreCheckoutSettings
 
     public bool BillingPhoneRequired { get; set; } = true;
 
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
     public string? ConfirmationRedirectUrl { get; set; }
 
     public string? CustomScriptUrl { get; set; }

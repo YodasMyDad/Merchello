@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Add a reason for this edit...",
     "onlyVisibleToStaff": "Only visible to staff",
     "updateOrder": "Update order",
-    "orderSectionHeading": "Order: %0%"
+    "orderSectionHeading": "Order: %0%",
+    "chargeback": "Chargeback",
+    "totalChargedBack": "Total Charged Back"
   },
   "merchelloDraftOrders": {
     "headline": "Draft Orders & Quotes",

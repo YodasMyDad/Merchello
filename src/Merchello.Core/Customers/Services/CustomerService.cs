@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net.Mail;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Customers.Dtos;
@@ -21,11 +23,14 @@ using Merchello.Core.Reviews.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Customers.Services;
@@ -39,9 +44,14 @@ public class CustomerService(
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerService> logger,
     IServiceProvider? serviceProvider = null,
-    IStoreContext? storeContext = null) : ICustomerService
+    IStoreContext? storeContext = null,
+    IDataProtectionProvider? dataProtectionProvider = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IOptions<MerchelloSettings>? merchelloSettings = null) : ICustomerService
 {
     private const int SqlInClauseChunkSize = 500;
+    private const string MarketingConfirmationProtectorPurpose = "Merchello.MarketingConsent.Confirm.v1";
+    private const int MarketingConfirmationExpiryDays = 7;
     private static readonly SemaphoreSlim[] CustomerDeleteLocks =
         Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
@@ -351,11 +361,16 @@ public class CustomerService(
         CancellationToken ct = default)
     {
         var normalizedEmail = parameters.Email.Trim().ToLowerInvariant();
+        var (requireDoubleOptIn, websiteUrl) = parameters.HonorDoubleOptIn && parameters.AcceptsMarketing
+            ? await ResolveDoubleOptInSettingsAsync(ct)
+            : (false, (string?)null);
+        var shouldSendDoubleOptIn = false;
+        Customer resultCustomer;
 
         try
         {
             using var scope = efCoreScopeProvider.CreateScope();
-            var customer = await scope.ExecuteWriteWithContextAsync(async db =>
+            resultCustomer = await scope.ExecuteWriteWithContextAsync(async db =>
             {
                 // Try to find existing customer
                 var existing = await db.Customers
@@ -363,22 +378,47 @@ public class CustomerService(
 
                 if (existing != null)
                 {
-                    await ApplyGetOrCreateUpdatesAsync(db, existing, parameters, ct);
+                    shouldSendDoubleOptIn = await ApplyGetOrCreateUpdatesAsync(
+                        db,
+                        existing,
+                        parameters,
+                        requireDoubleOptIn,
+                        ct);
                     return existing;
                 }
 
                 // Create new customer
-                var newCustomer = customerFactory.CreateFromEmail(normalizedEmail, parameters.BillingAddress, parameters.AcceptsMarketing);
+                var pendingDoubleOptIn = parameters.AcceptsMarketing && parameters.HonorDoubleOptIn && requireDoubleOptIn;
+                var effectiveAcceptsMarketing = pendingDoubleOptIn ? false : parameters.AcceptsMarketing;
+                var effectiveOptInLevel = pendingDoubleOptIn
+                    ? MarketingOptInLevel.PendingConfirmation
+                    : parameters.MarketingOptInLevel;
+                var effectiveSource = !string.IsNullOrWhiteSpace(parameters.MarketingConsentSource)
+                    ? parameters.MarketingConsentSource
+                    : (parameters.UpdateMarketingPreference ? Constants.MarketingConsentSources.Checkout : null);
+
+                var newCustomer = customerFactory.CreateFromEmail(
+                    normalizedEmail,
+                    parameters.BillingAddress,
+                    effectiveAcceptsMarketing,
+                    effectiveSource,
+                    effectiveOptInLevel,
+                    recordMarketingTimestamp: pendingDoubleOptIn || (parameters.UpdateMarketingPreference && parameters.AcceptsMarketing));
                 db.Customers.Add(newCustomer);
                 await db.SaveChangesAsync(ct);
 
-                logger.LogInformation("Auto-created customer {CustomerId} for email {Email}, AcceptsMarketing={AcceptsMarketing}",
-                    newCustomer.Id, normalizedEmail, parameters.AcceptsMarketing);
+                shouldSendDoubleOptIn = pendingDoubleOptIn;
+
+                logger.LogInformation(
+                    "Auto-created customer {CustomerId} for email {Email}, AcceptsMarketing={AcceptsMarketing}, OptInLevel={OptInLevel}",
+                    newCustomer.Id,
+                    normalizedEmail,
+                    newCustomer.AcceptsMarketing,
+                    newCustomer.MarketingOptInLevel);
                 return newCustomer;
             });
 
             scope.Complete();
-            return customer;
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
@@ -386,34 +426,48 @@ public class CustomerService(
             logger.LogWarning(ex, "Concurrent customer auto-creation detected for email {Email}; re-fetching existing customer", normalizedEmail);
 
             using var retryScope = efCoreScopeProvider.CreateScope();
-            var existing = await retryScope.ExecuteWriteWithContextAsync(async db =>
+            resultCustomer = await retryScope.ExecuteWriteWithContextAsync(async db =>
             {
                 var customer = await db.Customers
                     .FirstOrDefaultAsync(c => c.Email == normalizedEmail, ct)
                     ?? throw new InvalidOperationException($"Customer with email '{normalizedEmail}' could not be retrieved after concurrent creation.");
 
-                await ApplyGetOrCreateUpdatesAsync(db, customer, parameters, ct);
+                shouldSendDoubleOptIn = await ApplyGetOrCreateUpdatesAsync(
+                    db,
+                    customer,
+                    parameters,
+                    requireDoubleOptIn,
+                    ct);
                 return customer;
             });
 
             retryScope.Complete();
-            return existing;
         }
+
+        if (shouldSendDoubleOptIn)
+        {
+            await PublishMarketingConfirmationNotificationAsync(resultCustomer, websiteUrl, ct);
+        }
+
+        return resultCustomer;
     }
 
-    private async Task ApplyGetOrCreateUpdatesAsync(
+    private async Task<bool> ApplyGetOrCreateUpdatesAsync(
         MerchelloDbContext db,
         Customer existing,
         GetOrCreateCustomerParameters parameters,
+        bool requireDoubleOptIn,
         CancellationToken ct)
     {
         // Never mutate GDPR-anonymized customer records
         if (existing.IsAnonymized)
         {
-            return;
+            return false;
         }
 
+        var now = DateTime.UtcNow;
         var updated = false;
+        var requiresConfirmationEmail = false;
 
         // Update name if we have newer info from billing address and current is empty
         if (parameters.BillingAddress != null && string.IsNullOrEmpty(existing.FirstName) && !string.IsNullOrEmpty(parameters.BillingAddress.Name))
@@ -424,25 +478,232 @@ public class CustomerService(
             updated = true;
         }
 
-        // Ratchet up marketing preference: only upgrade from false to true, never downgrade
-        if (parameters.AcceptsMarketing && !existing.AcceptsMarketing)
+        // Apply explicit marketing preference changes in BOTH directions (opt-in and opt-out),
+        // replacing the previous one-way ratchet while leaving existing consent untouched when omitted.
+        if (parameters.UpdateMarketingPreference)
         {
-            existing.AcceptsMarketing = true;
-            updated = true;
-            logger.LogInformation("Customer {CustomerId} opted in to marketing", existing.Id);
+            var source = NormalizeConsentSource(parameters.MarketingConsentSource)
+                ?? Constants.MarketingConsentSources.Checkout;
+
+            if (parameters.AcceptsMarketing)
+            {
+                if (parameters.HonorDoubleOptIn &&
+                    requireDoubleOptIn &&
+                    !(existing.AcceptsMarketing && existing.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn))
+                {
+                    existing.AcceptsMarketing = false;
+                    existing.MarketingOptInLevel = MarketingOptInLevel.PendingConfirmation;
+                    existing.AcceptsMarketingUpdatedAtUtc = now;
+                    existing.MarketingConsentSource = source;
+                    updated = true;
+                    requiresConfirmationEmail = true;
+                    logger.LogInformation(
+                        "Customer {CustomerId} requested marketing opt-in (pending double-opt-in confirmation, source={Source})",
+                        existing.Id,
+                        source);
+                }
+                else
+                {
+                    var targetLevel = parameters.MarketingOptInLevel ?? (existing.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn
+                        ? MarketingOptInLevel.ConfirmedOptIn
+                        : MarketingOptInLevel.SingleOptIn);
+
+                    if (!existing.AcceptsMarketing ||
+                        existing.MarketingOptInLevel != targetLevel ||
+                        !existing.AcceptsMarketingUpdatedAtUtc.HasValue)
+                    {
+                        existing.AcceptsMarketing = true;
+                        existing.AcceptsMarketingUpdatedAtUtc = now;
+                        existing.MarketingConsentSource = source;
+                        existing.MarketingOptInLevel = targetLevel;
+                        updated = true;
+                        logger.LogInformation(
+                            "Customer {CustomerId} opted in to marketing (level={OptInLevel}, source={Source})",
+                            existing.Id,
+                            targetLevel,
+                            source);
+                    }
+                }
+            }
+            else if (existing.AcceptsMarketing || existing.MarketingOptInLevel == MarketingOptInLevel.PendingConfirmation)
+            {
+                existing.AcceptsMarketing = false;
+                existing.AcceptsMarketingUpdatedAtUtc = now;
+                existing.MarketingConsentSource = source;
+                existing.MarketingOptInLevel = MarketingOptInLevel.Unknown;
+                updated = true;
+                logger.LogInformation(
+                    "Customer {CustomerId} explicitly opted out of marketing (source={Source})",
+                    existing.Id,
+                    source);
+            }
         }
 
         if (updated)
         {
-            existing.DateUpdated = DateTime.UtcNow;
+            existing.DateUpdated = now;
             await db.SaveChangesAsync(ct);
         }
+
+        return requiresConfirmationEmail;
+    }
+
+    /// <inheritdoc />
+    public async Task<MarketingConsentConfirmationResult> ConfirmMarketingOptInAsync(
+        string token,
+        CancellationToken ct = default)
+    {
+        var protectorProvider = dataProtectionProvider ?? serviceProvider?.GetService<IDataProtectionProvider>();
+        if (string.IsNullOrWhiteSpace(token) || protectorProvider == null)
+        {
+            return new MarketingConsentConfirmationResult
+            {
+                Success = false,
+                Message = "Invalid or expired confirmation link."
+            };
+        }
+
+        Guid customerId;
+        string email;
+        DateTime expiresUtc;
+        try
+        {
+            var protector = protectorProvider.CreateProtector(MarketingConfirmationProtectorPurpose);
+            var json = protector.Unprotect(token.Trim());
+            using var doc = JsonDocument.Parse(json);
+
+            if (!doc.RootElement.TryGetProperty("customerId", out var idEl) ||
+                !Guid.TryParse(idEl.GetString(), out customerId) ||
+                customerId == Guid.Empty)
+            {
+                return new MarketingConsentConfirmationResult
+                {
+                    Success = false,
+                    Message = "Invalid or expired confirmation link."
+                };
+            }
+
+            email = doc.RootElement.TryGetProperty("email", out var emailEl)
+                ? (emailEl.GetString()?.Trim().ToLowerInvariant() ?? string.Empty)
+                : string.Empty;
+
+            if (string.IsNullOrWhiteSpace(email) ||
+                !doc.RootElement.TryGetProperty("expiresUtc", out var expEl) ||
+                !DateTime.TryParse(
+                    expEl.GetString(),
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out expiresUtc))
+            {
+                return new MarketingConsentConfirmationResult
+                {
+                    Success = false,
+                    Message = "Invalid or expired confirmation link."
+                };
+            }
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException or FormatException)
+        {
+            logger.LogWarning("Rejected invalid marketing confirmation token.");
+            return new MarketingConsentConfirmationResult
+            {
+                Success = false,
+                Message = "Invalid or expired confirmation link."
+            };
+        }
+
+        if (expiresUtc.ToUniversalTime() < DateTime.UtcNow)
+        {
+            return new MarketingConsentConfirmationResult
+            {
+                Success = false,
+                Message = "This confirmation link has expired. Please opt in again to receive a new link."
+            };
+        }
+
+        var now = DateTime.UtcNow;
+        Customer? updatedCustomer = null;
+        var alreadyConfirmed = false;
+        var notFoundOrMismatch = false;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            {
+                var customer = await db.Customers.FirstOrDefaultAsync(c => c.Id == customerId, ct);
+                if (customer == null ||
+                    customer.IsAnonymized ||
+                    !string.Equals(customer.Email, email, StringComparison.OrdinalIgnoreCase))
+                {
+                    notFoundOrMismatch = true;
+                    return false;
+                }
+
+                if (customer.AcceptsMarketing && customer.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn)
+                {
+                    alreadyConfirmed = true;
+                    updatedCustomer = customer;
+                    return true;
+                }
+
+                customer.AcceptsMarketing = true;
+                customer.MarketingOptInLevel = MarketingOptInLevel.ConfirmedOptIn;
+                customer.AcceptsMarketingUpdatedAtUtc = now;
+                customer.MarketingConsentSource = Constants.MarketingConsentSources.DoubleOptInConfirmation;
+                customer.DateUpdated = now;
+
+                await db.SaveChangesAsync(ct);
+                updatedCustomer = customer;
+                return true;
+            });
+            scope.Complete();
+        }
+
+        if (notFoundOrMismatch || updatedCustomer == null)
+        {
+            return new MarketingConsentConfirmationResult
+            {
+                Success = false,
+                Message = "Invalid or expired confirmation link."
+            };
+        }
+
+        if (!alreadyConfirmed)
+        {
+            try
+            {
+                await notificationPublisher.PublishAsync(new CustomerSavedNotification(updatedCustomer), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to publish CustomerSavedNotification after double-opt-in confirmation for customer {CustomerId}", updatedCustomer.Id);
+            }
+
+            logger.LogInformation("Customer {CustomerId} confirmed marketing double opt-in", updatedCustomer.Id);
+        }
+
+        return new MarketingConsentConfirmationResult
+        {
+            Success = true,
+            AlreadyConfirmed = alreadyConfirmed,
+            CustomerId = updatedCustomer.Id,
+            Email = updatedCustomer.Email,
+            MaskedEmail = MaskEmail(updatedCustomer.Email),
+            Message = alreadyConfirmed
+                ? "Your marketing subscription is already confirmed."
+                : "Thank you! Your marketing subscription has been confirmed."
+        };
     }
 
     /// <inheritdoc />
     public async Task<CrudResult<Customer>> UpdateAsync(UpdateCustomerParameters parameters, CancellationToken ct = default)
     {
         var result = new CrudResult<Customer>();
+
+        var (requireDoubleOptIn, websiteUrl) = parameters.HonorDoubleOptIn && parameters.AcceptsMarketing == true
+            ? await ResolveDoubleOptInSettingsAsync(ct)
+            : (false, (string?)null);
+        var shouldSendDoubleOptIn = false;
 
         // First, fetch the customer to validate and publish notification
         Customer? existing;
@@ -488,7 +749,59 @@ public class CustomerService(
                 : parameters.TaxExemptionNumber.Trim();
         }
         if (parameters.IsFlagged.HasValue) existing.IsFlagged = parameters.IsFlagged.Value;
-        if (parameters.AcceptsMarketing.HasValue) existing.AcceptsMarketing = parameters.AcceptsMarketing.Value;
+        if (parameters.AcceptsMarketing.HasValue)
+        {
+            var now = DateTime.UtcNow;
+            var source = NormalizeConsentSource(parameters.MarketingConsentSource);
+
+            if (parameters.AcceptsMarketing.Value)
+            {
+                if (parameters.HonorDoubleOptIn &&
+                    requireDoubleOptIn &&
+                    !(existing.AcceptsMarketing && existing.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn))
+                {
+                    existing.AcceptsMarketing = false;
+                    existing.MarketingOptInLevel = MarketingOptInLevel.PendingConfirmation;
+                    existing.AcceptsMarketingUpdatedAtUtc = now;
+                    existing.MarketingConsentSource = source ?? existing.MarketingConsentSource;
+                    shouldSendDoubleOptIn = true;
+                }
+                else
+                {
+                    var targetLevel = parameters.MarketingOptInLevel ?? (existing.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn
+                        ? MarketingOptInLevel.ConfirmedOptIn
+                        : MarketingOptInLevel.SingleOptIn);
+
+                    if (!existing.AcceptsMarketing ||
+                        existing.MarketingOptInLevel != targetLevel ||
+                        !existing.AcceptsMarketingUpdatedAtUtc.HasValue)
+                    {
+                        existing.AcceptsMarketing = true;
+                        existing.AcceptsMarketingUpdatedAtUtc = now;
+                        existing.MarketingConsentSource = source ?? existing.MarketingConsentSource;
+                        existing.MarketingOptInLevel = targetLevel;
+                    }
+                }
+            }
+            else if (existing.AcceptsMarketing ||
+                     existing.MarketingOptInLevel != MarketingOptInLevel.Unknown ||
+                     parameters.MarketingOptInLevel.HasValue)
+            {
+                existing.AcceptsMarketing = false;
+                existing.AcceptsMarketingUpdatedAtUtc = now;
+                existing.MarketingConsentSource = source ?? existing.MarketingConsentSource;
+                existing.MarketingOptInLevel = parameters.MarketingOptInLevel ?? MarketingOptInLevel.Unknown;
+            }
+        }
+        else if (parameters.MarketingOptInLevel.HasValue)
+        {
+            existing.MarketingOptInLevel = parameters.MarketingOptInLevel.Value;
+            existing.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow;
+            if (!string.IsNullOrWhiteSpace(parameters.MarketingConsentSource))
+            {
+                existing.MarketingConsentSource = NormalizeConsentSource(parameters.MarketingConsentSource);
+            }
+        }
 
         if (parameters.ClearMemberKey)
         {
@@ -581,6 +894,9 @@ public class CustomerService(
                 toUpdate.TaxExemptionNumber = existing.TaxExemptionNumber;
                 toUpdate.IsFlagged = existing.IsFlagged;
                 toUpdate.AcceptsMarketing = existing.AcceptsMarketing;
+                toUpdate.AcceptsMarketingUpdatedAtUtc = existing.AcceptsMarketingUpdatedAtUtc;
+                toUpdate.MarketingConsentSource = existing.MarketingConsentSource;
+                toUpdate.MarketingOptInLevel = existing.MarketingOptInLevel;
                 toUpdate.MemberKey = existing.MemberKey;
                 toUpdate.HasAccountTerms = existing.HasAccountTerms;
                 toUpdate.PaymentTermsDays = existing.PaymentTermsDays;
@@ -605,6 +921,11 @@ public class CustomerService(
         {
             // Publish "After" notification
             await notificationPublisher.PublishAsync(new CustomerSavedNotification(customer), ct);
+
+            if (shouldSendDoubleOptIn)
+            {
+                await PublishMarketingConfirmationNotificationAsync(customer, websiteUrl, ct);
+            }
 
             result.ResultObject = customer;
             result.AddSuccessMessage("Customer updated successfully");
@@ -1754,6 +2075,9 @@ public class CustomerService(
             Tags = customer.Tags,
             IsFlagged = customer.IsFlagged,
             AcceptsMarketing = customer.AcceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = customer.AcceptsMarketingUpdatedAtUtc,
+            MarketingConsentSource = customer.MarketingConsentSource,
+            MarketingOptInLevel = customer.MarketingOptInLevel,
             HasAccountTerms = customer.HasAccountTerms,
             PaymentTermsDays = customer.PaymentTermsDays,
             CreditLimit = customer.CreditLimit,
@@ -1848,6 +2172,97 @@ public class CustomerService(
         {
             return false;
         }
+    }
+
+    private async Task<(bool RequireDoubleOptIn, string? WebsiteUrl)> ResolveDoubleOptInSettingsAsync(CancellationToken ct)
+    {
+        var effectiveStoreSettingsService = storeSettingsService ?? serviceProvider?.GetService<IMerchelloStoreSettingsService>();
+        if (effectiveStoreSettingsService != null)
+        {
+            try
+            {
+                var runtime = await effectiveStoreSettingsService.GetRuntimeSettingsAsync(ct);
+                return (runtime.Checkout.RequireMarketingDoubleOptIn, runtime.Merchello.Store?.WebsiteUrl);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to resolve runtime store settings for marketing double opt-in.");
+            }
+        }
+
+        return (false, merchelloSettings?.Value.Store?.WebsiteUrl);
+    }
+
+    private async Task PublishMarketingConfirmationNotificationAsync(
+        Customer customer,
+        string? websiteUrl,
+        CancellationToken ct)
+    {
+        var protectorProvider = dataProtectionProvider ?? serviceProvider?.GetService<IDataProtectionProvider>();
+        if (protectorProvider == null)
+        {
+            logger.LogWarning(
+                "Skipping marketing double-opt-in confirmation email for customer {CustomerId} because IDataProtectionProvider is unavailable.",
+                customer.Id);
+            return;
+        }
+
+        try
+        {
+            var expiresUtc = DateTime.UtcNow.AddDays(MarketingConfirmationExpiryDays);
+            var payload = JsonSerializer.Serialize(new
+            {
+                customerId = customer.Id.ToString("D"),
+                email = customer.Email,
+                expiresUtc = expiresUtc.ToString("O", CultureInfo.InvariantCulture)
+            });
+
+            var protector = protectorProvider.CreateProtector(MarketingConfirmationProtectorPurpose);
+            var token = protector.Protect(payload);
+            var confirmationUrl = StoreUrlHelper.BuildStorefrontUrl(
+                websiteUrl,
+                $"/marketing/confirm?token={Uri.EscapeDataString(token)}");
+
+            await notificationPublisher.PublishAsync(
+                new CustomerMarketingConfirmationRequestedNotification(customer, token, confirmationUrl, expiresUtc),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to publish CustomerMarketingConfirmationRequestedNotification for customer {CustomerId}.",
+                customer.Id);
+        }
+    }
+
+    private static string? NormalizeConsentSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return null;
+        }
+
+        var trimmed = source.Trim();
+        return trimmed.Length > 100 ? trimmed[..100] : trimmed;
+    }
+
+    private static string? MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        var parts = email.Split('@');
+        if (parts.Length != 2 || parts[0].Length == 0)
+        {
+            return email;
+        }
+
+        var local = parts[0];
+        var visible = local.Length <= 2 ? local[..1] : local[..2];
+        return $"{visible}***@{parts[1]}";
     }
 
     private static AddressDto MapAddressToDto(Address address)

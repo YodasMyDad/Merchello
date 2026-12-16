@@ -1127,6 +1127,7 @@ export interface StoreConfigurationCheckoutDto {
   headingFontFamily: string;
   bodyFontFamily: string;
   billingPhoneRequired: boolean;
+  requireMarketingDoubleOptIn?: boolean;
   confirmationRedirectUrl?: string | null;
   customScriptUrl?: string | null;
   orderTerms: StoreConfigurationOrderTermsDto;

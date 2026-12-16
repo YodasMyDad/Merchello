@@ -1,3 +1,5 @@
+using Merchello.Core.Customers.Models;
+
 namespace Merchello.Core.Customers.Dtos;
 
 /// <summary>
@@ -47,6 +49,21 @@ public class CustomerListItemDto
     /// Whether the customer has opted in to receive marketing communications
     /// </summary>
     public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when marketing consent was last explicitly updated.
+    /// </summary>
+    public DateTime? AcceptsMarketingUpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// Source of the last marketing consent update (e.g., "checkout", "backoffice", "abandoned_checkout_unsubscribe").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
+    /// Opt-in confirmation level for marketing consent.
+    /// </summary>
+    public MarketingOptInLevel MarketingOptInLevel { get; set; }
 
     /// <summary>
     /// Whether this customer can order on account with payment terms

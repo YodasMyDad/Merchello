@@ -213,7 +213,7 @@ public class TaxTransactionLifecycleHandler(
             var priorRefundPayments = payments
                 .Where(p => p.Id != refundPayment.Id &&
                             p.PaymentSuccess &&
-                            p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                            p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
                 .ToList();
             var priorRefundedTotal = currencyService.Round(
                 priorRefundPayments.Sum(p => Math.Abs(p.Amount)),

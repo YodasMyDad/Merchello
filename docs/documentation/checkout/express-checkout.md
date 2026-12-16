@@ -76,7 +76,8 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
     },
     "billingAddress": null
   },
-  "providerData": null
+  "providerData": null,
+  "acceptsMarketing": null
 }
 
 // 200 OK (ExpressCheckoutResponseDto)
@@ -87,7 +88,7 @@ Drive express endpoints on `CheckoutPaymentsApiController` under `/api/merchello
 }
 ```
 
-`ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping.
+`ExpressCheckoutAddressDto` maps JSON `line1` / `line2` / `city` / `region` to C# `AddressOne` / `AddressTwo` / `TownCity` / `CountyState` for wallet SDK compatibility. When `billingAddress` is `null`, billing mirrors shipping. Optional `acceptsMarketing` (`bool?`) preserves existing session/customer marketing consent when omitted (`null`) and applies explicit opt-in or opt-out when supplied.
 
 ### Express Adapter Scripts
 

@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Po doručení objednávky",
     "reviewsTriggerOrderPaid": "Po zaplacení objednávky",
     "reviewsTriggerShipmentCreated": "Po vytvoření zásilky",
-    "tabReviews": "Recenze"
+    "tabReviews": "Recenze",
+    "requireMarketingDoubleOptInLabel": "Vyžadovat dvojité potvrzení marketingu",
+    "requireMarketingDoubleOptInDescription": "Volitelné. Pokud je povoleno, zákazníci přihlašující se k marketingu obdrží e-mail s potvrzovacím odkazem před aktivací odběru."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nová konfigurace e-mailu",

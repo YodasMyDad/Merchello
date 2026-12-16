@@ -396,6 +396,7 @@
     "lowStock": "Nízký stav skladu",
     "outOfStock": "Není skladem",
     "pastDue": "Po splatnosti",
-    "trialing": "Zkušební období"
+    "trialing": "Zkušební období",
+    "chargedBack": "Zpětně zaúčtováno"
   }
 }

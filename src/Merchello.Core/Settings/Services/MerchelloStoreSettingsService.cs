@@ -171,6 +171,7 @@ public class MerchelloStoreSettingsService(
         checkout.HeadingFontFamily = checkoutSection.HeadingFontFamily;
         checkout.BodyFontFamily = checkoutSection.BodyFontFamily;
         checkout.BillingPhoneRequired = checkoutSection.BillingPhoneRequired;
+        checkout.RequireMarketingDoubleOptIn = checkoutSection.RequireMarketingDoubleOptIn;
         checkout.ConfirmationRedirectUrl = checkoutSection.ConfirmationRedirectUrl;
         checkout.CustomScriptUrl = checkoutSection.CustomScriptUrl;
         checkout.OrderTerms ??= new OrderTermsSettings();
@@ -1111,6 +1112,7 @@ public class MerchelloStoreSettingsService(
                 HeadingFontFamily = checkout.HeadingFontFamily,
                 BodyFontFamily = checkout.BodyFontFamily,
                 BillingPhoneRequired = checkout.BillingPhoneRequired,
+                RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
                 ConfirmationRedirectUrl = checkout.ConfirmationRedirectUrl,
                 CustomScriptUrl = checkout.CustomScriptUrl,
                 OrderTerms = new StoreConfigurationOrderTermsDto
@@ -1838,6 +1840,7 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = string.IsNullOrWhiteSpace(checkout.HeadingFontFamily) ? "system-ui" : checkout.HeadingFontFamily,
             BodyFontFamily = string.IsNullOrWhiteSpace(checkout.BodyFontFamily) ? "system-ui" : checkout.BodyFontFamily,
             BillingPhoneRequired = checkout.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
             ConfirmationRedirectUrl = NullIfWhiteSpace(checkout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(checkout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings
@@ -2010,6 +2013,7 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = source.HeadingFontFamily,
             BodyFontFamily = source.BodyFontFamily,
             BillingPhoneRequired = source.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = source.RequireMarketingDoubleOptIn,
             ConfirmationRedirectUrl = source.ConfirmationRedirectUrl,
             OrderTerms = source.OrderTerms == null
                 ? null
@@ -2426,6 +2430,7 @@ public class MerchelloStoreSettingsService(
             HeadingFontFamily = string.IsNullOrWhiteSpace(baseCheckout.HeadingFontFamily) ? "system-ui" : baseCheckout.HeadingFontFamily,
             BodyFontFamily = string.IsNullOrWhiteSpace(baseCheckout.BodyFontFamily) ? "system-ui" : baseCheckout.BodyFontFamily,
             BillingPhoneRequired = baseCheckout.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = baseCheckout.RequireMarketingDoubleOptIn,
             ConfirmationRedirectUrl = NullIfWhiteSpace(baseCheckout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(baseCheckout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings

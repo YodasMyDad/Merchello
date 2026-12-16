@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "已验证买家",
   "reviews.viewPhoto": "查看评价照片",
   "reviews.wasHelpful": "这条评价有帮助吗？",
-  "reviews.writeReview": "写评价"
+  "reviews.writeReview": "写评价",
+  "checkout.marketingConfirmHeading": "确认您的订阅",
+  "checkout.marketingConfirmButton": "确认订阅",
+  "checkout.marketingConfirmedHeading": "订阅已确认",
+  "checkout.marketingConfirmFailedHeading": "无法确认订阅",
+  "account.marketingConfirmationPending": "个人资料已更新。请查收电子邮件以确认您的营销订阅。",
+  "account.marketingConfirmationPendingHint": "等待确认 — 请查收电子邮件以确认您的订阅。"
 }

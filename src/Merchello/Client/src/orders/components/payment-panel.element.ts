@@ -426,8 +426,10 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
   private _renderPayment(payment: PaymentDto): unknown {
     const isRefund = payment.paymentType === PaymentType.Refund ||
                      payment.paymentType === PaymentType.PartialRefund;
-    const isAuthorized = !isRefund && payment.isPaymentSuccessful && payment.captureStatus === PaymentCaptureStatus.Authorized;
-    const isVoided = !isRefund && payment.captureStatus === PaymentCaptureStatus.Voided;
+    const isChargeback = payment.paymentType === PaymentType.Chargeback;
+    const isDebit = isRefund || isChargeback;
+    const isAuthorized = !isDebit && payment.isPaymentSuccessful && payment.captureStatus === PaymentCaptureStatus.Authorized;
+    const isVoided = !isDebit && payment.captureStatus === PaymentCaptureStatus.Voided;
     const isFailed = !payment.isPaymentSuccessful && !isVoided;
     const isBusy = this._processingPaymentId === payment.id;
     const isCapturingInline = this._capturingPaymentId === payment.id;
@@ -442,19 +444,24 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       payment.paymentType === PaymentType.PartialRefund
         ? localizeTerm(this, "merchelloOrders_partialRefund", "Partial Refund")
         : localizeTerm(this, "merchelloOrders_fullRefund", "Full Refund");
-    const titleText = isRefund
-      ? `${refundTypeLabel}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
-      : (payment.paymentMethod ?? localizeTerm(this, "merchelloOrders_payment", "Payment"));
+    const chargebackLabel = localizeTerm(this, "merchelloOrders_chargeback", "Chargeback");
+    const titleText = isChargeback
+      ? `${chargebackLabel}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
+      : isRefund
+        ? `${refundTypeLabel}${payment.paymentMethod ? ` (${payment.paymentMethod})` : ""}`
+        : (payment.paymentMethod ?? localizeTerm(this, "merchelloOrders_payment", "Payment"));
     const refundLabel = localizeTerm(this, "merchelloOrders_refund", "Refund");
 
     return html`
-      <div class="payment-item ${isRefund ? 'refund' : ''} ${isFailed || isVoided ? 'failed' : ''} ${isAuthorized ? 'authorized-item' : ''} ${payment.isDisputed ? 'disputed-item' : ''}">
+      <div class="payment-item ${isDebit ? 'refund' : ''} ${isFailed || isVoided ? 'failed' : ''} ${isAuthorized ? 'authorized-item' : ''} ${payment.isDisputed || isChargeback ? 'disputed-item' : ''}">
         <div class="payment-main">
           <div class="payment-info">
             <div class="payment-method">
-              ${isRefund
-                ? html`<uui-icon name="icon-undo"></uui-icon>`
-                : html`<uui-icon name="icon-credit-card"></uui-icon>`}
+              ${isChargeback
+                ? html`<uui-icon name="icon-alert"></uui-icon>`
+                : isRefund
+                  ? html`<uui-icon name="icon-undo"></uui-icon>`
+                  : html`<uui-icon name="icon-credit-card"></uui-icon>`}
               <span>${titleText}</span>
               ${payment.paymentProviderAlias
                 ? html`<span class="provider-badge">${payment.paymentProviderAlias}</span>`
@@ -485,7 +492,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   : nothing}
             </div>
             <div class="payment-date">${formatDateTime(payment.dateCreated)}</div>
-            ${payment.dateCapturedUtc && !isRefund && payment.authorizedAmount != null
+            ${payment.dateCapturedUtc && !isDebit && payment.authorizedAmount != null
               ? html`<div class="payment-date">
                   ${localizeTerm(
                     this,
@@ -571,12 +578,12 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
           <div class="payment-amount-col">
-            <div class="payment-amount ${isRefund ? 'negative' : ''} ${isFailed || isVoided ? 'failed-amount' : ''}">
-              ${isRefund ? '-' : ''}${formatCurrency(Math.abs(payment.amount), payment.currencyCode, payment.currencySymbol)}
+            <div class="payment-amount ${isDebit ? 'negative' : ''} ${isFailed || isVoided ? 'failed-amount' : ''}">
+              ${isDebit ? '-' : ''}${formatCurrency(Math.abs(payment.amount), payment.currencyCode, payment.currencySymbol)}
             </div>
             ${isMultiCurrency && payment.amountInStoreCurrency != null && storeCurrencyCode
               ? html`<div class="payment-store-equivalent">
-                  ≈ ${isRefund ? '-' : ''}${formatCurrency(Math.abs(payment.amountInStoreCurrency), storeCurrencyCode, storeCurrencySymbol)}
+                  ≈ ${isDebit ? '-' : ''}${formatCurrency(Math.abs(payment.amountInStoreCurrency), storeCurrencyCode, storeCurrencySymbol)}
                 </div>`
               : nothing}
           </div>
@@ -603,7 +610,7 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </uui-button>
                 `
               : nothing}
-            ${this._canRefund && !isRefund && payment.isPaymentSuccessful && payment.refundableAmount > 0
+            ${this._canRefund && !isDebit && payment.isPaymentSuccessful && payment.refundableAmount > 0
               ? html`
                   <uui-button
                     look="secondary"
@@ -884,6 +891,19 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                         </div>
                       `
                     : nothing}
+                  ${(status.totalChargedBack ?? 0) > 0
+                    ? html`
+                        <div class="status-row">
+                          <span>${localizeTerm(this, "merchelloOrders_totalChargedBack", "Total Charged Back")}</span>
+                          <span class="status-amount-stack">
+                            <span class="negative">-${formatCurrency(status.totalChargedBack!, status.currencyCode, status.currencySymbol)}</span>
+                            ${isMultiCurrency && status.totalChargedBackInStoreCurrency != null
+                              ? html`<small class="status-store-equivalent">≈ -${formatCurrency(status.totalChargedBackInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                              : nothing}
+                          </span>
+                        </div>
+                      `
+                    : nothing}
                   ${status.creditDue > 0
                     ? html`
                         <div class="status-row total overpaid">
@@ -999,7 +1019,8 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
       color: #fff;
     }
 
-    .status-badge.unpaid {
+    .status-badge.unpaid,
+    .status-badge.charged-back {
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
     }

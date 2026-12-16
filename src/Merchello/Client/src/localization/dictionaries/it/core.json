@@ -396,6 +396,7 @@
     "lowStock": "Scorte basse",
     "outOfStock": "Esaurito",
     "pastDue": "Pagamento scaduto",
-    "trialing": "In prova"
+    "trialing": "In prova",
+    "chargedBack": "Stornato (Chargeback)"
   }
 }

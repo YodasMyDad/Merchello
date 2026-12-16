@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Додайте причину цього редагування...",
     "onlyVisibleToStaff": "Видно лише персоналу",
     "updateOrder": "Оновити замовлення",
-    "orderSectionHeading": "Замовлення: %0%"
+    "orderSectionHeading": "Замовлення: %0%",
+    "chargeback": "Чарджбек",
+    "totalChargedBack": "Усього за чарджбеками"
   },
   "merchelloDraftOrders": {
     "headline": "Чернетки замовлень і комерційні пропозиції",

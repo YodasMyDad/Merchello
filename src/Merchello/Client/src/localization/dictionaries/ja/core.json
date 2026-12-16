@@ -396,6 +396,7 @@
     "lowStock": "在庫わずか",
     "outOfStock": "在庫切れ",
     "pastDue": "支払期限超過",
-    "trialing": "トライアル中"
+    "trialing": "トライアル中",
+    "chargedBack": "チャージバック済み"
   }
 }

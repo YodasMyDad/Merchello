@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "この編集の理由を入力...",
     "onlyVisibleToStaff": "スタッフのみに表示",
     "updateOrder": "注文を更新",
-    "orderSectionHeading": "注文: %0%"
+    "orderSectionHeading": "注文: %0%",
+    "chargeback": "チャージバック",
+    "totalChargedBack": "チャージバック合計"
   },
   "merchelloDraftOrders": {
     "headline": "下書き注文・見積書",

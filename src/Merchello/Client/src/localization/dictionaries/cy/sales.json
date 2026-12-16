@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Ychwanegwch reswm dros y golygiad hwn...",
     "onlyVisibleToStaff": "Dim ond i staff y mae hyn yn weladwy",
     "updateOrder": "Diweddaru archeb",
-    "orderSectionHeading": "Archeb: %0%"
+    "orderSectionHeading": "Archeb: %0%",
+    "chargeback": "Ad-daliad banc",
+    "totalChargedBack": "Cyfanswm Ad-daliadau Banc"
   },
   "merchelloDraftOrders": {
     "headline": "Archebion Drafft a Dyfynbrisiau",

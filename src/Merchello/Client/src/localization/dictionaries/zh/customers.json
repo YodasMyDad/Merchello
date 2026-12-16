@@ -357,6 +357,11 @@
     "selectAllSegments": "全选分群",
     "onlyActiveSegmentsShown": "仅显示已启用的分群。",
     "availableCount": "%0% 个可用",
-    "noActiveSegmentsAvailable": "暂无可用的已启用分群。"
+    "noActiveSegmentsAvailable": "暂无可用的已启用分群。",
+    "marketingOptInSingle": "单次同意",
+    "marketingOptInConfirmed": "已确认同意",
+    "marketingOptInPending": "等待确认",
+    "marketingConsentSource": "来源",
+    "marketingConsentUpdated": "更新时间"
   }
 }

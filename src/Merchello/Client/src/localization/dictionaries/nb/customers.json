@@ -357,6 +357,11 @@
     "selectAllSegments": "Velg alle segmenter",
     "onlyActiveSegmentsShown": "Bare aktive segmenter vises.",
     "availableCount": "%0% tilgjengelig",
-    "noActiveSegmentsAvailable": "Ingen aktive segmenter tilgjengelig."
+    "noActiveSegmentsAvailable": "Ingen aktive segmenter tilgjengelig.",
+    "marketingOptInSingle": "Enkel påmelding",
+    "marketingOptInConfirmed": "Bekreftet påmelding",
+    "marketingOptInPending": "Avventer bekreftelse",
+    "marketingConsentSource": "Kilde",
+    "marketingConsentUpdated": "Oppdatert"
   }
 }

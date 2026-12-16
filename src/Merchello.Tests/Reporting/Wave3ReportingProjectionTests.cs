@@ -72,10 +72,12 @@ public class Wave3ReportingProjectionTests
         var domesticRefund = builder.CreatePayment(domestic, amount: -30m, currencyCode: "USD");
         domesticRefund.PaymentType = PaymentType.PartialRefund;
         domesticRefund.PaymentSuccess = true;
+        domesticRefund.DateCreated = domestic.DateCreated;
 
         var failedRefund = builder.CreatePayment(domestic, amount: -50m, currencyCode: "USD");
         failedRefund.PaymentType = PaymentType.Refund;
         failedRefund.PaymentSuccess = false;
+        failedRefund.DateCreated = domestic.DateCreated;
 
         // 2. Multi-currency invoice (EUR in USD store, rate 1.25 -> 1 EUR = 1.25 USD)
         var eurInvoice = builder.CreateInvoice(customerEmail: "euro@test.com", total: 120m);
@@ -102,6 +104,7 @@ public class Wave3ReportingProjectionTests
         eurRefund.AmountInStoreCurrency = -25m;
         eurRefund.PaymentType = PaymentType.PartialRefund;
         eurRefund.PaymentSuccess = true;
+        eurRefund.DateCreated = eurInvoice.DateCreated;
 
         // 3. Cancelled & deleted invoices in current period (must be ignored)
         var cancelled = builder.CreateInvoice(customerEmail: "cancelled@test.com", total: 500m);

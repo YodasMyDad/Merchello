@@ -357,6 +357,11 @@
     "selectAllSegments": "Chọn tất cả phân khúc",
     "onlyActiveSegmentsShown": "Chỉ hiển thị các phân khúc đang hoạt động.",
     "availableCount": "%0% khả dụng",
-    "noActiveSegmentsAvailable": "Không có phân khúc nào đang hoạt động."
+    "noActiveSegmentsAvailable": "Không có phân khúc nào đang hoạt động.",
+    "marketingOptInSingle": "Đăng ký một bước",
+    "marketingOptInConfirmed": "Đã xác nhận đăng ký",
+    "marketingOptInPending": "Đang chờ xác nhận",
+    "marketingConsentSource": "Nguồn",
+    "marketingConsentUpdated": "Đã cập nhật"
   }
 }

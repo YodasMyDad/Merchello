@@ -396,6 +396,7 @@
     "lowStock": "Geringer Bestand",
     "outOfStock": "Nicht auf Lager",
     "pastDue": "Überfällig",
-    "trialing": "Testphase"
+    "trialing": "Testphase",
+    "chargedBack": "Rückgebucht"
   }
 }

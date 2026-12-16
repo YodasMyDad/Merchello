@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Sipariş teslim edildiğinde",
     "reviewsTriggerOrderPaid": "Sipariş ödendiğinde",
     "reviewsTriggerShipmentCreated": "Gönderi oluşturulduğunda",
-    "tabReviews": "Yorumlar"
+    "tabReviews": "Yorumlar",
+    "requireMarketingDoubleOptInLabel": "Pazarlama İçin Çift Onay (Double Opt-In) İste",
+    "requireMarketingDoubleOptInDescription": "İsteğe bağlı. Etkinleştirildiğinde, pazarlama iletişimi seçen müşterilere abonelikleri etkinleştirilmeden önce e-posta ile doğrulama bağlantısı gönderilir."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Yeni E-posta Yapılandırması",

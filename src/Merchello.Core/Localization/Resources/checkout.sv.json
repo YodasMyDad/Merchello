@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Verifierad köpare",
   "reviews.viewPhoto": "Visa recensionsbild",
   "reviews.wasHelpful": "Var detta hjälpsamt?",
-  "reviews.writeReview": "Skriv en recension"
+  "reviews.writeReview": "Skriv en recension",
+  "checkout.marketingConfirmHeading": "Bekräfta din prenumeration",
+  "checkout.marketingConfirmButton": "Bekräfta prenumeration",
+  "checkout.marketingConfirmedHeading": "Prenumeration bekräftad",
+  "checkout.marketingConfirmFailedHeading": "Kunde inte bekräfta prenumerationen",
+  "account.marketingConfirmationPending": "Profil uppdaterad. Kontrollera din e-post för att bekräfta din marknadsföringsprenumeration.",
+  "account.marketingConfirmationPendingHint": "Bekräftelse väntar — kontrollera din e-post för att bekräfta din prenumeration."
 }

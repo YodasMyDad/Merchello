@@ -275,7 +275,7 @@ public class GdprTableClassificationCompletenessTests
         ["Baskets"] = "BillingAddress ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson LineItems ProtectedExtendedDataJson ShippingAddress TaxEstimationReason",
         ["CustomerAddresses"] = "AddressOne AddressTwo Company Country CountryCode CountyState CountyStateCode Label Name Phone PostalCode TownCity",
         ["CustomerSegmentMembers"] = "Notes",
-        ["Customers"] = "AnonymizedBy Email ExtendedData FirstName LastName Notes Phone PreferredCulture TagsJson TaxExemptionNumber",
+        ["Customers"] = "AnonymizedBy Email ExtendedData FirstName LastName MarketingConsentSource Notes Phone PreferredCulture TagsJson TaxExemptionNumber",
         ["DataSyncIssues"] = "AutoFixCode Code EntityKey Field Message RawValue SuggestedValue",
         ["DataSyncRunRecords"] = "EntityKind ExternalKey",
         ["DataSyncRuns"] = "ErrorMessage ErrorReportFilePath InputFileName InputFilePath OptionsJson OutputFileName OutputFilePath RedirectMapFilePath RequestedByUserId RequestedByUserName SourceAdapterAlias StageMessage SummaryJson",

@@ -91,6 +91,24 @@ public class Customer
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// UTC timestamp when <see cref="AcceptsMarketing"/> or <see cref="MarketingOptInLevel"/>
+    /// was last explicitly updated (GDPR / PECR consent audit trail).
+    /// Null for legacy rows created before consent auditing was tracked.
+    /// </summary>
+    public DateTime? AcceptsMarketingUpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// Source of the last marketing consent update (e.g., "checkout", "express_checkout",
+    /// "account_portal", "backoffice", "abandoned_checkout_unsubscribe", "double_opt_in_confirmation").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
+    /// Opt-in confirmation level for marketing communications (SingleOptIn, ConfirmedOptIn, PendingConfirmation, or Unknown).
+    /// </summary>
+    public MarketingOptInLevel MarketingOptInLevel { get; set; } = MarketingOptInLevel.Unknown;
+
+    /// <summary>
     /// Whether this customer can order on account with payment terms.
     /// When true, invoices will have DueDate set based on PaymentTermsDays.
     /// </summary>

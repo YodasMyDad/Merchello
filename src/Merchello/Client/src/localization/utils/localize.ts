@@ -218,6 +218,8 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   refunded: "merchelloStatus_refunded",
   "partially refunded": "merchelloStatus_partiallyRefunded",
   "partially-refunded": "merchelloStatus_partiallyRefunded",
+  "charged back": "merchelloStatus_chargedBack",
+  "charged-back": "merchelloStatus_chargedBack",
   "payment failed": "merchelloStatus_paymentFailed",
   failed: "merchelloStatus_failed",
   authorized: "merchelloStatus_authorised",

@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Quando l'ordine viene consegnato",
     "reviewsTriggerOrderPaid": "Quando l'ordine viene pagato",
     "reviewsTriggerShipmentCreated": "Quando viene creata la spedizione",
-    "tabReviews": "Recensioni"
+    "tabReviews": "Recensioni",
+    "requireMarketingDoubleOptInLabel": "Richiedi doppio opt-in marketing",
+    "requireMarketingDoubleOptInDescription": "Opzionale. Se abilitato, i clienti che aderiscono al marketing ricevono un link di conferma via e-mail prima dell'attivazione dell'iscrizione."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nuova configurazione email",

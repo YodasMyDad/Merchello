@@ -1071,6 +1071,11 @@ public class SavedPaymentMethodService(
                 return "This invoice has been refunded and cannot accept new payments.";
             }
 
+            if (statusDetails.Status == InvoicePaymentStatus.ChargedBack)
+            {
+                return "This invoice has been charged back and cannot accept new payments.";
+            }
+
             if (statusDetails.Status == InvoicePaymentStatus.Paid &&
                 (state.Total > 0m || state.Payments.Count > 0))
             {
@@ -1094,7 +1099,15 @@ public class SavedPaymentMethodService(
         var totalRefunded = state.Payments
             .Where(p => p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)
             .Sum(p => Math.Abs(p.Amount));
-        var netPayment = totalPaid - totalRefunded;
+        var totalChargedBack = state.Payments
+            .Where(p => p.PaymentType == PaymentType.Chargeback)
+            .Sum(p => Math.Abs(p.Amount));
+        var netPayment = totalPaid - totalRefunded - totalChargedBack;
+
+        if (totalChargedBack > 0m && netPayment <= 0m)
+        {
+            return "This invoice has been charged back and cannot accept new payments.";
+        }
 
         if (totalRefunded > 0m && netPayment <= 0m)
         {

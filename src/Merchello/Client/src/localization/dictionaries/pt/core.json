@@ -396,6 +396,7 @@
     "lowStock": "Stock baixo",
     "outOfStock": "Sem stock",
     "pastDue": "Vencido",
-    "trialing": "Em período experimental"
+    "trialing": "Em período experimental",
+    "chargedBack": "Estornado (Chargeback)"
   }
 }

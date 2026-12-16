@@ -1894,7 +1894,8 @@ public class CheckoutApiController(
             Shipping = basket.ShippingAddress ?? new Address(),
             SameAsBilling = string.IsNullOrWhiteSpace(basket.ShippingAddress?.AddressOne) ||
                             string.Equals(basket.BillingAddress?.AddressOne, basket.ShippingAddress?.AddressOne, StringComparison.OrdinalIgnoreCase),
-            AcceptsMarketing = false
+            PreserveExistingMarketingPreference = true,
+            HasExplicitMarketingPreference = false
         }, ct);
 
         EnsureBasketCookie(basket);

@@ -357,6 +357,11 @@
     "selectAllSegments": "Odaberi sve segmente",
     "onlyActiveSegmentsShown": "Prikazani su samo aktivni segmenti.",
     "availableCount": "%0% dostupno",
-    "noActiveSegmentsAvailable": "Nema dostupnih aktivnih segmenata."
+    "noActiveSegmentsAvailable": "Nema dostupnih aktivnih segmenata.",
+    "marketingOptInSingle": "Jednostruka prijava",
+    "marketingOptInConfirmed": "Potvrđena prijava",
+    "marketingOptInPending": "Čeka potvrdu",
+    "marketingConsentSource": "Izvor",
+    "marketingConsentUpdated": "Ažurirano"
   }
 }

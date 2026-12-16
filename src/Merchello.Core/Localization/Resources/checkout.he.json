@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "רוכש מאומת",
   "reviews.viewPhoto": "צפה בתמונת הביקורת",
   "reviews.wasHelpful": "האם הביקורת הועילה?",
-  "reviews.writeReview": "כתיבת ביקורת"
+  "reviews.writeReview": "כתיבת ביקורת",
+  "checkout.marketingConfirmHeading": "אשר את המנוי שלך",
+  "checkout.marketingConfirmButton": "אשר מנוי",
+  "checkout.marketingConfirmedHeading": "המנוי אומת",
+  "checkout.marketingConfirmFailedHeading": "לא ניתן לאמת את המנוי",
+  "account.marketingConfirmationPending": "הפרופיל עודכן. בדוק את הדוא\"ל שלך כדי לאמת את מנוי השיווק.",
+  "account.marketingConfirmationPendingHint": "ממתין לאימות — בדוק את הדוא\"ל שלך כדי לאמת את המנוי."
 }

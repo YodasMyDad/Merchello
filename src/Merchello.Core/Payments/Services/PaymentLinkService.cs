@@ -102,9 +102,9 @@ public class PaymentLinkService(
                 CurrencyCode = invoice.CurrencyCode
             });
 
-            if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+            if (paymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
             {
-                crudResult.AddErrorMessage("Cannot create payment link for an already paid or refunded invoice.");
+                crudResult.AddErrorMessage("Cannot create payment link for an already paid, refunded, or charged back invoice.");
                 return;
             }
 
@@ -206,9 +206,9 @@ public class PaymentLinkService(
                         CurrencyCode = trackedInvoice.CurrencyCode
                     });
 
-                    if (latestPaymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+                    if (latestPaymentDetails.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
                     {
-                        return "Cannot create payment link for an already paid or refunded invoice.";
+                        return "Cannot create payment link for an already paid, refunded, or charged back invoice.";
                     }
 
                     if (latestPaymentDetails.Status == InvoicePaymentStatus.Authorized ||
@@ -341,7 +341,7 @@ public class PaymentLinkService(
         });
 
         var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
-        var isRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded;
+        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack;
 
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);

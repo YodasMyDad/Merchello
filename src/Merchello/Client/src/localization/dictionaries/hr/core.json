@@ -396,6 +396,7 @@
     "lowStock": "Niska zaliha",
     "outOfStock": "Nema na zalihi",
     "pastDue": "Prekoračeno dospijeće",
-    "trialing": "Probno razdoblje"
+    "trialing": "Probno razdoblje",
+    "chargedBack": "Povrat terećenja"
   }
 }

@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Prynwr Dilys",
   "reviews.viewPhoto": "Gweld llun yr adolygiad",
   "reviews.wasHelpful": "A oedd hyn yn ddefnyddiol?",
-  "reviews.writeReview": "Ysgrifennu Adolygiad"
+  "reviews.writeReview": "Ysgrifennu Adolygiad",
+  "checkout.marketingConfirmHeading": "Cadarnhewch eich tanysgrifiad",
+  "checkout.marketingConfirmButton": "Cadarnhau tanysgrifiad",
+  "checkout.marketingConfirmedHeading": "Tanysgrifiad wedi'i gadarnhau",
+  "checkout.marketingConfirmFailedHeading": "Methu cadarnhau tanysgrifiad",
+  "account.marketingConfirmationPending": "Proffil wedi'i ddiweddaru. Gwiriwch eich e-bost i gadarnhau eich tanysgrifiad marchnata.",
+  "account.marketingConfirmationPendingHint": "Cadarnhad yn yr arfaeth — gwiriwch eich e-bost i gadarnhau eich tanysgrifiad."
 }

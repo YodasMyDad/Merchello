@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Коли замовлення доставлено",
     "reviewsTriggerOrderPaid": "Коли замовлення оплачено",
     "reviewsTriggerShipmentCreated": "Коли створено відправлення",
-    "tabReviews": "Відгуки"
+    "tabReviews": "Відгуки",
+    "requireMarketingDoubleOptInLabel": "Вимагати подвійне підтвердження маркетингу",
+    "requireMarketingDoubleOptInDescription": "Необов'язково. Якщо ввімкнено, клієнти, які підписуються на маркетинг, отримують лист із посиланням підтвердження перед активацією підписки."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Нова конфігурація листа",

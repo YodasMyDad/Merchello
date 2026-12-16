@@ -367,10 +367,10 @@ public class OrderConfirmationService(
                         p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
             .Sum(p => Math.Abs(p.Amount)) ?? 0m;
 
-        if (totalRefunded >= invoice.Total)
-        {
-            return InvoicePaymentStatus.Refunded;
-        }
+        var totalChargedBack = invoice.Payments?
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Chargeback)
+            .Sum(p => Math.Abs(p.Amount)) ?? 0m;
 
         var totalPaid = invoice.Payments?
             .Where(p => p.PaymentSuccess &&
@@ -384,7 +384,17 @@ public class OrderConfirmationService(
                         p.CaptureStatus == PaymentCaptureStatus.Authorized)
             .Sum(p => p.Amount) ?? 0m;
 
-        var netPaid = totalPaid - totalRefunded;
+        var netPaid = totalPaid - totalRefunded - totalChargedBack;
+        if (totalChargedBack > 0m && netPaid <= 0m)
+        {
+            return InvoicePaymentStatus.ChargedBack;
+        }
+
+        if (totalRefunded >= invoice.Total || (totalRefunded > 0m && netPaid <= 0m))
+        {
+            return InvoicePaymentStatus.Refunded;
+        }
+
         if (netPaid >= invoice.Total)
         {
             return InvoicePaymentStatus.Paid;

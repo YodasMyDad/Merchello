@@ -605,6 +605,15 @@ public class CheckoutExpressPaymentService(
             }
 
             var requiresShipping = guardService.BasketRequiresShipping(basket);
+            var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+            var effectiveAcceptsMarketing = request.AcceptsMarketing ?? existingSession.AcceptsMarketing;
+            var hasExplicitExpressMarketing = request.AcceptsMarketing.HasValue
+                ? true
+                : (existingSession.HasExplicitMarketingPreference ?? false);
+            var preserveExistingMarketing = !request.AcceptsMarketing.HasValue;
+            var expressMarketingSource = request.AcceptsMarketing.HasValue
+                ? Constants.MarketingConsentSources.ExpressCheckout
+                : existingSession.MarketingConsentSource;
             Dictionary<Guid, string> shippingSelections = [];
 
             if (requiresShipping)
@@ -620,7 +629,9 @@ public class CheckoutExpressPaymentService(
                     BillingAddress = billingAddress,
                     ShippingAddress = effectiveShippingAddress,
                     ShippingSameAsBilling = sameAsBilling,
-                    AcceptsMarketing = false,
+                    AcceptsMarketing = effectiveAcceptsMarketing,
+                    HasExplicitMarketingPreference = hasExplicitExpressMarketing,
+                    MarketingConsentSource = expressMarketingSource,
                     CurrentStep = CheckoutStep.Shipping
                 };
 
@@ -677,7 +688,6 @@ public class CheckoutExpressPaymentService(
                     });
                 }
 
-                var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
                 var requestedShippingKey = request.ProviderData != null &&
                                            request.ProviderData.TryGetValue("selectedShippingKey", out var rawSelectedKey) &&
                                            !string.IsNullOrWhiteSpace(rawSelectedKey)
@@ -761,7 +771,11 @@ public class CheckoutExpressPaymentService(
                     BasketId = basket.Id,
                     Billing = billingAddress,
                     Shipping = sameAsBilling ? null : shippingAddress,
-                    SameAsBilling = sameAsBilling
+                    SameAsBilling = sameAsBilling,
+                    AcceptsMarketing = effectiveAcceptsMarketing,
+                    PreserveExistingMarketingPreference = preserveExistingMarketing,
+                    HasExplicitMarketingPreference = hasExplicitExpressMarketing,
+                    MarketingConsentSource = expressMarketingSource
                 }, cancellationToken);
 
                 await checkoutSessionService.SaveShippingSelectionsAsync(new SaveSessionShippingSelectionsParameters
@@ -782,7 +796,11 @@ public class CheckoutExpressPaymentService(
                     BasketId = basket.Id,
                     Billing = billingAddress,
                     Shipping = billingAddress,
-                    SameAsBilling = true
+                    SameAsBilling = true,
+                    AcceptsMarketing = effectiveAcceptsMarketing,
+                    PreserveExistingMarketingPreference = preserveExistingMarketing,
+                    HasExplicitMarketingPreference = hasExplicitExpressMarketing,
+                    MarketingConsentSource = expressMarketingSource
                 }, cancellationToken);
             }
 

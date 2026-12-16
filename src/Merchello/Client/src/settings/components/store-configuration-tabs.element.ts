@@ -1066,6 +1066,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "headingFontFamily", value: [configuration.checkout.headingFontFamily] },
       { alias: "bodyFontFamily", value: [configuration.checkout.bodyFontFamily] },
       { alias: "billingPhoneRequired", value: configuration.checkout.billingPhoneRequired },
+      { alias: "requireMarketingDoubleOptIn", value: configuration.checkout.requireMarketingDoubleOptIn ?? false },
       { alias: "confirmationRedirectUrl", value: configuration.checkout.confirmationRedirectUrl ?? "" },
       { alias: "customScriptUrl", value: configuration.checkout.customScriptUrl ?? "" },
       { alias: "orderTermsShowCheckbox", value: configuration.checkout.orderTerms.showCheckbox },
@@ -1097,6 +1098,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         billingPhoneRequired: this._getBooleanFromPropertyValue(
           values.billingPhoneRequired,
           this._configuration.checkout.billingPhoneRequired,
+        ),
+        requireMarketingDoubleOptIn: this._getBooleanFromPropertyValue(
+          values.requireMarketingDoubleOptIn,
+          this._configuration.checkout.requireMarketingDoubleOptIn ?? false,
         ),
         confirmationRedirectUrl: this._getStringOrNullFromPropertyValue(values.confirmationRedirectUrl),
         customScriptUrl: this._getStringOrNullFromPropertyValue(values.customScriptUrl),
@@ -2124,6 +2129,20 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_billingPhoneRequiredDescription",
               "Require a phone number in the billing address form.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+          </umb-property>
+          <umb-property
+            alias="requireMarketingDoubleOptIn"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_requireMarketingDoubleOptInLabel",
+              "Require Marketing Double Opt-In",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_requireMarketingDoubleOptInDescription",
+              "Optional. When enabled, customers who opt in to marketing receive a confirmation email link before their subscription is activated.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
           </umb-property>

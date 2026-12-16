@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "購入確認済み",
   "reviews.viewPhoto": "レビュー写真を表示",
   "reviews.wasHelpful": "このレビューは参考になりましたか？",
-  "reviews.writeReview": "レビューを書く"
+  "reviews.writeReview": "レビューを書く",
+  "checkout.marketingConfirmHeading": "購読を確認してください",
+  "checkout.marketingConfirmButton": "購読を確認する",
+  "checkout.marketingConfirmedHeading": "購読が確認されました",
+  "checkout.marketingConfirmFailedHeading": "購読を確認できませんでした",
+  "account.marketingConfirmationPending": "プロフィールを更新しました。メールをご確認のうえ、マーケティング購読を確定してください。",
+  "account.marketingConfirmationPendingHint": "確認待ち — メールをご確認のうえ、購読を確定してください。"
 }

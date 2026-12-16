@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "כאשר ההזמנה נמסרה",
     "reviewsTriggerOrderPaid": "כאשר ההזמנה שולמה",
     "reviewsTriggerShipmentCreated": "כאשר המשלוח נוצר",
-    "tabReviews": "ביקורות"
+    "tabReviews": "ביקורות",
+    "requireMarketingDoubleOptInLabel": "דרוש אימות כפול לשיווק",
+    "requireMarketingDoubleOptInDescription": "אופציונלי. כאשר מופעל, לקוחות שנרשמים לדיוור שיווקי מקבלים קישור אימות בדוא\"ל לפני הפעלת המנוי."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "הגדרת דוא\"ל חדשה",

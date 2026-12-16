@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "添加此次编辑的原因...",
     "onlyVisibleToStaff": "仅对员工可见",
     "updateOrder": "更新订单",
-    "orderSectionHeading": "订单：%0%"
+    "orderSectionHeading": "订单：%0%",
+    "chargeback": "拒付",
+    "totalChargedBack": "拒付总额"
   },
   "merchelloDraftOrders": {
     "headline": "草稿订单与报价单",

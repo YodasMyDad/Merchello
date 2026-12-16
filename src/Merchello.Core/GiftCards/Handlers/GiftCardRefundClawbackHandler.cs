@@ -34,13 +34,15 @@ public class GiftCardRefundClawbackHandler(
     IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<PaymentRefundedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
-      INotificationAsyncHandler<PaymentDisputeOpenedNotification>
+      INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
+      INotificationAsyncHandler<PaymentDisputeResolvedNotification>
 {
     private enum ClawbackTrigger
     {
         Refund,
         Cancellation,
-        Dispute
+        Dispute,
+        ChargebackLost
     }
 
     public Task HandleAsync(PaymentRefundedNotification notification, CancellationToken cancellationToken)
@@ -51,6 +53,16 @@ public class GiftCardRefundClawbackHandler(
 
     public Task HandleAsync(PaymentDisputeOpenedNotification notification, CancellationToken cancellationToken)
         => HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.Dispute, cancellationToken);
+
+    public Task HandleAsync(PaymentDisputeResolvedNotification notification, CancellationToken cancellationToken)
+    {
+        if (!string.Equals(notification.Outcome?.Trim(), "lost", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+
+        return HandleClawbackAsync(notification.Payment.InvoiceId, ClawbackTrigger.ChargebackLost, cancellationToken);
+    }
 
     private async Task HandleClawbackAsync(
         Guid invoiceId,
@@ -131,6 +143,7 @@ public class GiftCardRefundClawbackHandler(
                 {
                     ClawbackTrigger.Cancellation => "Purchasing invoice was cancelled",
                     ClawbackTrigger.Dispute => "Payment dispute opened on purchasing invoice",
+                    ClawbackTrigger.ChargebackLost => "Chargeback lost on purchasing invoice",
                     _ => suspendOnly
                         ? "Partial refund affected purchased gift card value on purchasing invoice"
                         : "Purchasing invoice was refunded"

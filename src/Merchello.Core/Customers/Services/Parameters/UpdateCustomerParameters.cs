@@ -1,3 +1,5 @@
+using Merchello.Core.Customers.Models;
+
 namespace Merchello.Core.Customers.Services.Parameters;
 
 /// <summary>
@@ -75,6 +77,22 @@ public class UpdateCustomerParameters
     /// Whether the customer accepts marketing. Null = unchanged.
     /// </summary>
     public bool? AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Optional audit source for marketing consent changes (e.g., "backoffice", "account_portal").
+    /// </summary>
+    public string? MarketingConsentSource { get; set; }
+
+    /// <summary>
+    /// Optional explicit opt-in level when updating marketing consent.
+    /// </summary>
+    public MarketingOptInLevel? MarketingOptInLevel { get; set; }
+
+    /// <summary>
+    /// When true and the store requires marketing double opt-in, opting in via this update
+    /// records PendingConfirmation and triggers a confirmation email.
+    /// </summary>
+    public bool HonorDoubleOptIn { get; set; }
 
     /// <summary>
     /// Whether this customer can order on account with payment terms. Null = unchanged.

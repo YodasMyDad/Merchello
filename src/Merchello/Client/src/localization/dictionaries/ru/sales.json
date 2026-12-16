@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Укажите причину этого изменения...",
     "onlyVisibleToStaff": "Видно только сотрудникам",
     "updateOrder": "Обновить заказ",
-    "orderSectionHeading": "Заказ: %0%"
+    "orderSectionHeading": "Заказ: %0%",
+    "chargeback": "Чарджбэк",
+    "totalChargedBack": "Всего по чарджбэкам"
   },
   "merchelloDraftOrders": {
     "headline": "Черновики заказов и коммерческие предложения",

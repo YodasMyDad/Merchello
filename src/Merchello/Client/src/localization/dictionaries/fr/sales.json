@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Ajouter un motif pour cette modification...",
     "onlyVisibleToStaff": "Visible uniquement par le personnel",
     "updateOrder": "Mettre à jour la commande",
-    "orderSectionHeading": "Commande : %0%"
+    "orderSectionHeading": "Commande : %0%",
+    "chargeback": "Rétrofacturation",
+    "totalChargedBack": "Total rétrofacturé"
   },
   "merchelloDraftOrders": {
     "headline": "Commandes brouillons et devis",

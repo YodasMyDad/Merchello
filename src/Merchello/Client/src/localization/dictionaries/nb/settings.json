@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Når ordren er levert",
     "reviewsTriggerOrderPaid": "Når ordren er betalt",
     "reviewsTriggerShipmentCreated": "Når forsendelsen er opprettet",
-    "tabReviews": "Anmeldelser"
+    "tabReviews": "Anmeldelser",
+    "requireMarketingDoubleOptInLabel": "Krev dobbelt samtykke for markedsføring",
+    "requireMarketingDoubleOptInDescription": "Valgfritt. Når aktivert mottar kunder som melder seg på markedsføring en bekreftelseslenke på e-post før abonnementet aktiveres."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Ny e-postkonfigurasjon",

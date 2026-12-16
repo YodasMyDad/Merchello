@@ -30,7 +30,7 @@ Configure the appropriate URL in your [payment provider's](../payments/payment-p
   - `PaymentCompleted` (`0`): records payment (honoring `Authorized` vs `Captured`, transitioning authorizations to captured, backfilling async settlement/risk data) and publishes deferred invoice/order notifications.
   - `PaymentFailed` (`1`) / `PaymentCancelled` (`2`): reconciles via `RecordPaymentFailureAsync`.
   - `RefundCompleted` (`3`): reconciles external gateway refunds via `RecordWebhookRefundAsync`.
-  - `DisputeOpened` (`4`) / `DisputeResolved` (`5`): reconciles chargebacks via `RecordPaymentDisputeAsync` (`DisputeOpened` places unshipped orders `OnHold`).
+  - `DisputeOpened` (`4`) / `DisputeResolved` (`5`): reconciles chargebacks via `RecordPaymentDisputeAsync` (`DisputeOpened` places unshipped orders `OnHold`; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` ledger debit and updates `InvoicePaymentStatus` to `ChargedBack` or `PartiallyPaid`).
   - `Unknown` (`6`): logged and acknowledged cleanly without mutating state.
   - **Subscription lifecycle (`100`–`107`):** `SubscriptionCreated` (`100`), `SubscriptionRenewed` (`101`), `SubscriptionPaymentFailed` (`102`), `SubscriptionCancelled` (`103`), `SubscriptionPaused` (`104`), `SubscriptionResumed` (`105`), `SubscriptionEnded` (`106`), and `SubscriptionTrialEnding` (`107`) — reconciled idempotently through `ISubscriptionService` (`ProcessRenewalWebhookAsync`, `ProcessPaymentFailedWebhookAsync`, `ProcessStatusWebhookAsync`).
 

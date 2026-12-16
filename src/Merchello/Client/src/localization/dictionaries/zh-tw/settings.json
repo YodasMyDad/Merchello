@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "訂單送達時",
     "reviewsTriggerOrderPaid": "訂單付款時",
     "reviewsTriggerShipmentCreated": "建立出貨時",
-    "tabReviews": "評論"
+    "tabReviews": "評論",
+    "requireMarketingDoubleOptInLabel": "要求行銷雙重確認 (Double Opt-In)",
+    "requireMarketingDoubleOptInDescription": "選用。啟用後，選擇接收行銷電子郵件的客戶將在訂閱生效前收到一封確認連結郵件。"
   },
   "merchelloEmail": {
     "newEmailConfiguration": "新增電子郵件設定",

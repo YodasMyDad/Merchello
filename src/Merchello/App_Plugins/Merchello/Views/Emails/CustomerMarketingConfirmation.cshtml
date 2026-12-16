@@ -1,0 +1,67 @@
+@using System.Globalization
+@using Merchello.Core.Email.Models
+@using Merchello.Core.Notifications.CustomerNotifications
+@using Merchello.Email.Extensions
+@model EmailModel<CustomerMarketingConfirmationRequestedNotification>
+@{
+    var n = Model.Notification;
+    var greeting = !string.IsNullOrWhiteSpace(n.CustomerName)
+        ? $"Hi {n.CustomerName},"
+        : "Hi there,";
+    var storeName = !string.IsNullOrWhiteSpace(Model.Store.Name)
+        ? Model.Store.Name
+        : "our store";
+}
+
+@Html.Mjml().EmailStart(
+    $"Confirm your subscription to {storeName}",
+    $"Please confirm that you would like to receive marketing emails from {storeName}")
+
+@Html.Mjml().Header(Model.Store)
+
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Heading("Confirm Your Subscription")
+    @Html.Mjml().Text(greeting)
+    <mj-text>
+      Thank you for signing up for updates from @storeName. Please click the button below to confirm that you would like to receive marketing communications from us.
+    </mj-text>
+    <mj-text color="#666666">
+      This confirmation link is valid until <strong>@n.ExpiresUtc.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture) UTC</strong>.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.ConfirmationUrl))
+{
+<mj-section>
+  <mj-column>
+    @Html.Mjml().Button("Confirm Subscription", n.ConfirmationUrl)
+  </mj-column>
+</mj-section>
+}
+
+<mj-section>
+  <mj-column>
+    <mj-text font-size="12px" color="#666666">
+      If you didn't request to receive marketing emails, you can safely ignore this message and you will not be subscribed.
+    </mj-text>
+  </mj-column>
+</mj-section>
+
+@if (!string.IsNullOrWhiteSpace(n.ConfirmationUrl))
+{
+<mj-section>
+  <mj-column>
+    <mj-text font-size="11px" color="#999999">
+      If the button above doesn't work, copy and paste this link into your browser:
+    </mj-text>
+    <mj-text font-size="11px" color="#666666">
+      <a href="@n.ConfirmationUrl" style="color: #666666; word-break: break-all;">@n.ConfirmationUrl</a>
+    </mj-text>
+  </mj-column>
+</mj-section>
+}
+
+@Html.Mjml().Footer(Model.Store)
+@Html.Mjml().EmailEnd()

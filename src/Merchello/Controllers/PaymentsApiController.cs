@@ -69,10 +69,10 @@ public class PaymentsApiController(
 
         var payments = await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken);
 
-        // Return top-level payments plus any orphan refunds not attached to a parent payment
+        // Return top-level payments plus any orphan refunds/chargebacks not attached to a parent payment
         var topLevelPayments = payments.Where(p =>
             p.PaymentType == PaymentType.Payment ||
-            (p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund && !p.ParentPaymentId.HasValue));
+            (p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback && !p.ParentPaymentId.HasValue));
         var result = new List<PaymentDto>();
         foreach (var payment in topLevelPayments)
         {
@@ -130,10 +130,14 @@ public class PaymentsApiController(
         });
 
         // Calculate balance status (backend-provided to avoid frontend logic duplication)
-        // Refunded invoices are settled even though net payment is 0; cancelled invoices cannot be paid.
-        var isSettledOrInactive = details.Status == InvoicePaymentStatus.Refunded || invoice.IsCancelled;
+        // Refunded/charged-back invoices are closed even though net payment is 0; cancelled invoices cannot be paid.
+        var isSettledOrInactive = details.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
         var balanceStatus = isSettledOrInactive
-            ? (invoice.IsCancelled ? "Cancelled" : "Refunded")
+            ? (invoice.IsCancelled
+                ? "Cancelled"
+                : details.Status == InvoicePaymentStatus.ChargedBack
+                    ? Constants.StatusLabels.Payment.ChargedBack
+                    : "Refunded")
             : (details.BalanceDue, details.CreditDue) switch
             {
                 ( > 0, _) => "Underpaid",
@@ -178,6 +182,8 @@ public class PaymentsApiController(
             HasActiveDispute = details.HasActiveDispute,
             TotalRefunded = details.TotalRefunded,
             TotalRefundedInStoreCurrency = details.TotalRefundedInStoreCurrency,
+            TotalChargedBack = details.TotalChargedBack,
+            TotalChargedBackInStoreCurrency = details.TotalChargedBackInStoreCurrency,
             NetPayment = details.NetPayment,
             NetPaymentInStoreCurrency = details.NetPaymentInStoreCurrency,
             BalanceDue = details.BalanceDue,

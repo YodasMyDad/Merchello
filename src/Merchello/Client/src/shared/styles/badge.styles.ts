@@ -26,7 +26,8 @@ export const badgeStyles = css`
     color: var(--uui-color-positive-contrast);
   }
 
-  .badge.unpaid {
+  .badge.unpaid,
+  .badge.charged-back {
     background: var(--uui-color-danger-standalone);
     color: var(--uui-color-danger-contrast);
   }

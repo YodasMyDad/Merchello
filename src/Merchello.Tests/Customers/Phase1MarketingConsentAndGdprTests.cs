@@ -1,0 +1,449 @@
+using System.Text.Json;
+using Merchello.Controllers;
+using Merchello.Core;
+using Merchello.Core.Checkout;
+using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Factories;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Locality.Models;
+using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Models;
+using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Moq;
+using Shouldly;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+using Xunit;
+
+namespace Merchello.Tests.Customers;
+
+[Collection("Integration Tests")]
+public class Phase1MarketingConsentAndGdprTests
+{
+    private readonly ServiceTestFixture _fixture;
+
+    public Phase1MarketingConsentAndGdprTests(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetDatabase();
+    }
+
+    private (CustomerService Service, Mock<IMerchelloNotificationPublisher> Notifications, IDataProtectionProvider DataProtection)
+        CreateCustomerService(bool requireDoubleOptIn = false)
+    {
+        var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        var factory = _fixture.GetService<CustomerFactory>();
+        var notificationMock = new Mock<IMerchelloNotificationPublisher>();
+        var dataProtection = new EphemeralDataProtectionProvider();
+
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(x => x.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    Store = new StoreSettings
+                    {
+                        Name = "Test Store",
+                        WebsiteUrl = "https://shop.example.com"
+                    }
+                },
+                Checkout = new CheckoutSettings
+                {
+                    RequireMarketingDoubleOptIn = requireDoubleOptIn
+                }
+            });
+
+        var service = new CustomerService(
+            scopeProvider,
+            factory,
+            notificationMock.Object,
+            NullLogger<CustomerService>.Instance,
+            dataProtectionProvider: dataProtection,
+            storeSettingsService: storeSettingsMock.Object,
+            merchelloSettings: Options.Create(new MerchelloSettings
+            {
+                Store = new StoreSettings
+                {
+                    Name = "Test Store",
+                    WebsiteUrl = "https://shop.example.com"
+                }
+            }));
+
+        return (service, notificationMock, dataProtection);
+    }
+
+    [Fact]
+    public async Task GetOrCreateByEmailAsync_ExplicitOptOut_OverridesPreviousOptIn_AndStampsAuditFields()
+    {
+        var (customerService, _, _) = CreateCustomerService(requireDoubleOptIn: false);
+
+        var created = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "optout@example.com",
+            BillingAddress = new Address { Name = "Alice Tester", Email = "optout@example.com" },
+            AcceptsMarketing = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout
+        });
+
+        created.AcceptsMarketing.ShouldBeTrue();
+        created.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.SingleOptIn);
+        created.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.Checkout);
+        created.AcceptsMarketingUpdatedAtUtc.ShouldNotBeNull();
+        var initialTimestamp = created.AcceptsMarketingUpdatedAtUtc.Value;
+
+        await Task.Delay(25);
+
+        // Explicit opt-out on a subsequent checkout must NOT be blocked by a one-way ratchet
+        var optedOut = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "optout@example.com",
+            BillingAddress = new Address { Name = "Alice Tester", Email = "optout@example.com" },
+            AcceptsMarketing = false,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout
+        });
+
+        optedOut.Id.ShouldBe(created.Id);
+        optedOut.AcceptsMarketing.ShouldBeFalse();
+        optedOut.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+        optedOut.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.Checkout);
+        optedOut.AcceptsMarketingUpdatedAtUtc.ShouldNotBeNull();
+        optedOut.AcceptsMarketingUpdatedAtUtc.Value.ShouldBeGreaterThanOrEqualTo(initialTimestamp);
+    }
+
+    [Fact]
+    public async Task GetOrCreateByEmailAsync_OmittedAcceptsMarketing_PreservesExistingConsent()
+    {
+        var (customerService, _, _) = CreateCustomerService(requireDoubleOptIn: false);
+
+        var created = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "preserve@example.com",
+            BillingAddress = new Address { Name = "Bob Shopper", Email = "preserve@example.com" },
+            AcceptsMarketing = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout
+        });
+        created.AcceptsMarketing.ShouldBeTrue();
+
+        // Callers that omit AcceptsMarketing (e.g., sign-in, manual/draft order) must preserve existing consent
+        var fetched = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "preserve@example.com",
+            BillingAddress = new Address { Name = "Bob Shopper", Email = "preserve@example.com" }
+        });
+
+        fetched.Id.ShouldBe(created.Id);
+        fetched.AcceptsMarketing.ShouldBeTrue();
+        fetched.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.SingleOptIn);
+    }
+
+    [Fact]
+    public async Task DoubleOptInDisabledByDefault_AppliesSingleOptInWithoutSendingConfirmationEmail()
+    {
+        // Default CheckoutSettings.RequireMarketingDoubleOptIn must be false (opt-in only, never forced)
+        new CheckoutSettings().RequireMarketingDoubleOptIn.ShouldBeFalse();
+        new MerchelloStoreCheckoutSettings().RequireMarketingDoubleOptIn.ShouldBeFalse();
+
+        var (customerService, notificationMock, _) = CreateCustomerService(requireDoubleOptIn: false);
+
+        var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "singleoptin@example.com",
+            BillingAddress = new Address { Name = "Cara Single", Email = "singleoptin@example.com" },
+            AcceptsMarketing = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout,
+            HonorDoubleOptIn = true
+        });
+
+        customer.AcceptsMarketing.ShouldBeTrue();
+        customer.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.SingleOptIn);
+        notificationMock.Verify(
+            x => x.PublishAsync(It.IsAny<CustomerMarketingConfirmationRequestedNotification>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task DoubleOptInEnabled_KeepsPendingUntilConfirmed_ThenActivatesConfirmedOptIn()
+    {
+        var (customerService, notificationMock, _) = CreateCustomerService(requireDoubleOptIn: true);
+
+        CustomerMarketingConfirmationRequestedNotification? capturedNotification = null;
+        notificationMock
+            .Setup(x => x.PublishAsync(It.IsAny<CustomerMarketingConfirmationRequestedNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<CustomerMarketingConfirmationRequestedNotification, CancellationToken>((n, _) => capturedNotification = n)
+            .Returns(Task.CompletedTask);
+
+        // 1. Customer opts in at checkout while double opt-in is enabled
+        var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "doubleoptin@example.com",
+            BillingAddress = new Address { Name = "Dina Double", Email = "doubleoptin@example.com" },
+            AcceptsMarketing = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout,
+            HonorDoubleOptIn = true
+        });
+
+        customer.AcceptsMarketing.ShouldBeFalse();
+        customer.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.PendingConfirmation);
+        customer.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.Checkout);
+        customer.AcceptsMarketingUpdatedAtUtc.ShouldNotBeNull();
+
+        capturedNotification.ShouldNotBeNull();
+        capturedNotification.Customer.Id.ShouldBe(customer.Id);
+        capturedNotification.ConfirmationToken.ShouldNotBeNullOrWhiteSpace();
+        capturedNotification.ConfirmationUrl.ShouldStartWith("https://shop.example.com/marketing/confirm?token=");
+
+        // 2. Tampered token must be rejected
+        var invalidResult = await customerService.ConfirmMarketingOptInAsync("tampered-token-value");
+        invalidResult.Success.ShouldBeFalse();
+
+        // 3. Valid token activates confirmed opt-in
+        var confirmResult = await customerService.ConfirmMarketingOptInAsync(capturedNotification.ConfirmationToken);
+        confirmResult.Success.ShouldBeTrue();
+        confirmResult.AlreadyConfirmed.ShouldBeFalse();
+        confirmResult.CustomerId.ShouldBe(customer.Id);
+
+        var confirmedCustomer = await customerService.GetByIdAsync(customer.Id);
+        confirmedCustomer.ShouldNotBeNull();
+        confirmedCustomer.AcceptsMarketing.ShouldBeTrue();
+        confirmedCustomer.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.ConfirmedOptIn);
+        confirmedCustomer.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.DoubleOptInConfirmation);
+
+        // 4. Replaying the same confirmation link is idempotent
+        var replayResult = await customerService.ConfirmMarketingOptInAsync(capturedNotification.ConfirmationToken);
+        replayResult.Success.ShouldBeTrue();
+        replayResult.AlreadyConfirmed.ShouldBeTrue();
+
+        // 5. Explicit opt-out remains immediate single-step even when double opt-in is enabled
+        var optOutResult = await customerService.UpdateAsync(new UpdateCustomerParameters
+        {
+            Id = customer.Id,
+            AcceptsMarketing = false,
+            MarketingConsentSource = Constants.MarketingConsentSources.AccountPortal,
+            HonorDoubleOptIn = true
+        });
+        optOutResult.Success.ShouldBeTrue();
+        optOutResult.ResultObject!.AcceptsMarketing.ShouldBeFalse();
+        optOutResult.ResultObject!.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+        optOutResult.ResultObject!.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.AccountPortal);
+    }
+
+    [Fact]
+    public async Task CustomerMarketingConsentController_GetRendersConfirmationPage_PostConfirmsSubscription()
+    {
+        var (customerService, notificationMock, _) = CreateCustomerService(requireDoubleOptIn: true);
+
+        CustomerMarketingConfirmationRequestedNotification? captured = null;
+        notificationMock
+            .Setup(x => x.PublishAsync(It.IsAny<CustomerMarketingConfirmationRequestedNotification>(), It.IsAny<CancellationToken>()))
+            .Callback<CustomerMarketingConfirmationRequestedNotification, CancellationToken>((n, _) => captured = n)
+            .Returns(Task.CompletedTask);
+
+        var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+        {
+            Email = "controller@example.com",
+            BillingAddress = new Address { Name = "Eve Controller", Email = "controller@example.com" },
+            AcceptsMarketing = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout,
+            HonorDoubleOptIn = true
+        });
+        captured.ShouldNotBeNull();
+
+        var controller = new CustomerMarketingConsentController(
+            customerService,
+            Options.Create(new CheckoutSettings()),
+            Options.Create(new MerchelloSettings()),
+            NullLogger<CustomerMarketingConsentController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        // GET must NOT confirm consent (protects against email link scanners)
+        var getResult = await controller.Index(captured.ConfirmationToken, CancellationToken.None);
+        var getView = getResult.ShouldBeOfType<ViewResult>();
+        var getModel = getView.Model.ShouldBeOfType<MarketingConsentConfirmViewModel>();
+        getModel.IsProcessed.ShouldBeFalse();
+        getModel.Token.ShouldBe(captured.ConfirmationToken);
+
+        var stillPending = await customerService.GetByIdAsync(customer.Id);
+        stillPending!.AcceptsMarketing.ShouldBeFalse();
+        stillPending.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.PendingConfirmation);
+
+        // POST confirms subscription
+        var postResult = await controller.Confirm(null, captured.ConfirmationToken, CancellationToken.None);
+        var postView = postResult.ShouldBeOfType<ViewResult>();
+        var postModel = postView.Model.ShouldBeOfType<MarketingConsentConfirmViewModel>();
+        postModel.IsProcessed.ShouldBeTrue();
+        postModel.IsSuccess.ShouldBeTrue();
+
+        var confirmed = await customerService.GetByIdAsync(customer.Id);
+        confirmed!.AcceptsMarketing.ShouldBeTrue();
+        confirmed.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.ConfirmedOptIn);
+    }
+
+    [Fact]
+    public async Task AbandonedCheckoutUnsubscribe_PropagatesOptOutToMatchingCustomer_AndPublishesSavedNotification()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer(email: "unsub@example.com", firstName: "Frank", lastName: "Unsub");
+        customer.AcceptsMarketing = true;
+        customer.MarketingOptInLevel = MarketingOptInLevel.SingleOptIn;
+        customer.MarketingConsentSource = Constants.MarketingConsentSources.Checkout;
+        customer.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow.AddDays(-2);
+        await dataBuilder.SaveChangesAsync();
+
+        var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        var dataProtection = new EphemeralDataProtectionProvider();
+        var notificationMock = new Mock<IMerchelloNotificationPublisher>();
+
+        var abandonedService = new AbandonedCheckoutService(
+            scopeProvider,
+            notificationMock.Object,
+            Options.Create(new AbandonedCheckoutSettings()),
+            Options.Create(new MerchelloSettings()),
+            NullLogger<AbandonedCheckoutService>.Instance,
+            dataProtectionProvider: dataProtection);
+
+        var protector = dataProtection.CreateProtector("Merchello.AbandonedCheckout.Unsubscribe.v1");
+        var token = protector.Protect(JsonSerializer.Serialize(new
+        {
+            checkoutId = Guid.NewGuid(),
+            email = "unsub@example.com"
+        }));
+
+        var unsubResult = await abandonedService.UnsubscribeAsync(token);
+        unsubResult.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var refreshed = await _fixture.DbContext.Customers.AsNoTracking().FirstAsync(c => c.Id == customer.Id);
+        refreshed.AcceptsMarketing.ShouldBeFalse();
+        refreshed.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+        refreshed.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.AbandonedCheckoutUnsubscribe);
+        refreshed.AcceptsMarketingUpdatedAtUtc.ShouldNotBeNull();
+
+        notificationMock.Verify(
+            x => x.PublishAsync(
+                It.Is<CustomerSavedNotification>(n => n.Customer.Id == customer.Id && !n.Customer.AcceptsMarketing),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckoutSessionService_PreserveExistingMarketingPreference_DoesNotOverwriteOptInToFalse()
+    {
+        var sessionService = _fixture.GetService<ICheckoutSessionService>();
+        var basketId = Guid.NewGuid();
+        var address = new Address
+        {
+            Name = "Grace Express",
+            Email = "grace@example.com",
+            AddressOne = "1 High Street",
+            TownCity = "London",
+            PostalCode = "SW1A 1AA",
+            CountryCode = "GB"
+        };
+
+        // 1. Shopper checks marketing box on standard checkout
+        await sessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = basketId,
+            Billing = address,
+            Shipping = address,
+            SameAsBilling = true,
+            AcceptsMarketing = true,
+            HasExplicitMarketingPreference = true,
+            MarketingConsentSource = Constants.MarketingConsentSources.Checkout
+        });
+        var optedInSession = await sessionService.GetSessionAsync(basketId);
+        optedInSession.AcceptsMarketing.ShouldBeTrue();
+        optedInSession.HasExplicitMarketingPreference.ShouldBe(true);
+
+        // 2. Express checkout / recovery saves addresses without an explicit marketing checkbox
+        await sessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
+        {
+            BasketId = basketId,
+            Billing = address,
+            Shipping = address,
+            SameAsBilling = true,
+            AcceptsMarketing = false,
+            PreserveExistingMarketingPreference = true,
+            HasExplicitMarketingPreference = false,
+            MarketingConsentSource = Constants.MarketingConsentSources.ExpressCheckout
+        });
+        var preservedSession = await sessionService.GetSessionAsync(basketId);
+
+        preservedSession.AcceptsMarketing.ShouldBeTrue();
+        preservedSession.HasExplicitMarketingPreference.ShouldBe(true);
+        preservedSession.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.Checkout);
+    }
+
+    [Fact]
+    public async Task UpgradeCompatibility_LegacyCustomerRowWithNullAuditFields_ReadsExportsAndErasesCleanly()
+    {
+        // Simulate a legacy pre-Phase-1 customer row upgraded with NULL audit columns and MarketingOptInLevel = 0
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var legacyCustomer = dataBuilder.CreateCustomer(email: "legacy@example.com", firstName: "Legacy", lastName: "Buyer");
+        legacyCustomer.AcceptsMarketing = true;
+        legacyCustomer.AcceptsMarketingUpdatedAtUtc = null;
+        legacyCustomer.MarketingConsentSource = null;
+        legacyCustomer.MarketingOptInLevel = MarketingOptInLevel.Unknown;
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var customerService = _fixture.GetService<ICustomerService>();
+        var privacyService = _fixture.GetService<ICustomerPrivacyService>();
+
+        // 1. Customer DTO maps legacy row cleanly without null errors
+        var dto = await customerService.GetDtoByIdAsync(legacyCustomer.Id);
+        dto.ShouldNotBeNull();
+        dto.AcceptsMarketing.ShouldBeTrue();
+        dto.AcceptsMarketingUpdatedAtUtc.ShouldBeNull();
+        dto.MarketingConsentSource.ShouldBeNull();
+        dto.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+
+        // 2. DSAR export includes legacy consent state cleanly
+        var export = await privacyService.ExportCustomerDataAsync(new ExportCustomerDataParameters
+        {
+            CustomerId = legacyCustomer.Id
+        });
+        export.Success.ShouldBeTrue();
+        export.ResultObject!.Profile.AcceptsMarketing.ShouldBeTrue();
+        export.ResultObject!.Profile.AcceptsMarketingUpdatedAtUtc.ShouldBeNull();
+        export.ResultObject!.Profile.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+
+        // 3. GDPR erasure clears marketing consent and records erasure audit metadata
+        var erase = await privacyService.EraseCustomerAsync(new EraseCustomerParameters
+        {
+            CustomerId = legacyCustomer.Id,
+            Reason = "Customer GDPR erasure request",
+            ConfirmationEmail = "legacy@example.com",
+            ActorUserEmail = "admin@example.com"
+        });
+        erase.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        var erased = await _fixture.DbContext.Customers.AsNoTracking().FirstAsync(c => c.Id == legacyCustomer.Id);
+        erased.IsAnonymized.ShouldBeTrue();
+        erased.AcceptsMarketing.ShouldBeFalse();
+        erased.MarketingConsentSource.ShouldBe(Constants.MarketingConsentSources.GdprErasure);
+        erased.MarketingOptInLevel.ShouldBe(MarketingOptInLevel.Unknown);
+        erased.AcceptsMarketingUpdatedAtUtc.ShouldNotBeNull();
+    }
+}

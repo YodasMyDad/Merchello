@@ -1,5 +1,6 @@
 import {
   type ApiResultBase,
+  type ExpressProcessPayload,
   CheckoutApiClient,
   checkoutApi,
   resolveCheckoutBaseUrl,
@@ -213,6 +214,7 @@ export class CheckoutEngine extends EventTarget {
     billing: null,
   };
   private _passwordAbort: AbortController | null = null;
+  private _hasTouchedAcceptsMarketing = false;
   private _termsAbort: AbortController | null = null;
   private _upsellsAbort: AbortController | null = null;
 
@@ -790,6 +792,7 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setAcceptsMarketing(acceptsMarketing: boolean): void {
+    this._hasTouchedAcceptsMarketing = true;
     this._patch({ acceptsMarketing });
     const trimmedEmail = this._state.email.trim();
     if (isValidEmail(trimmedEmail)) {
@@ -871,6 +874,7 @@ export class CheckoutEngine extends EventTarget {
       this._lastCapturedAddressHash = "";
       const blankShipping = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
       const blankBilling = mergeAddressDto(null, this._defaultCountry, this._defaultRegion);
+      this._hasTouchedAcceptsMarketing = false;
       this._patch({
         email: "",
         acceptsMarketing: false,
@@ -3125,7 +3129,7 @@ export class CheckoutEngine extends EventTarget {
     });
 
     try {
-      const result = await this._api.processExpressCheckout({
+      const expressPayload: ExpressProcessPayload = {
         providerAlias,
         methodAlias,
         paymentToken,
@@ -3133,7 +3137,12 @@ export class CheckoutEngine extends EventTarget {
         providerData,
         acceptedTerms: this._state.acceptedTerms,
         acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-      });
+      };
+      if (this._hasTouchedAcceptsMarketing || this._state.acceptsMarketing) {
+        expressPayload.acceptsMarketing = this._state.acceptsMarketing;
+      }
+
+      const result = await this._api.processExpressCheckout(expressPayload);
 
       if (requestId !== this._expressRequestId) {
         return { success: false, stale: true };

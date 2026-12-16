@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Comprador verificado",
   "reviews.viewPhoto": "Ver foto da avaliação",
   "reviews.wasHelpful": "Isto foi útil?",
-  "reviews.writeReview": "Escrever uma avaliação"
+  "reviews.writeReview": "Escrever uma avaliação",
+  "checkout.marketingConfirmHeading": "Confirme a sua subscrição",
+  "checkout.marketingConfirmButton": "Confirmar subscrição",
+  "checkout.marketingConfirmedHeading": "Subscrição confirmada",
+  "checkout.marketingConfirmFailedHeading": "Não foi possível confirmar a subscrição",
+  "account.marketingConfirmationPending": "Perfil atualizado. Verifique o seu e-mail para confirmar a subscrição de marketing.",
+  "account.marketingConfirmationPendingHint": "Confirmação pendente — verifique o seu e-mail para confirmar a subscrição."
 }

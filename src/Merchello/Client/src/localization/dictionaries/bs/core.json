@@ -396,6 +396,7 @@
     "lowStock": "Niske zalihe",
     "outOfStock": "Nema na stanju",
     "pastDue": "Dospjelo na naplatu",
-    "trialing": "Probni period"
+    "trialing": "Probni period",
+    "chargedBack": "Osporeno (Chargeback)"
   }
 }

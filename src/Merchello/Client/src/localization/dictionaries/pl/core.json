@@ -396,6 +396,7 @@
     "lowStock": "Niski stan magazynowy",
     "outOfStock": "Brak w magazynie",
     "pastDue": "Zaległe",
-    "trialing": "Okres próbny"
+    "trialing": "Okres próbny",
+    "chargedBack": "Obciążenie zwrotne"
   }
 }

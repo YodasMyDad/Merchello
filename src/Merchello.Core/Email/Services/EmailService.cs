@@ -77,6 +77,7 @@ public class EmailService(
     private static readonly HashSet<string> SensitiveBodyTopics = new(StringComparer.OrdinalIgnoreCase)
     {
         Constants.EmailTopics.CustomerPasswordReset,
+        Constants.EmailTopics.CustomerMarketingConfirmation,
         Constants.EmailTopics.DigitalProductDelivered,
         Constants.EmailTopics.CheckoutAbandoned,
         Constants.EmailTopics.CheckoutAbandonedFirst,

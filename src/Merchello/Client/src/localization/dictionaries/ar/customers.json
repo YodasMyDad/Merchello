@@ -357,6 +357,11 @@
     "selectAllSegments": "تحديد جميع الشرائح",
     "onlyActiveSegmentsShown": "يتم عرض الشرائح النشطة فقط.",
     "availableCount": "%0% متاح",
-    "noActiveSegmentsAvailable": "لا توجد شرائح نشطة متاحة."
+    "noActiveSegmentsAvailable": "لا توجد شرائح نشطة متاحة.",
+    "marketingOptInSingle": "موافقة فردية",
+    "marketingOptInConfirmed": "موافقة مؤكدة",
+    "marketingOptInPending": "بانتظار التأكيد",
+    "marketingConsentSource": "المصدر",
+    "marketingConsentUpdated": "آخر تحديث"
   }
 }

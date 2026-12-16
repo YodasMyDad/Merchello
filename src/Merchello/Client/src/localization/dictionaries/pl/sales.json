@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Dodaj powód tej edycji...",
     "onlyVisibleToStaff": "Widoczne tylko dla personelu",
     "updateOrder": "Zaktualizuj zamówienie",
-    "orderSectionHeading": "Zamówienie: %0%"
+    "orderSectionHeading": "Zamówienie: %0%",
+    "chargeback": "Obciążenie zwrotne",
+    "totalChargedBack": "Suma obciążeń zwrotnych"
   },
   "merchelloDraftOrders": {
     "headline": "Wersje robocze zamówień i oferty",

@@ -77,6 +77,9 @@ public class CustomerAccountService(
             FirstName = customer.FirstName,
             LastName = customer.LastName,
             AcceptsMarketing = customer.AcceptsMarketing,
+            AcceptsMarketingUpdatedAtUtc = customer.AcceptsMarketingUpdatedAtUtc,
+            MarketingConsentSource = customer.MarketingConsentSource,
+            MarketingOptInLevel = customer.MarketingOptInLevel,
             DateCreated = customer.DateCreated,
             OrderCount = invoiceTotals.Count,
             TotalSpent = totalSpent,
@@ -102,7 +105,11 @@ public class CustomerAccountService(
             Id = customerId,
             FirstName = dto.FirstName ?? existing.FirstName,
             LastName = dto.LastName ?? existing.LastName,
-            AcceptsMarketing = dto.AcceptsMarketing ?? existing.AcceptsMarketing
+            AcceptsMarketing = dto.AcceptsMarketing,
+            MarketingConsentSource = dto.AcceptsMarketing.HasValue
+                ? Constants.MarketingConsentSources.AccountPortal
+                : null,
+            HonorDoubleOptIn = dto.AcceptsMarketing == true
         }, ct);
 
         if (!updateResult.Success)

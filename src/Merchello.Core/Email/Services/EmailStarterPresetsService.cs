@@ -115,6 +115,13 @@ public class EmailStarterPresetsService(
             SubjectExpression: "Reset Your Password - {{store.name}}",
             Description: "Sends a secure time-limited password reset link."),
         new(
+            Name: "Marketing Opt-In Confirmation",
+            Topic: Constants.EmailTopics.CustomerMarketingConfirmation,
+            TemplatePath: "CustomerMarketingConfirmation.cshtml",
+            ToExpression: "{{customerEmail}}",
+            SubjectExpression: "Confirm your subscription to {{store.name}}",
+            Description: "Sends a confirmation link when double opt-in is enabled in Store Settings."),
+        new(
             Name: "Digital Product Delivery",
             Topic: Constants.EmailTopics.DigitalProductDelivered,
             TemplatePath: "DigitalProductDelivered.cshtml",

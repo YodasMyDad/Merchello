@@ -22,6 +22,8 @@ public class ProtocolSessionStateData
 
     public bool AcceptsMarketing { get; set; }
 
+    public bool? HasExplicitMarketingPreference { get; set; }
+
     public string? BuyerFirstName { get; set; }
 
     public string? BuyerLastName { get; set; }

@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Aggiungi un motivo per questa modifica...",
     "onlyVisibleToStaff": "Visibile solo allo staff",
     "updateOrder": "Aggiorna ordine",
-    "orderSectionHeading": "Ordine: %0%"
+    "orderSectionHeading": "Ordine: %0%",
+    "chargeback": "Chargeback",
+    "totalChargedBack": "Totale stornato (Chargeback)"
   },
   "merchelloDraftOrders": {
     "headline": "Bozze ordini e preventivi",

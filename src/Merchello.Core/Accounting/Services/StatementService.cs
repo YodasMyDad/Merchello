@@ -195,6 +195,7 @@ public class StatementService(
                         fx)
                     : payment.Amount;
                 var isRefund = payment.PaymentType is PaymentType.Refund or PaymentType.PartialRefund;
+                var isChargeback = payment.PaymentType == PaymentType.Chargeback;
 
                 if (isRefund)
                 {
@@ -232,6 +233,24 @@ public class StatementService(
                                 Credit: creditNoteAmount
                             ));
                         }
+                    }
+                }
+                else if (isChargeback)
+                {
+                    var chargebackAbs = Math.Abs(paymentAmount);
+                    netPaidOnInvoice -= chargebackAbs;
+
+                    if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
+                    {
+                        transactions.Add((
+                            Date: payment.DateCreated,
+                            SortOrder: 1,
+                            Type: "Chargeback",
+                            Reference: invoice.InvoiceNumber,
+                            Description: payment.Description ?? payment.PaymentMethod ?? payment.PaymentProviderAlias ?? "Chargeback",
+                            Debit: chargebackAbs,
+                            Credit: null
+                        ));
                     }
                 }
                 else
@@ -770,7 +789,7 @@ public class StatementService(
 
     private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
     {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded)
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
         {
             return true;
         }
@@ -1055,12 +1074,16 @@ public class StatementService(
                 .Where(p => p.PaymentSuccess &&
                             ((p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured) ||
                              p.PaymentType == PaymentType.Refund ||
-                             p.PaymentType == PaymentType.PartialRefund))
+                             p.PaymentType == PaymentType.PartialRefund ||
+                             p.PaymentType == PaymentType.Chargeback))
                 .Select(p => new
                 {
                     p.InvoiceId,
                     PaidAmount = p.PaymentType == PaymentType.Payment ? (double)p.Amount : 0.0,
                     RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
+                        ? Math.Abs((double)p.Amount)
+                        : 0.0,
+                    ChargebackAmount = p.PaymentType == PaymentType.Chargeback
                         ? Math.Abs((double)p.Amount)
                         : 0.0
                 })
@@ -1069,7 +1092,8 @@ public class StatementService(
                 {
                     InvoiceId = g.Key,
                     TotalPaid = g.Sum(x => x.PaidAmount),
-                    TotalRefunded = g.Sum(x => x.RefundAmount)
+                    TotalRefunded = g.Sum(x => x.RefundAmount),
+                    TotalChargedBack = g.Sum(x => x.ChargebackAmount)
                 });
 
             var outstandingQuery =
@@ -1078,9 +1102,12 @@ public class StatementService(
                 from pt in ptJoin.DefaultIfEmpty()
                 let totalPaid = (double?)pt.TotalPaid ?? 0.0
                 let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
+                let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                let netPaid = totalPaid - totalRefunded - totalChargedBack
                 where (double)i.Total > eps &&
-                      totalPaid < (double)i.Total - eps &&
-                      !(totalRefunded > eps && (totalPaid - totalRefunded) <= eps)
+                      (totalPaid - totalChargedBack) < (double)i.Total - eps &&
+                      !(totalRefunded > eps && netPaid <= eps) &&
+                      !(totalChargedBack > eps && netPaid <= eps)
                 select i;
 
             // Overdue filter (every outstanding invoice already has BalanceDue > 0)

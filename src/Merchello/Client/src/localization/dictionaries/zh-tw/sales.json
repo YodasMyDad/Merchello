@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "新增此次編輯的原因...",
     "onlyVisibleToStaff": "僅供員工檢視",
     "updateOrder": "更新訂單",
-    "orderSectionHeading": "訂單：%0%"
+    "orderSectionHeading": "訂單：%0%",
+    "chargeback": "拒付",
+    "totalChargedBack": "拒付總額"
   },
   "merchelloDraftOrders": {
     "headline": "草稿訂單與報價單",

@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Когда заказ доставлен",
     "reviewsTriggerOrderPaid": "Когда заказ оплачен",
     "reviewsTriggerShipmentCreated": "Когда создано отправление",
-    "tabReviews": "Отзывы"
+    "tabReviews": "Отзывы",
+    "requireMarketingDoubleOptInLabel": "Требовать двойное подтверждение рассылки",
+    "requireMarketingDoubleOptInDescription": "Необязательно. При включении клиенты, подписавшиеся на рассылку, получают письмо со ссылкой подтверждения до активации подписки."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Новая конфигурация письма",

@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "عند تسليم الطلب",
     "reviewsTriggerOrderPaid": "عند دفع الطلب",
     "reviewsTriggerShipmentCreated": "عند إنشاء الشحنة",
-    "tabReviews": "المراجعات"
+    "tabReviews": "المراجعات",
+    "requireMarketingDoubleOptInLabel": "تفعيل التأكيد المزدوج للتسويق",
+    "requireMarketingDoubleOptInDescription": "اختياري. عند التفعيل، يتلقى العملاء المشتركون في الرسائل التسويقية رابط تأكيد عبر البريد الإلكتروني قبل تفعيل اشتراكهم."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "إعداد بريد إلكتروني جديد",

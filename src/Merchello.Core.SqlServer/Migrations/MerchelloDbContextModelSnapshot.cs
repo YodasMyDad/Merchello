@@ -1237,6 +1237,9 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<bool>("AcceptsMarketing")
                         .HasColumnType("bit");
 
+                    b.Property<DateTime?>("AcceptsMarketingUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("AnonymizedBy")
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
@@ -1283,6 +1286,15 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("LastName")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("MarketingConsentSource")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("MarketingOptInLevel")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<Guid?>("MemberKey")
                         .HasColumnType("uniqueidentifier");

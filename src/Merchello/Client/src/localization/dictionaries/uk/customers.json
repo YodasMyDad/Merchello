@@ -357,6 +357,11 @@
     "selectAllSegments": "Вибрати всі сегменти",
     "onlyActiveSegmentsShown": "Показано лише активні сегменти.",
     "availableCount": "Доступно: %0%",
-    "noActiveSegmentsAvailable": "Немає доступних активних сегментів."
+    "noActiveSegmentsAvailable": "Немає доступних активних сегментів.",
+    "marketingOptInSingle": "Одноразова згода",
+    "marketingOptInConfirmed": "Підтверджена згода",
+    "marketingOptInPending": "Очікує підтвердження",
+    "marketingConsentSource": "Джерело",
+    "marketingConsentUpdated": "Оновлено"
   }
 }

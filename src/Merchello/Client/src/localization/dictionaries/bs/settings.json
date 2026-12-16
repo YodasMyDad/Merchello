@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Kada je narudžba isporučena",
     "reviewsTriggerOrderPaid": "Kada je narudžba plaćena",
     "reviewsTriggerShipmentCreated": "Kada je pošiljka kreirana",
-    "tabReviews": "Recenzije"
+    "tabReviews": "Recenzije",
+    "requireMarketingDoubleOptInLabel": "Zahtijevaj dvostruku potvrdu za marketing",
+    "requireMarketingDoubleOptInDescription": "Opcionalno. Kada je omogućeno, kupci koji se prijave za marketing dobijaju link za potvrdu putem e-pošte prije aktivacije pretplate."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nova konfiguracija e-maila",

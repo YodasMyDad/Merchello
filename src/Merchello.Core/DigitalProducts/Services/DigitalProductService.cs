@@ -790,7 +790,7 @@ public class DigitalProductService(
                 InvoiceTotal = invoice.Total,
                 CurrencyCode = invoice.CurrencyCode
             });
-            return paymentStatus.Status == InvoicePaymentStatus.Refunded;
+            return paymentStatus.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack;
         }
 
         var totalPaid = payments
@@ -798,12 +798,12 @@ public class DigitalProductService(
                         p.PaymentType == PaymentType.Payment &&
                         p.CaptureStatus == PaymentCaptureStatus.Captured)
             .Sum(p => p.Amount);
-        var totalRefunded = payments
+        var totalReversed = payments
             .Where(p => p.PaymentSuccess &&
-                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                        p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
             .Sum(p => Math.Abs(p.Amount));
 
-        return totalRefunded > 0m && (totalPaid - totalRefunded) <= 0m;
+        return totalReversed > 0m && (totalPaid - totalReversed) <= 0m;
     }
 
     /// <summary>

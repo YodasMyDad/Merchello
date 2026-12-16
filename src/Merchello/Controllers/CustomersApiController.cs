@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -83,6 +84,7 @@ public class CustomersApiController(
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
             AcceptsMarketing = dto.AcceptsMarketing,
+            MarketingConsentSource = dto.AcceptsMarketing ? Constants.MarketingConsentSources.Backoffice : null,
             HasAccountTerms = dto.HasAccountTerms,
             PaymentTermsDays = dto.PaymentTermsDays,
             CreditLimit = dto.CreditLimit
@@ -147,6 +149,7 @@ public class CustomersApiController(
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
             AcceptsMarketing = dto.AcceptsMarketing,
+            MarketingConsentSource = dto.AcceptsMarketing.HasValue ? Constants.MarketingConsentSources.Backoffice : null,
             HasAccountTerms = dto.HasAccountTerms,
             PaymentTermsDays = dto.PaymentTermsDays,
             ClearPaymentTermsDays = dto.ClearPaymentTermsDays,

@@ -56,7 +56,7 @@ Returns `SalesBreakdownDto` (each metric also has a `*Change` comparison field):
 | --- | --- |
 | `GrossSales` | Sum of invoice subtotals (store currency) |
 | `Discounts` | Sum of invoice discounts |
-| `Returns` | Absolute sum of refund / partial-refund payments |
+| `Returns` | Absolute sum of successful refund, partial-refund, and lost-chargeback (`PaymentType.Chargeback`) payments attributed by `Payment.DateCreated` (so closed prior periods never shift retroactively) |
 | `NetSales` | `GrossSales - Discounts - Returns` |
 | `ShippingCharges` | Sum of order shipping costs |
 | `ReturnFees` | Return fees (currently `0`) |

@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Bu düzenleme için bir neden ekleyin...",
     "onlyVisibleToStaff": "Yalnızca personel tarafından görülür",
     "updateOrder": "Siparişi güncelle",
-    "orderSectionHeading": "Sipariş: %0%"
+    "orderSectionHeading": "Sipariş: %0%",
+    "chargeback": "Ters ibraz",
+    "totalChargedBack": "Toplam Ters İbraz"
   },
   "merchelloDraftOrders": {
     "headline": "Taslak Siparişler ve Teklifler",

@@ -186,4 +186,59 @@ describe("customer edit modal", () => {
     );
     expect(headers).toEqual(["Billing", "Shipping", "Billing & shipping"]);
   });
+
+  it("renders marketing consent audit metadata when present and omits it for legacy rows", async () => {
+    getCustomerAddressesMock.mockResolvedValue({ data: [] });
+
+    const elWithAudit = new MerchelloCustomerEditModalElement();
+    elWithAudit.data = {
+      customer: {
+        id: "cust-audit",
+        email: "audit@example.com",
+        firstName: "Audit",
+        lastName: "User",
+        phone: null,
+        notes: null,
+        taxExempt: false,
+        taxExemptionNumber: null,
+        memberKey: null,
+        dateCreated: "2026-01-01T00:00:00Z",
+        orderCount: 1,
+        tags: [],
+        isFlagged: false,
+        acceptsMarketing: true,
+        acceptsMarketingUpdatedAtUtc: "2026-06-15T10:30:00Z",
+        marketingConsentSource: "double_opt_in_confirmation",
+        marketingOptInLevel: 20,
+        hasAccountTerms: false,
+        paymentTermsDays: null,
+        creditLimit: null,
+      },
+    };
+
+    document.body.appendChild(elWithAudit);
+    await new Promise((r) => setTimeout(r, 0));
+    await elWithAudit.updateComplete;
+
+    const auditMeta = elWithAudit.shadowRoot?.querySelector(".marketing-audit-meta")?.textContent ?? "";
+    expect(auditMeta).toContain("Confirmed opt-in");
+    expect(auditMeta).toContain("double_opt_in_confirmation");
+
+    const elLegacy = new MerchelloCustomerEditModalElement();
+    elLegacy.data = {
+      customer: {
+        ...elWithAudit.data.customer!,
+        id: "cust-legacy",
+        acceptsMarketingUpdatedAtUtc: null,
+        marketingConsentSource: null,
+        marketingOptInLevel: 0,
+      },
+    };
+
+    document.body.appendChild(elLegacy);
+    await new Promise((r) => setTimeout(r, 0));
+    await elLegacy.updateComplete;
+
+    expect(elLegacy.shadowRoot?.querySelector(".marketing-audit-meta")).toBeNull();
+  });
 });

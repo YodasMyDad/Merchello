@@ -1818,7 +1818,7 @@ Every merchant setting shares a **single canonical default** across DB, backoffi
 | Tab | Key Controls |
 | --- | --- |
 | **Policies** | Public **Terms & Conditions URL** and **Privacy Policy URL** (checkout footer & UCP sessions) plus rich-text **Terms Content** and **Privacy Content** rendered in checkout modals. |
-| **Checkout** | Header banner/color, logo alignment/width, brand colors, fonts, `BillingPhoneRequired` (`true`), confirmation redirect URL, custom script URL, **Order Terms** (`ShowCheckbox: false`, `CheckboxRequired: false`), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails). |
+| **Checkout** | Header banner/color, logo alignment/width, brand colors, fonts, `BillingPhoneRequired` (`true`), optional `RequireMarketingDoubleOptIn` (`false` by default — GDPR double opt-in confirmation email), confirmation redirect URL, custom script URL, **Order Terms** (`ShowCheckbox: false`, `CheckboxRequired: false`), and **Abandoned Checkout** timings (`1h` threshold, `30d` expiry, `15m` check, `1h`/`24h`/`48h` delays, `3` max emails). |
 | **Email** | `DefaultFromAddress`, `DefaultFromName` (`"Display Name" <address>`; blank falls back to Store Email then Umbraco SMTP `From`), and MJML theme colors/font. |
 | **UCP** | `PublicBaseUrl`, `AllowedAgents` (`["*"]`), `WebhookTimeoutSeconds` (`30`), capability toggles (`Checkout`/`Order` on; `Cart`/`IdentityLinking`/`CatalogSearch`/`CatalogLookup` off), extension toggles (`Discount`/`Fulfillment` on; `BuyerConsent`/`Ap2Mandates` off), and interactive UCP Flow Tester. |
 | **AI & MCP** | Built-in OAuth 2.1 MCP server (`/merchello/mcp`): `Enabled` (`false`), `AllowWriteProposals` (`false`), optional `PublicBaseUrl`, `DailyToolCallQuota` (`2000`), `DefaultRateLimitPerMinute` (`60`), **Test MCP Connection**, **Connected AI Apps**, **Scoped API Keys**, and **AI Action Proposals** review queue. See [Built-In MCP Server](../ai/mcp-server.md). |
@@ -4644,11 +4644,12 @@ Synchronous in-memory calculation returning [`PaymentStatusDetails`](https://git
 
 | Property | Description |
 |----------|-------------|
-| `Status` / `StatusDisplay` | `InvoicePaymentStatus` (`Unpaid`, `AwaitingPayment`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded`) and human label |
+| `Status` / `StatusDisplay` | `InvoicePaymentStatus` (`Unpaid`, `AwaitingPayment`, `Authorized`, `PartiallyPaid`, `Paid`, `PartiallyRefunded`, `Refunded`, `ChargedBack`) and human label |
 | `TotalPaid` / `*InStoreCurrency` | Sum of successful captured `PaymentType.Payment` rows |
 | `TotalAuthorized` / `*InStoreCurrency` | Sum of successful uncaptured authorized rows awaiting capture or void |
 | `TotalRefunded` / `*InStoreCurrency` | Sum of `Math.Abs(Amount)` across successful refund rows (positive) |
-| `NetPayment`, `BalanceDue`, `CreditDue` *(+ `*InStoreCurrency`)* | `TotalPaid - TotalRefunded`, remaining balance (clamped `>= 0`), and overpayment (`>= 0`) |
+| `TotalChargedBack` / `*InStoreCurrency` | Sum of `Math.Abs(Amount)` across successful lost-chargeback (`PaymentType.Chargeback`) ledger debits (positive) |
+| `NetPayment`, `BalanceDue`, `CreditDue` *(+ `*InStoreCurrency`)* | `TotalPaid - TotalRefunded - TotalChargedBack`, remaining balance (clamped `>= 0`), and overpayment (`>= 0`) |
 | `HasActiveDispute`, `MaxRiskScore`, `MaxRiskScoreSource`, `RiskLevel` | Open chargeback flag + highest fraud score (0–100: `high >= 75`, `medium >= 50`, `low >= 25`, `minimal < 25`) |
 
 ```csharp
@@ -4663,7 +4664,7 @@ var status = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, ct); /
 ## Idempotency, Webhooks &amp; Capture / Void
 
 - **Idempotency &amp; deduplication:** Every custom payment flow must preserve `Payment.IdempotencyKey` and `Payment.WebhookEventId`. `IPaymentIdempotencyService` checks the DB + 5-minute in-flight marker; `RecordPaymentAsync` deduplicates on `IdempotencyKey`, `WebhookEventId`, and `TransactionId` with DB unique-constraint fallback.
-- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()`, deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
+- **Incoming webhooks (`POST /umbraco/merchello/webhooks/payments/{providerAlias}`):** [`PaymentWebhookController`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello/Controllers/PaymentWebhookController.cs) enforces 60 req/min per provider+IP (`429`), resolves providers with `requireEnabled: false` (handling raw JSON and Braintree form payloads), fails closed via `ValidateWebhookAsync()`, deduplicates via `IWebhookSecurityService`, and reconciles `PaymentCompleted` (honouring `Authorized` vs `Captured`), `PaymentFailed`/`PaymentCancelled`, `RefundCompleted` (external gateway refunds), `DisputeOpened`/`DisputeResolved` (`PaymentDisputeOrderHoldHandler` at priority `1600` auto-holds unshipped orders; resolving as `"lost"` records an idempotent negative `PaymentType.Chargeback` child debit, transitions status to `ChargedBack` when net payment `<= 0` or `PartiallyPaid` when partial, revokes digital downloads, cancels purchased gift cards via `GiftCardRefundClawbackHandler`, and deducts from net sales), and `Subscription*` events. See [Webhook API](../api/webhook-api.md).
 - **Capture &amp; Void (`PaymentCaptureStatus`: `Captured`, `Authorized`, `Voided`):**
   - `POST /umbraco/api/v1/payments/{id}/capture` (`CapturePaymentAsync`): full/partial gateway capture across supported providers (`Stripe`, `PayPal`, `Braintree`, `WorldPay`, `Amazon Pay`, `Mollie`, `Quickpay`, `Revolut`, `Buckaroo`, `Nets Easy`, `Opayo`, `Kustom`, `Klarna`) or local recording (`isManualCapture: true`). Requires `Merchello.Orders.Write`.
   - `POST /umbraco/api/v1/payments/{id}/void` (`VoidAuthorizationAsync`): releases uncaptured authorizations (`isManualVoid: true` for local recording). Requires `Merchello.Orders.Write`.
@@ -4692,7 +4693,7 @@ Handlers run in ascending `[NotificationHandlerPriority(N)]` order (default `100
 | `PaymentCapturingNotification` / `PaymentCapturedNotification` | Yes / No | Pre-capture validation; timeline, subscriptions, fulfilment |
 | `PaymentVoidingNotification` / `PaymentVoidedNotification` | Yes / No | Pre-void validation; timeline logging |
 | `PaymentFailedNotification` | No | Failure reconciliation and timeline logging |
-| `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification` | No | `PaymentDisputeOrderHoldHandler` (1600, auto-holds unshipped orders) and timeline (2000) |
+| `PaymentDisputeOpenedNotification` / `PaymentDisputeResolvedNotification` | No | `GiftCardRefundClawbackHandler` (1560, suspends on dispute open / cancels on lost chargeback), `PaymentDisputeOrderHoldHandler` (1600, auto-holds unshipped orders), and timeline (2000) |
 
 ## Extending with Custom Gateways
 

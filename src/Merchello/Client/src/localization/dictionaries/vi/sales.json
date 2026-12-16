@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Thêm lý do cho lần chỉnh sửa này...",
     "onlyVisibleToStaff": "Chỉ hiển thị với nhân viên",
     "updateOrder": "Cập nhật đơn hàng",
-    "orderSectionHeading": "Đơn hàng: %0%"
+    "orderSectionHeading": "Đơn hàng: %0%",
+    "chargeback": "Bồi hoàn giao dịch",
+    "totalChargedBack": "Tổng tiền bồi hoàn"
   },
   "merchelloDraftOrders": {
     "headline": "Đơn hàng nháp & Báo giá",

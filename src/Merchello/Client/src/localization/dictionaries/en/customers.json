@@ -357,6 +357,11 @@
     "selectAllSegments": "Select all segments",
     "onlyActiveSegmentsShown": "Only active segments are shown.",
     "availableCount": "%0% available",
-    "noActiveSegmentsAvailable": "No active segments are available."
+    "noActiveSegmentsAvailable": "No active segments are available.",
+    "marketingOptInSingle": "Single opt-in",
+    "marketingOptInConfirmed": "Confirmed opt-in",
+    "marketingOptInPending": "Pending confirmation",
+    "marketingConsentSource": "Source",
+    "marketingConsentUpdated": "Updated"
   }
 }

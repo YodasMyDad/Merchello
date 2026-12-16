@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Подтверждённый покупатель",
   "reviews.viewPhoto": "Просмотреть фото из отзыва",
   "reviews.wasHelpful": "Этот отзыв был полезен?",
-  "reviews.writeReview": "Написать отзыв"
+  "reviews.writeReview": "Написать отзыв",
+  "checkout.marketingConfirmHeading": "Подтвердите подписку",
+  "checkout.marketingConfirmButton": "Подтвердить подписку",
+  "checkout.marketingConfirmedHeading": "Подписка подтверждена",
+  "checkout.marketingConfirmFailedHeading": "Не удалось подтвердить подписку",
+  "account.marketingConfirmationPending": "Профиль обновлён. Проверьте электронную почту, чтобы подтвердить подписку на рассылку.",
+  "account.marketingConfirmationPendingHint": "Ожидает подтверждения — проверьте электронную почту, чтобы подтвердить подписку."
 }

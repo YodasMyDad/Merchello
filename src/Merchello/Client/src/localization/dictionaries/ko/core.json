@@ -396,6 +396,7 @@
     "lowStock": "재고 부족",
     "outOfStock": "품절",
     "pastDue": "연체",
-    "trialing": "체험 중"
+    "trialing": "체험 중",
+    "chargedBack": "지불 거절됨"
   }
 }

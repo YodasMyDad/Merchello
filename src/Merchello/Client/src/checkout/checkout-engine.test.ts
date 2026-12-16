@@ -1209,4 +1209,65 @@ describe("CheckoutEngine", () => {
     expect(engine.state.recoveryNotice).toBe("");
     expect(engine.state.recoveryWarnings).toEqual([]);
   });
+
+  it("forwards acceptsMarketing on express checkout only when opted in or explicitly toggled", async () => {
+    const api = new CheckoutApiClient();
+    const processSpy = vi.spyOn(api, "processExpressCheckout").mockResolvedValue({
+      success: true,
+      invoiceId: "inv-express-1",
+      redirectUrl: "/checkout/confirmation/inv-express-1",
+    });
+
+    // Case 1: Untouched false default -> omits acceptsMarketing so backend preserves prior preference
+    const engineUntouched = createEngine(createPayload({ acceptsMarketing: false }), api, new PaymentHost());
+    await (engineUntouched as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_1", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect("acceptsMarketing" in processSpy.mock.calls[0][0]).toBe(false);
+
+    // Case 2: Explicitly toggled true -> sends acceptsMarketing: true
+    processSpy.mockClear();
+    const engineOptIn = createEngine(createPayload({ acceptsMarketing: false }), api, new PaymentHost());
+    engineOptIn.setAcceptsMarketing(true);
+    await (engineOptIn as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_2", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(processSpy.mock.calls[0][0].acceptsMarketing).toBe(true);
+
+    // Case 3: Explicitly unchecked after being opted in -> sends acceptsMarketing: false
+    processSpy.mockClear();
+    const engineOptOut = createEngine(createPayload({ acceptsMarketing: true }), api, new PaymentHost());
+    engineOptOut.setAcceptsMarketing(false);
+    await (engineOptOut as unknown as {
+      _processExpressCheckout: (
+        providerAlias: string,
+        methodAlias: string,
+        paymentToken: string,
+        customerData: Record<string, unknown>,
+        providerData?: Record<string, unknown>,
+        options?: { deferRedirect?: boolean },
+      ) => Promise<unknown>;
+    })._processExpressCheckout("stripe", "applepay", "tok_3", { email: "buyer@example.com" }, undefined, { deferRedirect: true });
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(processSpy.mock.calls[0][0].acceptsMarketing).toBe(false);
+  });
 });

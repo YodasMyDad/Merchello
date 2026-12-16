@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Acquirente verificato",
   "reviews.viewPhoto": "Visualizza foto della recensione",
   "reviews.wasHelpful": "Questa recensione è stata utile?",
-  "reviews.writeReview": "Scrivi una recensione"
+  "reviews.writeReview": "Scrivi una recensione",
+  "checkout.marketingConfirmHeading": "Conferma la tua iscrizione",
+  "checkout.marketingConfirmButton": "Conferma iscrizione",
+  "checkout.marketingConfirmedHeading": "Iscrizione confermata",
+  "checkout.marketingConfirmFailedHeading": "Impossibile confermare l'iscrizione",
+  "account.marketingConfirmationPending": "Profilo aggiornato. Controlla la tua e-mail per confermare l'iscrizione alle comunicazioni di marketing.",
+  "account.marketingConfirmationPendingHint": "Conferma in sospeso — controlla la tua e-mail per confermare l'iscrizione."
 }

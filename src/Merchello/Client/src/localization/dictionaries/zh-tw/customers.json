@@ -357,6 +357,11 @@
     "selectAllSegments": "全選所有分群",
     "onlyActiveSegmentsShown": "僅顯示啟用中的分群。",
     "availableCount": "%0% 個可用",
-    "noActiveSegmentsAvailable": "沒有可用的啟用中分群。"
+    "noActiveSegmentsAvailable": "沒有可用的啟用中分群。",
+    "marketingOptInSingle": "單次同意",
+    "marketingOptInConfirmed": "已確認同意",
+    "marketingOptInPending": "等待確認",
+    "marketingConsentSource": "來源",
+    "marketingConsentUpdated": "更新時間"
   }
 }

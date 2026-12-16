@@ -396,6 +396,7 @@
     "lowStock": "Lage voorraad",
     "outOfStock": "Niet op voorraad",
     "pastDue": "Vervallen",
-    "trialing": "Proefperiode"
+    "trialing": "Proefperiode",
+    "chargedBack": "Teruggeboekt (Chargeback)"
   }
 }

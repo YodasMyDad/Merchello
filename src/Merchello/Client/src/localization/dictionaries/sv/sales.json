@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Ange en orsak till denna redigering...",
     "onlyVisibleToStaff": "Endast synlig för personal",
     "updateOrder": "Uppdatera beställning",
-    "orderSectionHeading": "Beställning: %0%"
+    "orderSectionHeading": "Beställning: %0%",
+    "chargeback": "Återkrav",
+    "totalChargedBack": "Totalt återkrävt"
   },
   "merchelloDraftOrders": {
     "headline": "Beställningsutkast och offerter",

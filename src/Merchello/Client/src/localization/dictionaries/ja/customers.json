@@ -357,6 +357,11 @@
     "selectAllSegments": "すべてのセグメントを選択",
     "onlyActiveSegmentsShown": "有効なセグメントのみ表示されます。",
     "availableCount": "%0% 件利用可能",
-    "noActiveSegmentsAvailable": "利用可能な有効セグメントがありません。"
+    "noActiveSegmentsAvailable": "利用可能な有効セグメントがありません。",
+    "marketingOptInSingle": "シングルオプトイン",
+    "marketingOptInConfirmed": "確認済みオプトイン",
+    "marketingOptInPending": "確認待ち",
+    "marketingConsentSource": "取得元",
+    "marketingConsentUpdated": "更新日時"
   }
 }

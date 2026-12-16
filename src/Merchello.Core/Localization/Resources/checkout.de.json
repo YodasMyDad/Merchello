@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Verifizierter Käufer",
   "reviews.viewPhoto": "Bewertungsfoto ansehen",
   "reviews.wasHelpful": "War das hilfreich?",
-  "reviews.writeReview": "Bewertung schreiben"
+  "reviews.writeReview": "Bewertung schreiben",
+  "checkout.marketingConfirmHeading": "Bestätigen Sie Ihr Abonnement",
+  "checkout.marketingConfirmButton": "Abonnement bestätigen",
+  "checkout.marketingConfirmedHeading": "Abonnement bestätigt",
+  "checkout.marketingConfirmFailedHeading": "Abonnement konnte nicht bestätigt werden",
+  "account.marketingConfirmationPending": "Profil aktualisiert. Bitte prüfen Sie Ihre E-Mails, um Ihr Marketing-Abonnement zu bestätigen.",
+  "account.marketingConfirmationPendingHint": "Bestätigung ausstehend — bitte prüfen Sie Ihre E-Mails, um Ihr Abonnement zu bestätigen."
 }

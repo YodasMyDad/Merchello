@@ -357,6 +357,11 @@
     "selectAllSegments": "Alle segmenten selecteren",
     "onlyActiveSegmentsShown": "Alleen actieve segmenten worden getoond.",
     "availableCount": "%0% beschikbaar",
-    "noActiveSegmentsAvailable": "Geen actieve segmenten beschikbaar."
+    "noActiveSegmentsAvailable": "Geen actieve segmenten beschikbaar.",
+    "marketingOptInSingle": "Enkele opt-in",
+    "marketingOptInConfirmed": "Bevestigde opt-in",
+    "marketingOptInPending": "In afwachting van bevestiging",
+    "marketingConsentSource": "Bron",
+    "marketingConsentUpdated": "Bijgewerkt"
   }
 }

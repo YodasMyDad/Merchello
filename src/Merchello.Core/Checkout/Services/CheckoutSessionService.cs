@@ -156,7 +156,19 @@ public class CheckoutSessionService(
         checkoutSession.BillingAddress = newBillingAddress;
         checkoutSession.ShippingAddress = newShippingAddress;
         checkoutSession.ShippingSameAsBilling = parameters.SameAsBilling;
-        checkoutSession.AcceptsMarketing = parameters.AcceptsMarketing;
+        if (!parameters.PreserveExistingMarketingPreference)
+        {
+            checkoutSession.AcceptsMarketing = parameters.AcceptsMarketing;
+            checkoutSession.HasExplicitMarketingPreference = parameters.HasExplicitMarketingPreference ?? true;
+            if (!string.IsNullOrWhiteSpace(parameters.MarketingConsentSource))
+            {
+                checkoutSession.MarketingConsentSource = parameters.MarketingConsentSource.Trim();
+            }
+        }
+        else if (parameters.HasExplicitMarketingPreference.HasValue && !checkoutSession.HasExplicitMarketingPreference.HasValue)
+        {
+            checkoutSession.HasExplicitMarketingPreference = parameters.HasExplicitMarketingPreference.Value;
+        }
 
         await SaveSessionAsync(parameters.BasketId, checkoutSession, ct);
     }
@@ -361,6 +373,7 @@ public class CheckoutSessionService(
                     ShippingAddress = CloneAddress(state.ShippingAddress),
                     ShippingSameAsBilling = state.ShippingSameAsBilling,
                     AcceptsMarketing = state.AcceptsMarketing,
+                    HasExplicitMarketingPreference = state.HasExplicitMarketingPreference,
                     SelectedShippingOptions = new Dictionary<Guid, string>(state.SelectedShippingOptions),
                     SelectedDeliveryDates = new Dictionary<Guid, DateTime>(state.SelectedDeliveryDates),
                     QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(state.QuotedShippingCosts),
@@ -419,6 +432,7 @@ public class CheckoutSessionService(
         state.ShippingAddress = checkoutSession.ShippingAddress;
         state.ShippingSameAsBilling = checkoutSession.ShippingSameAsBilling;
         state.AcceptsMarketing = checkoutSession.AcceptsMarketing;
+        state.HasExplicitMarketingPreference = checkoutSession.HasExplicitMarketingPreference;
         state.SelectedShippingOptions = new Dictionary<Guid, string>(checkoutSession.SelectedShippingOptions);
         state.SelectedDeliveryDates = new Dictionary<Guid, DateTime>(checkoutSession.SelectedDeliveryDates);
         state.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(checkoutSession.QuotedShippingCosts);
@@ -485,6 +499,8 @@ public class CheckoutSessionService(
         ShippingAddress = CloneAddress(source.ShippingAddress),
         ShippingSameAsBilling = source.ShippingSameAsBilling,
         AcceptsMarketing = source.AcceptsMarketing,
+        HasExplicitMarketingPreference = source.HasExplicitMarketingPreference,
+        MarketingConsentSource = source.MarketingConsentSource,
         SelectedShippingOptions = new Dictionary<Guid, string>(source.SelectedShippingOptions),
         SelectedDeliveryDates = new Dictionary<Guid, DateTime>(source.SelectedDeliveryDates),
         QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(source.QuotedShippingCosts),

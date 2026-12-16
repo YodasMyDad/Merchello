@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Người mua đã xác minh",
   "reviews.viewPhoto": "Xem ảnh đánh giá",
   "reviews.wasHelpful": "Đánh giá này có hữu ích không?",
-  "reviews.writeReview": "Viết đánh giá"
+  "reviews.writeReview": "Viết đánh giá",
+  "checkout.marketingConfirmHeading": "Xác nhận đăng ký của bạn",
+  "checkout.marketingConfirmButton": "Xác nhận đăng ký",
+  "checkout.marketingConfirmedHeading": "Đã xác nhận đăng ký",
+  "checkout.marketingConfirmFailedHeading": "Không thể xác nhận đăng ký",
+  "account.marketingConfirmationPending": "Đã cập nhật hồ sơ. Vui lòng kiểm tra email để xác nhận đăng ký nhận tin tiếp thị.",
+  "account.marketingConfirmationPendingHint": "Đang chờ xác nhận — vui lòng kiểm tra email để xác nhận đăng ký của bạn."
 }

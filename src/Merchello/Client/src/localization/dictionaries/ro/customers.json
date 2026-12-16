@@ -357,6 +357,11 @@
     "selectAllSegments": "Selectează toate segmentele",
     "onlyActiveSegmentsShown": "Sunt afișate doar segmentele active.",
     "availableCount": "%0% disponibile",
-    "noActiveSegmentsAvailable": "Nu există segmente active disponibile."
+    "noActiveSegmentsAvailable": "Nu există segmente active disponibile.",
+    "marketingOptInSingle": "Înscriere simplă",
+    "marketingOptInConfirmed": "Înscriere confirmată",
+    "marketingOptInPending": "În așteptarea confirmării",
+    "marketingConsentSource": "Sursă",
+    "marketingConsentUpdated": "Actualizat"
   }
 }

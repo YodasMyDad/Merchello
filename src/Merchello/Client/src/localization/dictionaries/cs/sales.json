@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Přidejte důvod této úpravy...",
     "onlyVisibleToStaff": "Viditelné pouze pro personál",
     "updateOrder": "Aktualizovat objednávku",
-    "orderSectionHeading": "Objednávka: %0%"
+    "orderSectionHeading": "Objednávka: %0%",
+    "chargeback": "Zpětné zaúčtování",
+    "totalChargedBack": "Celkem zpětně zaúčtováno"
   },
   "merchelloDraftOrders": {
     "headline": "Koncepty objednávek a nabídky",

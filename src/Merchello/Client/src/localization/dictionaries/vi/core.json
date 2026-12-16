@@ -396,6 +396,7 @@
     "lowStock": "Sắp hết hàng",
     "outOfStock": "Hết hàng",
     "pastDue": "Quá hạn thanh toán",
-    "trialing": "Đang dùng thử"
+    "trialing": "Đang dùng thử",
+    "chargedBack": "Bị hoàn tiền bồi hoàn"
   }
 }

@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Khi đơn hàng đã giao",
     "reviewsTriggerOrderPaid": "Khi đơn hàng đã thanh toán",
     "reviewsTriggerShipmentCreated": "Khi lô hàng được tạo",
-    "tabReviews": "Đánh giá"
+    "tabReviews": "Đánh giá",
+    "requireMarketingDoubleOptInLabel": "Yêu cầu xác nhận kép cho tiếp thị",
+    "requireMarketingDoubleOptInDescription": "Tùy chọn. Khi bật, khách hàng đăng ký nhận tin tiếp thị sẽ nhận liên kết xác nhận qua email trước khi đăng ký được kích hoạt."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Cấu hình email mới",

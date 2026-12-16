@@ -354,7 +354,15 @@ public class CustomerDataSyncProcessor(
                             }
 
                             if (!string.IsNullOrWhiteSpace(taxExemptionNumber)) targetCustomer.TaxExemptionNumber = taxExemptionNumber;
-                            if (acceptsEmailRaw.HasValue) targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
+                            if (acceptsEmailRaw.HasValue && acceptsEmailRaw.Value != targetCustomer.AcceptsMarketing)
+                            {
+                                targetCustomer.AcceptsMarketing = acceptsEmailRaw.Value;
+                                targetCustomer.AcceptsMarketingUpdatedAtUtc = DateTime.UtcNow;
+                                targetCustomer.MarketingConsentSource = Constants.MarketingConsentSources.Import;
+                                targetCustomer.MarketingOptInLevel = acceptsEmailRaw.Value
+                                    ? Customers.Models.MarketingOptInLevel.SingleOptIn
+                                    : Customers.Models.MarketingOptInLevel.Unknown;
+                            }
                             if (tags.Count > 0)
                             {
                                 var mergedTags = targetCustomer.Tags.Concat(tags).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

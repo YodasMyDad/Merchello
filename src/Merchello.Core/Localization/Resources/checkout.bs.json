@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Potvrđeni kupac",
   "reviews.viewPhoto": "Pogledaj fotografiju recenzije",
   "reviews.wasHelpful": "Da li je ovo bilo korisno?",
-  "reviews.writeReview": "Napiši recenziju"
+  "reviews.writeReview": "Napiši recenziju",
+  "checkout.marketingConfirmHeading": "Potvrdite svoju pretplatu",
+  "checkout.marketingConfirmButton": "Potvrdi pretplatu",
+  "checkout.marketingConfirmedHeading": "Pretplata je potvrđena",
+  "checkout.marketingConfirmFailedHeading": "Nije moguće potvrditi pretplatu",
+  "account.marketingConfirmationPending": "Profil je ažuriran. Provjerite svoju e-poštu kako biste potvrdili marketinšku pretplatu.",
+  "account.marketingConfirmationPendingHint": "Čeka potvrdu — provjerite svoju e-poštu kako biste potvrdili pretplatu."
 }

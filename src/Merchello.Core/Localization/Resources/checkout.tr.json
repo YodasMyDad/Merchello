@@ -608,5 +608,11 @@
   "reviews.verifiedBuyer": "Doğrulanmış Alıcı",
   "reviews.viewPhoto": "Yorum fotoğrafını görüntüle",
   "reviews.wasHelpful": "Bu yorum faydalı oldu mu?",
-  "reviews.writeReview": "Yorum Yaz"
+  "reviews.writeReview": "Yorum Yaz",
+  "checkout.marketingConfirmHeading": "Aboneliğinizi onaylayın",
+  "checkout.marketingConfirmButton": "Aboneliği onayla",
+  "checkout.marketingConfirmedHeading": "Abonelik onaylandı",
+  "checkout.marketingConfirmFailedHeading": "Abonelik onaylanamadı",
+  "account.marketingConfirmationPending": "Profil güncellendi. Pazarlama aboneliğinizi onaylamak için lütfen e-postanızı kontrol edin.",
+  "account.marketingConfirmationPendingHint": "Onay bekleniyor — aboneliğinizi onaylamak için lütfen e-postanızı kontrol edin."
 }

@@ -77,6 +77,13 @@ public class CheckoutSettings
     public bool BillingPhoneRequired { get; set; } = true;
 
     /// <summary>
+    /// When true, storefront marketing opt-ins enter PendingConfirmation status and require
+    /// the customer to click a signed confirmation email link before AcceptsMarketing becomes true (GDPR double opt-in).
+    /// Defaults to false (single opt-in) for backward compatibility.
+    /// </summary>
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
+    /// <summary>
     /// Backward-compatible alias for BillingPhoneRequired.
     /// </summary>
     public bool RequirePhone

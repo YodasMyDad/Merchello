@@ -396,6 +396,7 @@
     "lowStock": "Low Stock",
     "outOfStock": "Out of Stock",
     "pastDue": "Past Due",
-    "trialing": "Trialing"
+    "trialing": "Trialing",
+    "chargedBack": "Charged Back"
   }
 }

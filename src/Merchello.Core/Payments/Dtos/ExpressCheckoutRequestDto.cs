@@ -39,4 +39,10 @@ public class ExpressCheckoutRequestDto
     /// Whether the customer authorized recurring billing (enforced server-side when basket contains subscriptions).
     /// </summary>
     public bool? AcceptedRecurringBilling { get; set; }
+
+    /// <summary>
+    /// Optional explicit marketing consent captured prior to or during express checkout.
+    /// Null preserves any existing checkout session / customer preference without overwriting it.
+    /// </summary>
+    public bool? AcceptsMarketing { get; set; }
 }

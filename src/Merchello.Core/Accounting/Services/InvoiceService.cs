@@ -293,11 +293,19 @@ public class InvoiceService(
         var priorBasketCustomerId = basket.CustomerId;
 
         // Get or create customer from billing email
+        var marketingSource = !string.IsNullOrWhiteSpace(checkoutSession.MarketingConsentSource)
+            ? checkoutSession.MarketingConsentSource
+            : (string.Equals(source?.Type, Constants.InvoiceSources.Ucp, StringComparison.OrdinalIgnoreCase)
+                ? Constants.MarketingConsentSources.Ucp
+                : Constants.MarketingConsentSources.Checkout);
         var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
         {
             Email = billingEmail,
             BillingAddress = checkoutSession.BillingAddress,
-            AcceptsMarketing = checkoutSession.AcceptsMarketing
+            AcceptsMarketing = checkoutSession.AcceptsMarketing,
+            UpdateMarketingPreference = checkoutSession.HasExplicitMarketingPreference ?? true,
+            MarketingConsentSource = marketingSource,
+            HonorDoubleOptIn = !string.Equals(source?.Type, Constants.InvoiceSources.Draft, StringComparison.OrdinalIgnoreCase)
         }, cancellationToken);
 
         var parsedProtectedExempt = false;
@@ -3897,7 +3905,8 @@ public class InvoiceService(
                     .Where(p => p.PaymentSuccess &&
                                 (p.PaymentType == PaymentType.Payment ||
                                  p.PaymentType == PaymentType.Refund ||
-                                 p.PaymentType == PaymentType.PartialRefund))
+                                 p.PaymentType == PaymentType.PartialRefund ||
+                                 p.PaymentType == PaymentType.Chargeback))
                     .Select(p => new
                     {
                         p.InvoiceId,
@@ -3906,6 +3915,9 @@ public class InvoiceService(
                             : 0.0,
                         RefundAmount = p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund
                             ? Math.Abs((double)p.Amount)
+                            : 0.0,
+                        ChargebackAmount = p.PaymentType == PaymentType.Chargeback
+                            ? Math.Abs((double)p.Amount)
                             : 0.0
                     })
                     .GroupBy(p => p.InvoiceId)
@@ -3913,7 +3925,8 @@ public class InvoiceService(
                     {
                         InvoiceId = g.Key,
                         TotalPaid = g.Sum(x => x.PaidAmount),
-                        TotalRefunded = g.Sum(x => x.RefundAmount)
+                        TotalRefunded = g.Sum(x => x.RefundAmount),
+                        TotalChargedBack = g.Sum(x => x.ChargebackAmount)
                     });
 
                 query = parameters.PaymentStatusFilter switch
@@ -3924,8 +3937,10 @@ public class InvoiceService(
                         from pt in ptJoin.DefaultIfEmpty()
                         let totalPaid = (double?)pt.TotalPaid ?? 0.0
                         let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
-                        where (totalRefunded > eps && (totalPaid - totalRefunded) > eps) ||
-                              (totalRefunded <= eps && totalPaid >= (double)i.Total - eps)
+                        let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                        let netPaid = totalPaid - totalRefunded - totalChargedBack
+                        where (totalRefunded > eps && netPaid > eps) ||
+                              (totalRefunded <= eps && netPaid >= (double)i.Total - eps && !(totalChargedBack > eps && netPaid <= eps))
                         select i,
                     InvoicePaymentStatusFilter.Unpaid =>
                         from i in query
@@ -3933,7 +3948,11 @@ public class InvoiceService(
                         from pt in ptJoin.DefaultIfEmpty()
                         let totalPaid = (double?)pt.TotalPaid ?? 0.0
                         let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
-                        where totalRefunded <= eps && totalPaid < (double)i.Total - eps
+                        let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
+                        let netPaid = totalPaid - totalRefunded - totalChargedBack
+                        where totalRefunded <= eps &&
+                              !(totalChargedBack > eps && netPaid <= eps) &&
+                              netPaid < (double)i.Total - eps
                         select i,
                     _ => query
                 };
@@ -5829,7 +5848,7 @@ public class InvoiceService(
         {
             Email = billingEmail,
             BillingAddress = billingAddress,
-            AcceptsMarketing = false
+            UpdateMarketingPreference = false
         }, cancellationToken);
 
         // Use shipping address if provided, otherwise use billing address

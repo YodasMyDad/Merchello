@@ -536,6 +536,7 @@ public static class Constants
         public const string CustomerCreated = "customer.created";
         public const string CustomerUpdated = "customer.updated";
         public const string CustomerPasswordReset = "customer.password_reset";
+        public const string CustomerMarketingConfirmation = "customer.marketing_confirmation";
 
         // Inventory
         public const string InventoryLowStock = "inventory.low_stock";
@@ -582,6 +583,7 @@ public static class Constants
             public const string PartiallyPaid = "Partially Paid";
             public const string PartiallyRefunded = "Partially Refunded";
             public const string Refunded = "Refunded";
+            public const string ChargedBack = "Charged Back";
             public const string AwaitingPayment = "Awaiting Payment";
             public const string Unpaid = "Unpaid";
         }
@@ -749,6 +751,24 @@ public static class Constants
         public const string Json = "json";
         public const string Csv = "csv";
         public const string Tsv = "tsv";
+    }
+
+    /// <summary>
+    /// Well-known marketing consent audit sources recorded on <c>Customer.MarketingConsentSource</c>.
+    /// </summary>
+    public static class MarketingConsentSources
+    {
+        public const string Checkout = "checkout";
+        public const string ExpressCheckout = "express_checkout";
+        public const string AccountPortal = "account_portal";
+        public const string Backoffice = "backoffice";
+        public const string AbandonedCheckoutUnsubscribe = "abandoned_checkout_unsubscribe";
+        public const string DoubleOptInConfirmation = "double_opt_in_confirmation";
+        public const string Import = "import";
+        public const string Ucp = "ucp";
+        public const string Merge = "merge";
+        public const string GdprErasure = "gdpr_erasure";
+        public const string Api = "api";
     }
 
     /// <summary>

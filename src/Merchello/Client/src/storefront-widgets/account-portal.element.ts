@@ -21,6 +21,9 @@ export interface PortalProfile {
   firstName?: string | null;
   lastName?: string | null;
   acceptsMarketing: boolean;
+  acceptsMarketingUpdatedAtUtc?: string | null;
+  marketingConsentSource?: string | null;
+  marketingOptInLevel?: number | string;
   dateCreated: string;
   orderCount?: number;
   totalSpent?: number;
@@ -701,7 +704,16 @@ export class MerchelloAccountPortalElement extends LitElement {
         return;
       }
       this._profile = (await res.json()) as PortalProfile;
-      this._statusMessage = this._t("account.profileUpdated", "Profile updated.");
+      this._acceptsMarketing = this._profile.acceptsMarketing;
+      const isPendingMarketingConfirmation =
+        this._profile.marketingOptInLevel === 30 ||
+        this._profile.marketingOptInLevel === "PendingConfirmation";
+      this._statusMessage = isPendingMarketingConfirmation
+        ? this._t(
+            "account.marketingConfirmationPending",
+            "Profile updated. Please check your email to confirm your marketing subscription.",
+          )
+        : this._t("account.profileUpdated", "Profile updated.");
     } catch {
       this._errorMessage = this._t("account.profileUpdateNetworkError", "Network error updating profile.");
     } finally {
@@ -1107,6 +1119,9 @@ export class MerchelloAccountPortalElement extends LitElement {
           <input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} />
           ${this._t("account.receivePromotionalEmails", "Receive promotional emails")}
         </label>
+        ${this._profile?.marketingOptInLevel === 30 || this._profile?.marketingOptInLevel === "PendingConfirmation"
+          ? html`<p class="muted">${this._t("account.marketingConfirmationPendingHint", "Confirmation pending — please check your email to confirm your subscription.")}</p>`
+          : nothing}
         <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._t("account.saveProfile", "Save Profile")}</button>
       </form>
     `;

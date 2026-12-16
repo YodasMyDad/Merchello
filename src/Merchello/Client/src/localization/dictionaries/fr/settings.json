@@ -548,7 +548,9 @@
     "reviewsTriggerOrderDelivered": "Lorsque la commande est livrée",
     "reviewsTriggerOrderPaid": "Lorsque la commande est payée",
     "reviewsTriggerShipmentCreated": "Lorsque l'expédition est créée",
-    "tabReviews": "Avis"
+    "tabReviews": "Avis",
+    "requireMarketingDoubleOptInLabel": "Exiger le double opt-in marketing",
+    "requireMarketingDoubleOptInDescription": "Facultatif. Lorsqu'il est activé, les clients s'inscrivant au marketing reçoivent un lien de confirmation par e-mail avant l'activation de leur abonnement."
   },
   "merchelloEmail": {
     "newEmailConfiguration": "Nouvelle configuration d'e-mail",

@@ -871,6 +871,9 @@ public class CustomerPrivacyService(
                         LastName = customer.LastName,
                         Phone = customer.Phone,
                         AcceptsMarketing = customer.AcceptsMarketing,
+                        AcceptsMarketingUpdatedAtUtc = customer.AcceptsMarketingUpdatedAtUtc,
+                        MarketingConsentSource = customer.MarketingConsentSource,
+                        MarketingOptInLevel = customer.MarketingOptInLevel,
                         TaxExempt = customer.TaxExempt,
                         TaxExemptionNumber = customer.TaxExemptionNumber,
                         HasAccountTerms = customer.HasAccountTerms,
@@ -1215,6 +1218,9 @@ public class CustomerPrivacyService(
             trackedCustomer.TagsJson = null;
             trackedCustomer.ExtendedData = [];
             trackedCustomer.AcceptsMarketing = false;
+            trackedCustomer.AcceptsMarketingUpdatedAtUtc = anonymizedAtUtc;
+            trackedCustomer.MarketingConsentSource = Constants.MarketingConsentSources.GdprErasure;
+            trackedCustomer.MarketingOptInLevel = MarketingOptInLevel.Unknown;
             trackedCustomer.IsFlagged = false;
             trackedCustomer.IsAnonymized = true;
             trackedCustomer.DateAnonymizedUtc = anonymizedAtUtc;

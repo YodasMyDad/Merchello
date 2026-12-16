@@ -769,7 +769,9 @@
     "reasonForEditPlaceholder": "Voeg een reden voor deze bewerking toe...",
     "onlyVisibleToStaff": "Alleen zichtbaar voor medewerkers",
     "updateOrder": "Bestelling bijwerken",
-    "orderSectionHeading": "Bestelling: %0%"
+    "orderSectionHeading": "Bestelling: %0%",
+    "chargeback": "Terugboeking",
+    "totalChargedBack": "Totaal teruggeboekt"
   },
   "merchelloDraftOrders": {
     "headline": "Conceptbestellingen & offertes",

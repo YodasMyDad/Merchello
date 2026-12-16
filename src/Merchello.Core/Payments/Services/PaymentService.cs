@@ -1656,14 +1656,20 @@ public class PaymentService(
                   (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund))
             .Sum(p => Math.Abs((decimal)p.Amount));
 
+        var totalChargedBack = paymentList
+            .Where(p => p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Chargeback)
+            .Sum(p => Math.Abs((decimal)p.Amount));
+
         // Round to avoid floating-point precision issues using currency-aware rounding
         totalPaid = _currencyService.Round(totalPaid, currencyCode);
         totalAuthorized = _currencyService.Round(totalAuthorized, currencyCode);
         totalRefunded = _currencyService.Round(totalRefunded, currencyCode);
+        totalChargedBack = _currencyService.Round(totalChargedBack, currencyCode);
         invoiceTotal = _currencyService.Round(invoiceTotal, currencyCode);
 
-        var netPayment = totalPaid - totalRefunded;
-        var providerRoundingTolerance = totalRefunded == 0m
+        var netPayment = totalPaid - totalRefunded - totalChargedBack;
+        var providerRoundingTolerance = totalRefunded == 0m && totalChargedBack == 0m
             ? GetProviderCurrencyRoundingTolerance(paymentList, currencyCode, _currencyService)
             : 0m;
         var rawBalanceDue = Math.Max(0m, invoiceTotal - netPayment);
@@ -1682,6 +1688,7 @@ public class PaymentService(
         decimal? storeTotalPaid = null;
         decimal? storeTotalAuthorized = null;
         decimal? storeTotalRefunded = null;
+        decimal? storeTotalChargedBack = null;
         decimal? storeNetPayment = null;
         decimal? storeBalanceDue = null;
         decimal? storeCreditDue = null;
@@ -1739,14 +1746,22 @@ public class PaymentService(
                     .Select(ResolvePaymentStoreAmount)
                     .ToList();
 
+                var chargedBackStoreAmounts = paymentList
+                    .Where(p => p.PaymentSuccess &&
+                                p.PaymentType == PaymentType.Chargeback)
+                    .Select(ResolvePaymentStoreAmount)
+                    .ToList();
+
                 if (paidStoreAmounts.All(a => a.HasValue) &&
                     authorizedStoreAmounts.All(a => a.HasValue) &&
-                    refundedStoreAmounts.All(a => a.HasValue))
+                    refundedStoreAmounts.All(a => a.HasValue) &&
+                    chargedBackStoreAmounts.All(a => a.HasValue))
                 {
                     storeTotalPaid = _currencyService.Round(paidStoreAmounts.Sum(a => a!.Value), storeCurrencyCode);
                     storeTotalAuthorized = _currencyService.Round(authorizedStoreAmounts.Sum(a => a!.Value), storeCurrencyCode);
                     storeTotalRefunded = _currencyService.Round(refundedStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
-                    storeNetPayment = storeTotalPaid - storeTotalRefunded;
+                    storeTotalChargedBack = _currencyService.Round(chargedBackStoreAmounts.Sum(a => Math.Abs(a!.Value)), storeCurrencyCode);
+                    storeNetPayment = storeTotalPaid - storeTotalRefunded - storeTotalChargedBack;
                     storeBalanceDue = Math.Max(0m, storeInvoiceTotal - storeNetPayment.Value);
                     storeCreditDue = _currencyService.Round(Math.Max(0m, storeNetPayment.Value - storeInvoiceTotal), storeCurrencyCode);
                 }
@@ -1755,7 +1770,11 @@ public class PaymentService(
 
         // Determine status (based on invoice currency, not store currency)
         InvoicePaymentStatus status;
-        if (totalRefunded > 0 && netPayment <= 0)
+        if (totalChargedBack > 0 && netPayment <= 0)
+        {
+            status = InvoicePaymentStatus.ChargedBack;
+        }
+        else if (totalRefunded > 0 && netPayment <= 0)
         {
             status = InvoicePaymentStatus.Refunded;
         }
@@ -1793,12 +1812,14 @@ public class PaymentService(
             TotalPaid = totalPaid,
             TotalAuthorized = totalAuthorized,
             TotalRefunded = totalRefunded,
+            TotalChargedBack = totalChargedBack,
             NetPayment = netPayment,
             BalanceDue = balanceDue,
             CreditDue = creditDue,
             TotalPaidInStoreCurrency = storeTotalPaid,
             TotalAuthorizedInStoreCurrency = storeTotalAuthorized,
             TotalRefundedInStoreCurrency = storeTotalRefunded,
+            TotalChargedBackInStoreCurrency = storeTotalChargedBack,
             NetPaymentInStoreCurrency = storeNetPayment,
             BalanceDueInStoreCurrency = storeBalanceDue,
             CreditDueInStoreCurrency = storeCreditDue,
@@ -3553,9 +3574,11 @@ public class PaymentService(
                     {
                         var outcome = string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim();
                         var normalizedOutcome = outcome.Length > 100 ? outcome[..100] : outcome;
-                        if ((!payment.IsDisputed &&
-                             string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase)) ||
-                            (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)))
+                        var alreadyResolved = (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
+                                              ((disputeEventKey == null || processedDisputeEvents.Count == 0) &&
+                                               !payment.IsDisputed &&
+                                               string.Equals(payment.DisputeStatus, normalizedOutcome, StringComparison.OrdinalIgnoreCase));
+                        if (alreadyResolved)
                         {
                             result.ResultObject = payment;
                             logger.LogInformation(
@@ -3567,6 +3590,123 @@ public class PaymentService(
                         payment.IsDisputed = false;
                         payment.DisputeStatus = normalizedOutcome;
                         payment.DateDisputedUtc ??= DateTime.UtcNow;
+
+                        if (IsLostDisputeOutcome(normalizedOutcome) &&
+                            payment.PaymentSuccess &&
+                            payment.PaymentType == PaymentType.Payment &&
+                            payment.CaptureStatus == PaymentCaptureStatus.Captured)
+                        {
+                            var invoiceCurrency = !string.IsNullOrWhiteSpace(owningInvoice?.CurrencyCode)
+                                ? owningInvoice.CurrencyCode
+                                : (!string.IsNullOrWhiteSpace(payment.CurrencyCode) ? payment.CurrencyCode : _settings.StoreCurrencyCode);
+                            var storeCurrencyCode = !string.IsNullOrWhiteSpace(owningInvoice?.StoreCurrencyCode)
+                                ? owningInvoice.StoreCurrencyCode
+                                : _settings.StoreCurrencyCode;
+
+                            var rawTxId = disputeIdNormalized != null
+                                ? $"CHB-{disputeIdNormalized}"
+                                : $"CHB-{payment.Id:N}";
+                            var chargebackTxId = rawTxId.Length > 350 ? rawTxId[..350] : rawTxId;
+                            var rawIdempotencyKey = $"chargeback:{payment.Id:N}:{(disputeIdNormalized ?? chargebackTxId)}";
+                            var chargebackIdempotencyKey = rawIdempotencyKey.Length > 256
+                                ? rawIdempotencyKey[..256]
+                                : rawIdempotencyKey;
+                            var webhookEventId = string.IsNullOrWhiteSpace(parameters.WebhookEventId)
+                                ? null
+                                : (parameters.WebhookEventId.Trim().Length > 255
+                                    ? parameters.WebhookEventId.Trim()[..255]
+                                    : parameters.WebhookEventId.Trim());
+
+                            var duplicateChargebackExists = await db.Payments
+                                .AsNoTracking()
+                                .AnyAsync(
+                                    p => p.TransactionId == chargebackTxId ||
+                                         p.IdempotencyKey == chargebackIdempotencyKey ||
+                                         (webhookEventId != null && p.WebhookEventId == webhookEventId),
+                                    cancellationToken);
+
+                            if (!duplicateChargebackExists)
+                            {
+                                var existingChildReversals = await db.Payments
+                                    .AsNoTracking()
+                                    .Where(p => p.ParentPaymentId == payment.Id &&
+                                                p.PaymentSuccess &&
+                                                (p.PaymentType == PaymentType.Refund ||
+                                                 p.PaymentType == PaymentType.PartialRefund ||
+                                                 p.PaymentType == PaymentType.Chargeback))
+                                    .Select(p => p.Amount)
+                                    .ToListAsync(cancellationToken);
+
+                                var alreadyReversed = _currencyService.Round(
+                                    existingChildReversals.Sum(Math.Abs),
+                                    invoiceCurrency);
+                                var remainingReversible = Math.Max(
+                                    0m,
+                                    _currencyService.Round(payment.Amount - alreadyReversed, invoiceCurrency));
+
+                                decimal requestedAmount;
+                                if (parameters.Amount is > 0m)
+                                {
+                                    var disputeCurrency = parameters.CurrencyCode?.Trim();
+                                    if (string.IsNullOrWhiteSpace(disputeCurrency) ||
+                                        string.Equals(disputeCurrency, invoiceCurrency, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        requestedAmount = parameters.Amount.Value;
+                                    }
+                                    else if (!string.IsNullOrWhiteSpace(payment.SettlementCurrencyCode) &&
+                                             string.Equals(disputeCurrency, payment.SettlementCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                             payment.SettlementAmount is > 0m)
+                                    {
+                                        requestedAmount = payment.Amount * (parameters.Amount.Value / payment.SettlementAmount.Value);
+                                    }
+                                    else
+                                    {
+                                        logger.LogWarning(
+                                            "Lost dispute currency {DisputeCurrency} differs from payment currency {PaymentCurrency} for payment {PaymentId} (DisputeId={DisputeId}); defaulting chargeback debit to remaining reversible payment amount {RemainingAmount}.",
+                                            disputeCurrency,
+                                            invoiceCurrency,
+                                            payment.Id,
+                                            parameters.DisputeId,
+                                            remainingReversible);
+                                        requestedAmount = remainingReversible;
+                                    }
+                                }
+                                else
+                                {
+                                    requestedAmount = remainingReversible;
+                                }
+
+                                var chargebackAmount = Math.Min(
+                                    _currencyService.Round(requestedAmount, invoiceCurrency),
+                                    remainingReversible);
+
+                                if (chargebackAmount > 0m)
+                                {
+                                    var chargebackPayment = paymentFactory.CreateChargeback(
+                                        originalPayment: payment,
+                                        chargebackAmount: chargebackAmount,
+                                        reason: !string.IsNullOrWhiteSpace(parameters.Reason) ? parameters.Reason : payment.DisputeReason,
+                                        transactionId: chargebackTxId,
+                                        currencyCode: invoiceCurrency,
+                                        storeCurrencyCode: storeCurrencyCode,
+                                        pricingExchangeRate: owningInvoice?.PricingExchangeRate,
+                                        disputeId: disputeIdNormalized,
+                                        webhookEventId: webhookEventId,
+                                        idempotencyKey: chargebackIdempotencyKey);
+
+                                    db.Payments.Add(chargebackPayment);
+
+                                    logger.LogWarning(
+                                        "Recorded lost chargeback ledger debit {ChargebackPaymentId} of {Amount} {Currency} for payment {PaymentId} (InvoiceId={InvoiceId}, DisputeId={DisputeId}).",
+                                        chargebackPayment.Id,
+                                        chargebackAmount,
+                                        invoiceCurrency,
+                                        payment.Id,
+                                        payment.InvoiceId,
+                                        parameters.DisputeId);
+                                }
+                            }
+                        }
                     }
                     else
                     {
@@ -4444,4 +4584,7 @@ public class PaymentService(
 
         return null;
     }
+
+    private static bool IsLostDisputeOutcome(string? outcome) =>
+        string.Equals(outcome?.Trim(), "lost", StringComparison.OrdinalIgnoreCase);
 }

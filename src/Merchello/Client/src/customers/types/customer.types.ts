@@ -21,6 +21,13 @@ export interface CustomerAddressDto {
   dateUpdated: string;
 }
 
+export enum MarketingOptInLevel {
+  Unknown = 0,
+  SingleOptIn = 10,
+  ConfirmedOptIn = 20,
+  PendingConfirmation = 30,
+}
+
 // Customer list item DTO
 export interface CustomerListItemDto {
   id: string;
@@ -37,6 +44,12 @@ export interface CustomerListItemDto {
   tags: string[];
   isFlagged: boolean;
   acceptsMarketing: boolean;
+  /** UTC timestamp when marketing consent was last explicitly updated */
+  acceptsMarketingUpdatedAtUtc?: string | null;
+  /** Source of the last marketing consent update */
+  marketingConsentSource?: string | null;
+  /** Opt-in confirmation level (Unknown, SingleOptIn, ConfirmedOptIn, PendingConfirmation) */
+  marketingOptInLevel?: MarketingOptInLevel | number | string;
   /** Whether this customer can order on account with payment terms */
   hasAccountTerms: boolean;
   /** Payment terms in days (e.g., 30 for Net 30) */
