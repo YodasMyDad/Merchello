@@ -602,7 +602,12 @@ public class ReportingService(
             GrossProfitChange: comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.GrossProfit, comparisonBreakdown.GrossProfit) : 0,
             GrossProfitMargin: currentBreakdown.GrossProfitMargin,
             GrossProfitMarginChange: comparisonRange.HasValue ? currentBreakdown.GrossProfitMargin - comparisonBreakdown.GrossProfitMargin : 0
-        );
+        )
+        {
+            PaymentFees = currentBreakdown.PaymentFees,
+            PaymentFeesChange = comparisonRange.HasValue ? CalculatePercentChange(currentBreakdown.PaymentFees, comparisonBreakdown.PaymentFees) : 0,
+            CurrencyCode = reportingCurrencyCode
+        };
     }
 
     public async Task<List<Product>> GetBestSellersAsync(
@@ -1137,6 +1142,7 @@ public class ReportingService(
             returns,
             netSales,
             shippingCharges,
+            paymentFees,
             returnFees,
             taxes,
             totalSales,
@@ -1283,7 +1289,7 @@ public class ReportingService(
     private static decimal CalculatePercentChange(decimal current, decimal previous)
     {
         if (previous == 0)
-            return current > 0 ? 100 : 0;
+            return current > 0 ? 100 : current < 0 ? -100 : 0;
 
         return Math.Round((current - previous) / Math.Abs(previous) * 100, 1);
     }

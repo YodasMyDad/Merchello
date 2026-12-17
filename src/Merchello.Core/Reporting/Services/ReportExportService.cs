@@ -100,17 +100,20 @@ public class ReportExportService(
         };
 
         var breakdown = await reportingService.GetSalesBreakdownAsync(query, ct);
-        var timeSeries = await reportingService.GetSalesTimeSeriesWithTotalsAsync(query, ct);
+        var amountHeader = string.IsNullOrWhiteSpace(breakdown.CurrencyCode)
+            ? "Amount"
+            : $"Amount ({breakdown.CurrencyCode})";
 
         var breakdownSheet = new OpenXmlWorksheetData(
             "Sales Breakdown",
-            ["Metric", "Amount", "Change (%)"],
+            ["Metric", amountHeader, "Change (%)"],
             [
                 [OpenXmlCellValue.Text("Gross Sales"), OpenXmlCellValue.Currency(breakdown.GrossSales), OpenXmlCellValue.Percentage(breakdown.GrossSalesChange)],
                 [OpenXmlCellValue.Text("Discounts"), OpenXmlCellValue.Currency(-Math.Abs(breakdown.Discounts)), OpenXmlCellValue.Percentage(breakdown.DiscountsChange)],
                 [OpenXmlCellValue.Text("Returns"), OpenXmlCellValue.Currency(-Math.Abs(breakdown.Returns)), OpenXmlCellValue.Percentage(breakdown.ReturnsChange)],
                 [OpenXmlCellValue.Text("Net Sales", isTotal: true), OpenXmlCellValue.Currency(breakdown.NetSales, isTotal: true), OpenXmlCellValue.Percentage(breakdown.NetSalesChange, isTotal: true)],
                 [OpenXmlCellValue.Text("Shipping Charges"), OpenXmlCellValue.Currency(breakdown.ShippingCharges), OpenXmlCellValue.Percentage(breakdown.ShippingChargesChange)],
+                [OpenXmlCellValue.Text("Payment Fees"), OpenXmlCellValue.Currency(breakdown.PaymentFees), OpenXmlCellValue.Percentage(breakdown.PaymentFeesChange)],
                 [OpenXmlCellValue.Text("Return Fees"), OpenXmlCellValue.Currency(breakdown.ReturnFees), OpenXmlCellValue.Percentage(breakdown.ReturnFeesChange)],
                 [OpenXmlCellValue.Text("Taxes"), OpenXmlCellValue.Currency(breakdown.Taxes), OpenXmlCellValue.Percentage(breakdown.TaxesChange)],
                 [OpenXmlCellValue.Text("Total Sales", isTotal: true), OpenXmlCellValue.Currency(breakdown.TotalSales, isTotal: true), OpenXmlCellValue.Percentage(breakdown.TotalSalesChange, isTotal: true)],
@@ -119,6 +122,12 @@ public class ReportExportService(
                 [OpenXmlCellValue.Text("Gross Profit Margin (%)", isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMargin, isTotal: true), OpenXmlCellValue.Percentage(breakdown.GrossProfitMarginChange, isTotal: true)]
             ]);
 
+        if (p.Format == ReportExportFormat.Csv)
+        {
+            return [breakdownSheet];
+        }
+
+        var timeSeries = await reportingService.GetSalesTimeSeriesWithTotalsAsync(query, ct);
         var dateFormat = timeSeries.Granularity == TimeSeriesGranularity.Hourly ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd";
         var tsRows = timeSeries.DataPoints.Select(dp => (IReadOnlyList<OpenXmlCellValue>)
         [
@@ -127,9 +136,10 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(dp.ComparisonValue)
         ]).ToList();
 
+        var tsCurrencySuffix = string.IsNullOrWhiteSpace(breakdown.CurrencyCode) ? string.Empty : $" ({breakdown.CurrencyCode})";
         var tsSheet = new OpenXmlWorksheetData(
             "Sales Over Time",
-            ["Period", "Current Sales", "Comparison Sales"],
+            ["Period", $"Current Sales{tsCurrencySuffix}", $"Comparison Sales{tsCurrencySuffix}"],
             tsRows);
 
         return [breakdownSheet, tsSheet];
@@ -347,7 +357,7 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(report.TotalTaxes, isTotal: true),
             OpenXmlCellValue.Currency(report.TotalSales, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
-            OpenXmlCellValue.Percentage(100m, isTotal: true),
+            OpenXmlCellValue.Percentage(report.Items.Count > 0 && report.TotalSales > 0m ? 100m : 0m, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true)
         ]);
@@ -397,7 +407,9 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(r.NetCollectedAmount),
             OpenXmlCellValue.Integer(r.SettledPaymentCount),
             OpenXmlCellValue.Currency(r.ExpectedStoreAmount),
+            OpenXmlCellValue.Currency(r.GrossSettledAmount),
             OpenXmlCellValue.Currency(r.SettledAmount),
+            OpenXmlCellValue.Currency(r.ProviderFeesAmount),
             OpenXmlCellValue.Currency(r.RealizedFxVariance),
             OpenXmlCellValue.Decimal(r.AveragePricingRate),
             OpenXmlCellValue.Decimal(r.AverageSettlementRate)
@@ -422,7 +434,9 @@ public class ReportExportService(
             OpenXmlCellValue.Currency(report.TotalNetCollected, isTotal: true),
             OpenXmlCellValue.Integer(report.SettledTransactionCount, isTotal: true),
             OpenXmlCellValue.Currency(report.TotalExpectedStoreAmount, isTotal: true),
+            OpenXmlCellValue.Currency(report.TotalGrossSettledAmount, isTotal: true),
             OpenXmlCellValue.Currency(report.TotalSettledAmount, isTotal: true),
+            OpenXmlCellValue.Currency(report.TotalProviderFeesAmount, isTotal: true),
             OpenXmlCellValue.Currency(report.TotalRealizedFxVariance, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true)
@@ -433,7 +447,7 @@ public class ReportExportService(
         [
             new OpenXmlWorksheetData(
                 "Payments & FX",
-                ["Provider", "Currency", "Settlement Currency", "Captured Count", $"Captured ({c})", "Captured (Native)", "Authorized Count", $"Authorized ({c})", "Refund Count", $"Refunded ({c})", "Chargeback Count", $"Charged Back ({c})", "Open Disputes", $"Open Dispute Amount ({c})", $"Net Collected ({c})", "Settled Count", $"Expected Store ({c})", $"Settled ({c})", $"Realized FX Variance ({c})", "Avg Pricing Rate", "Avg Settlement Rate"],
+                ["Provider", "Currency", "Settlement Currency", "Captured Count", $"Captured ({c})", "Captured (Native)", "Authorized Count", $"Authorized ({c})", "Refund Count", $"Refunded ({c})", "Chargeback Count", $"Charged Back ({c})", "Open Disputes", $"Open Dispute Amount ({c})", $"Net Collected ({c})", "Settled Count", $"Expected Store ({c})", $"Gross Settled ({c})", $"Net Settled ({c})", $"Provider Fees ({c})", $"Realized FX Variance ({c})", "Avg Pricing Rate", "Avg Settlement Rate"],
                 rows)
         ];
     }
@@ -480,6 +494,14 @@ public class ReportExportService(
             OpenXmlCellValue.Integer(r.DaysOfInventoryRemaining)
         ]).ToList();
 
+        var exportedOnHand = report.Items.Sum(i => i.TrackStock ? Math.Max(0, i.OnHand) : 0);
+        var exportedReserved = report.Items.Sum(i => i.TrackStock ? i.Reserved : 0);
+        var exportedAvailable = report.Items.Sum(i => i.TrackStock ? Math.Max(0, i.Available) : 0);
+        var exportedSold = report.Items.Sum(i => i.UnitsSoldInPeriod);
+        var exportedSellThrough = (exportedSold + exportedOnHand) > 0
+            ? Math.Round((decimal)exportedSold / (exportedSold + exportedOnHand) * 100m, 2)
+            : 0m;
+
         rows.Add(
         [
             OpenXmlCellValue.Text("Total", isTotal: true),
@@ -489,16 +511,16 @@ public class ReportExportService(
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
-            OpenXmlCellValue.Integer(report.Items.Sum(i => i.OnHand), isTotal: true),
-            OpenXmlCellValue.Integer(report.Items.Sum(i => i.Reserved), isTotal: true),
-            OpenXmlCellValue.Integer(report.Items.Sum(i => i.Available), isTotal: true),
+            OpenXmlCellValue.Integer(exportedOnHand, isTotal: true),
+            OpenXmlCellValue.Integer(exportedReserved, isTotal: true),
+            OpenXmlCellValue.Integer(exportedAvailable, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Currency(report.Items.Sum(i => i.InventoryCostValue), isTotal: true),
             OpenXmlCellValue.Currency(report.Items.Sum(i => i.InventoryRetailValue), isTotal: true),
-            OpenXmlCellValue.Integer(report.Items.Sum(i => i.UnitsSoldInPeriod), isTotal: true),
-            OpenXmlCellValue.Percentage(report.AverageSellThroughRatePercent, isTotal: true),
+            OpenXmlCellValue.Integer(exportedSold, isTotal: true),
+            OpenXmlCellValue.Percentage(exportedSellThrough, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true),
             OpenXmlCellValue.Text(string.Empty, isTotal: true)

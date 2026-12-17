@@ -33,6 +33,11 @@ export interface TimeSeriesResultDto {
   granularity?: TimeSeriesGranularity;
 }
 
+export interface ReportFilterOptionDto {
+  value: string;
+  label: string;
+}
+
 export interface SalesBreakdownDto {
   grossSales: number;
   grossSalesChange: number;
@@ -44,6 +49,8 @@ export interface SalesBreakdownDto {
   netSalesChange: number;
   shippingCharges: number;
   shippingChargesChange: number;
+  paymentFees?: number;
+  paymentFeesChange?: number;
   returnFees: number;
   returnFeesChange: number;
   taxes: number;
@@ -56,6 +63,7 @@ export interface SalesBreakdownDto {
   grossProfitChange: number;
   grossProfitMargin: number;
   grossProfitMarginChange: number;
+  currencyCode?: string;
 }
 
 export interface BestSellerItemDto {
@@ -115,6 +123,9 @@ export interface TaxLiabilityReportDto {
   totalTaxCollected: number;
   totalInvoiceCount: number;
   availableCountries: string[];
+  availableCountryOptions?: ReportFilterOptionDto[];
+  availableRegionOptions?: ReportFilterOptionDto[];
+  availableTaxGroupOptions?: ReportFilterOptionDto[];
   page: number;
   pageSize: number;
   totalItems: number;
@@ -150,6 +161,7 @@ export interface ProductPerformanceReportDto {
   startDate: string;
   endDate: string;
   groupBy: ProductPerformanceGroupBy;
+  totalOrderCount?: number;
   totalUnitsSold: number;
   totalUnitsReturned: number;
   overallReturnRatePercent: number;
@@ -235,7 +247,9 @@ export interface PaymentReconciliationRowDto {
   netCollectedAmount: number;
   settledPaymentCount: number;
   expectedStoreAmount: number;
+  grossSettledAmount?: number;
   settledAmount: number;
+  providerFeesAmount?: number;
   realizedFxVariance: number;
   averagePricingRate: number | null;
   averageSettlementRate: number | null;
@@ -252,10 +266,14 @@ export interface PaymentReconciliationReportDto {
   totalOpenDisputes: number;
   totalNetCollected: number;
   totalExpectedStoreAmount: number;
+  totalGrossSettledAmount?: number;
   totalSettledAmount: number;
+  totalProviderFeesAmount?: number;
   totalRealizedFxVariance: number;
   totalTransactions: number;
   settledTransactionCount: number;
+  availableProviders?: ReportFilterOptionDto[];
+  availableCurrencies?: ReportFilterOptionDto[];
   page: number;
   pageSize: number;
   totalItems: number;
@@ -311,6 +329,7 @@ export interface InventoryValuationReportDto {
   totalOnHandUnits: number;
   totalReservedUnits: number;
   totalAvailableUnits: number;
+  totalBackorderedUnits?: number;
   totalInventoryCostValue: number;
   totalInventoryRetailValue: number;
   averageSellThroughRatePercent: number;
@@ -412,4 +431,5 @@ export interface DateRangeChangeDetail {
 
 export interface ReportExportRequestDetail {
   format: ReportExportFormat;
+  reportType?: ReportExportType;
 }

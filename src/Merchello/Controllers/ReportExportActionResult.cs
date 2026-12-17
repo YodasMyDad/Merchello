@@ -23,16 +23,9 @@ internal sealed class ReportExportActionResult(
         var descriptor = exportService.DescribeExport(parameters);
         var response = context.HttpContext.Response;
 
-        if (parameters.Format == ReportExportFormat.Csv)
-        {
-            ApplyHeaders(response, descriptor.ContentType, descriptor.FileName);
-            await exportService.WriteExportAsync(parameters, response.Body, ct);
-            return;
-        }
-
-        // OpenXML (.xlsx) uses ZipArchive which requires seekable or buffered central directory writes.
-        // FileBufferingWriteStream keeps small workbooks in memory and spills large ones to temp disk,
-        // then drains asynchronously to Kestrel Response.Body.
+        // Buffer both CSV and XLSX through FileBufferingWriteStream (1 MB memory threshold before spilling to temp disk)
+        // so report queries execute completely before response download headers are committed, ensuring errors still
+        // flow cleanly through ASP.NET Core's JSON error pipeline without corrupting attachment headers.
         await using var buffer = new FileBufferingWriteStream(memoryThreshold: MemoryThresholdBytes);
         await exportService.WriteExportAsync(parameters, buffer, ct);
 

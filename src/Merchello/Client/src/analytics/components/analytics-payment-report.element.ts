@@ -24,21 +24,50 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
   @state() private _report: PaymentReconciliationReportDto | null = null;
   @state() private _isLoading = true;
   @state() private _errorMessage = "";
+  @state() private _paymentProviderAlias = "";
+  @state() private _currencyFilter = "";
   @state() private _sortBy = "netcollected";
   @state() private _sortDir: "asc" | "desc" = "desc";
   @state() private _page = 1;
 
+  #isConnected = false;
   #requestId = 0;
 
-  public getExportQuery(): { sortBy: string; sortDir: string } {
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
+  }
+
+  public getExportQuery(): {
+    paymentProviderAlias?: string;
+    currencyCode?: string;
+    sortBy: string;
+    sortDir: string;
+  } {
     return {
+      paymentProviderAlias: this._paymentProviderAlias || undefined,
+      currencyCode: this._currencyFilter || undefined,
       sortBy: this._sortBy,
       sortDir: this._sortDir,
     };
   }
 
-  protected override updated(changedProps: Map<string | number | symbol, unknown>): void {
-    super.updated(changedProps);
+  protected override willUpdate(changedProps: Map<string | number | symbol, unknown>): void {
+    super.willUpdate(changedProps);
+    const storeChanged = changedProps.has("reloadTrigger") && changedProps.get("reloadTrigger") !== undefined;
+    if (storeChanged) {
+      this._report = null;
+      this._errorMessage = "";
+      this._paymentProviderAlias = "";
+      this._currencyFilter = "";
+      this._page = 1;
+    }
+
     if (changedProps.has("startDate") || changedProps.has("endDate") || changedProps.has("reloadTrigger")) {
       if (this.startDate && this.endDate) {
         this._page = 1;
@@ -55,13 +84,15 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
     const { data, error } = await MerchelloApi.getPaymentReconciliationReport({
       startDate: this.startDate,
       endDate: this.endDate,
+      paymentProviderAlias: this._paymentProviderAlias || undefined,
+      currencyCode: this._currencyFilter || undefined,
       sortBy: this._sortBy,
       sortDir: this._sortDir,
       page: this._page,
       pageSize: 50,
     });
 
-    if (requestId !== this.#requestId) return;
+    if (!this.#isConnected || requestId !== this.#requestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -71,6 +102,18 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
 
     this._report = data ?? null;
     this._isLoading = false;
+  }
+
+  private _handleProviderChange(e: Event): void {
+    this._paymentProviderAlias = (e.target as HTMLSelectElement).value;
+    this._page = 1;
+    void this._loadReport();
+  }
+
+  private _handleCurrencyChange(e: Event): void {
+    this._currencyFilter = (e.target as HTMLSelectElement).value;
+    this._page = 1;
+    void this._loadReport();
   }
 
   private _handleSort(col: string): void {
@@ -84,15 +127,19 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
     void this._loadReport();
   }
 
-  private _fmtCurrency(val: number): string {
-    return formatCurrency(val, this.currencyCode || this._report?.currencyCode || undefined, this.currencySymbol || undefined);
+  private _fmtCurrency(val: number, overrideCurrency?: string): string {
+    return formatCurrency(
+      val,
+      overrideCurrency || this.currencyCode || this._report?.currencyCode || undefined,
+      overrideCurrency ? undefined : this.currencySymbol || undefined
+    );
   }
 
   private _fmtVariance(val: number): string {
-    const abs = formatCurrency(Math.abs(val), this.currencyCode || this._report?.currencyCode || undefined, this.currencySymbol || undefined);
-    if (val > 0) return `+${abs}`;
-    if (val < 0) return `-${abs}`;
-    return abs;
+    if (val > 0) {
+      return `+${this._fmtCurrency(val)}`;
+    }
+    return this._fmtCurrency(val);
   }
 
   private _renderSortHeader(col: string, label: string, numeric = false): unknown {
@@ -109,134 +156,225 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
   }
 
   override render() {
-    if (this._errorMessage) {
-      return html`
-        <uui-box role="alert">
-          <div class="state-box">
-            <p>${this._errorMessage}</p>
-            <uui-button look="secondary" @click=${() => this._loadReport()} label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}>
-              ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
-            </uui-button>
-          </div>
-        </uui-box>
-      `;
-    }
-
     const r = this._report;
-    const varianceClass = r && r.totalRealizedFxVariance > 0
+    const showValues = !this._isLoading && !this._errorMessage && !!r;
+    const varianceClass = showValues && r.totalRealizedFxVariance > 0
       ? "positive"
-      : r && r.totalRealizedFxVariance < 0
+      : showValues && r.totalRealizedFxVariance < 0
         ? "negative"
         : "";
+
+    const providerOptions = [
+      { name: localizeTerm(this, "merchelloAnalytics_allProviders", "All providers"), value: "", selected: !this._paymentProviderAlias },
+      ...(r?.availableProviders ?? []).map((o) => ({
+        name: o.label,
+        value: o.value,
+        selected: this._paymentProviderAlias.toLowerCase() === o.value.toLowerCase(),
+      })),
+    ];
+
+    const currencyOptions = [
+      { name: localizeTerm(this, "merchelloAnalytics_allCurrencies", "All currencies"), value: "", selected: !this._currencyFilter },
+      ...(r?.availableCurrencies ?? []).map((o) => ({
+        name: o.label,
+        value: o.value,
+        selected: this._currencyFilter.toUpperCase() === o.value.toUpperCase(),
+      })),
+    ];
+
+    const totalLabel = r && r.totalPages > 1
+      ? localizeTerm(this, "merchelloAnalytics_reportTotal", "Report total")
+      : localizeTerm(this, "merchelloAnalytics_total", "Total");
+
+    const reportCurrency = (this.currencyCode || r?.currencyCode || "").toUpperCase();
 
     return html`
       <div class="report-stack">
         <div class="summary-strip">
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_captured", "Captured")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalCaptured) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalCaptured) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_refunded", "Refunded")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalRefunded) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalRefunded > 0 ? -Math.abs(r.totalRefunded) : 0) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_chargedBack", "Charged back")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalChargedBack) : "—"}</span>
-            ${r && r.totalOpenDisputes > 0
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalChargedBack > 0 ? -Math.abs(r.totalChargedBack) : 0) : "—"}</span>
+            ${showValues && r.totalOpenDisputes > 0
               ? html`<span class="summary-sub">${localizeTerm(this, "merchelloAnalytics_openDisputesSub", "Open disputes: %0%", this._fmtCurrency(r.totalOpenDisputes))}</span>`
               : ""}
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_netCollected", "Net collected")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalNetCollected) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalNetCollected) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_settledAmount", "Settled")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalSettledAmount) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalSettledAmount) : "—"}</span>
+            ${showValues && (r.totalProviderFeesAmount ?? 0) !== 0
+              ? html`<span class="summary-sub">${localizeTerm(this, "merchelloAnalytics_colProviderFees", "Provider fees")}: ${this._fmtCurrency(-Math.abs(r.totalProviderFeesAmount ?? 0))}</span>`
+              : ""}
           </div>
           <div class="summary-card">
-            <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_realizedFxVariance", "Realized FX variance")}</span>
-            <span class="summary-value ${varianceClass}">${r ? this._fmtVariance(r.totalRealizedFxVariance) : "—"}</span>
+            <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_realizedFxVariance", "Realised FX variance")}</span>
+            <span class="summary-value ${varianceClass}">${showValues ? this._fmtVariance(r.totalRealizedFxVariance) : "—"}</span>
           </div>
         </div>
 
         <uui-box headline=${localizeTerm(this, "merchelloAnalytics_paymentReconciliationHeadline", "Payments, refunds & settlement FX reconciliation")}>
-          ${this._isLoading
-            ? html`<div class="state-box"><uui-loader></uui-loader></div>`
-            : !r || r.items.length === 0
-              ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
-              : html`
-                  <div class="table-container">
-                    <uui-table class="merchello-table">
-                      <uui-table-head>
-                        ${this._renderSortHeader("provider", localizeTerm(this, "merchelloAnalytics_dimPaymentProvider", "Payment provider"))}
-                        ${this._renderSortHeader("currency", localizeTerm(this, "merchelloAnalytics_dimCurrency", "Currency"))}
-                        <uui-table-head-cell>${localizeTerm(this, "merchelloAnalytics_colSettlementCurrency", "Settlement")}</uui-table-head-cell>
-                        ${this._renderSortHeader("captured", localizeTerm(this, "merchelloAnalytics_captured", "Captured"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_authorizedPending", "Authorised")}</uui-table-head-cell>
-                        ${this._renderSortHeader("refunded", localizeTerm(this, "merchelloAnalytics_refunded", "Refunded"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_chargedBack", "Charged back")}</uui-table-head-cell>
-                        ${this._renderSortHeader("netcollected", localizeTerm(this, "merchelloAnalytics_netCollected", "Net collected"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_settledAmount", "Settled")}</uui-table-head-cell>
-                        ${this._renderSortHeader("fxvariance", localizeTerm(this, "merchelloAnalytics_realizedFxVariance", "FX variance"), true)}
-                      </uui-table-head>
-                      ${r.items.map(
-                        (row) => html`
-                          <uui-table-row>
-                            <uui-table-cell class="primary-text">${row.paymentProviderAlias}</uui-table-cell>
-                            <uui-table-cell>${row.currencyCode}</uui-table-cell>
-                            <uui-table-cell>${row.settlementCurrencyCode || "—"}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              <div>${this._fmtCurrency(row.capturedAmount)}</div>
-                              <div class="secondary-text">${formatNumber(row.capturedCount)}</div>
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              ${row.authorizedPendingCount > 0 ? this._fmtCurrency(row.authorizedPendingAmount) : "—"}
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              ${row.refundCount > 0
-                                ? html`<div>-${this._fmtCurrency(row.refundedAmount)}</div><div class="secondary-text">${formatNumber(row.refundCount)}</div>`
-                                : "—"}
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              ${row.chargebackCount > 0
-                                ? html`<div>-${this._fmtCurrency(row.chargedBackAmount)}</div><div class="secondary-text">${formatNumber(row.chargebackCount)}</div>`
-                                : "—"}
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col primary-text">${this._fmtCurrency(row.netCollectedAmount)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              ${row.settledPaymentCount > 0
-                                ? html`<div>${this._fmtCurrency(row.settledAmount)}</div><div class="secondary-text">${formatNumber(row.settledPaymentCount)}</div>`
-                                : "—"}
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col">
-                              ${row.settledPaymentCount > 0
-                                ? html`<span class=${row.realizedFxVariance > 0 ? "variance-positive" : row.realizedFxVariance < 0 ? "variance-negative" : ""}>${this._fmtVariance(row.realizedFxVariance)}</span>`
-                                : "—"}
-                            </uui-table-cell>
-                          </uui-table-row>
-                        `
-                      )}
-                    </uui-table>
-                  </div>
+          <div class="toolbar">
+            <uui-select
+              class="toolbar-select"
+              label=${localizeTerm(this, "merchelloAnalytics_filterProvider", "Payment provider")}
+              .options=${providerOptions}
+              @change=${this._handleProviderChange}>
+            </uui-select>
+            <uui-select
+              class="toolbar-select"
+              label=${localizeTerm(this, "merchelloAnalytics_filterCurrency", "Currency")}
+              .options=${currencyOptions}
+              @change=${this._handleCurrencyChange}>
+            </uui-select>
+          </div>
 
-                  ${r.totalPages > 1
-                    ? html`
-                        <div class="pagination-bar">
-                          <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
-                          <div class="pagination-buttons">
-                            <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
-                              ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
-                            </uui-button>
-                            <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
-                              ${localizeTerm(this, "merchelloCommon_next", "Next")}
-                            </uui-button>
+          ${this._errorMessage
+            ? html`
+                <div class="state-box" role="alert">
+                  <p>${this._errorMessage}</p>
+                  <uui-button look="secondary" @click=${() => this._loadReport()} label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : this._isLoading
+              ? html`<div class="state-box"><uui-loader></uui-loader></div>`
+              : !r || r.items.length === 0
+                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                : html`
+                    <div class="table-container">
+                      <uui-table class="merchello-table">
+                        <uui-table-head>
+                          ${this._renderSortHeader("provider", localizeTerm(this, "merchelloAnalytics_dimPaymentProvider", "Payment provider"))}
+                          ${this._renderSortHeader("currency", localizeTerm(this, "merchelloAnalytics_dimCurrency", "Currency"))}
+                          <uui-table-head-cell>${localizeTerm(this, "merchelloAnalytics_colSettlementCurrency", "Settlement")}</uui-table-head-cell>
+                          ${this._renderSortHeader("captured", localizeTerm(this, "merchelloAnalytics_captured", "Captured"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_authorizedPending", "Authorised")}</uui-table-head-cell>
+                          ${this._renderSortHeader("refunded", localizeTerm(this, "merchelloAnalytics_refunded", "Refunded"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_chargedBack", "Charged back")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colOpenDisputes", "Open disputes")}</uui-table-head-cell>
+                          ${this._renderSortHeader("netcollected", localizeTerm(this, "merchelloAnalytics_netCollected", "Net collected"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_settledAmount", "Settled")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colProviderFees", "Provider fees")}</uui-table-head-cell>
+                          ${this._renderSortHeader("fxvariance", localizeTerm(this, "merchelloAnalytics_realizedFxVariance", "Realised FX variance"), true)}
+                        </uui-table-head>
+                        ${r.items.map((row) => {
+                          const showNative = row.currencyCode.toUpperCase() !== reportCurrency && row.capturedNativeAmount > 0;
+                          const providerFees = row.providerFeesAmount ?? 0;
+                          const hasRates = row.averagePricingRate !== null && row.averageSettlementRate !== null;
+                          return html`
+                            <uui-table-row>
+                              <uui-table-cell class="primary-text">${row.paymentProviderAlias}</uui-table-cell>
+                              <uui-table-cell>${row.currencyCode}</uui-table-cell>
+                              <uui-table-cell>${row.settlementCurrencyCode || "—"}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                <div>${this._fmtCurrency(row.capturedAmount)}</div>
+                                <div class="secondary-text">
+                                  ${formatNumber(row.capturedCount)}${showNative ? ` · ${this._fmtCurrency(row.capturedNativeAmount, row.currencyCode)}` : ""}
+                                </div>
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.authorizedPendingCount > 0 ? this._fmtCurrency(row.authorizedPendingAmount) : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.refundCount > 0
+                                  ? html`<div>${this._fmtCurrency(-Math.abs(row.refundedAmount))}</div><div class="secondary-text">${formatNumber(row.refundCount)}</div>`
+                                  : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.chargebackCount > 0
+                                  ? html`<div>${this._fmtCurrency(-Math.abs(row.chargedBackAmount))}</div><div class="secondary-text">${formatNumber(row.chargebackCount)}</div>`
+                                  : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.openDisputeCount > 0
+                                  ? html`<div>${this._fmtCurrency(row.openDisputeAmount)}</div><div class="secondary-text">${formatNumber(row.openDisputeCount)}</div>`
+                                  : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col primary-text">${this._fmtCurrency(row.netCollectedAmount)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.settledPaymentCount > 0
+                                  ? html`<div>${this._fmtCurrency(row.settledAmount)}</div><div class="secondary-text">${formatNumber(row.settledPaymentCount)}</div>`
+                                  : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.settledPaymentCount > 0 && providerFees !== 0
+                                  ? this._fmtCurrency(-Math.abs(providerFees))
+                                  : "—"}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">
+                                ${row.settledPaymentCount > 0
+                                  ? html`
+                                      <div class=${row.realizedFxVariance > 0 ? "variance-positive" : row.realizedFxVariance < 0 ? "variance-negative" : ""}>
+                                        ${this._fmtVariance(row.realizedFxVariance)}
+                                      </div>
+                                      ${hasRates
+                                        ? html`
+                                            <div class="secondary-text">
+                                              ${localizeTerm(
+                                                this,
+                                                "merchelloAnalytics_rateSummarySub",
+                                                "Price %0% · Settle %1%",
+                                                formatNumber(row.averagePricingRate!, 4),
+                                                formatNumber(row.averageSettlementRate!, 4)
+                                              )}
+                                            </div>
+                                          `
+                                        : ""}
+                                    `
+                                  : "—"}
+                              </uui-table-cell>
+                            </uui-table-row>
+                          `;
+                        })}
+                        <uui-table-row class="totals-row">
+                          <uui-table-cell>${totalLabel}</uui-table-cell>
+                          <uui-table-cell></uui-table-cell>
+                          <uui-table-cell></uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalCaptured)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalAuthorizedPending)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${r.totalRefunded > 0 ? this._fmtCurrency(-Math.abs(r.totalRefunded)) : this._fmtCurrency(0)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${r.totalChargedBack > 0 ? this._fmtCurrency(-Math.abs(r.totalChargedBack)) : this._fmtCurrency(0)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalOpenDisputes)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalNetCollected)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalSettledAmount)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${(r.totalProviderFeesAmount ?? 0) !== 0 ? this._fmtCurrency(-Math.abs(r.totalProviderFeesAmount ?? 0)) : this._fmtCurrency(0)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">
+                            <span class=${r.totalRealizedFxVariance > 0 ? "variance-positive" : r.totalRealizedFxVariance < 0 ? "variance-negative" : ""}>
+                              ${this._fmtVariance(r.totalRealizedFxVariance)}
+                            </span>
+                          </uui-table-cell>
+                        </uui-table-row>
+                      </uui-table>
+                    </div>
+
+                    ${r.totalPages > 1
+                      ? html`
+                          <div class="pagination-bar">
+                            <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
+                            <div class="pagination-buttons">
+                              <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
+                                ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
+                              </uui-button>
+                              <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
+                                ${localizeTerm(this, "merchelloCommon_next", "Next")}
+                              </uui-button>
+                            </div>
                           </div>
-                        </div>
-                      `
-                    : ""}
-                `}
+                        `
+                      : ""}
+                  `}
         </uui-box>
       </div>
     `;

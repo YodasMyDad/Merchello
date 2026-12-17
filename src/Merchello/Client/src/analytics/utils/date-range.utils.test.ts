@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   formatDateForApi,
   formatTimeSeriesLabel,
+  formatTimeSeriesTooltipTitle,
   getInclusiveDayCount,
   getPresetDateRange,
+  MAX_ANALYTICS_DATE_RANGE_DAYS,
   normalizeTimeSeriesGranularity,
   resolveEffectiveGranularity,
 } from "@analytics/utils/date-range.utils.js";
@@ -64,5 +66,26 @@ describe("analytics date-range utils", () => {
 
     const monthlyLabel = formatTimeSeriesLabel("2026-12-01T00:00:00Z", "Monthly", "en-GB");
     expect(monthlyLabel).toMatch(/Dec.*2026/);
+  });
+
+  it("includes date on multi-day hourly labels, UTC suffix when requested, and full UTC tooltip titles", () => {
+    expect(MAX_ANALYTICS_DATE_RANGE_DAYS).toBe(730);
+
+    const singleDayUtc = formatTimeSeriesLabel("2026-12-16T09:00:00Z", "Hourly", "en-GB", {
+      isMultiDay: false,
+      includeUtcSuffix: true,
+    });
+    expect(singleDayUtc).toBe("09:00 UTC");
+
+    const multiDayHourly = formatTimeSeriesLabel("2026-12-16T09:00:00Z", "Hourly", "en-US", {
+      isMultiDay: true,
+    });
+    expect(multiDayHourly).toMatch(/Dec.*16/);
+    expect(multiDayHourly).toContain("09:00");
+
+    const tooltipTitle = formatTimeSeriesTooltipTitle("2026-12-16T09:00:00Z", "Hourly", "en-US");
+    expect(tooltipTitle).toContain("2026");
+    expect(tooltipTitle).toContain("09:00");
+    expect(tooltipTitle).toContain("UTC");
   });
 });

@@ -32,7 +32,18 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
   @state() private _sortDir: "asc" | "desc" = "desc";
   @state() private _page = 1;
 
+  #isConnected = false;
   #requestId = 0;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
+  }
 
   public getExportQuery(): { dimension: SalesDimension; sortBy: string; sortDir: string } {
     return {
@@ -42,8 +53,15 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
     };
   }
 
-  protected override updated(changedProps: Map<string | number | symbol, unknown>): void {
-    super.updated(changedProps);
+  protected override willUpdate(changedProps: Map<string | number | symbol, unknown>): void {
+    super.willUpdate(changedProps);
+    const storeChanged = changedProps.has("reloadTrigger") && changedProps.get("reloadTrigger") !== undefined;
+    if (storeChanged) {
+      this._report = null;
+      this._errorMessage = "";
+      this._page = 1;
+    }
+
     if (changedProps.has("startDate") || changedProps.has("endDate") || changedProps.has("reloadTrigger")) {
       if (this.startDate && this.endDate) {
         this._page = 1;
@@ -67,7 +85,7 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
       pageSize: 50,
     });
 
-    if (requestId !== this.#requestId) return;
+    if (!this.#isConnected || requestId !== this.#requestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -119,20 +137,8 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
   }
 
   override render() {
-    if (this._errorMessage) {
-      return html`
-        <uui-box role="alert">
-          <div class="state-box">
-            <p>${this._errorMessage}</p>
-            <uui-button look="secondary" @click=${() => this._loadReport()} label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}>
-              ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
-            </uui-button>
-          </div>
-        </uui-box>
-      `;
-    }
-
     const r = this._report;
+    const showValues = !this._isLoading && !this._errorMessage && !!r;
     const dimensions: Array<[SalesDimension, string, string]> = [
       ["Channel", "merchelloAnalytics_dimChannel", "Channel"],
       ["Store", "merchelloAnalytics_dimStore", "Store"],
@@ -145,34 +151,42 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
     ];
 
     const isCurrencyDim = this._dimension === "Currency";
+    const isVendorDim = this._dimension === "Vendor";
+    const totalLabel = r && r.totalPages > 1
+      ? localizeTerm(this, "merchelloAnalytics_reportTotal", "Report total")
+      : localizeTerm(this, "merchelloAnalytics_total", "Total");
 
     return html`
       <div class="report-stack">
         <div class="summary-strip">
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchello_orders", "Orders")}</span>
-            <span class="summary-value">${r ? formatNumber(r.totalOrders) : "—"}</span>
+            <span class="summary-value">${showValues ? formatNumber(r.totalOrders) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalGrossSales) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalGrossSales) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchello_discounts", "Discounts")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalDiscounts) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalDiscounts > 0 ? -Math.abs(r.totalDiscounts) : 0) : "—"}</span>
+          </div>
+          <div class="summary-card">
+            <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_returns", "Returns")}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalReturns > 0 ? -Math.abs(r.totalReturns) : 0) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_netSales", "Net sales")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalNetSales) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalNetSales) : "—"}</span>
           </div>
           <div class="summary-card">
             <span class="summary-label">${localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales")}</span>
-            <span class="summary-value">${r ? this._fmtCurrency(r.totalSales) : "—"}</span>
+            <span class="summary-value">${showValues ? this._fmtCurrency(r.totalSales) : "—"}</span>
           </div>
         </div>
 
         <uui-box>
-          <div class="toolbar" style="margin-bottom: var(--uui-size-space-4);">
+          <div class="toolbar">
             <div class="segmented-buttons">
               ${dimensions.map(([dim, key, fallback]) => {
                 const label = localizeTerm(this, key, fallback);
@@ -189,69 +203,106 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
             </div>
           </div>
 
-          ${this._isLoading
-            ? html`<div class="state-box"><uui-loader></uui-loader></div>`
-            : !r || r.items.length === 0
-              ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
-              : html`
-                  <div class="table-container">
-                    <uui-table class="merchello-table">
-                      <uui-table-head>
-                        ${this._renderSortHeader("label", localizeTerm(this, "merchelloAnalytics_colSegment", "Segment"))}
-                        ${this._renderSortHeader("orders", localizeTerm(this, "merchello_orders", "Orders"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colUnits", "Units")}</uui-table-head-cell>
-                        ${this._renderSortHeader("grosssales", localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales"), true)}
-                        ${this._renderSortHeader("discounts", localizeTerm(this, "merchello_discounts", "Discounts"), true)}
-                        ${this._renderSortHeader("netsales", localizeTerm(this, "merchelloAnalytics_netSales", "Net sales"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_taxes", "Taxes")}</uui-table-head-cell>
-                        ${this._renderSortHeader("totalsales", localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales"), true)}
-                        ${isCurrencyDim ? html`<uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colNativeTotal", "Native total")}</uui-table-head-cell>` : ""}
-                        ${this._renderSortHeader("aov", localizeTerm(this, "merchelloAnalytics_colAov", "AOV"), true)}
-                        <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colShare", "Share")}</uui-table-head-cell>
-                      </uui-table-head>
-                      ${r.items.map(
-                        (row) => html`
-                          <uui-table-row>
-                            <uui-table-cell>
-                              <div class="primary-text">${row.label}</div>
-                              ${row.secondaryLabel && row.secondaryLabel !== row.label
-                                ? html`<div class="secondary-text">${row.secondaryLabel}</div>`
-                                : ""}
-                            </uui-table-cell>
-                            <uui-table-cell class="numeric-col">${formatNumber(row.orderCount)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${formatNumber(row.unitsSold)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${this._fmtCurrency(row.grossSales)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${row.discounts > 0 ? `-${this._fmtCurrency(row.discounts)}` : this._fmtCurrency(0)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${this._fmtCurrency(row.netSales)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${this._fmtCurrency(row.taxes)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col primary-text">${this._fmtCurrency(row.totalSales)}</uui-table-cell>
-                            ${isCurrencyDim
-                              ? html`<uui-table-cell class="numeric-col">${row.nativeTotalSales !== null && row.nativeCurrencyCode ? this._fmtCurrency(row.nativeTotalSales, row.nativeCurrencyCode) : "—"}</uui-table-cell>`
-                              : ""}
-                            <uui-table-cell class="numeric-col">${this._fmtCurrency(row.averageOrderValue)}</uui-table-cell>
-                            <uui-table-cell class="numeric-col">${formatNumber(row.shareOfSalesPercent, 1)}%</uui-table-cell>
-                          </uui-table-row>
-                        `
-                      )}
-                    </uui-table>
-                  </div>
+          ${isVendorDim
+            ? html`
+                <div class="info-hint">
+                  <uui-icon name="icon-info"></uui-icon>
+                  <span>${localizeTerm(this, "merchelloAnalytics_vendorNote", "Vendor totals reflect product-level net revenue; order-level shipping and taxes are excluded.")}</span>
+                </div>
+              `
+            : ""}
 
-                  ${r.totalPages > 1
-                    ? html`
-                        <div class="pagination-bar">
-                          <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
-                          <div class="pagination-buttons">
-                            <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
-                              ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
-                            </uui-button>
-                            <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
-                              ${localizeTerm(this, "merchelloCommon_next", "Next")}
-                            </uui-button>
+          ${this._errorMessage
+            ? html`
+                <div class="state-box" role="alert">
+                  <p>${this._errorMessage}</p>
+                  <uui-button look="secondary" @click=${() => this._loadReport()} label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : this._isLoading
+              ? html`<div class="state-box"><uui-loader></uui-loader></div>`
+              : !r || r.items.length === 0
+                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                : html`
+                    <div class="table-container">
+                      <uui-table class="merchello-table">
+                        <uui-table-head>
+                          ${this._renderSortHeader("label", localizeTerm(this, "merchelloAnalytics_colSegment", "Segment"))}
+                          ${this._renderSortHeader("orders", localizeTerm(this, "merchello_orders", "Orders"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colUnits", "Units")}</uui-table-head-cell>
+                          ${this._renderSortHeader("grosssales", localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales"), true)}
+                          ${this._renderSortHeader("discounts", localizeTerm(this, "merchello_discounts", "Discounts"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_returns", "Returns")}</uui-table-head-cell>
+                          ${this._renderSortHeader("netsales", localizeTerm(this, "merchelloAnalytics_netSales", "Net sales"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colShipping", "Shipping")}</uui-table-head-cell>
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_taxes", "Taxes")}</uui-table-head-cell>
+                          ${this._renderSortHeader("totalsales", localizeTerm(this, "merchelloAnalytics_totalSales", "Total sales"), true)}
+                          ${isCurrencyDim ? html`<uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colNativeTotal", "Native total")}</uui-table-head-cell>` : ""}
+                          ${this._renderSortHeader("aov", localizeTerm(this, "merchelloAnalytics_colAov", "AOV"), true)}
+                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colShare", "Share")}</uui-table-head-cell>
+                        </uui-table-head>
+                        ${r.items.map(
+                          (row) => html`
+                            <uui-table-row>
+                              <uui-table-cell>
+                                <div class="primary-text">${row.label}</div>
+                                ${row.secondaryLabel && row.secondaryLabel !== row.label
+                                  ? html`<div class="secondary-text">${row.secondaryLabel}</div>`
+                                  : ""}
+                              </uui-table-cell>
+                              <uui-table-cell class="numeric-col">${formatNumber(row.orderCount)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${formatNumber(row.unitsSold)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${this._fmtCurrency(row.grossSales)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${row.discounts > 0 ? this._fmtCurrency(-Math.abs(row.discounts)) : this._fmtCurrency(0)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${row.returns > 0 ? this._fmtCurrency(-Math.abs(row.returns)) : this._fmtCurrency(0)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${this._fmtCurrency(row.netSales)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${this._fmtCurrency(row.shipping)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${this._fmtCurrency(row.taxes)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col primary-text">${this._fmtCurrency(row.totalSales)}</uui-table-cell>
+                              ${isCurrencyDim
+                                ? html`<uui-table-cell class="numeric-col">${row.nativeTotalSales !== null && row.nativeCurrencyCode ? this._fmtCurrency(row.nativeTotalSales, row.nativeCurrencyCode) : "—"}</uui-table-cell>`
+                                : ""}
+                              <uui-table-cell class="numeric-col">${this._fmtCurrency(row.averageOrderValue)}</uui-table-cell>
+                              <uui-table-cell class="numeric-col">${formatNumber(row.shareOfSalesPercent, 1)}%</uui-table-cell>
+                            </uui-table-row>
+                          `
+                        )}
+                        <uui-table-row class="totals-row">
+                          <uui-table-cell>${totalLabel}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${formatNumber(r.totalOrders)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${formatNumber(r.totalUnitsSold)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalGrossSales)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${r.totalDiscounts > 0 ? this._fmtCurrency(-Math.abs(r.totalDiscounts)) : this._fmtCurrency(0)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${r.totalReturns > 0 ? this._fmtCurrency(-Math.abs(r.totalReturns)) : this._fmtCurrency(0)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalNetSales)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalShipping)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalTaxes)}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${this._fmtCurrency(r.totalSales)}</uui-table-cell>
+                          ${isCurrencyDim ? html`<uui-table-cell class="numeric-col">—</uui-table-cell>` : ""}
+                          <uui-table-cell class="numeric-col">${r.totalOrders > 0 ? this._fmtCurrency(r.totalSales / r.totalOrders) : "—"}</uui-table-cell>
+                          <uui-table-cell class="numeric-col">${r.totalSales > 0 ? `${formatNumber(100, 1)}%` : `${formatNumber(0, 1)}%`}</uui-table-cell>
+                        </uui-table-row>
+                      </uui-table>
+                    </div>
+
+                    ${r.totalPages > 1
+                      ? html`
+                          <div class="pagination-bar">
+                            <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
+                            <div class="pagination-buttons">
+                              <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
+                                ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
+                              </uui-button>
+                              <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
+                                ${localizeTerm(this, "merchelloCommon_next", "Next")}
+                              </uui-button>
+                            </div>
                           </div>
-                        </div>
-                      `
-                    : ""}
-                `}
+                        `
+                      : ""}
+                  `}
         </uui-box>
       </div>
     `;

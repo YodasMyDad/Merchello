@@ -15,10 +15,14 @@ public class PaymentReconciliationReportDto
     public decimal TotalOpenDisputes { get; set; }
     public decimal TotalNetCollected { get; set; }
     public decimal TotalExpectedStoreAmount { get; set; }
+    public decimal TotalGrossSettledAmount { get; set; }
     public decimal TotalSettledAmount { get; set; }
+    public decimal TotalProviderFeesAmount { get; set; }
     public decimal TotalRealizedFxVariance { get; set; }
     public int TotalTransactions { get; set; }
     public int SettledTransactionCount { get; set; }
+    public List<ReportFilterOptionDto> AvailableProviders { get; set; } = [];
+    public List<ReportFilterOptionDto> AvailableCurrencies { get; set; } = [];
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 50;
     public int TotalItems { get; set; }

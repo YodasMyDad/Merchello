@@ -10,6 +10,7 @@ public class InventoryValuationReportParameters
     public Guid? WarehouseId { get; init; }
     public InventoryHealthFilter Filter { get; init; } = InventoryHealthFilter.All;
     public int DeadStockDays { get; init; } = 60;
+    public bool IncludeUntracked { get; init; }
     public string? Search { get; init; }
     public string? SortBy { get; init; }
     public string? SortDir { get; init; }

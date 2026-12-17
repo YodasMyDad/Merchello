@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Merchello.Core.Reporting.Export;
 
 internal enum OpenXmlCellKind
@@ -44,5 +46,5 @@ internal readonly record struct OpenXmlCellValue(
             : new(OpenXmlCellKind.Text, string.Empty, null, isTotal);
 
     public static OpenXmlCellValue Date(DateTime? value, bool isTotal = false)
-        => new(OpenXmlCellKind.Date, value.HasValue ? value.Value.ToString("yyyy-MM-dd") : string.Empty, null, isTotal);
+        => new(OpenXmlCellKind.Date, value.HasValue ? value.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty, null, isTotal);
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -11,17 +12,21 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Reporting.Export;
 using Merchello.Core.Reporting.Services;
 using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Reporting.Services.Parameters;
 using Merchello.Core.Returns.Models;
+using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Moq;
 using Shouldly;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 using Xunit;
@@ -501,7 +506,8 @@ public class Phase7FinancialReportingAndExportTests
             Id = Guid.NewGuid(),
             DiscountId = discount.Id,
             InvoiceId = eurInv.Id,
-            Amount = 10m,
+            // Production InvoiceService.CollectDiscountAmounts persists DiscountUsage.Amount in store currency (10 EUR * 1.10 = 11 USD)
+            Amount = 11m,
             DateCreated = now
         });
 
@@ -968,6 +974,745 @@ public class Phase7FinancialReportingAndExportTests
             invReport.Items.Single().Sku.ShouldBe("SKU-STORE-B");
             invReport.TotalInventoryCostValue.ShouldBe(150m);
         }
+    }
+
+    #endregion
+
+    #region Adversarial Audit Regression Tests (P0/P1/P2/P3)
+
+    [Fact]
+    public async Task ProductPerformance_BacksOutTaxFromRmaReturns_ExcludesUnreceivedUnits_HandlesB2bGrossAndMultiCollectionSearch()
+    {
+        var now = new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+
+        var colA = builder.CreateProductCollection("Summer Sale");
+        var colB = builder.CreateProductCollection("Sale Outerwear");
+        var root = builder.CreateProductRoot("Storm Jacket");
+        root.Collections.Add(colA);
+        root.Collections.Add(colB);
+        var jacket = builder.CreateProduct("Storm Jacket - M", root, price: 100m);
+        jacket.Sku = "STM-M";
+        jacket.CostOfGoods = 40m;
+        var cap = builder.CreateProduct("Storm Cap", root, price: 50m);
+        cap.Sku = "STM-CAP";
+        cap.CostOfGoods = 15m;
+
+        // 1. Exclusive-tax invoice: £100 jacket + £50 cap + 20% VAT (£30 tax) = £180 total
+        var inv1 = builder.CreateInvoice(customerEmail: "vat@test.com", total: 180m);
+        inv1.DateCreated = now;
+        inv1.CurrencyCode = "GBP";
+        inv1.StoreCurrencyCode = "GBP";
+        inv1.PricesIncludeTax = false;
+        inv1.SubTotal = 150m;
+        inv1.AdjustedSubTotal = 150m;
+        inv1.Tax = 30m;
+        inv1.Total = 180m;
+        var order1 = builder.CreateOrder(invoice: inv1, status: OrderStatus.Completed);
+        var liJacket = builder.CreateLineItem(order1, jacket, quantity: 1, amount: 100m, cost: 40m, isTaxable: true, taxRate: 20m);
+        var liCap = builder.CreateLineItem(order1, cap, quantity: 1, amount: 50m, cost: 15m, isTaxable: true, taxRate: 20m);
+
+        // Multi-item RMA with DateReceived set: jacket received & refunded £120 (inc 20% VAT), cap NOT received (qtyReceived = 0, refund = 0)
+        var reason = new ReturnReason { Name = "Defective", IsActive = true };
+        _fixture.DbContext.ReturnReasons.Add(reason);
+        _fixture.DbContext.Returns.Add(new Return
+        {
+            Invoice = inv1,
+            InvoiceId = inv1.Id,
+            OrderId = order1.Id,
+            CustomerId = inv1.CustomerId,
+            RmaNumber = "RMA-TAX-01",
+            Status = ReturnStatus.Completed,
+            ReturnType = ReturnType.Refund,
+            RefundAmount = 120m,
+            CurrencyCode = "GBP",
+            DateRequested = now,
+            DateReceived = now.AddHours(2),
+            DateCompleted = now.AddHours(3),
+            LineItems =
+            [
+                new ReturnLineItem
+                {
+                    OriginalLineItemId = liJacket.Id,
+                    ProductId = jacket.Id,
+                    Sku = jacket.Sku,
+                    Name = jacket.Name,
+                    QuantityRequested = 1,
+                    QuantityReceived = 1,
+                    UnitPrice = 100m,
+                    RefundAmount = 120m, // Tax-inclusive (100 + 20% VAT)
+                    ReturnReason = reason
+                },
+                new ReturnLineItem
+                {
+                    OriginalLineItemId = liCap.Id,
+                    ProductId = cap.Id,
+                    Sku = cap.Sku,
+                    Name = cap.Name,
+                    QuantityRequested = 1,
+                    QuantityReceived = 0, // Never sent back!
+                    UnitPrice = 50m,
+                    RefundAmount = 0m,
+                    ReturnReason = reason
+                }
+            ]
+        });
+
+        // 2. B2B tax-exempt gross-priced invoice (£120 gross stripped to £100 AdjustedSubTotal, Tax = 0)
+        var b2bInv = builder.CreateInvoice(customerEmail: "b2b@test.com", total: 100m);
+        b2bInv.DateCreated = now;
+        b2bInv.CurrencyCode = "GBP";
+        b2bInv.StoreCurrencyCode = "GBP";
+        b2bInv.PricesIncludeTax = true;
+        b2bInv.SubTotal = 120m;
+        b2bInv.AdjustedSubTotal = 100m;
+        b2bInv.Tax = 0m;
+        b2bInv.Total = 100m;
+        b2bInv.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
+        var b2bOrder = builder.CreateOrder(invoice: b2bInv, status: OrderStatus.Completed);
+        builder.CreateLineItem(b2bOrder, jacket, quantity: 1, amount: 120m, cost: 40m, isTaxable: true, taxRate: 20m);
+
+        await builder.SaveChangesAsync();
+
+        var svc = CreateFinancialReportingService("GBP");
+        var bySku = await svc.GetProductPerformanceReportAsync(new ProductPerformanceReportParameters
+        {
+            StartDate = now.AddDays(-1),
+            EndDate = now.AddDays(1),
+            GroupBy = ProductPerformanceGroupBy.Sku
+        });
+
+        var jacketRow = bySku.Items.Single(r => r.GroupKey == "STM-M");
+        // Gross: £100 (inv1) + £100 (b2bInv, NOT double-stripped to £83.33!) = £200
+        jacketRow.GrossRevenue.ShouldBe(200m);
+        // RMA RefundAmount £120 backed out by 20% VAT => £100 ex-VAT (NOT £120!)
+        jacketRow.ReturnsAmount.ShouldBe(100m);
+        jacketRow.NetRevenue.ShouldBe(100m);
+        jacketRow.UnitsReturned.ShouldBe(1);
+
+        var capRow = bySku.Items.Single(r => r.GroupKey == "STM-CAP");
+        // Cap had QuantityReceived = 0 with DateReceived != null => must NOT count as returned
+        capRow.UnitsReturned.ShouldBe(0);
+        capRow.ReturnRatePercent.ShouldBe(0m);
+
+        // Multi-collection search ("Sale" matches BOTH Summer Sale and Sale Outerwear) must NOT double-count totals
+        var byCollection = await svc.GetProductPerformanceReportAsync(new ProductPerformanceReportParameters
+        {
+            StartDate = now.AddDays(-1),
+            EndDate = now.AddDays(1),
+            GroupBy = ProductPerformanceGroupBy.Collection,
+            Search = "Sale"
+        });
+        byCollection.Items.Count.ShouldBe(2);
+        byCollection.TotalUnitsSold.ShouldBe(3); // 2 jackets + 1 cap (counted ONCE, not 6!)
+        byCollection.TotalGrossRevenue.ShouldBe(250m); // 200 + 50 (NOT 500!)
+        byCollection.TotalReturnsAmount.ShouldBe(100m); // NOT 200!
+        byCollection.TotalNetRevenue.ShouldBe(150m);
+        byCollection.TotalOrderCount.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task TaxLiability_DeductsRefunds_FiltersTotalInvoiceCount_HandlesShippingDiscountUnstampedTaxAndOriginSource()
+    {
+        var jan10 = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var feb10 = new DateTime(2026, 2, 10, 12, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+        var stdTax = builder.CreateTaxGroup("Standard 20%", 20m);
+
+        // 1. UK invoice: £100 product @ 20% (£20 tax) + £10 shipping taxed @ 20% (£2 tax, EffectiveShippingTaxRate NOT stamped!) = £132
+        var ukInv = builder.CreateInvoice(customerEmail: "uk-tax@test.com", total: 132m);
+        ukInv.DateCreated = jan10;
+        ukInv.CurrencyCode = "GBP";
+        ukInv.StoreCurrencyCode = "GBP";
+        ukInv.SubTotal = 100m;
+        ukInv.AdjustedSubTotal = 100m;
+        ukInv.Tax = 22m;
+        ukInv.Total = 132m;
+        ukInv.ShippingAddress.CountryCode = "GB";
+        ukInv.ShippingAddress.Country = "United Kingdom";
+        var ukOrder = builder.CreateOrder(invoice: ukInv, status: OrderStatus.Completed);
+        ukOrder.ShippingCost = 10m;
+        var ukLine = builder.CreateLineItem(ukOrder, name: "Widget", quantity: 1, amount: 100m, cost: 30m, isTaxable: true, taxRate: 20m);
+        ukLine.TaxGroupId = stdTax.Id;
+
+        var ukPay = builder.CreatePayment(ukInv, amount: 132m, currencyCode: "GBP");
+        ukPay.DateCreated = jan10;
+
+        // Cross-period 50% partial refund in February (£66 = £55 net + £11 tax)
+        var ukFebRefund = builder.CreatePayment(ukInv, amount: -66m, currencyCode: "GBP");
+        ukFebRefund.PaymentType = PaymentType.PartialRefund;
+        ukFebRefund.ParentPaymentId = ukPay.Id;
+        ukFebRefund.DateCreated = feb10;
+
+        // 2. DE invoice with FreeShipping discount (£10 shipping discount must reduce shipping, NOT product sales!)
+        var deInv = builder.CreateInvoice(customerEmail: "de-tax@test.com", total: 119m);
+        deInv.DateCreated = jan10;
+        deInv.CurrencyCode = "GBP";
+        deInv.StoreCurrencyCode = "GBP";
+        deInv.SubTotal = 100m;
+        deInv.Discount = 10m;
+        deInv.AdjustedSubTotal = 100m;
+        deInv.Tax = 19m;
+        deInv.Total = 119m;
+        deInv.ShippingAddress.CountryCode = "DE";
+        deInv.ShippingAddress.Country = "Germany";
+        var deOrder = builder.CreateOrder(invoice: deInv, status: OrderStatus.Completed);
+        deOrder.ShippingCost = 10m;
+        var deLine = builder.CreateLineItem(deOrder, name: "Gear", quantity: 1, amount: 100m, cost: 30m, isTaxable: true, taxRate: 19m);
+        deLine.TaxGroupId = stdTax.Id;
+        var freeShipDisc = builder.CreateLineItem(deOrder, name: "Free Shipping", quantity: 1, amount: -10m, cost: 0m, isTaxable: false, taxRate: 0m);
+        freeShipDisc.LineItemType = LineItemType.Discount;
+        freeShipDisc.ExtendedData[Constants.ExtendedDataKeys.DiscountCategory] = nameof(DiscountCategory.FreeShipping);
+
+        await builder.SaveChangesAsync();
+
+        var svc = CreateFinancialReportingService("GBP");
+
+        // January unfiltered: UK product (£100, £20 tax) + UK shipping (£10, £2 tax — NOT dumped onto product!) + DE product (£100, £19 tax)
+        var janAll = await svc.GetTaxLiabilityReportAsync(new TaxLiabilityReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc)
+        });
+        janAll.TotalInvoiceCount.ShouldBe(2);
+        janAll.TotalTaxCollected.ShouldBe(41m);
+        var ukShipRow = janAll.Items.Single(r => r.CountryCode == "GB" && r.TaxGroupName == "Shipping");
+        ukShipRow.TaxStatus.ShouldBe("Taxable");
+        ukShipRow.TaxCollected.ShouldBe(2m);
+        var ukProdRow = janAll.Items.Single(r => r.CountryCode == "GB" && r.TaxGroupName == "Standard 20%");
+        ukProdRow.TaxCollected.ShouldBe(20m);
+        var deProdRow = janAll.Items.Single(r => r.CountryCode == "DE");
+        deProdRow.TaxableSales.ShouldBe(100m); // FreeShipping discount did NOT reduce product sales to £90!
+        deProdRow.TaxCollected.ShouldBe(19m);
+
+        // Filtered by DE must report TotalInvoiceCount = 1 (NOT 2!)
+        var janDe = await svc.GetTaxLiabilityReportAsync(new TaxLiabilityReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc),
+            CountryCode = "DE"
+        });
+        janDe.TotalInvoiceCount.ShouldBe(1);
+        janDe.TotalTaxCollected.ShouldBe(19m);
+
+        // February (zero new invoices, £66 refund on Jan UK invoice) deducts £55 net sales and £11 tax collected!
+        var febReport = await svc.GetTaxLiabilityReportAsync(new TaxLiabilityReportParameters
+        {
+            StartDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc)
+        });
+        febReport.TotalInvoiceCount.ShouldBe(1);
+        febReport.TotalNetSales.ShouldBe(-55m);
+        febReport.TotalTaxableSales.ShouldBe(-55m);
+        febReport.TotalTaxCollected.ShouldBe(-11m);
+
+        // Origin-based TaxCalculationSource attributes tax to warehouse origin country
+        var originWh = builder.CreateWarehouse("US Origin Hub", "US");
+        originWh.Address.CountyState.RegionCode = "CA";
+        originWh.Address.CountyState.Name = "California";
+        ukOrder.WarehouseId = originWh.Id;
+        await builder.SaveChangesAsync();
+
+        var originSvc = new FinancialReportingService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            _fixture.GetService<ICurrencyService>(),
+            Options.Create(new MerchelloSettings
+            {
+                StoreCurrencyCode = "GBP",
+                TaxCalculationSource = TaxCalculationSource.Origin
+            }));
+
+        var originReport = await originSvc.GetTaxLiabilityReportAsync(new TaxLiabilityReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc),
+            CountryCode = "US"
+        });
+        originReport.TotalInvoiceCount.ShouldBe(1);
+        originReport.Items.All(r => r.CountryCode == "US" && r.RegionCode == "CA").ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task DimensionalSales_ReconcilesCrossPeriodRefundsWithSalesBreakdown_ProratesMultiDiscounts_AndDeduplicatesVendorOrders()
+    {
+        var jan15 = new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        var feb15 = new DateTime(2026, 2, 15, 12, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+
+        var discA = new Discount { Id = Guid.NewGuid(), Name = "Save 10", Code = "SAVE10", Method = DiscountMethod.Code, Status = DiscountStatus.Active, ValueType = DiscountValueType.FixedAmount, Value = 10m };
+        var discB = new Discount { Id = Guid.NewGuid(), Name = "Bonus 5", Code = "BONUS5", Method = DiscountMethod.Code, Status = DiscountStatus.Active, ValueType = DiscountValueType.FixedAmount, Value = 5m };
+        _fixture.DbContext.Discounts.AddRange(discA, discB);
+
+        var root1 = builder.CreateProductRoot("Vendor A Item");
+        root1.Vendor = "Alpha Co";
+        var prod1 = builder.CreateProduct("Vendor A Item", root1, price: 60m);
+        var root2 = builder.CreateProductRoot("Vendor B Item");
+        root2.Vendor = "Beta Co";
+        var prod2 = builder.CreateProduct("Vendor B Item", root2, price: 40m);
+
+        // Multi-discount, multi-vendor invoice in Jan ($100 gross - $15 discounts = $85 net/total)
+        var janInv = CreateUsdInvoice(builder, customerEmail: "cross@test.com", total: 85m);
+        janInv.DateCreated = jan15;
+        janInv.SubTotal = 100m;
+        janInv.SubTotalInStoreCurrency = 100m;
+        janInv.Discount = 15m;
+        janInv.DiscountInStoreCurrency = 15m;
+        janInv.AdjustedSubTotal = 85m;
+        janInv.Total = 85m;
+        janInv.TotalInStoreCurrency = 85m;
+        janInv.Source = new InvoiceSource { Type = Constants.InvoiceSources.Web, DisplayName = "Online Store" };
+
+        var janOrder = builder.CreateOrder(invoice: janInv, status: OrderStatus.Completed);
+        builder.CreateLineItem(janOrder, prod1, quantity: 1, amount: 60m, cost: 20m);
+        builder.CreateLineItem(janOrder, prod2, quantity: 1, amount: 40m, cost: 15m);
+
+        _fixture.DbContext.DiscountUsages.AddRange(
+            new DiscountUsage { Id = Guid.NewGuid(), DiscountId = discA.Id, InvoiceId = janInv.Id, Amount = 10m, DateCreated = jan15 },
+            new DiscountUsage { Id = Guid.NewGuid(), DiscountId = discB.Id, InvoiceId = janInv.Id, Amount = 5m, DateCreated = jan15 });
+
+        var janPay = builder.CreatePayment(janInv, amount: 85m, currencyCode: "USD");
+        janPay.PaymentProviderAlias = "stripe";
+        janPay.DateCreated = jan15;
+
+        // Cross-period refund in February (ZERO new invoices in February!)
+        var febRefund = builder.CreatePayment(janInv, amount: -85m, currencyCode: "USD");
+        febRefund.PaymentType = PaymentType.Refund;
+        febRefund.PaymentProviderAlias = "stripe";
+        febRefund.ParentPaymentId = janPay.Id;
+        febRefund.DateCreated = feb15;
+
+        await builder.SaveChangesAsync();
+
+        var reportingSvc = CreateReportingService("USD");
+        var financialSvc = CreateFinancialReportingService("USD");
+
+        // 1. Multi-discount invoice proration in January (no double-counting!)
+        var byDiscount = await financialSvc.GetDimensionalSalesReportAsync(new DimensionalSalesReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc),
+            Dimension = SalesDimension.DiscountCode
+        });
+        byDiscount.Items.Count.ShouldBe(2);
+        byDiscount.TotalOrders.ShouldBe(1);
+        byDiscount.TotalGrossSales.ShouldBe(100m);
+        byDiscount.TotalDiscounts.ShouldBe(15m);
+        byDiscount.TotalNetSales.ShouldBe(85m);
+        byDiscount.TotalSales.ShouldBe(85m);
+        Math.Round(byDiscount.Items.Sum(r => r.TotalSales), 2).ShouldBe(85m);
+        Math.Round(byDiscount.Items.Sum(r => r.Discounts), 2).ShouldBe(15m);
+        Math.Round(byDiscount.Items.Sum(r => r.ShareOfSalesPercent), 1).ShouldBe(100m);
+        foreach (var row in byDiscount.Items)
+        {
+            row.NetSales.ShouldBe(Math.Round(row.GrossSales - row.Discounts - row.Returns, 2));
+        }
+
+        // 2. Vendor dimension distinct TotalOrders = 1 (NOT 2!)
+        var byVendor = await financialSvc.GetDimensionalSalesReportAsync(new DimensionalSalesReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc),
+            Dimension = SalesDimension.Vendor
+        });
+        byVendor.Items.Count.ShouldBe(2);
+        byVendor.TotalOrders.ShouldBe(1);
+
+        // 3. Cross-period refund in February (refund-only month) reconciles 1:1 with SalesBreakdown!
+        var febStart = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+        var febEnd = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc);
+        var febBreakdown = await reportingSvc.GetSalesBreakdownAsync(febStart, febEnd);
+        var febChannel = await financialSvc.GetDimensionalSalesReportAsync(new DimensionalSalesReportParameters
+        {
+            StartDate = febStart,
+            EndDate = febEnd,
+            Dimension = SalesDimension.Channel
+        });
+
+        febBreakdown.Returns.ShouldBe(85m);
+        febBreakdown.NetSales.ShouldBe(-85m);
+        febBreakdown.TotalSales.ShouldBe(-85m);
+
+        febChannel.TotalOrders.ShouldBe(0);
+        febChannel.TotalReturns.ShouldBe(febBreakdown.Returns);
+        febChannel.TotalNetSales.ShouldBe(febBreakdown.NetSales);
+        febChannel.TotalSales.ShouldBe(febBreakdown.TotalSales);
+        febChannel.Items.Single().DimensionKey.ShouldBe("web");
+        febChannel.Items.Single().Returns.ShouldBe(85m);
+        febChannel.Items.Single().TotalSales.ShouldBe(-85m);
+    }
+
+    [Fact]
+    public async Task PaymentReconciliation_SeparatesDomesticFeesFromFxVariance_NetsSettledRefundsInSameRow_IncludesPriorDisputes_AndWeightsRates()
+    {
+        var jan10 = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+        var feb10 = new DateTime(2026, 2, 10, 12, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+
+        // 1. Domestic USD charge on Stripe: $100 captured, Stripe settles $96.80 net of $3.20 processing fee => FX variance MUST be $0!
+        var domInv = CreateUsdInvoice(builder, customerEmail: "dom@test.com", total: 100m);
+        domInv.DateCreated = feb10;
+        var domPay = builder.CreatePayment(domInv, amount: 100m, currencyCode: "USD");
+        domPay.PaymentProviderAlias = "stripe";
+        domPay.AmountInStoreCurrency = 100m;
+        domPay.SettlementCurrencyCode = "USD";
+        domPay.SettlementAmount = 96.80m; // balance.Net after $3.20 Stripe fee
+        domPay.DateCreated = feb10;
+
+        // 2. Cross-currency EUR captures on Stripe with different amounts to verify amount-weighted FX average + fee separation + same-row refund netting
+        var eurInv1 = CreateUsdInvoice(builder, customerEmail: "eur1@test.com", total: 10m);
+        eurInv1.DateCreated = feb10;
+        eurInv1.CurrencyCode = "EUR";
+        eurInv1.StoreCurrencyCode = "USD";
+        eurInv1.PricingExchangeRate = 1.00m;
+        var eurPay1 = builder.CreatePayment(eurInv1, amount: 10m, currencyCode: "EUR");
+        eurPay1.PaymentProviderAlias = "stripe";
+        eurPay1.AmountInStoreCurrency = 10m;
+        eurPay1.SettlementCurrencyCode = "USD";
+        eurPay1.SettlementExchangeRate = 1.00m;
+        eurPay1.SettlementAmount = 9.50m; // $0.50 fee, $0 FX variance
+        eurPay1.DateCreated = feb10;
+
+        var eurInv2 = CreateUsdInvoice(builder, customerEmail: "eur2@test.com", total: 90m);
+        eurInv2.DateCreated = feb10;
+        eurInv2.CurrencyCode = "EUR";
+        eurInv2.StoreCurrencyCode = "USD";
+        eurInv2.PricingExchangeRate = 1.20m;
+        var eurPay2 = builder.CreatePayment(eurInv2, amount: 90m, currencyCode: "EUR");
+        eurPay2.PaymentProviderAlias = "stripe";
+        eurPay2.AmountInStoreCurrency = 108m;
+        eurPay2.SettlementCurrencyCode = "USD";
+        eurPay2.SettlementExchangeRate = 1.25m; // Gross settled = 90 * 1.25 = $112.50 (+$4.50 FX gain)
+        eurPay2.SettlementAmount = 109.50m; // Net settled after $3.00 Stripe fee
+        eurPay2.DateCreated = feb10;
+
+        // Refund on eurPay2 has SettlementCurrencyCode = null (as produced by PaymentFactory.CreateRefund) — MUST net in the same stripe/EUR row!
+        var eurRefund = builder.CreatePayment(eurInv2, amount: -50m, currencyCode: "EUR");
+        eurRefund.PaymentType = PaymentType.PartialRefund;
+        eurRefund.PaymentProviderAlias = "stripe";
+        eurRefund.ParentPaymentId = eurPay2.Id;
+        eurRefund.AmountInStoreCurrency = -60m;
+        eurRefund.SettlementCurrencyCode = null;
+        eurRefund.DateCreated = feb10;
+
+        // 3. Prior-month capture disputed in February
+        var priorInv = CreateUsdInvoice(builder, customerEmail: "dispute@test.com", total: 75m);
+        priorInv.DateCreated = jan10;
+        var priorPay = builder.CreatePayment(priorInv, amount: 75m, currencyCode: "USD");
+        priorPay.PaymentProviderAlias = "stripe";
+        priorPay.AmountInStoreCurrency = 75m;
+        priorPay.IsDisputed = true;
+        priorPay.DisputeStatus = "open";
+        priorPay.DateCreated = jan10;
+        priorPay.DateDisputedUtc = feb10;
+
+        await builder.SaveChangesAsync();
+
+        var svc = CreateFinancialReportingService("USD");
+        var report = await svc.GetPaymentReconciliationReportAsync(new PaymentReconciliationReportParameters
+        {
+            StartDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc)
+        });
+
+        // Only 2 rows: ("stripe", "USD") and ("stripe", "EUR") — NO orphaned negative refund row!
+        report.Items.Count.ShouldBe(2);
+
+        var usdRow = report.Items.Single(r => r.CurrencyCode == "USD");
+        usdRow.CapturedAmount.ShouldBe(100m); // Prior-month disputed payment did NOT inflate Feb captures
+        usdRow.OpenDisputeCount.ShouldBe(1);
+        usdRow.OpenDisputeAmount.ShouldBe(75m);
+        usdRow.GrossSettledAmount.ShouldBe(100m);
+        usdRow.SettledAmount.ShouldBe(96.80m);
+        usdRow.ProviderFeesAmount.ShouldBe(3.20m);
+        usdRow.RealizedFxVariance.ShouldBe(0m); // ZERO bogus FX variance on domestic charge!
+
+        var eurRow = report.Items.Single(r => r.CurrencyCode == "EUR");
+        eurRow.SettlementCurrencyCode.ShouldBe("USD");
+        eurRow.CapturedAmount.ShouldBe(118m); // 10 + 108
+        eurRow.RefundedAmount.ShouldBe(60m);
+        eurRow.NetCollectedAmount.ShouldBe(58m); // Netted cleanly in same row!
+        eurRow.GrossSettledAmount.ShouldBe(122.50m); // 10 + 112.50
+        eurRow.SettledAmount.ShouldBe(119.00m); // 9.50 + 109.50
+        eurRow.ProviderFeesAmount.ShouldBe(3.50m); // 0.50 + 3.00
+        eurRow.RealizedFxVariance.ShouldBe(4.50m); // 122.50 - 118.00
+        // Amount-weighted pricing rate: (10*1.00 + 90*1.20) / 100 = 1.18 (NOT unweighted 1.10!)
+        eurRow.AveragePricingRate.ShouldBe(1.18m);
+        // Amount-weighted settlement rate: (10*1.00 + 90*1.25) / 100 = 1.225 (NOT unweighted 1.125!)
+        eurRow.AverageSettlementRate.ShouldBe(1.225m);
+
+        // Case-insensitive SQLite filter check
+        var filtered = await svc.GetPaymentReconciliationReportAsync(new PaymentReconciliationReportParameters
+        {
+            StartDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc),
+            PaymentProviderAlias = "STRIPE",
+            CurrencyCode = "eur"
+        });
+        filtered.Items.Count.ShouldBe(1);
+        filtered.Items[0].CurrencyCode.ShouldBe("EUR");
+        filtered.AvailableProviders.Count.ShouldBe(1);
+        filtered.AvailableCurrencies.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task InventoryValuation_ExcludesUntrackedByDefault_ClampsBackorderAvailable_AndMakesDeadAndLowStockMutuallyExclusive()
+    {
+        var now = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+        var wh = builder.CreateWarehouse("Main Hub", "US");
+
+        // 1. Untracked SKU with huge stale Stock=500 -> excluded by default and zero valuation even when included
+        var untrackedRoot = builder.CreateProductRoot("Digital Service");
+        var untracked = builder.CreateProduct("Digital Service", untrackedRoot, price: 100m);
+        untracked.Sku = "UNTRK-1";
+        untracked.CostOfGoods = 50m;
+        builder.CreateProductWarehouse(untracked, wh, stock: 500, trackStock: false);
+
+        // 2. Backordered SKU: Stock = 0, Reserved = 50 => Available = -50
+        var backorderRoot = builder.CreateProductRoot("Backorder Widget");
+        var backorder = builder.CreateProduct("Backorder Widget", backorderRoot, price: 20m);
+        backorder.Sku = "BO-1";
+        backorder.CostOfGoods = 5m;
+        var boPw = builder.CreateProductWarehouse(backorder, wh, stock: 0, trackStock: true);
+        boPw.ReservedStock = 50;
+
+        // 3. Healthy SKU: Stock = 50, Available = 50
+        var healthyRoot = builder.CreateProductRoot("Healthy Widget");
+        var healthy = builder.CreateProduct("Healthy Widget", healthyRoot, price: 20m);
+        healthy.Sku = "HLT-1";
+        healthy.CostOfGoods = 10m;
+        healthy.DateCreated = now.AddDays(-10);
+        builder.CreateProductWarehouse(healthy, wh, stock: 50, trackStock: true, reorderPoint: 5);
+
+        // 4. Stagnant low-qty SKU: Stock = 2, ReorderPoint = 5, 0 sales in 180 days -> MUST be DeadStock (NOT LowStock!)
+        var overlapRoot = builder.CreateProductRoot("Old Remainder");
+        var overlap = builder.CreateProduct("Old Remainder", overlapRoot, price: 30m);
+        overlap.Sku = "DEAD-LOW-1";
+        overlap.CostOfGoods = 15m;
+        overlap.DateCreated = now.AddDays(-180);
+        builder.CreateProductWarehouse(overlap, wh, stock: 2, trackStock: true, reorderPoint: 5);
+
+        await builder.SaveChangesAsync();
+
+        var svc = CreateFinancialReportingService("USD");
+        var report = await svc.GetInventoryValuationReportAsync(new InventoryValuationReportParameters
+        {
+            StartDate = now.AddDays(-30),
+            EndDate = now,
+            DeadStockDays = 60
+        });
+
+        // Untracked excluded -> 3 tracked SKUs only
+        report.TotalSkus.ShouldBe(3);
+        report.TotalInventoryCostValue.ShouldBe(530m); // 50*10 + 2*15 (NO 500*50 untracked inflation!)
+        report.TotalAvailableUnits.ShouldBe(52); // 50 + 2 (NOT cancelled out by -50 backorder!)
+        report.TotalBackorderedUnits.ShouldBe(50);
+
+        // Overlap SKU is DeadStock ONLY (mutually exclusive with LowStock)
+        var overlapRow = report.Items.Single(r => r.Sku == "DEAD-LOW-1");
+        overlapRow.HealthStatus.ShouldBe("DeadStock");
+        overlapRow.IsDeadStock.ShouldBeTrue();
+        overlapRow.IsLowStock.ShouldBeFalse();
+        report.DeadStockCount.ShouldBe(1);
+        report.LowStockCount.ShouldBe(0);
+        report.OutOfStockCount.ShouldBe(1);
+        (report.LowStockCount + report.OutOfStockCount + report.DeadStockCount + report.Items.Count(r => r.HealthStatus == "Healthy")).ShouldBe(report.TotalSkus);
+
+        // IncludeUntracked = true still zeroes untracked asset valuation
+        var withUntracked = await svc.GetInventoryValuationReportAsync(new InventoryValuationReportParameters
+        {
+            StartDate = now.AddDays(-30),
+            EndDate = now,
+            IncludeUntracked = true
+        });
+        withUntracked.Items.Single(r => r.Sku == "UNTRK-1").InventoryCostValue.ShouldBe(0m);
+        withUntracked.TotalInventoryCostValue.ShouldBe(530m);
+    }
+
+    [Fact]
+    public async Task CustomerCohorts_SubtractsRefunds_PreservesIdentityAcrossEmailChange_AndHandlesSmallNPercentiles()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var svc = CreateFinancialReportingService("USD");
+
+        // N = 0
+        var emptyReport = await svc.GetCustomerCohortReportAsync(new CustomerCohortReportParameters
+        {
+            StartDate = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc)
+        });
+        emptyReport.TotalCustomersWithOrders.ShouldBe(0);
+        emptyReport.MedianLtv.ShouldBe(0m);
+
+        // Customer 1 changes email between Jan and Feb (same CustomerId!) -> must remain 1 returning customer
+        var customer1 = builder.CreateCustomer("old-email@test.com");
+        var inv1a = CreateUsdInvoice(builder, total: 100m, customer: customer1);
+        inv1a.BillingAddress.Email = "old-email@test.com";
+        inv1a.DateCreated = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
+
+        var inv1b = CreateUsdInvoice(builder, total: 200m, customer: customer1);
+        inv1b.BillingAddress.Email = "new-email@test.com";
+        inv1b.DateCreated = new DateTime(2026, 2, 12, 12, 0, 0, DateTimeKind.Utc);
+
+        // Customer 2 buys $1000 in Jan and gets 100% refunded -> LTV = 0, excluded from Jan active retention!
+        var customer2 = builder.CreateCustomer("refunded@test.com");
+        var inv2 = CreateUsdInvoice(builder, total: 1000m, customer: customer2);
+        inv2.DateCreated = new DateTime(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        var pay2 = builder.CreatePayment(inv2, amount: 1000m, currencyCode: "USD");
+        pay2.DateCreated = inv2.DateCreated;
+        var ref2 = builder.CreatePayment(inv2, amount: -1000m, currencyCode: "USD");
+        ref2.PaymentType = PaymentType.Refund;
+        ref2.ParentPaymentId = pay2.Id;
+        ref2.DateCreated = new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc);
+
+        await builder.SaveChangesAsync();
+
+        var report = await svc.GetCustomerCohortReportAsync(new CustomerCohortReportParameters
+        {
+            StartDate = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc),
+            MaxCohortMonths = 6
+        });
+
+        // 2 customers total (NOT 3 split by email!), LTVs = [0, 300]
+        report.TotalCustomersWithOrders.ShouldBe(2);
+        report.ReturningCustomerCount.ShouldBe(1);
+        report.NewCustomerCount.ShouldBe(0);
+        report.AverageLtv.ShouldBe(150m);
+        report.MedianLtv.ShouldBe(150m);
+        report.P75Ltv.ShouldBe(225m);
+        report.P90Ltv.ShouldBe(270m);
+
+        // Jan cohort has 2 customers, but only 1 had net positive revenue in M+0 (customer2 was 100% refunded!)
+        var janCohort = report.Cohorts.Single(c => c.CohortMonth == "2026-01");
+        janCohort.CohortSize.ShouldBe(2);
+        janCohort.CohortTotalRevenue.ShouldBe(300m);
+        janCohort.Periods.Single(p => p.MonthOffset == 0).ActiveCustomers.ShouldBe(1);
+        janCohort.Periods.Single(p => p.MonthOffset == 0).RetentionRatePercent.ShouldBe(50m);
+        janCohort.Periods.Single(p => p.MonthOffset == 1).ActiveCustomers.ShouldBe(1);
+        janCohort.Periods.Single(p => p.MonthOffset == 1).RetentionRatePercent.ShouldBe(50m);
+    }
+
+    [Fact]
+    public async Task OpenXmlAndExports_NeutralizesWhitespaceFormulas_PreservesEmojis_UsesInvariantDates_AndValidatesEnumsAndHeaders()
+    {
+        // 1. OpenXML leading-whitespace formula neutralization, UTF-16 surrogate pair emojis, >26 columns (AA, AB), and Thai calendar invariant dates
+        var prevCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("th-TH");
+            var headers = Enumerable.Range(1, 28).Select(i => $"Col {i}").ToList();
+            var rowCells = new List<OpenXmlCellValue>
+            {
+                OpenXmlCellValue.Text(" =HYPERLINK(\"http://evil\",\"Click\")"),
+                OpenXmlCellValue.Text("  +1+1"),
+                OpenXmlCellValue.Text("Summer Tee ☀️ 🎉"),
+                OpenXmlCellValue.Date(new DateTime(2026, 12, 16, 0, 0, 0, DateTimeKind.Utc))
+            };
+            while (rowCells.Count < 28)
+            {
+                rowCells.Add(OpenXmlCellValue.Integer(rowCells.Count));
+            }
+
+            var sheet = new OpenXmlWorksheetData("Security & Unicode", headers, [rowCells]);
+            using var ms = new MemoryStream();
+            OpenXmlWorkbookWriter.WriteWorkbook(ms, [sheet]);
+            ms.Position = 0;
+
+            using var archive = new ZipArchive(ms, ZipArchiveMode.Read);
+            using var s1 = archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+            var xml = new StreamReader(s1, Encoding.UTF8).ReadToEnd();
+            var doc = XDocument.Parse(xml);
+            doc.Root.ShouldNotBeNull();
+
+            xml.ShouldContain("' =HYPERLINK");
+            xml.ShouldContain("'  +1+1");
+            xml.ShouldContain("Summer Tee ☀️ 🎉");
+            xml.ShouldContain("2026-12-16"); // Gregorian ISO year (NOT Buddhist 2569!)
+            xml.ShouldContain("r=\"AA1\"");
+            xml.ShouldContain("r=\"AB1\"");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = prevCulture;
+        }
+
+        // 2. SalesBreakdownDto PaymentFees + negative-from-zero change (-100%) + CSV currency header
+        var day = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        var builder = _fixture.CreateDataBuilder();
+        var inv = CreateUsdInvoice(builder, customerEmail: "fee@test.com", total: 105m);
+        inv.DateCreated = day;
+        inv.SubTotal = 100m;
+        inv.PaymentFee = 5m;
+        inv.PaymentFeeInStoreCurrency = 5m;
+        inv.Total = 105m;
+        await builder.SaveChangesAsync();
+
+        var reportingSvc = CreateReportingService("USD");
+        var financialSvc = CreateFinancialReportingService("USD");
+        var breakdown = await reportingSvc.GetSalesBreakdownAsync(day, day);
+        breakdown.PaymentFees.ShouldBe(5m);
+        breakdown.CurrencyCode.ShouldBe("USD");
+        breakdown.TotalSales.ShouldBe(105m);
+
+        var exportSvc = new ReportExportService(reportingSvc, financialSvc);
+        using (var csvStream = new MemoryStream())
+        {
+            await exportSvc.WriteExportAsync(new ReportExportParameters
+            {
+                ReportType = ReportExportType.SalesBreakdown,
+                Format = ReportExportFormat.Csv,
+                StartDate = day,
+                EndDate = day
+            }, csvStream);
+            var csv = Encoding.UTF8.GetString(csvStream.ToArray());
+            csv.ShouldContain("Amount (USD)");
+            csv.ShouldContain("Payment Fees");
+        }
+
+        // 3. Empty DimensionalSales export must emit 0.00% share (NOT 100%)
+        using (var emptyDimCsv = new MemoryStream())
+        {
+            await exportSvc.WriteExportAsync(new ReportExportParameters
+            {
+                ReportType = ReportExportType.SalesByDimension,
+                Format = ReportExportFormat.Csv,
+                StartDate = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                EndDate = new DateTime(2020, 1, 2, 0, 0, 0, DateTimeKind.Utc)
+            }, emptyDimCsv);
+            var dimCsv = Encoding.UTF8.GetString(emptyDimCsv.ToArray());
+            dimCsv.ShouldNotContain(",100,");
+            dimCsv.ShouldNotContain(",100.00,");
+        }
+
+        // 4. Controller validates invalid CompareMode & TimeSeriesGranularity enums -> 400 BadRequest
+        var controller = new ReportingApiController(reportingSvc, financialSvc, exportSvc);
+        var badCompare = await controller.GetSummary(day, day, compareMode: (CompareMode)999);
+        badCompare.Result.ShouldBeOfType<BadRequestObjectResult>();
+        var badGranularity = await controller.GetSalesTimeSeriesWithTotals(day, day, granularity: (TimeSeriesGranularity)999);
+        badGranularity.Result.ShouldBeOfType<BadRequestObjectResult>();
+        var badExportGranularity = controller.ExportReport(ReportExportType.SalesBreakdown, day, day, granularity: (TimeSeriesGranularity)999);
+        badExportGranularity.ShouldBeOfType<BadRequestObjectResult>();
+
+        // 5. ReportExportActionResult must NOT write CSV attachment headers when export throws
+        var failingExport = new Mock<IReportExportService>();
+        failingExport.Setup(s => s.DescribeExport(It.IsAny<ReportExportParameters>()))
+            .Returns(new Merchello.Core.Reporting.Models.ReportExportDescriptor("test.csv", "text/csv; charset=utf-8", ReportExportFormat.Csv));
+        failingExport.Setup(s => s.WriteExportAsync(It.IsAny<ReportExportParameters>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Simulated query failure"));
+
+        var actionResult = new ReportExportActionResult(failingExport.Object, new ReportExportParameters
+        {
+            ReportType = ReportExportType.TaxLiability,
+            Format = ReportExportFormat.Csv,
+            StartDate = day,
+            EndDate = day
+        });
+        var httpContext = new DefaultHttpContext();
+        var actionContext = new ActionContext(httpContext, new(), new());
+        await Should.ThrowAsync<InvalidOperationException>(() => actionResult.ExecuteResultAsync(actionContext));
+        httpContext.Response.Headers.ContainsKey("Content-Disposition").ShouldBeFalse();
+        httpContext.Response.ContentType.ShouldBeNull();
     }
 
     #endregion

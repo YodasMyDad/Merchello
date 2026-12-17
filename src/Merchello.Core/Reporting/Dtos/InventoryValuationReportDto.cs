@@ -17,6 +17,7 @@ public class InventoryValuationReportDto
     public int TotalOnHandUnits { get; set; }
     public int TotalReservedUnits { get; set; }
     public int TotalAvailableUnits { get; set; }
+    public int TotalBackorderedUnits { get; set; }
     public decimal TotalInventoryCostValue { get; set; }
     public decimal TotalInventoryRetailValue { get; set; }
     public decimal AverageSellThroughRatePercent { get; set; }

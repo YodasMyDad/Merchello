@@ -22,7 +22,9 @@ public class PaymentReconciliationRowDto
     public decimal NetCollectedAmount { get; set; }
     public int SettledPaymentCount { get; set; }
     public decimal ExpectedStoreAmount { get; set; }
+    public decimal GrossSettledAmount { get; set; }
     public decimal SettledAmount { get; set; }
+    public decimal ProviderFeesAmount { get; set; }
     public decimal RealizedFxVariance { get; set; }
     public decimal? AveragePricingRate { get; set; }
     public decimal? AverageSettlementRate { get; set; }

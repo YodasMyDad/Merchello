@@ -16,6 +16,9 @@ public class TaxLiabilityReportDto
     public decimal TotalTaxCollected { get; set; }
     public int TotalInvoiceCount { get; set; }
     public List<string> AvailableCountries { get; set; } = [];
+    public List<ReportFilterOptionDto> AvailableCountryOptions { get; set; } = [];
+    public List<ReportFilterOptionDto> AvailableRegionOptions { get; set; } = [];
+    public List<ReportFilterOptionDto> AvailableTaxGroupOptions { get; set; } = [];
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 50;
     public int TotalItems { get; set; }

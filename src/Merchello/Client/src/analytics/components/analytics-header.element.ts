@@ -22,6 +22,7 @@ import {
   formatDateForApi,
   getInclusiveDayCount,
   getPresetDateRange,
+  MAX_ANALYTICS_DATE_RANGE_DAYS,
 } from "@analytics/utils/date-range.utils.js";
 
 @customElement("merchello-analytics-header")
@@ -40,6 +41,12 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   @property({ type: Boolean })
   isExporting = false;
+
+  @property({ type: String })
+  exportingFormat: ReportExportFormat | null = null;
+
+  @property({ type: String })
+  activeTabLabel = "";
 
   @state()
   private _activePreset: DateRangePreset = "last30days";
@@ -73,6 +80,23 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   @state()
   private _compareCustomDateError: string | null = null;
+
+  private _compareCustomEditedByUser = false;
+
+  protected override willUpdate(changedProps: Map<string | number | symbol, unknown>): void {
+    super.willUpdate(changedProps);
+    if (changedProps.has("compareState") && this.compareState) {
+      this._compareEnabled = this.compareState.isEnabled;
+      this._comparePreset = this.compareState.preset;
+      this._showCompareCustomPicker = this.compareState.preset === "custom";
+      if (this.compareState.customStartDate) {
+        this._compareCustomStartDate = formatDateForApi(this.compareState.customStartDate);
+      }
+      if (this.compareState.customEndDate) {
+        this._compareCustomEndDate = formatDateForApi(this.compareState.customEndDate);
+      }
+    }
+  }
 
   private _formatDateRange(): string {
     const locale = getActiveBackofficeLocale(this);
@@ -168,8 +192,21 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       }
     } else {
       const { startDate, endDate } = getPresetDateRange(preset);
+      if (this._comparePreset === "custom" && !this._compareCustomEditedByUser) {
+        this._populateDefaultCompareCustomDates(startDate, endDate);
+      }
       this._emitDateRangeChange(startDate, endDate, preset);
     }
+  }
+
+  private _populateDefaultCompareCustomDates(startDate: Date, endDate: Date): void {
+    const periodDays = getInclusiveDayCount(startDate, endDate);
+    const compEnd = new Date(startDate);
+    compEnd.setDate(compEnd.getDate() - 1);
+    const compStart = new Date(compEnd);
+    compStart.setDate(compStart.getDate() - periodDays + 1);
+    this._compareCustomStartDate = formatDateForApi(compStart);
+    this._compareCustomEndDate = formatDateForApi(compEnd);
   }
 
   private _handleCustomStartChange(e: Event): void {
@@ -194,16 +231,29 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       const startDate = this._parseLocalDate(startStr);
       const endDate = this._parseLocalDate(endStr);
 
-      if (startDate <= endDate) {
-        this._customDateError = null;
-        this._emitDateRangeChange(startDate, endDate, "custom");
-      } else {
+      if (startDate > endDate) {
         this._customDateError = localizeTerm(
           this,
           "merchelloAnalytics_startBeforeEndError",
           "Start date must be before or equal to end date."
         );
+        return;
       }
+
+      if (getInclusiveDayCount(startDate, endDate) > MAX_ANALYTICS_DATE_RANGE_DAYS) {
+        this._customDateError = localizeTerm(
+          this,
+          "merchelloAnalytics_maxRangeError",
+          "Date range cannot exceed 730 days."
+        );
+        return;
+      }
+
+      this._customDateError = null;
+      if (this._comparePreset === "custom" && !this._compareCustomEditedByUser) {
+        this._populateDefaultCompareCustomDates(startDate, endDate);
+      }
+      this._emitDateRangeChange(startDate, endDate, "custom");
     }
   }
 
@@ -220,18 +270,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
     if (preset === "custom") {
       if (!this._compareCustomStartDate || !this._compareCustomEndDate) {
-        const periodDays = getInclusiveDayCount(this.dateRange.startDate, this.dateRange.endDate);
-        const compEnd = new Date(this.dateRange.startDate);
-        compEnd.setDate(compEnd.getDate() - 1);
-        const compStart = new Date(compEnd);
-        compStart.setDate(compStart.getDate() - periodDays + 1);
-        if (!this._compareCustomStartDate) {
-          this._compareCustomStartDate = formatDateForApi(compStart);
-        }
-        if (!this._compareCustomEndDate) {
-          this._compareCustomEndDate = formatDateForApi(compEnd);
-        }
+        this._populateDefaultCompareCustomDates(this.dateRange.startDate, this.dateRange.endDate);
       }
+      this._emitCurrentState();
     } else {
       this._emitCurrentState();
     }
@@ -240,12 +281,14 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
   private _handleCompareCustomStartChange(e: Event): void {
     const input = e.target as HTMLInputElement;
     this._compareCustomStartDate = input.value;
+    this._compareCustomEditedByUser = true;
     this._tryApplyCompareCustomRange();
   }
 
   private _handleCompareCustomEndChange(e: Event): void {
     const input = e.target as HTMLInputElement;
     this._compareCustomEndDate = input.value;
+    this._compareCustomEditedByUser = true;
     this._tryApplyCompareCustomRange();
   }
 
@@ -254,16 +297,26 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       const startDate = this._parseLocalDate(this._compareCustomStartDate);
       const endDate = this._parseLocalDate(this._compareCustomEndDate);
 
-      if (startDate <= endDate) {
-        this._compareCustomDateError = null;
-        this._emitCurrentState();
-      } else {
+      if (startDate > endDate) {
         this._compareCustomDateError = localizeTerm(
           this,
           "merchelloAnalytics_compareStartBeforeEndError",
           "Comparison start date must be before or equal to end date."
         );
+        return;
       }
+
+      if (getInclusiveDayCount(startDate, endDate) > MAX_ANALYTICS_DATE_RANGE_DAYS) {
+        this._compareCustomDateError = localizeTerm(
+          this,
+          "merchelloAnalytics_maxRangeError",
+          "Date range cannot exceed 730 days."
+        );
+        return;
+      }
+
+      this._compareCustomDateError = null;
+      this._emitCurrentState();
     }
   }
 
@@ -445,18 +498,30 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
             <uui-button
               look="outline"
               compact
+              .state=${this.isExporting && this.exportingFormat === "csv" ? "waiting" : undefined}
               ?disabled=${this.isExporting}
               @click=${() => this._handleExport("csv")}
-              label=${exportCsvLabel}>
+              title=${this.activeTabLabel
+                ? localizeTerm(this, "merchelloAnalytics_exportReportCsvLabel", "Export %0% as CSV", this.activeTabLabel)
+                : exportCsvLabel}
+              label=${this.activeTabLabel
+                ? localizeTerm(this, "merchelloAnalytics_exportReportCsvLabel", "Export %0% as CSV", this.activeTabLabel)
+                : exportCsvLabel}>
               <uui-icon name="icon-download-alt"></uui-icon>
               ${exportCsvLabel}
             </uui-button>
             <uui-button
               look="secondary"
               compact
+              .state=${this.isExporting && this.exportingFormat === "xlsx" ? "waiting" : undefined}
               ?disabled=${this.isExporting}
               @click=${() => this._handleExport("xlsx")}
-              label=${exportXlsxLabel}>
+              title=${this.activeTabLabel
+                ? localizeTerm(this, "merchelloAnalytics_exportReportXlsxLabel", "Export %0% as XLSX", this.activeTabLabel)
+                : exportXlsxLabel}
+              label=${this.activeTabLabel
+                ? localizeTerm(this, "merchelloAnalytics_exportReportXlsxLabel", "Export %0% as XLSX", this.activeTabLabel)
+                : exportXlsxLabel}>
               <uui-icon name="icon-download-alt"></uui-icon>
               ${exportXlsxLabel}
             </uui-button>

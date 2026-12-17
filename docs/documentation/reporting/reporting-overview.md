@@ -44,7 +44,7 @@ Summary, breakdown, and `-with-totals` time series endpoints accept `startDate`,
 | `Monthly` | Calendar month buckets |
 
 !!! warning "Date Range & Parameter Validation (`400 Bad Request`)"
-    Every `/umbraco/api/v1/reporting/*` endpoint validates parameters strictly and returns **`400 Bad Request`** (`{ "error": "..." }`) rather than silently clamping when `endDate < startDate`, `(endDate - startDate) > 730 days`, a custom comparison range is reversed or exceeds 730 days, `startDate` is too early for `compareMode`, or `format`/`groupBy`/`dimension`/`filter`/`reportType` is invalid.
+    Every `/umbraco/api/v1/reporting/*` endpoint validates parameters strictly and returns **`400 Bad Request`** (`{ "error": "..." }`) rather than silently clamping when `endDate < startDate`, `(endDate - startDate) > 730 days`, a custom comparison range is reversed or exceeds 730 days, `startDate` is too early for `compareMode`, or `compareMode`/`granularity`/`format`/`groupBy`/`dimension`/`filter`/`reportType` is invalid.
 
 ## KPI Summary & Sales Breakdown
 
@@ -63,6 +63,7 @@ GET /umbraco/api/v1/reporting/breakdown?startDate=2026-11-17&endDate=2026-12-16&
 | `Returns` | Absolute sum of successful refunds, partial refunds, lost chargebacks (`PaymentType.Chargeback`), store-credit RMA settlements, and restocking-fee adjustments attributed by payment/return date |
 | `NetSales` | `GrossSales - Discounts - Returns` |
 | `ShippingCharges` | Sum of ex-VAT order shipping costs |
+| `PaymentFees` | Sum of payment method fees |
 | `ReturnFees` | Retained restocking fees on completed returns |
 | `Taxes` | Sum of invoice taxes |
 | `TotalSales` | `NetSales + ShippingCharges + PaymentFees + Taxes + ReturnFees` |
@@ -123,7 +124,7 @@ Returns `DimensionalSalesReportDto` sliced across 8 dimensions (`Channel` via `I
 GET /umbraco/api/v1/reporting/payment-reconciliation?startDate=2026-11-01&endDate=2026-11-30
 ```
 
-Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `SettledAmount`, `RealizedFxVariance` (`SettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate`.
+Returns `PaymentReconciliationReportDto` grouped by payment provider and currency with `CapturedAmount` (store + native), `AuthorizedPendingAmount`, `RefundedAmount`, `ChargedBackAmount`, `OpenDisputeAmount`, `NetCollectedAmount`, `ExpectedStoreAmount`, `GrossSettledAmount`, `SettledAmount` (net payout), `ProviderFeesAmount` (`GrossSettledAmount - SettledAmount`), `RealizedFxVariance` (`GrossSettledAmount - ExpectedStoreAmount`), `AveragePricingRate`, and `AverageSettlementRate` (amount-weighted).
 
 ### 6. Inventory Valuation, Sell-Through, Low Stock & Dead Stock
 
@@ -151,8 +152,8 @@ GET /umbraco/api/v1/reporting/export/{reportType}?format=xlsx&startDate=2026-11-
 
 Supported `reportType` values: `SalesBreakdown`, `BestSellers`, `TaxLiability`, `ProductPerformance`, `SalesByDimension`, `PaymentReconciliation`, `InventoryValuation`, `CustomerCohorts`.
 
-- **CSV (`text/csv; charset=utf-8`):** Streams directly to `Response.Body` with UTF-8 BOM for Excel compatibility and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`).
-- **XLSX (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`):** Generated via dependency-free BCL OpenXML (`ZipArchive` + `XmlWriter`) buffered through `FileBufferingWriteStream` (spills to temp file above 1 MB) with frozen header rows, styled totals, numeric cell formatting, and formula-injection sanitization. `SalesBreakdown` exports two sheets (`Sales Breakdown` + `Sales Over Time`) and `CustomerCohorts` exports two sheets (`Customer LTV Summary` + `Cohort Retention`).
+- **CSV (`text/csv; charset=utf-8`):** Streams the primary worksheet with UTF-8 BOM for Excel compatibility and formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`, including leading-whitespace payloads). Multi-sheet reports export their primary table in CSV (`Sales Breakdown` for `SalesBreakdown`, `Cohort Retention` for `CustomerCohorts`) and all summary/detail worksheets in XLSX.
+- **XLSX (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`):** Generated via dependency-free BCL OpenXML (`ZipArchive` + `XmlWriter`) buffered through `FileBufferingWriteStream` (spills to temp file above 1 MB) with frozen header rows, styled totals, numeric cell formatting, UTF-16 supplementary character preservation, and formula-injection sanitization. `SalesBreakdown` exports two sheets (`Sales Breakdown` + `Sales Over Time`) and `CustomerCohorts` exports two sheets (`Cohort Retention` + `LTV & Acquisition Summary`).
 
 ## Order Stats, Dashboard Stats & Invoice CSV Export
 

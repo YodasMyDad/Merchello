@@ -22,11 +22,13 @@ describe("merchello-analytics-breakdown", () => {
       netSalesChange: 10,
       shippingCharges: 40,
       shippingChargesChange: 0,
+      paymentFees: 15,
+      paymentFeesChange: 10,
       returnFees: 0,
       returnFeesChange: 0,
       taxes: 170,
       taxesChange: 8,
-      totalSales: 1060,
+      totalSales: 1075,
       totalSalesChange: 9.5,
       totalCost: 340,
       totalCostChange: -4.2,
@@ -34,6 +36,7 @@ describe("merchello-analytics-breakdown", () => {
       grossProfitChange: 18.4,
       grossProfitMargin: 60.0,
       grossProfitMarginChange: 3.5,
+      currencyCode: "GBP",
     };
 
     el.data = data;
@@ -44,7 +47,13 @@ describe("merchello-analytics-breakdown", () => {
     document.body.appendChild(el);
     await el.updateComplete;
 
+    // Adopts standard table-container + merchello-table structure
+    expect(el.shadowRoot?.querySelector(".table-container")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector("uui-table.merchello-table")).not.toBeNull();
+
     const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Payment fees");
+    expect(text).toContain("£15.00");
     expect(text).toContain("Cost of goods sold (COGS)");
     expect(text).toContain("Gross profit");
     expect(text).toContain("Gross profit margin");

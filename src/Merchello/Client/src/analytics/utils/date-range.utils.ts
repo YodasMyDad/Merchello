@@ -1,5 +1,8 @@
 import type { DateRange, DateRangePreset, TimeSeriesGranularity } from "@analytics/types/analytics.types.js";
 
+/** Maximum inclusive calendar day span accepted by backend reporting endpoints. */
+export const MAX_ANALYTICS_DATE_RANGE_DAYS = 730;
+
 /**
  * Computes an inclusive local calendar date range for a preset.
  * Both startDate and endDate are inclusive (e.g., "last7days" spans today plus 6 preceding days = 7 days).
@@ -124,6 +127,13 @@ export function normalizeTimeSeriesGranularity(
   }
 }
 
+export interface FormatTimeSeriesLabelOptions {
+  /** True when an hourly series spans multiple calendar days (shows date alongside hour). */
+  isMultiDay?: boolean;
+  /** When true, appends "UTC" suffix to single-day hourly ticks to disclose UTC bucketing. */
+  includeUtcSuffix?: boolean;
+}
+
 /**
  * Formats a time series data point ISO string according to effective granularity.
  */
@@ -131,6 +141,7 @@ export function formatTimeSeriesLabel(
   dateStr: string,
   granularity: TimeSeriesGranularity | number | string | undefined,
   locale?: string,
+  options?: FormatTimeSeriesLabelOptions,
 ): string {
   const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
   const date = dateOnlyMatch
@@ -143,13 +154,30 @@ export function formatTimeSeriesLabel(
 
   const resolvedGranularity = normalizeTimeSeriesGranularity(granularity);
   switch (resolvedGranularity) {
-    case "Hourly":
-      return date.toLocaleTimeString(locale, {
+    case "Hourly": {
+      if (options?.isMultiDay) {
+        const dayPart = date.toLocaleDateString(locale, {
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        });
+        const timePart = date.toLocaleTimeString(locale, {
+          hour: "2-digit",
+          minute: "2-digit",
+          hourCycle: "h23",
+          timeZone: "UTC",
+        });
+        return `${dayPart}, ${timePart}`;
+      }
+
+      const timeStr = date.toLocaleTimeString(locale, {
         hour: "2-digit",
         minute: "2-digit",
         hourCycle: "h23",
         timeZone: "UTC",
       });
+      return options?.includeUtcSuffix ? `${timeStr} UTC` : timeStr;
+    }
     case "Monthly":
       return date.toLocaleDateString(locale, {
         month: "short",
@@ -166,6 +194,56 @@ export function formatTimeSeriesLabel(
       return date.toLocaleDateString(locale, {
         month: "short",
         day: "numeric",
+        timeZone: dateOnlyMatch ? undefined : "UTC",
+      });
+  }
+}
+
+/**
+ * Formats a rich tooltip title for a time series data point (always including date and UTC for Hourly series).
+ */
+export function formatTimeSeriesTooltipTitle(
+  dateStr: string,
+  granularity: TimeSeriesGranularity | number | string | undefined,
+  locale?: string,
+): string {
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  const date = dateOnlyMatch
+    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+    : new Date(dateStr);
+
+  if (Number.isNaN(date.getTime())) {
+    return dateStr;
+  }
+
+  const resolvedGranularity = normalizeTimeSeriesGranularity(granularity);
+  switch (resolvedGranularity) {
+    case "Hourly": {
+      const datePart = date.toLocaleDateString(locale, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      const timePart = date.toLocaleTimeString(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: "UTC",
+      });
+      return `${datePart}, ${timePart} UTC`;
+    }
+    case "Monthly":
+      return date.toLocaleDateString(locale, {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+    default:
+      return date.toLocaleDateString(locale, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
         timeZone: dateOnlyMatch ? undefined : "UTC",
       });
   }

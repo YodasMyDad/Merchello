@@ -34,7 +34,7 @@ public class ReportingApiController(
         [FromQuery] TimeSeriesGranularity? granularity = null,
         CancellationToken cancellationToken = default)
     {
-        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity);
         if (validationError != null)
         {
             return BadRequest(new { error = validationError });
@@ -108,7 +108,7 @@ public class ReportingApiController(
         [FromQuery] string? format = null,
         CancellationToken cancellationToken = default)
     {
-        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity);
         if (validationError != null)
         {
             return BadRequest(new { error = validationError });
@@ -161,7 +161,7 @@ public class ReportingApiController(
         [FromQuery] TimeSeriesGranularity? granularity = null,
         CancellationToken cancellationToken = default)
     {
-        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity);
         if (validationError != null)
         {
             return BadRequest(new { error = validationError });
@@ -194,7 +194,7 @@ public class ReportingApiController(
         [FromQuery] TimeSeriesGranularity? granularity = null,
         CancellationToken cancellationToken = default)
     {
-        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate);
+        var validationError = ValidateDateRange(startDate, endDate, compareMode, comparisonStartDate, comparisonEndDate, granularity);
         if (validationError != null)
         {
             return BadRequest(new { error = validationError });
@@ -662,8 +662,18 @@ public class ReportingApiController(
             return BadRequest(new { error = "Invalid report filter or grouping parameter." });
         }
 
+        if (!Enum.IsDefined(compareMode))
+        {
+            return BadRequest(new { error = "Invalid compareMode value." });
+        }
+
+        if (granularity.HasValue && !Enum.IsDefined(granularity.Value))
+        {
+            return BadRequest(new { error = "Invalid granularity value." });
+        }
+
         var effectiveCompareMode = reportType == ReportExportType.SalesBreakdown ? compareMode : CompareMode.None;
-        var validationError = ValidateDateRange(startDate, endDate, effectiveCompareMode, comparisonStartDate, comparisonEndDate);
+        var validationError = ValidateDateRange(startDate, endDate, effectiveCompareMode, comparisonStartDate, comparisonEndDate, granularity);
         if (validationError != null)
         {
             return BadRequest(new { error = validationError });
@@ -729,8 +739,19 @@ public class ReportingApiController(
         DateTime endDate,
         CompareMode compareMode = CompareMode.None,
         DateTime? comparisonStartDate = null,
-        DateTime? comparisonEndDate = null)
+        DateTime? comparisonEndDate = null,
+        TimeSeriesGranularity? granularity = null)
     {
+        if (!Enum.IsDefined(compareMode))
+        {
+            return "Invalid compareMode value.";
+        }
+
+        if (granularity.HasValue && !Enum.IsDefined(granularity.Value))
+        {
+            return "Invalid granularity value.";
+        }
+
         var start = startDate.Date;
         var end = endDate.Date;
 

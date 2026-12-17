@@ -50,10 +50,11 @@ export class MerchelloAnalyticsKpiCard extends UmbElementMixin(LitElement) {
     });
 
     const pathD = `M ${points.join(" L ")}`;
-    const isPositive = this.change >= 0;
-    const strokeColor = isPositive
+    const strokeColor = !this.showChange || this.change === 0
       ? "var(--uui-color-interactive, #3544b1)"
-      : "var(--uui-color-text-alt, #64748b)";
+      : this.change > 0
+        ? "var(--uui-color-positive-standalone, var(--uui-color-positive, #0b8152))"
+        : "var(--uui-color-danger-standalone, var(--uui-color-danger, #d42054))";
 
     return svg`
       <svg

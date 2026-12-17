@@ -11,6 +11,7 @@ public class ProductPerformanceReportDto
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public ProductPerformanceGroupBy GroupBy { get; set; }
+    public int TotalOrderCount { get; set; }
     public int TotalUnitsSold { get; set; }
     public int TotalUnitsReturned { get; set; }
     public decimal OverallReturnRatePercent { get; set; }
