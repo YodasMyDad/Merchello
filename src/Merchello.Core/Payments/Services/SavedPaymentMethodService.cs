@@ -48,6 +48,110 @@ public class SavedPaymentMethodService(
 
     private static readonly TimeSpan UnrecordedVaultedChargeRetention = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// <see cref="SavedPaymentMethod.ExtendedData"/> keys under which providers store an identifier that stays the
+    /// same every time the same card is vaulted (Stripe <c>card.fingerprint</c>, Braintree
+    /// <c>uniqueNumberIdentifier</c>), while the provider token itself is new on every vaulting.
+    /// </summary>
+    private static readonly string[] InstrumentIdentityKeys = ["fingerprint", "uniqueNumberIdentifier"];
+
+    /// <summary>
+    /// Earlier provider tokens of the same card that a record replaced, so deleting the record (or GDPR erasure)
+    /// still revokes all of them at the provider.
+    /// </summary>
+    private const string SupersededProviderMethodIdsKey = Constants.ExtendedDataKeys.SavedPaymentMethodSupersededProviderMethodIds;
+
+    private const int MaxSupersededProviderMethodIds = 25;
+
+    private static string? GetInstrumentIdentity(SavedPaymentMethod method)
+    {
+        foreach (var key in InstrumentIdentityKeys)
+        {
+            if (method.ExtendedData.TryGetValue(key, out var raw) &&
+                raw.UnwrapJsonElement()?.ToString() is { } value &&
+                !string.IsNullOrWhiteSpace(value))
+            {
+                return $"{key}:{value.Trim()}";
+            }
+        }
+
+        return null;
+    }
+
+    private static List<string> GetSupersededProviderMethodIds(SavedPaymentMethod method) =>
+        method.ExtendedData.TryGetValue(SupersededProviderMethodIdsKey, out var raw) &&
+        raw.UnwrapJsonElement()?.ToString() is { } value
+            ? value
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(id => !string.Equals(id, method.ProviderMethodId, StringComparison.Ordinal))
+                .Distinct(StringComparer.Ordinal)
+                .ToList()
+            : [];
+
+    /// <summary>
+    /// Finds the customer's existing record for the same card (same store scope, provider and method type) when the
+    /// provider supplied a stable card identifier. Without one nothing is matched: brand, last four digits and expiry
+    /// alone can describe two different cards.
+    /// </summary>
+    private static async Task<SavedPaymentMethod?> FindSameInstrumentAsync(
+        MerchelloDbContext db,
+        SavedPaymentMethod savedMethod,
+        bool asNoTracking,
+        CancellationToken cancellationToken)
+    {
+        var identity = GetInstrumentIdentity(savedMethod);
+        if (identity == null)
+        {
+            return null;
+        }
+
+        var query = db.SavedPaymentMethods.Where(m =>
+            m.CustomerId == savedMethod.CustomerId &&
+            m.StoreId == savedMethod.StoreId &&
+            m.ProviderAlias == savedMethod.ProviderAlias &&
+            m.MethodType == savedMethod.MethodType);
+        if (asNoTracking)
+        {
+            query = query.AsNoTracking();
+        }
+
+        // ExtendedData is a JSON column: a customer's handful of methods is matched in memory.
+        var candidates = await query.ToListAsync(cancellationToken);
+        return candidates
+            .Where(m => string.Equals(GetInstrumentIdentity(m), identity, StringComparison.Ordinal))
+            .OrderByDescending(m => m.IsDefault)
+            .ThenByDescending(m => m.DateCreated)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Points an existing record at the newest provider token of the same card. The newest token is the one the
+    /// shopper just authenticated, and subscription set-up looks the record up by it. Earlier tokens stay valid at
+    /// the provider (provider-side subscriptions may bill them) and are remembered for revocation on delete.
+    /// </summary>
+    private static void ReplaceProviderMethodId(SavedPaymentMethod existing, SavedPaymentMethod replacement)
+    {
+        var superseded = GetSupersededProviderMethodIds(existing);
+        superseded.Add(existing.ProviderMethodId);
+        superseded = superseded
+            .Where(id => !string.IsNullOrWhiteSpace(id) &&
+                         !string.Equals(id, replacement.ProviderMethodId, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .TakeLast(MaxSupersededProviderMethodIds)
+            .ToList();
+
+        var extendedData = new Dictionary<string, object>(existing.ExtendedData);
+        foreach (var (key, value) in replacement.ExtendedData)
+        {
+            extendedData[key] = value;
+        }
+
+        extendedData[SupersededProviderMethodIdsKey] = string.Join(',', superseded);
+
+        existing.ExtendedData = extendedData;
+        existing.ProviderMethodId = replacement.ProviderMethodId;
+    }
+
     private static string BuildVaultSetupBindingKey(string providerAlias, string setupSessionId) =>
         $"{providerAlias.Trim().ToLowerInvariant()}:{setupSessionId.Trim()}";
 
@@ -403,7 +507,9 @@ public class SavedPaymentMethodService(
     /// <summary>
     /// Internal method to save a payment method to the database idempotently.
     /// Updates an existing matching (CustomerId, StoreId, ProviderAlias, ProviderMethodId) record
-    /// instead of failing with a unique-index <see cref="DbUpdateException"/>.
+    /// instead of failing with a unique-index <see cref="DbUpdateException"/>, and updates the customer's existing
+    /// record for the same card (see <see cref="FindSameInstrumentAsync"/>) instead of adding a duplicate: providers
+    /// issue a new token every time a card is entered, so the token alone cannot tell.
     /// </summary>
     private async Task<CrudResult<SavedPaymentMethod>> SavePaymentMethodAsync(
         SavedPaymentMethod savedMethod,
@@ -424,7 +530,8 @@ public class SavedPaymentMethodService(
                         m.StoreId == savedMethod.StoreId &&
                         m.ProviderAlias == savedMethod.ProviderAlias &&
                         m.ProviderMethodId == savedMethod.ProviderMethodId,
-                        cancellationToken));
+                        cancellationToken) ||
+                await FindSameInstrumentAsync(db, savedMethod, asNoTracking: true, cancellationToken) != null);
             readScope.Complete();
         }
 
@@ -452,6 +559,16 @@ public class SavedPaymentMethodService(
                         m.ProviderAlias == savedMethod.ProviderAlias &&
                         m.ProviderMethodId == savedMethod.ProviderMethodId,
                         cancellationToken);
+
+                // The same card entered again: keep the one record and move it to the new provider token.
+                if (existing == null)
+                {
+                    existing = await FindSameInstrumentAsync(db, savedMethod, asNoTracking: false, cancellationToken);
+                    if (existing != null)
+                    {
+                        ReplaceProviderMethodId(existing, savedMethod);
+                    }
+                }
 
                 // If setting as default, clear existing defaults within the same provider store scope
                 if (setAsDefault)
@@ -739,6 +856,35 @@ public class SavedPaymentMethodService(
                         savedMethod.ProviderAlias);
                     result.AddWarningMessage(
                         $"Failed to remotely revoke vaulted payment method from provider '{savedMethod.ProviderAlias}': {ex.Message}");
+                }
+
+                // Earlier provider tokens of the same card that this record replaced are revoked with it.
+                foreach (var supersededProviderMethodId in GetSupersededProviderMethodIds(savedMethod))
+                {
+                    try
+                    {
+                        if (!await registeredProvider.Provider.DeleteVaultedMethodAsync(
+                                supersededProviderMethodId,
+                                savedMethod.ProviderCustomerId,
+                                cancellationToken))
+                        {
+                            logger.LogWarning(
+                                "Payment provider {Provider} returned false when deleting an earlier token of vaulted method {MethodId}.",
+                                savedMethod.ProviderAlias,
+                                savedMethod.Id);
+                            result.AddWarningMessage(
+                                $"Payment provider '{savedMethod.ProviderAlias}' did not confirm remote revocation of an earlier token of this payment method.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex,
+                            "Failed to delete an earlier token of vaulted method {MethodId} from provider {Provider}.",
+                            savedMethod.Id,
+                            savedMethod.ProviderAlias);
+                        result.AddWarningMessage(
+                            $"Failed to remotely revoke an earlier token of this payment method from provider '{savedMethod.ProviderAlias}': {ex.Message}");
+                    }
                 }
             }
         }

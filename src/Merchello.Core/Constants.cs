@@ -212,6 +212,11 @@ public static class Constants
         // StoreId and no marker pre-dates the StoreId column, so the store scope it was vaulted under is unknown.
         public const string SavedPaymentMethodStoreScopeStamped = "merchello:storeScopeStamped";
 
+        // Saved payment methods (stored in SavedPaymentMethod.ExtendedData): comma-separated earlier provider tokens
+        // of the same card. Saving a card that is already saved moves the record to the new token instead of adding
+        // a duplicate; the earlier tokens are kept here so deleting the record revokes them at the provider too.
+        public const string SavedPaymentMethodSupersededProviderMethodIds = "merchello:supersededProviderMethodIds";
+
         // Basket raw shipping quote metadata (stored in Basket.ProtectedExtendedDataJson)
         public const string RawQuotedShippingAmount = "RawQuotedShippingAmount";
         public const string RawQuotedTaxableShippingAmount = "RawQuotedTaxableShippingAmount";
