@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Zamítnuto",
   "account.returnStatusRequested": "Požadováno",
   "account.returnTypeRefundShort": "Vrácení peněz",
-  "account.returnWindowNotice": "Vrácení je přijímáno do {0} dnů od zadání objednávky.",
+  "account.returnWindowNotice": "Vrácení zboží je možné do {0} dnů od doručení nebo odeslání.",
   "account.updateReturnTracking": "Aktualizovat sledování vratky",
   "checkout.cadenceDaily": "Denně",
   "checkout.cadenceWeekly": "Týdně",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Toto je vaše výchozí platební metoda. Pokud je k dispozici jiná uložená metoda, stane se výchozí.",
   "account.removePaymentMethodSubscriptionWarning": "U tohoto poskytovatele máte aktivní předplatná. Odebrání této metody může ovlivnit nadcházející obnovení.",
   "cart.loadError": "Nepodařilo se právě teď načíst váš košík.",
-  "cart.loadNetworkError": "Chyba sítě při načítání vašeho košíku."
+  "cart.loadNetworkError": "Chyba sítě při načítání vašeho košíku.",
+  "account.returnInstructionsHeading": "Pokyny k odeslání vráceného zboží",
+  "account.returnAddressInstructions": "Uveďte zřetelně číslo RMA {0} na balík nebo dovnitř a odešlete na adresu:",
+  "account.returnRestockingFee": "Poplatek za naskladnění: -{0}",
+  "account.returnReceivedOfRequested": "Přijato {0} z {1}",
+  "account.cancelReturnReasonLabel": "Důvod zrušení (volitelné)",
+  "account.showingReturnsOf": "Zobrazeno {0} z {1} vrácení",
+  "account.loadMoreReturns": "Načíst další vrácení",
+  "account.returnStepperAriaLabel": "Průběh vrácení pro {0}"
 }

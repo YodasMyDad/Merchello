@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL сайта",
     "yourStoreNamePlaceholder": "Название вашего магазина",
     "doubleOptInEmailNoticePrefix": "Для двойного подтверждения требуется включённая конфигурация письма подтверждения маркетинга клиента. Управляйте ей и включите её в",
-    "doubleOptInWebsiteUrlWarning": "URL сайта магазина сейчас не задан (вкладка «Общие»). Укажите абсолютный URL магазина, чтобы ссылки подтверждения работали в письмах клиентам."
+    "doubleOptInWebsiteUrlWarning": "URL сайта магазина сейчас не задан (вкладка «Общие»). Укажите абсолютный URL магазина, чтобы ссылки подтверждения работали в письмах клиентам.",
+    "failedToLoadReturnReasons": "Не удалось загрузить причины возврата.",
+    "toggleReasonActiveAria": "Переключить активность для %0%",
+    "moveReasonUpAria": "Переместить %0% вверх",
+    "moveReasonDownAria": "Переместить %0% вниз",
+    "editReasonAria": "Редактировать %0%",
+    "deleteReasonAria": "Удалить %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Добавить своё письмо",

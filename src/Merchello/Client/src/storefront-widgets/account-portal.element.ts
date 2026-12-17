@@ -106,6 +106,8 @@ export interface PortalOrderDetail extends PortalOrderItem {
   formattedShipping?: string;
   formattedPaymentFee?: string;
   formattedTax?: string;
+  selfServiceReturnsEnabled?: boolean;
+  canRequestReturn?: boolean;
   billingAddress?: PortalOrderAddress | null;
   shippingAddress?: PortalOrderAddress | null;
   lineItems: Array<{
@@ -261,6 +263,8 @@ export interface PortalReturn {
   refundAmount: number;
   formattedRefundAmount: string;
   restockingFee: number;
+  formattedRestockingFee?: string;
+  returnAddress?: string | null;
   currencyCode: string;
   currencySymbol: string;
   canSubmitTracking: boolean;
@@ -291,6 +295,8 @@ export interface PortalReturnLineItemEligibility {
   quantityReturnable: number;
   effectiveRefundableUnitAmount: number;
   formattedEffectiveRefundableUnitAmount: string;
+  netLineTotal?: number;
+  alreadyReturnedRefundAmount?: number;
   isEligible: boolean;
   ineligibleReason?: string | null;
 }
@@ -591,9 +597,14 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _subscriptionDetails: Record<string, PortalSubscriptionDetail> = {};
   @state() private _loadingSubscriptionDetailId: string | null = null;
   @state() private _returns: PortalReturn[] = [];
+  @state() private _returnsPage = 1;
+  @state() private _totalReturns = 0;
+  @state() private _hasMoreReturns = false;
+  @state() private _loadingMoreReturns = false;
   @state() private _returnReasons: PortalReturnReason[] = [];
   @state() private _returnEligibility: PortalReturnEligibility | null = null;
   @state() private _showReturnForm = false;
+  @state() private _returnFormError = "";
   @state() private _returnSelections: Record<string, PortalReturnSelection> = {};
   @state() private _returnType = 1;
   @state() private _returnCustomerNotes = "";
@@ -2806,26 +2817,87 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
-  private async _loadReturns(signal?: AbortSignal, requestId?: number): Promise<void> {
+  private async _loadReturns(
+    signal?: AbortSignal,
+    requestId?: number,
+    page = 1,
+    append = false,
+  ): Promise<void> {
+    const pageSize = 20;
     try {
       const res = await fetch(
-        this._url("/returns?page=1&pageSize=50"),
+        this._url(`/returns?page=${page}&pageSize=${pageSize}`),
         this._buildRequestInit(signal ? { signal } : {}),
       );
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
-        this._setTabError("returns", this._t("account.loadSectionError", "Unable to load this section right now."));
+        if (append) {
+          this._errorMessage = this._t("account.loadSectionError", "Unable to load this section right now.");
+        } else {
+          this._setTabError("returns", this._t("account.loadSectionError", "Unable to load this section right now."));
+        }
         return;
       }
       this._clearTabError("returns");
-      const data = (await res.json()) as { items?: PortalReturn[] } | PortalReturn[];
+      const data = (await res.json()) as
+        | { items?: PortalReturn[]; totalCount?: number; totalItems?: number; hasMore?: boolean; hasNextPage?: boolean }
+        | PortalReturn[];
       if (signal?.aborted || (requestId !== undefined && requestId !== this._refreshRequestId)) return;
-      this._returns = Array.isArray(data) ? data : (data.items ?? []);
+
+      const items = Array.isArray(data) ? data : (data.items ?? []);
+      const nextReturns = append
+        ? [...this._returns, ...items.filter((item) => !this._returns.some((existing) => existing.id === item.id))]
+        : items;
+      this._returns = nextReturns;
+      this._returnsPage = page;
+
+      const totalHeader = res.headers?.get?.("X-Total-Count");
+      const hasMoreHeader = res.headers?.get?.("X-Has-More");
+      const parsedTotalHeader = totalHeader ? Number.parseInt(totalHeader, 10) : Number.NaN;
+      const bodyTotal = !Array.isArray(data) ? (data.totalCount ?? data.totalItems) : undefined;
+
+      if (Number.isFinite(parsedTotalHeader)) {
+        this._totalReturns = parsedTotalHeader;
+      } else if (typeof bodyTotal === "number" && Number.isFinite(bodyTotal)) {
+        this._totalReturns = bodyTotal;
+      } else {
+        this._totalReturns = nextReturns.length;
+      }
+
+      if (hasMoreHeader !== null && hasMoreHeader !== undefined) {
+        this._hasMoreReturns = hasMoreHeader.toLowerCase() === "true";
+      } else if (!Array.isArray(data) && (data.hasMore !== undefined || data.hasNextPage !== undefined)) {
+        this._hasMoreReturns = Boolean(data.hasMore ?? data.hasNextPage);
+      } else if (this._totalReturns > nextReturns.length) {
+        this._hasMoreReturns = true;
+      } else {
+        this._hasMoreReturns = items.length >= pageSize;
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (requestId !== undefined && requestId !== this._refreshRequestId) return;
-      this._setTabError("returns", this._t("account.loadSectionError", "Unable to load this section right now."));
+      if (append) {
+        this._errorMessage = this._t("account.loadSectionError", "Unable to load this section right now.");
+      } else {
+        this._setTabError("returns", this._t("account.loadSectionError", "Unable to load this section right now."));
+      }
+    }
+  }
+
+  private async _loadMoreReturns(): Promise<void> {
+    if (this._loadingMoreReturns || this._busyAction || !this._hasMoreReturns) {
+      return;
+    }
+    const requestId = this._refreshRequestId;
+    this._loadingMoreReturns = true;
+    this._errorMessage = "";
+    try {
+      await this._loadReturns(undefined, requestId, this._returnsPage + 1, true);
+    } finally {
+      if (requestId === this._refreshRequestId) {
+        this._loadingMoreReturns = false;
+      }
     }
   }
 
@@ -2834,6 +2906,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._busyAction = `return-eligibility:${invoiceId}`;
     this._statusMessage = "";
     this._errorMessage = "";
+    this._returnFormError = "";
     try {
       const [eligRes, reasonsRes] = await Promise.all([
         fetch(this._url(`/orders/${encodeURIComponent(invoiceId)}/return-eligibility`), this._buildRequestInit()),
@@ -2865,6 +2938,11 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       this._returnSelections = selections;
       this._showReturnForm = true;
+      await this.updateComplete;
+      const panel = this.renderRoot.querySelector<HTMLElement>(".return-request-card");
+      panel?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      const heading = panel?.querySelector<HTMLElement>("h4");
+      heading?.focus?.();
     } catch {
       this._errorMessage = this._t("account.returnEligibilityNetworkError", "Network error loading return options.");
     } finally {
@@ -2879,6 +2957,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       ...this._returnSelections,
       [lineItemId]: { ...existing, ...patch },
     };
+    this._returnFormError = "";
   }
 
   private async _submitReturnRequest(e: Event, invoiceId: string): Promise<void> {
@@ -2887,12 +2966,13 @@ export class MerchelloAccountPortalElement extends LitElement {
 
     this._statusMessage = "";
     this._errorMessage = "";
+    this._returnFormError = "";
 
     const selected = this._returnEligibility.lineItems.filter(
       (li) => li.isEligible && this._returnSelections[li.lineItemId]?.selected,
     );
     if (selected.length === 0) {
-      this._errorMessage = this._t("account.returnSelectItemError", "Please select at least one item to return.");
+      this._returnFormError = this._t("account.returnSelectItemError", "Please select at least one item to return.");
       return;
     }
 
@@ -2901,11 +2981,11 @@ export class MerchelloAccountPortalElement extends LitElement {
       const sel = this._returnSelections[item.lineItemId];
       const reason = this._returnReasons.find((r) => r.id === sel.reasonId);
       if (!sel.reasonId) {
-        this._errorMessage = this._t("account.returnSelectReasonError", "Please choose a return reason for each item.");
+        this._returnFormError = this._t("account.returnSelectReasonError", "Please choose a return reason for each item.");
         return;
       }
       if (reason?.requiresCustomerComment && !sel.comments.trim()) {
-        this._errorMessage = this._t(
+        this._returnFormError = this._t(
           "account.returnCommentRequiredError",
           "Please add a comment explaining the return reason for {0}.",
           item.name,
@@ -2937,12 +3017,13 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage =
+        this._returnFormError =
           errData.error ?? errData.message ?? this._t("account.returnSubmitError", "Unable to submit return request.");
         return;
       }
       const created = (await res.json()) as PortalReturn;
       this._showReturnForm = false;
+      this._returnFormError = "";
       this._returnEligibility = null;
       this._selectedOrder = null;
       this._activeTab = "returns";
@@ -2953,7 +3034,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       );
       await this._loadReturns();
     } catch {
-      this._errorMessage = this._t("account.returnSubmitNetworkError", "Network error submitting return request.");
+      this._returnFormError = this._t("account.returnSubmitNetworkError", "Network error submitting return request.");
     } finally {
       this._busyAction = null;
     }
@@ -3532,7 +3613,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                 ? this._t("account.downloadingInvoice", "Downloading...")
                 : this._t("account.downloadInvoice", "Download Invoice")}
             </button>
-            ${!this._isOrderCancelled(o)
+            ${this._canShowRequestReturn(o)
               ? html`
                   <button
                     type="button"
@@ -3670,6 +3751,39 @@ export class MerchelloAccountPortalElement extends LitElement {
     return Boolean(order.isCancelled) || order.fulfillmentStatus.trim().toLowerCase() === "cancelled";
   }
 
+  private _canShowRequestReturn(order: PortalOrderDetail): boolean {
+    if (order.selfServiceReturnsEnabled === false || order.canRequestReturn === false) {
+      return false;
+    }
+    if (this._isOrderCancelled(order)) {
+      return false;
+    }
+    const normalizedPayment = (order.paymentStatus ?? "").trim().toLowerCase();
+    if (
+      normalizedPayment === "unpaid" ||
+      normalizedPayment === "awaiting payment" ||
+      normalizedPayment === "authorized" ||
+      normalizedPayment === "refunded" ||
+      normalizedPayment === "charged back" ||
+      normalizedPayment === "chargedback"
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private _getCurrencyDecimals(currencyCode: string, locale?: string): number {
+    try {
+      const resolved = new Intl.NumberFormat(locale?.trim() || undefined, {
+        style: "currency",
+        currency: currencyCode || "USD",
+      }).resolvedOptions();
+      return typeof resolved.maximumFractionDigits === "number" ? resolved.maximumFractionDigits : 2;
+    } catch {
+      return 2;
+    }
+  }
+
   private _getAllowedReturnTypes(elig: PortalReturnEligibility): number[] {
     if (Array.isArray(elig.allowedReturnTypes) && elig.allowedReturnTypes.length > 0) {
       const normalized = elig.allowedReturnTypes
@@ -3754,14 +3868,98 @@ export class MerchelloAccountPortalElement extends LitElement {
   }
 
   private _calculateEstimatedReturnTotal(elig: PortalReturnEligibility): number {
+    const locale = this._resolveCulture() || undefined;
+    const decimals = this._getCurrencyDecimals(elig.currencyCode, locale);
+    const factor = Math.pow(10, decimals);
     let total = 0;
     for (const item of elig.lineItems) {
       const sel = this._returnSelections[item.lineItemId];
       if (!item.isEligible || !sel?.selected) continue;
       const qty = Math.max(1, Math.min(item.quantityReturnable, Math.floor(sel.quantity || 1)));
-      total += item.effectiveRefundableUnitAmount * qty;
+      if (item.netLineTotal !== undefined && qty >= item.quantityReturnable) {
+        const remainingLine = Math.max(0, item.netLineTotal - (item.alreadyReturnedRefundAmount ?? 0));
+        total += Math.round((remainingLine + Number.EPSILON) * factor) / factor;
+      } else {
+        total += Math.round((item.effectiveRefundableUnitAmount * qty + Number.EPSILON) * factor) / factor;
+      }
     }
-    return Math.round(total * 100) / 100;
+    return Math.round((total + Number.EPSILON) * factor) / factor;
+  }
+
+  private _renderReturnStepper(ret: PortalReturn) {
+    const isRejected = ret.status === 40;
+    const isCancelled = ret.status === 90;
+    const steps: Array<{
+      key: string;
+      label: string;
+      date?: string | null;
+      state: "done" | "current" | "upcoming" | "terminal";
+    }> = [];
+
+    if (isRejected || isCancelled) {
+      steps.push({
+        key: "requested",
+        label: this._t("account.returnStatusRequested", "Requested"),
+        date: ret.dateRequested,
+        state: "done",
+      });
+      if (ret.dateApproved) {
+        steps.push({
+          key: "approved",
+          label: this._t("account.returnStatusApproved", "Approved"),
+          date: ret.dateApproved,
+          state: "done",
+        });
+      }
+      steps.push({
+        key: isRejected ? "rejected" : "cancelled",
+        label: isRejected
+          ? this._t("account.returnStatusRejected", "Rejected")
+          : this._t("account.returnStatusCancelled", "Cancelled"),
+        date: isRejected ? ret.dateRejected : ret.dateCancelled,
+        state: "terminal",
+      });
+    } else {
+      const rank =
+        ret.status === 80
+          ? 4
+          : ret.status === 60 || ret.status === 70
+            ? 3
+            : ret.status === 50
+              ? 2
+              : ret.status === 30
+                ? 1
+                : 0;
+      const linearSteps: Array<{ key: string; label: string; date?: string | null }> = [
+        { key: "requested", label: this._t("account.returnStatusRequested", "Requested"), date: ret.dateRequested },
+        { key: "approved", label: this._t("account.returnStatusApproved", "Approved"), date: ret.dateApproved },
+        { key: "inTransit", label: this._t("account.returnStatusInTransit", "In Transit"), date: ret.dateInTransit },
+        { key: "received", label: this._t("account.returnStatusReceived", "Received"), date: ret.dateReceived },
+        { key: "completed", label: this._t("account.returnStatusCompleted", "Completed"), date: ret.dateCompleted },
+      ];
+      linearSteps.forEach((step, idx) => {
+        const state: "done" | "current" | "upcoming" =
+          idx < rank || (idx === 4 && rank === 4) ? "done" : idx === rank ? "current" : "upcoming";
+        steps.push({ ...step, state });
+      });
+    }
+
+    return html`
+      <ol
+        class="return-stepper"
+        aria-label=${this._t("account.returnStepperAriaLabel", "Return progress for {0}", ret.rmaNumber)}
+      >
+        ${steps.map(
+          (step) => html`
+            <li class="return-step ${step.state}" aria-current=${step.state === "current" ? "step" : nothing}>
+              <span class="return-step-dot" aria-hidden="true"></span>
+              <span class="return-step-label">${step.label}</span>
+              ${step.date ? html`<span class="return-step-date">${this._formatDate(step.date)}</span>` : nothing}
+            </li>
+          `,
+        )}
+      </ol>
+    `;
   }
 
   private _renderOrderReturnForm(invoiceId: string) {
@@ -3776,7 +3974,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (!elig.isEligible) {
       return html`
         <div class="card return-request-card">
-          <h4>${this._t("account.requestReturn", "Request Return")}</h4>
+          <h4 tabindex="-1">${this._t("account.requestReturn", "Request Return")}</h4>
           <p class="muted">
             ${elig.ineligibleReason ||
             this._t("account.returnNotEligible", "No items on this order are currently eligible for return.")}
@@ -3792,11 +3990,15 @@ export class MerchelloAccountPortalElement extends LitElement {
 
     return html`
       <form class="card return-request-card form" @submit=${(e: Event) => void this._submitReturnRequest(e, invoiceId)}>
-        <h4>${this._t("account.requestReturnForOrder", "Request Return for Order {0}", elig.invoiceNumber)}</h4>
+        <h4 tabindex="-1">${this._t("account.requestReturnForOrder", "Request Return for Order {0}", elig.invoiceNumber)}</h4>
         ${elig.returnWindowDays && elig.returnWindowDays > 0
           ? html`
               <p class="muted small">
-                ${this._t("account.returnWindowNotice", "Returns are accepted within {0} days of order placement.", elig.returnWindowDays)}
+                ${this._t(
+                  "account.returnWindowNotice",
+                  "Returns are accepted within {0} days of delivery or shipment.",
+                  elig.returnWindowDays,
+                )}
               </p>
             `
           : nothing}
@@ -3932,11 +4134,22 @@ export class MerchelloAccountPortalElement extends LitElement {
           ></textarea>
         </label>
 
+        ${this._returnFormError
+          ? html`<div class="banner error" role="alert">${this._returnFormError}</div>`
+          : nothing}
+
         <div class="actions">
           <button type="submit" class="btn primary" ?disabled=${isBusy || this._returnReasons.length === 0}>
             ${this._t("account.submitReturnRequest", "Submit Return Request")}
           </button>
-          <button type="button" class="btn" @click=${() => (this._showReturnForm = false)}>
+          <button
+            type="button"
+            class="btn"
+            @click=${() => {
+              this._showReturnForm = false;
+              this._returnFormError = "";
+            }}
+          >
             ${this._t("account.cancel", "Cancel")}
           </button>
         </div>
@@ -3973,6 +4186,20 @@ export class MerchelloAccountPortalElement extends LitElement {
           const isEditingTracking = this._trackingReturnId === ret.id;
           const isConfirmingCancel = this._confirmCancelReturnId === ret.id;
           const hasTracking = Boolean(ret.carrier || ret.trackingNumber);
+          const locale = this._resolveCulture() || undefined;
+          const showShippingInstructions = (ret.status === 30 || ret.status === 50) && Boolean(ret.returnAddress);
+          const addressLines = ret.returnAddress
+            ? ret.returnAddress
+                .replace(/\r\n/g, "\n")
+                .replace(/\r/g, "\n")
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean)
+            : [];
+          const formattedRestocking =
+            ret.formattedRestockingFee ||
+            (ret.restockingFee > 0 ? formatMoney(ret.restockingFee, ret.currencyCode, locale) : "");
+          const cancelInputId = `${this._instanceId}-cancel-reason-${ret.id}`;
           return html`
             <article class="card">
               <div class="card-row">
@@ -3985,6 +4212,36 @@ export class MerchelloAccountPortalElement extends LitElement {
                 ${this._t("account.orderHeading", "Order {0}", ret.invoiceNumber)} • ${this._formatDate(ret.dateRequested)} • ${this._formatReturnType(ret.returnType, ret.returnTypeLabel)} • ${ret.formattedRefundAmount}
               </p>
 
+              ${this._renderReturnStepper(ret)}
+
+              ${ret.restockingFee > 0
+                ? html`
+                    <p class="muted small return-fee-line">
+                      ${this._t("account.returnRestockingFee", "Restocking fee: -{0}", formattedRestocking)}
+                    </p>
+                  `
+                : nothing}
+
+              ${showShippingInstructions
+                ? html`
+                    <div class="return-address-callout">
+                      <p class="return-address-title">
+                        ${this._t("account.returnInstructionsHeading", "Return shipping instructions")}
+                      </p>
+                      <p class="small">
+                        ${this._t(
+                          "account.returnAddressInstructions",
+                          "Include RMA {0} clearly on or inside your parcel and ship to:",
+                          ret.rmaNumber,
+                        )}
+                      </p>
+                      <address class="return-address-lines">
+                        ${addressLines.map((line, i) => html`${i > 0 ? html`<br />` : nothing}${line}`)}
+                      </address>
+                    </div>
+                  `
+                : nothing}
+
               ${ret.lineItems.length > 0
                 ? html`
                     <ul class="list">
@@ -3993,6 +4250,18 @@ export class MerchelloAccountPortalElement extends LitElement {
                           <li>
                             <span>
                               ${li.quantityRequested} × ${li.name || li.sku || ""}
+                              ${li.quantityReceived > 0 && li.quantityReceived !== li.quantityRequested
+                                ? html`
+                                    <span class="muted small">
+                                      (${this._t(
+                                        "account.returnReceivedOfRequested",
+                                        "Received {0} of {1}",
+                                        li.quantityReceived,
+                                        li.quantityRequested,
+                                      )})
+                                    </span>
+                                  `
+                                : nothing}
                               ${li.returnReasonName ? html`<span class="muted small"> (${li.returnReasonName})</span>` : nothing}
                             </span>
                             <strong>${li.formattedRefundAmount}</strong>
@@ -4074,9 +4343,14 @@ export class MerchelloAccountPortalElement extends LitElement {
                           ? html`
                               <div class="cancel-return-box">
                                 <span class="confirm-prompt">${this._t("account.cancelReturnPrompt", "Cancel this return request?")}</span>
+                                <label class="small" for=${cancelInputId}>
+                                  ${this._t("account.cancelReturnReasonLabel", "Cancellation reason (optional)")}
+                                </label>
                                 <input
+                                  id=${cancelInputId}
                                   type="text"
                                   class="cancel-reason-input"
+                                  aria-label=${this._t("account.cancelReturnReasonLabel", "Cancellation reason (optional)")}
                                   placeholder=${this._t("account.cancelReturnReasonPlaceholder", "Optional reason for cancelling...")}
                                   .value=${this._cancelReturnReason}
                                   @input=${(e: Event) => (this._cancelReturnReason = (e.target as HTMLInputElement).value)}
@@ -4123,6 +4397,30 @@ export class MerchelloAccountPortalElement extends LitElement {
           `;
         })}
         </div>
+        ${this._hasMoreReturns
+          ? html`
+              <div class="pagination-bar">
+                <span class="muted">
+                  ${this._t(
+                    "account.showingReturnsOf",
+                    "Showing {0} of {1} returns",
+                    this._returns.length,
+                    Math.max(this._returns.length, this._totalReturns),
+                  )}
+                </span>
+                <button
+                  type="button"
+                  class="btn"
+                  ?disabled=${this._loadingMoreReturns || isBusy}
+                  @click=${() => void this._loadMoreReturns()}
+                >
+                  ${this._loadingMoreReturns
+                    ? this._t("account.loadingMore", "Loading...")
+                    : this._t("account.loadMoreReturns", "Load more returns")}
+                </button>
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -5669,6 +5967,85 @@ export class MerchelloAccountPortalElement extends LitElement {
       border-radius: 8px;
       background: var(--merchello-surface-subtle, color-mix(in srgb, var(--merchello-ink, #111827) 4%, var(--merchello-bg, #ffffff)));
       font-size: 0.92rem;
+    }
+    .return-stepper {
+      list-style: none;
+      margin: 10px 0 12px;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+    }
+    .return-step {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--merchello-muted, #6b7280);
+    }
+    .return-step-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      border: 2px solid var(--merchello-border, #d1d5db);
+      background: transparent;
+      flex-shrink: 0;
+    }
+    .return-step.done {
+      color: var(--merchello-ink, #111827);
+    }
+    .return-step.done .return-step-dot {
+      border-color: var(--merchello-success, #0f6d43);
+      background: var(--merchello-success, #0f6d43);
+    }
+    .return-step.current {
+      color: var(--merchello-ink, #111827);
+      font-weight: 600;
+    }
+    .return-step.current .return-step-dot {
+      border-color: var(--merchello-info, #1d4ed8);
+      background: var(--merchello-info, #1d4ed8);
+    }
+    .return-step.terminal {
+      color: color-mix(in srgb, var(--merchello-danger, #b91c1c) 55%, var(--merchello-ink, #111827));
+      font-weight: 600;
+    }
+    .return-step.terminal .return-step-dot {
+      border-color: var(--merchello-danger, #b91c1c);
+      background: var(--merchello-danger, #b91c1c);
+    }
+    .return-step-date {
+      font-size: 0.74rem;
+      color: var(--merchello-muted, #6b7280);
+    }
+    .return-fee-line {
+      margin: 4px 0 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .return-address-callout {
+      margin: 8px 0 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--merchello-info, #1d4ed8) 10%, var(--merchello-bg, #ffffff));
+      border: 1px solid color-mix(in srgb, var(--merchello-info, #1d4ed8) 35%, var(--merchello-border, #e5e7eb));
+      border-inline-start: 4px solid var(--merchello-info, #1d4ed8);
+      color: var(--merchello-ink, var(--merchello-text, #111827));
+      display: grid;
+      gap: 4px;
+    }
+    .return-address-title {
+      margin: 0;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .return-address-callout p {
+      margin: 0;
+    }
+    .return-address-lines {
+      font-style: normal;
+      font-size: 0.88rem;
+      line-height: 1.45;
+      margin-top: 2px;
     }
     .cancel-reason-input {
       padding: 8px 10px;

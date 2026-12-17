@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
@@ -682,7 +683,7 @@ public class CustomerAccountApiController(
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetReturns(
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50,
+        [FromQuery] int pageSize = 20,
         CancellationToken ct = default)
     {
         var customer = await GetCurrentCustomerAsync(ct);
@@ -695,7 +696,15 @@ public class CustomerAccountApiController(
             Page = Math.Max(1, page),
             PageSize = Math.Clamp(pageSize, 1, 100)
         }, ct);
-        return Ok(paged.Items.Select(MapCustomerReturn).ToList());
+
+        if (Response != null)
+        {
+            Response.Headers["X-Total-Count"] = paged.TotalItems.ToString(CultureInfo.InvariantCulture);
+            Response.Headers["X-Has-More"] = paged.HasNextPage ? "true" : "false";
+        }
+
+        var returnAddress = await ResolveStoreReturnAddressAsync(ct);
+        return Ok(paged.Items.Select(r => MapCustomerReturn(r, returnAddress)).ToList());
     }
 
     [HttpGet("returns/{id:guid}")]
@@ -711,7 +720,8 @@ public class CustomerAccountApiController(
         var ret = await returnService.GetReturnAsync(id, ct);
         if (ret == null || ret.CustomerId != customer.Id) return NotFound();
 
-        return Ok(MapCustomerReturn(ret));
+        var returnAddress = await ResolveStoreReturnAddressAsync(ct);
+        return Ok(MapCustomerReturn(ret, returnAddress));
     }
 
     [HttpGet("return-reasons")]
@@ -780,6 +790,8 @@ public class CustomerAccountApiController(
                 QuantityReturnable = li.QuantityReturnable,
                 EffectiveRefundableUnitAmount = li.EffectiveRefundableUnitAmount,
                 FormattedEffectiveRefundableUnitAmount = FormatCustomerMoney(li.EffectiveRefundableUnitAmount, symbol, eligibility.CurrencyCode),
+                NetLineTotal = li.NetLineTotal,
+                AlreadyReturnedRefundAmount = li.AlreadyReturnedRefundAmount,
                 IsEligible = li.IsEligible,
                 IneligibleReason = li.IneligibleReason
             }).ToList()
@@ -830,7 +842,8 @@ public class CustomerAccountApiController(
             return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to submit return request." });
         }
 
-        var mapped = MapCustomerReturn(result.ResultObject);
+        var returnAddress = await ResolveStoreReturnAddressAsync(ct);
+        var mapped = MapCustomerReturn(result.ResultObject, returnAddress);
         return CreatedAtAction(nameof(GetReturn), new { id = mapped.Id }, mapped);
     }
 
@@ -867,7 +880,8 @@ public class CustomerAccountApiController(
             return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to update return tracking." });
         }
 
-        return Ok(MapCustomerReturn(result.ResultObject));
+        var returnAddress = await ResolveStoreReturnAddressAsync(ct);
+        return Ok(MapCustomerReturn(result.ResultObject, returnAddress));
     }
 
     [HttpPost("returns/{id:guid}/cancel")]
@@ -903,10 +917,31 @@ public class CustomerAccountApiController(
             return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to cancel return." });
         }
 
-        return Ok(MapCustomerReturn(result.ResultObject));
+        var returnAddress = await ResolveStoreReturnAddressAsync(ct);
+        return Ok(MapCustomerReturn(result.ResultObject, returnAddress));
     }
 
-    private CustomerReturnDto MapCustomerReturn(Return ret)
+    private async Task<string?> ResolveStoreReturnAddressAsync(CancellationToken ct)
+    {
+        if (storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Returns?.ReturnAddressOverride))
+            {
+                return runtime.Returns.ReturnAddressOverride.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.Store?.Address))
+            {
+                return runtime.Merchello.Store.Address.Trim();
+            }
+        }
+
+        var fallback = settings?.Value.Store?.Address;
+        return string.IsNullOrWhiteSpace(fallback) ? null : fallback.Trim();
+    }
+
+    private CustomerReturnDto MapCustomerReturn(Return ret, string? returnAddress = null)
     {
         var symbol = ret.Invoice?.CurrencySymbol ?? currencyService?.GetCurrency(ret.CurrencyCode).Symbol ?? "$";
         return new CustomerReturnDto
@@ -928,6 +963,8 @@ public class CustomerAccountApiController(
             RefundAmount = ret.RefundAmount,
             FormattedRefundAmount = FormatCustomerMoney(ret.RefundAmount, symbol, ret.CurrencyCode),
             RestockingFee = ret.RestockingFee,
+            FormattedRestockingFee = FormatCustomerMoney(ret.RestockingFee, symbol, ret.CurrencyCode),
+            ReturnAddress = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit ? returnAddress : null,
             CurrencyCode = ret.CurrencyCode,
             CurrencySymbol = symbol,
             CanSubmitTracking = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,

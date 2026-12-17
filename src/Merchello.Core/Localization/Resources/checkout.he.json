@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "נדחה",
   "account.returnStatusRequested": "התבקש",
   "account.returnTypeRefundShort": "החזר כספי",
-  "account.returnWindowNotice": "החזרות מתקבלות בתוך {0} ימים ממועד ביצוע ההזמנה.",
+  "account.returnWindowNotice": "החזרות מתקבלות בתוך {0} ימים ממועד המסירה או המשלוח.",
   "account.updateReturnTracking": "עדכן מעקב החזרה",
   "checkout.cadenceDaily": "יומי",
   "checkout.cadenceWeekly": "שבועי",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "זהו אמצעי התשלום המוגדר כברירת מחדל. אמצעי תשלום שמור אחר יהפוך לברירת המחדל אם קיים.",
   "account.removePaymentMethodSubscriptionWarning": "יש לך מנויים פעילים אצל ספק זה. הסרת אמצעי תשלום זה עלולה להשפיע על חידושים קרובים.",
   "cart.loadError": "לא ניתן לטעון את העגלה שלך כרגע.",
-  "cart.loadNetworkError": "שגיאת רשת בעת טעינת העגלה שלך."
+  "cart.loadNetworkError": "שגיאת רשת בעת טעינת העגלה שלך.",
+  "account.returnInstructionsHeading": "הוראות משלוח להחזרה",
+  "account.returnAddressInstructions": "ציינו בבירור את מספר ה-RMA {0} על החבילה או בתוכה ושלחו אל:",
+  "account.returnRestockingFee": "דמי החזרה למלאי: -{0}",
+  "account.returnReceivedOfRequested": "התקבלו {0} מתוך {1}",
+  "account.cancelReturnReasonLabel": "סיבת הביטול (אופציונלי)",
+  "account.showingReturnsOf": "מציג {0} מתוך {1} החזרות",
+  "account.loadMoreReturns": "טען עוד החזרות",
+  "account.returnStepperAriaLabel": "התקדמות ההחזרה עבור {0}"
 }

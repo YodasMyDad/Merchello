@@ -2,6 +2,7 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatCurrency, getCurrencyDecimalPlaces } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
@@ -70,10 +71,42 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
     this._errorMessage = null;
   }
 
+  private _getTotalReceived(): number {
+    const ret = this.data?.returnData;
+    if (!ret) return 0;
+    return ret.lineItems.reduce((sum, li) => {
+      const st = this._items[li.id];
+      return sum + (st ? st.quantityReceived : li.quantityRequested);
+    }, 0);
+  }
+
+  private _getEstimatedReceivedRefundTotal(): number {
+    const ret = this.data?.returnData;
+    if (!ret) return 0;
+    const decimals = getCurrencyDecimalPlaces(ret.currencyCode);
+    const factor = Math.pow(10, decimals);
+    const total = ret.lineItems.reduce((sum, li) => {
+      const st = this._items[li.id];
+      const qtyReceived = st ? st.quantityReceived : li.quantityRequested;
+      if (qtyReceived <= 0 || li.quantityRequested <= 0) return sum;
+      if (qtyReceived >= li.quantityRequested) return sum + li.refundAmount;
+      return sum + Math.round(((li.refundAmount * qtyReceived) / li.quantityRequested + Number.EPSILON) * factor) / factor;
+    }, 0);
+    return Math.round((total + Number.EPSILON) * factor) / factor;
+  }
+
   private async _handleSubmit(e: Event): Promise<void> {
     e.preventDefault();
     const ret = this.data?.returnData;
     if (this._isSaving || !ret) return;
+    if (this._getTotalReceived() <= 0) {
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloReturns_zeroReceivedHint",
+        "Enter a received quantity greater than 0 for at least one item before confirming receipt.",
+      );
+      return;
+    }
 
     const lineItems = ret.lineItems.map((li) => {
       const stateItem = this._items[li.id] ?? {
@@ -139,6 +172,9 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
       { value: ReturnLineItemCondition.Defective, label: localizeTerm(this, "merchelloReturns_conditionDefective", "Defective (Non-restockable)") },
     ];
 
+    const totalReceived = this._getTotalReceived();
+    const estimatedReceivedRefund = this._getEstimatedReceivedRefundTotal();
+
     return html`
       <umb-body-layout headline=${headline}>
         <div id="main">
@@ -161,6 +197,17 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
                           };
                           const resellable = isConditionResellable(stateItem.condition);
                           const unshipped = li.isOrderShipped === false;
+                          const qtyInputId = `receive-qty-${li.id}`;
+                          const condSelectId = `receive-cond-${li.id}`;
+                          const restockLabel = unshipped
+                            ? localizeTerm(
+                                this,
+                                "merchelloReturns_unshippedNoRestockHint",
+                                "Original order was not shipped (inventory not deducted)",
+                              )
+                            : resellable
+                              ? localizeTerm(this, "merchelloReturns_restockItemCheckbox", "Return to warehouse inventory")
+                              : localizeTerm(this, "merchelloReturns_notRestockableHint", "Blocked for damaged/defective items");
                           const options = conditionChoices.map((c) => ({
                             name: c.label,
                             value: String(c.value),
@@ -185,10 +232,11 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
                               </div>
                               <div class="item-controls-row">
                                 <uui-form-layout-item>
-                                  <uui-label slot="label">
+                                  <uui-label slot="label" for=${qtyInputId}>
                                     ${localizeTerm(this, "merchelloReturns_quantityReceivedLabel", "Qty Received")}
                                   </uui-label>
                                   <uui-input
+                                    id=${qtyInputId}
                                     type="number"
                                     min="0"
                                     max=${String(li.quantityRequested)}
@@ -218,10 +266,11 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
                                 </uui-form-layout-item>
 
                                 <uui-form-layout-item>
-                                  <uui-label slot="label">
+                                  <uui-label slot="label" for=${condSelectId}>
                                     ${localizeTerm(this, "merchelloReturns_conditionLabel", "Condition")}
                                   </uui-label>
                                   <uui-select
+                                    id=${condSelectId}
                                     label=${localizeTerm(this, "merchelloReturns_conditionLabel", "Condition")}
                                     .options=${options}
                                     @change=${(e: Event) => {
@@ -239,7 +288,7 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
 
                               <div class="item-restock-row">
                                 <uui-checkbox
-                                  label=${localizeTerm(this, "merchelloReturns_restockItemCheckbox", "Return to warehouse inventory")}
+                                  .label=${restockLabel}
                                   ?checked=${stateItem.shouldRestock && resellable && !unshipped}
                                   ?disabled=${!resellable || unshipped || stateItem.quantityReceived === 0}
                                   @change=${(e: Event) =>
@@ -247,25 +296,43 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
                                       shouldRestock: (e.target as HTMLInputElement).checked,
                                     })}
                                 >
-                                  ${unshipped
-                                    ? localizeTerm(this, "merchelloReturns_unshippedNoRestockHint", "Original order was not shipped (inventory not deducted)")
-                                    : resellable
-                                      ? localizeTerm(this, "merchelloReturns_restockItemCheckbox", "Return to warehouse inventory")
-                                      : localizeTerm(this, "merchelloReturns_notRestockableHint", "Blocked for damaged/defective items")}
+                                  ${restockLabel}
                                 </uui-checkbox>
                               </div>
                             </div>
                           `;
                         })}
                       </div>
+
+                      <div class="receipt-summary-bar">
+                        <span>
+                          ${localizeTerm(this, "merchelloReturns_updatedRefundEstimate", "Updated item refund total")}
+                        </span>
+                        <strong class="tabular">
+                          ${formatCurrency(estimatedReceivedRefund, ret.currencyCode, ret.currencySymbol)}
+                        </strong>
+                      </div>
+
+                      ${totalReceived === 0
+                        ? html`
+                            <p class="zero-received-hint" role="status">
+                              ${localizeTerm(
+                                this,
+                                "merchelloReturns_zeroReceivedHint",
+                                "Enter a received quantity greater than 0 for at least one item before confirming receipt.",
+                              )}
+                            </p>
+                          `
+                        : nothing}
                     </uui-box>
 
                     <uui-box headline=${localizeTerm(this, "merchelloReturns_receiptSettingsHeadline", "Restocking & Inspection Notes")}>
                       <uui-form-layout-item>
-                        <uui-label slot="label">
+                        <uui-label slot="label" for="receive-auto-restock">
                           ${localizeTerm(this, "merchelloReturns_autoRestockLabel", "Automatic Inventory Restock")}
                         </uui-label>
                         <uui-checkbox
+                          id="receive-auto-restock"
                           label=${localizeTerm(
                             this,
                             "merchelloReturns_autoRestockCheckbox",
@@ -316,7 +383,7 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
             color="positive"
             label=${localizeTerm(this, "merchelloReturns_confirmReceiveButton", "Confirm Receipt")}
             .state=${this._isSaving ? "waiting" : undefined}
-            ?disabled=${this._isSaving}
+            ?disabled=${this._isSaving || totalReceived <= 0}
           >
             ${this._isSaving
               ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
@@ -402,6 +469,29 @@ export class MerchelloReceiveReturnModalElement extends UmbModalBaseElement<
         color: var(--uui-color-text-alt);
         font-size: 0.8125rem;
         white-space: nowrap;
+      }
+
+      .receipt-summary-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        margin-top: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+        font-size: 0.875rem;
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .zero-received-hint {
+        margin: var(--uui-size-space-2) 0 0;
+        color: var(--uui-color-danger-standalone);
+        font-size: 0.8125rem;
       }
     `,
   ];

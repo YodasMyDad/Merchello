@@ -5,6 +5,7 @@ import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
+  isConditionResellable,
   ReturnLineItemCondition,
   type ReturnLineItemDto,
 } from "@returns/types/return.types.js";
@@ -84,7 +85,26 @@ export class MerchelloReturnLineItemsElement extends UmbElementMixin(LitElement)
                 </uui-table-cell>
                 <uui-table-cell class="numeric-col">${li.quantityRequested}</uui-table-cell>
                 <uui-table-cell class="numeric-col">${li.quantityReceived}</uui-table-cell>
-                <uui-table-cell class="numeric-col">${li.quantityRestocked}</uui-table-cell>
+                <uui-table-cell class="numeric-col">
+                  <div>${li.quantityRestocked}</div>
+                  ${li.isOrderShipped === false
+                    ? html`
+                        <div class="restock-note">
+                          ${localizeTerm(this, "merchelloReturns_notRestockableUnshipped", "Not shipped")}
+                        </div>
+                      `
+                    : li.condition !== ReturnLineItemCondition.Unknown && !isConditionResellable(li.condition)
+                      ? html`
+                          <div class="restock-note">
+                            ${localizeTerm(
+                              this,
+                              "merchelloReturns_notRestockableDamaged",
+                              "Not restockable (Damaged/Defective)",
+                            )}
+                          </div>
+                        `
+                      : nothing}
+                </uui-table-cell>
                 <uui-table-cell class="nowrap-col">
                   <span class="badge ${this._getConditionBadgeClass(li.condition)}">
                     ${this._getConditionLabel(li.condition, li.conditionLabel)}
@@ -136,6 +156,13 @@ export class MerchelloReturnLineItemsElement extends UmbElementMixin(LitElement)
         font-size: 0.8125rem;
         color: var(--uui-color-text-alt);
         font-style: italic;
+        margin-top: 2px;
+      }
+
+      .restock-note {
+        font-size: 0.72rem;
+        color: var(--uui-color-text-alt);
+        white-space: nowrap;
         margin-top: 2px;
       }
 

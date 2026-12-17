@@ -11,6 +11,22 @@ public class ReturnFactory
 {
     private const string RmaAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+    public static readonly (string Name, string Description, bool RequiresComment, int SortOrder)[] DefaultReasonDefinitions =
+    [
+        ("Wrong size or fit", "Item did not fit as expected.", false, 10),
+        ("Item damaged in transit", "Item arrived damaged or with damaged packaging.", false, 20),
+        ("Defective or faulty", "Item is defective, broken, or not functioning properly.", false, 30),
+        ("Wrong item received", "Received a different product or variant than ordered.", false, 40),
+        ("Item not as described", "Item differed materially from the product description or photos.", false, 50),
+        ("Changed mind / no longer needed", "Customer no longer wants or needs the item.", false, 60),
+        ("Other", "Another return reason specified in the customer comments.", true, 70)
+    ];
+
+    public List<ReturnReason> CreateDefaultReturnReasons(Guid? storeId = null)
+        => DefaultReasonDefinitions
+            .Select(d => CreateReturnReason(d.Name, d.Description, d.RequiresComment, isActive: true, sortOrder: d.SortOrder, storeId: storeId))
+            .ToList();
+
     public string GenerateRmaNumber(DateTime? utcNow = null)
     {
         var timestamp = (utcNow ?? DateTime.UtcNow).ToString("yyyyMMdd");

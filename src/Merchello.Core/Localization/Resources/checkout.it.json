@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Rifiutato",
   "account.returnStatusRequested": "Richiesto",
   "account.returnTypeRefundShort": "Rimborso",
-  "account.returnWindowNotice": "I resi sono accettati entro {0} giorni dall'ordine.",
+  "account.returnWindowNotice": "I resi sono accettati entro {0} giorni dalla consegna o dalla spedizione.",
   "account.updateReturnTracking": "Aggiorna tracciamento reso",
   "checkout.cadenceDaily": "Giornaliera",
   "checkout.cadenceWeekly": "Settimanale",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Questo è il tuo metodo di pagamento predefinito. Se disponibile, un altro metodo salvato diventerà predefinito.",
   "account.removePaymentMethodSubscriptionWarning": "Hai abbonamenti attivi con questo fornitore. La rimozione di questo metodo potrebbe influire sui prossimi rinnovi.",
   "cart.loadError": "Impossibile caricare il carrello in questo momento.",
-  "cart.loadNetworkError": "Errore di rete durante il caricamento del carrello."
+  "cart.loadNetworkError": "Errore di rete durante il caricamento del carrello.",
+  "account.returnInstructionsHeading": "Istruzioni per la spedizione del reso",
+  "account.returnAddressInstructions": "Indica chiaramente il codice RMA {0} sul pacco o al suo interno e spedisci a:",
+  "account.returnRestockingFee": "Commissione di riassortimento: -{0}",
+  "account.returnReceivedOfRequested": "Ricevuti {0} di {1}",
+  "account.cancelReturnReasonLabel": "Motivo dell'annullamento (facoltativo)",
+  "account.showingReturnsOf": "Visualizzazione di {0} di {1} resi",
+  "account.loadMoreReturns": "Carica altri resi",
+  "account.returnStepperAriaLabel": "Avanzamento reso per {0}"
 }

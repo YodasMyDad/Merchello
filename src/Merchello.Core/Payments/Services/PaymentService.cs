@@ -15,6 +15,7 @@ using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -1109,14 +1110,31 @@ public class PaymentService(
                 hasProcessingMarker = true;
             }
 
-            // Load the original payment in a short-lived read scope (closed BEFORE notifications & external HTTP calls)
+            // Load the original payment and invoice settlement ceiling in a short-lived read scope
+            // (closed BEFORE notifications & external HTTP calls)
+            decimal existingRefunds = 0m;
+            decimal refundableAmount = 0m;
+            string paymentCurrency = effectiveStoreCurrency;
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
-                originalPayment = await readScope.ExecuteWithContextAsync(async db =>
-                    await db.Payments
+                (originalPayment, paymentCurrency, existingRefunds, refundableAmount) = await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var payment = await db.Payments
                         .AsNoTracking()
+                        .Include(p => p.Invoice)
                         .Include(p => p.Refunds)
-                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
+                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+                    if (payment == null)
+                    {
+                        return ((Payment?)null, effectiveStoreCurrency, 0m, 0m);
+                    }
+
+                    var currency = string.IsNullOrWhiteSpace(payment.CurrencyCode)
+                        ? effectiveStoreCurrency
+                        : payment.CurrencyCode;
+                    var ceiling = await CalculateRefundableCeilingAsync(db, payment, currency, cancellationToken);
+                    return (payment, currency, ceiling.ExistingRefunds, ceiling.RefundableAmount);
+                });
                 readScope.Complete();
             }
 
@@ -1146,14 +1164,7 @@ public class PaymentService(
                 return;
             }
 
-            // Calculate refundable amount using currency-aware rounding
-            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
-                ? effectiveStoreCurrency
-                : originalPayment.CurrencyCode;
-            var existingRefunds = _currencyService.Round(
-                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
-                paymentCurrency);
-            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
+            // Calculate refund amount using currency-aware rounding
             var refundAmount = _currencyService.Round(amount ?? refundableAmount, paymentCurrency);
 
             if (refundAmount <= 0)
@@ -1433,16 +1444,30 @@ public class PaymentService(
     {
         var result = new CrudResult<Dtos.RefundPreviewDto>();
 
-        // Load the original payment in a short-lived read scope
+        // Load the original payment and invoice settlement ceiling in a short-lived read scope
         Payment? originalPayment;
+        decimal existingRefunds = 0m;
+        decimal refundableAmount = 0m;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            originalPayment = await scope.ExecuteWithContextAsync(async db =>
-                await db.Payments
+            (originalPayment, existingRefunds, refundableAmount) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var payment = await db.Payments
                     .AsNoTracking()
                     .Include(p => p.Invoice)
                     .Include(p => p.Refunds)
-                    .FirstOrDefaultAsync(p => p.Id == parameters.PaymentId, cancellationToken));
+                    .FirstOrDefaultAsync(p => p.Id == parameters.PaymentId, cancellationToken);
+                if (payment == null)
+                {
+                    return ((Payment?)null, 0m, 0m);
+                }
+
+                var currency = string.IsNullOrWhiteSpace(payment.CurrencyCode)
+                    ? (payment.Invoice?.CurrencyCode ?? "USD")
+                    : payment.CurrencyCode;
+                var ceiling = await CalculateRefundableCeilingAsync(db, payment, currency, cancellationToken);
+                return (payment, ceiling.ExistingRefunds, ceiling.RefundableAmount);
+            });
             scope.Complete();
         }
 
@@ -1471,10 +1496,6 @@ public class PaymentService(
                 : "Cannot refund a voided payment.");
             return result;
         }
-
-        // Calculate refundable amount
-        var existingRefunds = originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0;
-        var refundableAmount = originalPayment.Amount - existingRefunds;
 
         // Calculate requested amount based on percentage or direct amount
         decimal requestedAmount;
@@ -2154,13 +2175,29 @@ public class PaymentService(
         Payment? originalPayment = null;
         await InvoicePaymentLocks.ExecuteLockedAsync(targetInvoiceScope.Value.InvoiceId, async () =>
         {
+            decimal existingRefunds = 0m;
+            decimal refundableAmount = 0m;
+            string paymentCurrency = effectiveStoreCurrency;
             using (var readScope = efCoreScopeProvider.CreateScope())
             {
-                originalPayment = await readScope.ExecuteWithContextAsync(async db =>
-                    await db.Payments
+                (originalPayment, paymentCurrency, existingRefunds, refundableAmount) = await readScope.ExecuteWithContextAsync(async db =>
+                {
+                    var payment = await db.Payments
                         .AsNoTracking()
+                        .Include(p => p.Invoice)
                         .Include(p => p.Refunds)
-                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken));
+                        .FirstOrDefaultAsync(p => p.Id == paymentId, cancellationToken);
+                    if (payment == null)
+                    {
+                        return ((Payment?)null, effectiveStoreCurrency, 0m, 0m);
+                    }
+
+                    var currency = string.IsNullOrWhiteSpace(payment.CurrencyCode)
+                        ? effectiveStoreCurrency
+                        : payment.CurrencyCode;
+                    var ceiling = await CalculateRefundableCeilingAsync(db, payment, currency, cancellationToken);
+                    return (payment, currency, ceiling.ExistingRefunds, ceiling.RefundableAmount);
+                });
                 readScope.Complete();
             }
 
@@ -2217,20 +2254,12 @@ public class PaymentService(
             }
 
             // Calculate refundable amount using currency-aware rounding
-            var paymentCurrency = string.IsNullOrWhiteSpace(originalPayment.CurrencyCode)
-                ? effectiveStoreCurrency
-                : originalPayment.CurrencyCode;
             var roundedAmount = _currencyService.Round(amount, paymentCurrency);
             if (roundedAmount <= 0m)
             {
                 result.AddErrorMessage("Refund amount must be greater than zero.");
                 return;
             }
-
-            var existingRefunds = _currencyService.Round(
-                originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
-                paymentCurrency);
-            var refundableAmount = _currencyService.Round(originalPayment.Amount - existingRefunds, paymentCurrency);
 
             if (roundedAmount > refundableAmount)
             {
@@ -4696,6 +4725,72 @@ public class PaymentService(
         }
 
         return null;
+    }
+
+    private async Task<(decimal ExistingRefunds, decimal RefundableAmount)> CalculateRefundableCeilingAsync(
+        MerchelloDbContext db,
+        Payment originalPayment,
+        string paymentCurrency,
+        CancellationToken cancellationToken)
+    {
+        var existingRefunds = _currencyService.Round(
+            originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+            paymentCurrency);
+        var paymentRefundable = _currencyService.Round(
+            Math.Max(0m, originalPayment.Amount - existingRefunds),
+            paymentCurrency);
+
+        if (paymentRefundable <= 0m || originalPayment.InvoiceId == Guid.Empty)
+        {
+            return (existingRefunds, paymentRefundable);
+        }
+
+        var invoiceCurrency = originalPayment.Invoice?.CurrencyCode;
+        var sameCurrency = string.IsNullOrWhiteSpace(invoiceCurrency) ||
+                           string.Equals(invoiceCurrency, paymentCurrency, StringComparison.OrdinalIgnoreCase);
+        if (!sameCurrency)
+        {
+            return (existingRefunds, paymentRefundable);
+        }
+
+        var invoicePayments = await db.Payments
+            .AsNoTracking()
+            .Where(p => p.InvoiceId == originalPayment.InvoiceId && p.PaymentSuccess)
+            .Select(p => new { p.PaymentType, p.CaptureStatus, p.Amount })
+            .ToListAsync(cancellationToken);
+
+        var completedStoreCreditAmounts = await db.Returns
+            .AsNoTracking()
+            .Where(r => r.InvoiceId == originalPayment.InvoiceId &&
+                        r.Status == ReturnStatus.Completed &&
+                        r.GiftCardId != null &&
+                        r.RefundPaymentId == null)
+            .Select(r => r.RefundAmount)
+            .ToListAsync(cancellationToken);
+
+        var invoiceTotalPaid = _currencyService.Round(
+            invoicePayments
+                .Where(p => p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured)
+                .Sum(p => p.Amount),
+            paymentCurrency);
+        if (invoiceTotalPaid <= 0m)
+        {
+            return (existingRefunds, paymentRefundable);
+        }
+
+        var invoiceTotalReversed = _currencyService.Round(
+            invoicePayments
+                .Where(p => p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
+                .Sum(p => Math.Abs(p.Amount)),
+            paymentCurrency);
+        var priorStoreCreditSettled = _currencyService.Round(
+            completedStoreCreditAmounts.Sum(),
+            paymentCurrency);
+        var invoiceNetRemaining = _currencyService.Round(
+            Math.Max(0m, invoiceTotalPaid - invoiceTotalReversed - priorStoreCreditSettled),
+            paymentCurrency);
+
+        return (existingRefunds, Math.Min(paymentRefundable, invoiceNetRemaining));
     }
 
     private static bool IsLostDisputeOutcome(string? outcome) =>

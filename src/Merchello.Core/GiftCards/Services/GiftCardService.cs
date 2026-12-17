@@ -51,7 +51,15 @@ public class GiftCardService(
         }
 
         var last4 = normalized[^4..];
-        var prefix = normalized.StartsWith("GC-", StringComparison.OrdinalIgnoreCase) ? "GC-" : string.Empty;
+        var prefix = string.Empty;
+        var dashIdx = normalized.IndexOf('-');
+        if (dashIdx is >= 2 and <= 3 &&
+            normalized.Length > dashIdx + 5 &&
+            normalized[..dashIdx].All(char.IsAsciiLetter))
+        {
+            prefix = normalized[..(dashIdx + 1)];
+        }
+
         return $"{prefix}****-{last4}";
     }
 
@@ -250,6 +258,11 @@ public class GiftCardService(
         if (plainPin != null)
         {
             card.ExtendedData["_TransientPin"] = plainPin;
+        }
+
+        if (parameters.ReturnId.HasValue)
+        {
+            card.ExtendedData["_TransientReturnId"] = parameters.ReturnId.Value.ToString("D");
         }
 
         await notificationPublisher.PublishAsync(new GiftCardCreatedNotification(card), cancellationToken);

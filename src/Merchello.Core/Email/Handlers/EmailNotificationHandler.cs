@@ -3,6 +3,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -399,8 +400,42 @@ public class EmailNotificationHandler(
 
     #region Gift Cards & Draft Orders
 
-    public Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
-        => ProcessEmailsForStoreAsync(Constants.EmailTopics.GiftCardDelivered, notification, notification.GiftCard.Id, "GiftCard", notification.GiftCard.StoreId, ct);
+    public async Task HandleAsync(GiftCardActivatedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            var storeScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(notification.GiftCard.StoreId, multiStoreService, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            // Prevent duplicate customer email when a Return settlement mints a brand-new Store Credit card
+            // (ReturnRefundedNotification immediately sends return.refunded containing the Store Credit code).
+            var isReturnIssuedStoreCredit =
+                notification.GiftCard.CardType == GiftCardType.StoreCredit &&
+                (notification.GiftCard.ExtendedData.ContainsKey("_TransientReturnId") ||
+                 (notification.GiftCard.Transactions?.Any(t => t.ReturnId.HasValue) ?? false));
+
+            if (isReturnIssuedStoreCredit)
+            {
+                var returnRefundedConfigs = await configurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ReturnRefunded, ct);
+                if (returnRefundedConfigs.Count > 0)
+                {
+                    logger.LogDebug(
+                        "Skipping generic gift_card.delivered email for return-issued store credit {GiftCardId} because an enabled return.refunded email exists.",
+                        notification.GiftCard.Id);
+                    return;
+                }
+            }
+
+            await ProcessEmailsInActiveScopeAsync(Constants.EmailTopics.GiftCardDelivered, notification, notification.GiftCard.Id, "GiftCard", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to handle GiftCardActivatedNotification for gift card {GiftCardId}",
+                notification.GiftCard.Id);
+        }
+    }
 
     public Task HandleAsync(GiftCardExpiringNotification notification, CancellationToken ct)
         => ProcessEmailsForStoreAsync(Constants.EmailTopics.GiftCardExpiring, notification, notification.GiftCard.Id, "GiftCard", notification.GiftCard.StoreId, ct);

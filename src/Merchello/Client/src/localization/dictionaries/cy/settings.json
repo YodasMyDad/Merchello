@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL y Wefan",
     "yourStoreNamePlaceholder": "Enw Eich Siop",
     "doubleOptInEmailNoticePrefix": "Mae dewis dwbl yn gofyn am ffurfweddiad e-bost Cadarnhau Marchnata Cwsmer wedi'i alluogi. Rheolwch a galluogwch ef yn",
-    "doubleOptInWebsiteUrlWarning": "Mae URL Gwefan y Siop yn wag ar hyn o bryd (tab Cyffredinol). Ffurfweddwch URL absoliwt fel bod dolenni cadarnhau dewis dwbl yn gweithio mewn e-byst cwsmeriaid."
+    "doubleOptInWebsiteUrlWarning": "Mae URL Gwefan y Siop yn wag ar hyn o bryd (tab Cyffredinol). Ffurfweddwch URL absoliwt fel bod dolenni cadarnhau dewis dwbl yn gweithio mewn e-byst cwsmeriaid.",
+    "failedToLoadReturnReasons": "Methu llwytho rhesymau dychwelyd.",
+    "toggleReasonActiveAria": "Toglo %0% yn weithredol",
+    "moveReasonUpAria": "Symud %0% i fyny",
+    "moveReasonDownAria": "Symud %0% i lawr",
+    "editReasonAria": "Golygu %0%",
+    "deleteReasonAria": "Dileu %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

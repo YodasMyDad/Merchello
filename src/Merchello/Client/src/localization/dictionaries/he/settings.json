@@ -674,7 +674,13 @@
     "websiteUrlLabel": "כתובת URL של האתר",
     "yourStoreNamePlaceholder": "שם החנות שלך",
     "doubleOptInEmailNoticePrefix": "הרשמה כפולה מחייבת תצורת דוא\"ל פעילה לאישור שיווק לקוחות. נהל והפעל אותה ב",
-    "doubleOptInWebsiteUrlWarning": "כתובת אתר החנות ריקה כעת (לשונית כללי). הגדר כתובת URL מלאה כדי שקישורי האישור יעבדו בהודעות ללקוחות."
+    "doubleOptInWebsiteUrlWarning": "כתובת אתר החנות ריקה כעת (לשונית כללי). הגדר כתובת URL מלאה כדי שקישורי האישור יעבדו בהודעות ללקוחות.",
+    "failedToLoadReturnReasons": "לא ניתן לטעון סיבות החזרה.",
+    "toggleReasonActiveAria": "שנה מצב פעיל עבור %0%",
+    "moveReasonUpAria": "הזז את %0% למעלה",
+    "moveReasonDownAria": "הזז את %0% למטה",
+    "editReasonAria": "ערוך את %0%",
+    "deleteReasonAria": "מחק את %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

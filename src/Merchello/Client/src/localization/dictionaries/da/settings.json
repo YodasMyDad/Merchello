@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Website-URL",
     "yourStoreNamePlaceholder": "Dit butiksnavn",
     "doubleOptInEmailNoticePrefix": "Dobbelt opt-in kræver en aktiveret e-mailkonfiguration for kundemarkedsføringsbekræftelse. Administrer og aktiver den under",
-    "doubleOptInWebsiteUrlWarning": "Butikkens webadresse er i øjeblikket tom (fanen Generelt). Konfigurer en absolut webadresse, så bekræftelseslinks fungerer i kunde-e-mails."
+    "doubleOptInWebsiteUrlWarning": "Butikkens webadresse er i øjeblikket tom (fanen Generelt). Konfigurer en absolut webadresse, så bekræftelseslinks fungerer i kunde-e-mails.",
+    "failedToLoadReturnReasons": "Kunne ikke indlæse returårsager.",
+    "toggleReasonActiveAria": "Skift aktiv for %0%",
+    "moveReasonUpAria": "Flyt %0% op",
+    "moveReasonDownAria": "Flyt %0% ned",
+    "editReasonAria": "Rediger %0%",
+    "deleteReasonAria": "Slet %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Tilføj brugerdefineret e-mail",

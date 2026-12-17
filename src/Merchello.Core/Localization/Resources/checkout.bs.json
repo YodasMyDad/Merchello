@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Odbijeno",
   "account.returnStatusRequested": "Zatraženo",
   "account.returnTypeRefundShort": "Povrat novca",
-  "account.returnWindowNotice": "Povrati se prihvataju u roku od {0} dana od kreiranja narudžbe.",
+  "account.returnWindowNotice": "Povrati se prihvataju u roku od {0} dana od isporuke ili slanja.",
   "account.updateReturnTracking": "Ažuriraj praćenje povrata",
   "checkout.cadenceDaily": "Dnevno",
   "checkout.cadenceWeekly": "Sedmično",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Ovo je vaš zadani način plaćanja. Drugi sačuvani način će postati zadani ako je dostupan.",
   "account.removePaymentMethodSubscriptionWarning": "Imate aktivne pretplate kod ovog pružatelja. Uklanjanje ovog načina može uticati na buduće obnove.",
   "cart.loadError": "Nije moguće učitati vašu korpu u ovom trenutku.",
-  "cart.loadNetworkError": "Mrežna greška prilikom učitavanja vaše korpe."
+  "cart.loadNetworkError": "Mrežna greška prilikom učitavanja vaše korpe.",
+  "account.returnInstructionsHeading": "Upute za slanje povrata",
+  "account.returnAddressInstructions": "Jasno navedite RMA broj {0} na ili unutar paketa i pošaljite na:",
+  "account.returnRestockingFee": "Naknada za ponovno skladištenje: -{0}",
+  "account.returnReceivedOfRequested": "Primljeno {0} od {1}",
+  "account.cancelReturnReasonLabel": "Razlog otkazivanja (opcionalno)",
+  "account.showingReturnsOf": "Prikazano {0} od {1} povrata",
+  "account.loadMoreReturns": "Učitaj više povrata",
+  "account.returnStepperAriaLabel": "Napredak povrata za {0}"
 }

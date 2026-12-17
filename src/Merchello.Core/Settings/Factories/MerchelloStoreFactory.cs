@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Returns.Factories;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Extensions;
@@ -221,6 +222,24 @@ public class MerchelloStoreFactory
             SortOrder = source.SortOrder,
             DateCreated = DateTime.UtcNow
         };
+    }
+
+    public List<ReturnReason> CreateDefaultReturnReasons(Guid targetStoreId)
+    {
+        var now = DateTime.UtcNow;
+        return ReturnFactory.DefaultReasonDefinitions
+            .Select(d => new ReturnReason
+            {
+                Id = GuidExtensions.NewSequentialGuid,
+                StoreId = targetStoreId,
+                Name = d.Name,
+                Description = d.Description,
+                RequiresCustomerComment = d.RequiresComment,
+                IsActive = true,
+                SortOrder = d.SortOrder,
+                DateCreated = now
+            })
+            .ToList();
     }
 
     public static MerchelloStore CreateUnpersisted(

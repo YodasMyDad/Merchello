@@ -248,4 +248,179 @@ public class ReturnsApiControllerTests : IClassFixture<ServiceTestFixture>
         var cancelledDto = cancelRes.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<CustomerReturnDto>();
         cancelledDto.Status.ShouldBe(ReturnStatus.Cancelled);
     }
+
+    [Fact]
+    public async Task ReturnsApiController_ReceiveReturn_PropagatesWarningsToDetailDto()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Main Warehouse");
+        var product = builder.CreateProduct("Unmapped Jacket", price: 60m);
+        // Deliberately do NOT create a ProductWarehouse row so AutoRestock emits a warning
+        var customer = builder.CreateCustomer("warn@example.com");
+        var invoice = builder.CreateInvoice(customer.Email, total: 60m, customer: customer);
+        invoice.SubTotal = 60m;
+        invoice.Tax = 0m;
+        invoice.Total = 60m;
+        var shippingOption = builder.CreateShippingOption(warehouse: warehouse);
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
+        order.ShippedDate = DateTime.UtcNow.AddDays(-2);
+        var lineItem = builder.CreateLineItem(order, product: product, name: "Unmapped Jacket", quantity: 1, amount: 60m, isTaxable: false, taxRate: 0m);
+        builder.CreatePayment(invoice, amount: 60m, currencyCode: "GBP");
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var returnService = _fixture.GetService<IReturnService>();
+        var currencyService = _fixture.GetService<ICurrencyService>();
+        var reason = (await returnService.CreateReturnReasonAsync(new CreateReturnReasonParameters
+        {
+            Name = "Too big",
+            IsActive = true
+        })).ResultObject!;
+
+        var created = (await returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
+        {
+            InvoiceId = invoice.Id,
+            ReturnType = ReturnType.Refund,
+            AutoApprove = true,
+            LineItems =
+            [
+                new CreateReturnLineItemParameters
+                {
+                    OriginalLineItemId = lineItem.Id,
+                    QuantityRequested = 1,
+                    ReturnReasonId = reason.Id
+                }
+            ]
+        })).ResultObject!;
+
+        var controller = new ReturnsApiController(returnService, currencyService);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var response = await controller.ReceiveReturn(created.Id, new ReceiveReturnDto
+        {
+            AutoRestock = true,
+            LineItems =
+            [
+                new ReceiveReturnLineItemDto
+                {
+                    ReturnLineItemId = created.LineItems!.Single().Id,
+                    QuantityReceived = 1,
+                    Condition = ReturnLineItemCondition.New,
+                    ShouldRestock = true
+                }
+            ]
+        });
+
+        var okResult = response.ShouldBeOfType<OkObjectResult>();
+        var detail = okResult.Value.ShouldBeOfType<ReturnDetailDto>();
+        detail.Warnings.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task CustomerAccountApiController_GetReturns_SetsPaginationHeaders_ReturnAddress_AndRestockingFee()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse();
+        var memberKey = Guid.NewGuid();
+        var customer = builder.CreateCustomer("portal-rma@example.com", "Clara", "Portal");
+        customer.MemberKey = memberKey;
+
+        var invoice = builder.CreateInvoice(customer.Email, total: 100m, customer: customer);
+        invoice.SubTotal = 100m;
+        invoice.Tax = 0m;
+        invoice.Total = 100m;
+        var shippingOption = builder.CreateShippingOption(warehouse: warehouse);
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
+        order.ShippedDate = DateTime.UtcNow.AddDays(-2);
+        var line1 = builder.CreateLineItem(order, name: "Item One", quantity: 1, amount: 50m, isTaxable: false, taxRate: 0m);
+        var line2 = builder.CreateLineItem(order, name: "Item Two", quantity: 1, amount: 50m, isTaxable: false, taxRate: 0m);
+        builder.CreatePayment(invoice, amount: 100m, currencyCode: "GBP");
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var returnService = _fixture.GetService<IReturnService>();
+        var storeSettingsService = _fixture.GetService<IMerchelloStoreSettingsService>();
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync();
+        var origReturnAddr = runtimeSettings.Returns.ReturnAddressOverride;
+        runtimeSettings.Returns.ReturnAddressOverride = "Merchello Returns Dock\nUnit 4, Logistics Way\nLondon SW1A 1AA";
+
+        try
+        {
+            var reason = (await returnService.CreateReturnReasonAsync(new CreateReturnReasonParameters
+            {
+                Name = "Wrong size",
+                IsActive = true
+            })).ResultObject!;
+
+            // Return 1: Approved (should surface ReturnAddress)
+            var r1 = (await returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
+            {
+                InvoiceId = invoice.Id,
+                ReturnType = ReturnType.StoreCredit,
+                AutoApprove = true,
+                LineItems = [new CreateReturnLineItemParameters { OriginalLineItemId = line1.Id, QuantityRequested = 1, ReturnReasonId = reason.Id }]
+            })).ResultObject!;
+
+            // Return 2: Completed with £5 restocking fee
+            var r2 = (await returnService.CreateReturnRequestAsync(new CreateReturnRequestParameters
+            {
+                InvoiceId = invoice.Id,
+                ReturnType = ReturnType.StoreCredit,
+                AutoApprove = true,
+                LineItems = [new CreateReturnLineItemParameters { OriginalLineItemId = line2.Id, QuantityRequested = 1, ReturnReasonId = reason.Id }]
+            })).ResultObject!;
+            (await returnService.ReceiveReturnAsync(new ReceiveReturnParameters
+            {
+                ReturnId = r2.Id,
+                LineItems = [new ReceiveReturnLineItemParameters { ReturnLineItemId = r2.LineItems!.Single().Id, QuantityReceived = 1, Condition = ReturnLineItemCondition.New, ShouldRestock = false }]
+            })).Success.ShouldBeTrue();
+            (await returnService.ProcessRefundAsync(new ProcessReturnRefundParameters
+            {
+                ReturnId = r2.Id,
+                ReturnTypeOverride = ReturnType.StoreCredit,
+                RestockingFee = 5m
+            })).Success.ShouldBeTrue();
+
+            var memberManager = new Mock<IMemberManager>();
+            memberManager
+                .Setup(m => m.GetCurrentMemberAsync())
+                .ReturnsAsync(new MemberIdentityUser(1) { Key = memberKey, Email = customer.Email, UserName = customer.Email });
+
+            var controller = new CustomerAccountApiController(
+                memberManager.Object,
+                _fixture.GetService<ICustomerService>(),
+                _fixture.GetService<ICustomerAccountService>(),
+                _fixture.GetService<ICustomerAddressService>(),
+                storeContext: _fixture.GetService<IStoreContext>(),
+                storeSettingsService: storeSettingsService,
+                returnService: returnService,
+                currencyService: _fixture.GetService<ICurrencyService>());
+            var httpContext = new DefaultHttpContext();
+            controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+            // Page 1 with pageSize=1 sets X-Total-Count=2 and X-Has-More=true
+            var page1Res = await controller.GetReturns(page: 1, pageSize: 1);
+            var page1List = page1Res.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<List<CustomerReturnDto>>();
+            page1List.Count.ShouldBe(1);
+            httpContext.Response.Headers["X-Total-Count"].ToString().ShouldBe("2");
+            httpContext.Response.Headers["X-Has-More"].ToString().ShouldBe("true");
+
+            // Full list returns both with ReturnAddress on Approved return and FormattedRestockingFee on Completed return
+            var allRes = await controller.GetReturns(page: 1, pageSize: 20);
+            var allList = allRes.ShouldBeOfType<OkObjectResult>().Value.ShouldBeOfType<List<CustomerReturnDto>>();
+            allList.Count.ShouldBe(2);
+            var approvedDto = allList.Single(x => x.Id == r1.Id);
+            approvedDto.ReturnAddress.ShouldNotBeNullOrWhiteSpace();
+            approvedDto.ReturnAddress!.ShouldContain("Merchello Returns Dock");
+
+            var completedDto = allList.Single(x => x.Id == r2.Id);
+            completedDto.RestockingFee.ShouldBe(5m);
+            completedDto.FormattedRestockingFee.ShouldContain("5.00");
+            completedDto.ReturnAddress.ShouldBeNull();
+        }
+        finally
+        {
+            runtimeSettings.Returns.ReturnAddressOverride = origReturnAddr;
+        }
+    }
 }

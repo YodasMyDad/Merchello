@@ -674,7 +674,13 @@
     "websiteUrlLabel": "ウェブサイト URL",
     "yourStoreNamePlaceholder": "ストア名",
     "doubleOptInEmailNoticePrefix": "ダブルオプトインには「顧客マーケティング確認」メール設定の有効化が必要です。管理と有効化は次で行えます：",
-    "doubleOptInWebsiteUrlWarning": "ストアのウェブサイトURLが現在空白です（一般タブ）。確認リンクが顧客メールで正しく機能するよう絶対URLを設定してください。"
+    "doubleOptInWebsiteUrlWarning": "ストアのウェブサイトURLが現在空白です（一般タブ）。確認リンクが顧客メールで正しく機能するよう絶対URLを設定してください。",
+    "failedToLoadReturnReasons": "返品理由を読み込めませんでした。",
+    "toggleReasonActiveAria": "%0% の有効/無効を切り替え",
+    "moveReasonUpAria": "%0% を上に移動",
+    "moveReasonDownAria": "%0% を下に移動",
+    "editReasonAria": "%0% を編集",
+    "deleteReasonAria": "%0% を削除"
   },
   "merchelloEmail": {
     "addCustomEmail": "カスタムメールを追加",

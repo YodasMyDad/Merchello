@@ -1164,6 +1164,36 @@ public class StoreConfigSyncService(
             isValid = false;
         }
 
+        if (dto.Returns != null)
+        {
+            if (dto.Returns.ReturnWindowDays is < 0 or > 3650)
+            {
+                crud.AddErrorMessage("Return window must be between 0 and 3,650 days (0 = unlimited).");
+                isValid = false;
+            }
+
+            if (dto.Returns.DefaultRestockingFeePercentage is < 0m or > 100m)
+            {
+                crud.AddErrorMessage("Default restocking fee percentage must be between 0 and 100.");
+                isValid = false;
+            }
+
+            if (dto.Returns.EnableCustomerSelfServiceReturns &&
+                !dto.Returns.AllowRefundResolution &&
+                !dto.Returns.AllowStoreCreditResolution &&
+                !dto.Returns.AllowExchangeResolution)
+            {
+                crud.AddErrorMessage("Enable at least one return resolution type (Refund, Store Credit, or Exchange) when customer self-service returns are enabled.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrEmpty(dto.Returns.ReturnAddressOverride) && dto.Returns.ReturnAddressOverride.Trim().Length > 2000)
+            {
+                crud.AddErrorMessage("Return address override cannot exceed 2,000 characters.");
+                isValid = false;
+            }
+        }
+
         return isValid;
     }
 

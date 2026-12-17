@@ -24,6 +24,8 @@ public class CustomerReturnDto
     public decimal RefundAmount { get; set; }
     public string FormattedRefundAmount { get; set; } = string.Empty;
     public decimal RestockingFee { get; set; }
+    public string FormattedRestockingFee { get; set; } = string.Empty;
+    public string? ReturnAddress { get; set; }
     public string CurrencyCode { get; set; } = "USD";
     public string CurrencySymbol { get; set; } = "$";
     public bool CanSubmitTracking { get; set; }

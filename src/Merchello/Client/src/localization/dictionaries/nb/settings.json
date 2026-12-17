@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Nettsteds-URL",
     "yourStoreNamePlaceholder": "Ditt butikknavn",
     "doubleOptInEmailNoticePrefix": "Dobbel opt-in krever en aktivert e-postkonfigurasjon for kundemarkedsføringsbekreftelse. Administrer og aktiver den i",
-    "doubleOptInWebsiteUrlWarning": "Butikkens nettadresse er tom (fanen Generelt). Konfigurer en absolutt URL slik at bekreftelseslenker fungerer i kunde-e-poster."
+    "doubleOptInWebsiteUrlWarning": "Butikkens nettadresse er tom (fanen Generelt). Konfigurer en absolutt URL slik at bekreftelseslenker fungerer i kunde-e-poster.",
+    "failedToLoadReturnReasons": "Kunne ikke laste returårsaker.",
+    "toggleReasonActiveAria": "Bytt aktiv for %0%",
+    "moveReasonUpAria": "Flytt %0% opp",
+    "moveReasonDownAria": "Flytt %0% ned",
+    "editReasonAria": "Rediger %0%",
+    "deleteReasonAria": "Slett %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

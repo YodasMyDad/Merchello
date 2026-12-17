@@ -269,9 +269,19 @@ public class MerchelloMultiStoreService(
                 }
 
                 // Safely clone non-secret templates, custom order statuses, and email configurations (NEVER orders, customers, or provider secrets)
+                var clonedReasonCount = 0;
                 if (cloneSource != null)
                 {
-                    await CloneStoreArtifactsAsync(db, cloneSource, store.Id, ct);
+                    clonedReasonCount = await CloneStoreArtifactsAsync(db, cloneSource, store.Id, ct);
+                }
+
+                // Always ensure a brand-new store starts with active default return reasons immediately (no app restart required)
+                if (clonedReasonCount == 0)
+                {
+                    foreach (var defaultReason in storeFactory.CreateDefaultReturnReasons(store.Id))
+                    {
+                        db.ReturnReasons.Add(defaultReason);
+                    }
                 }
 
                 await db.SaveChangesAsync(ct);
@@ -1078,7 +1088,7 @@ public class MerchelloMultiStoreService(
         }
     }
 
-    private async Task CloneStoreArtifactsAsync(
+    private async Task<int> CloneStoreArtifactsAsync(
         MerchelloDbContext db,
         MerchelloStore sourceStore,
         Guid newStoreId,
@@ -1086,6 +1096,7 @@ public class MerchelloMultiStoreService(
     {
         var sourceId = sourceStore.Id;
         var sourceIsDefault = sourceStore.IsDefault;
+        var clonedReturnReasons = 0;
 
         try
         {
@@ -1127,12 +1138,15 @@ public class MerchelloMultiStoreService(
             foreach (var r in reasons)
             {
                 db.ReturnReasons.Add(storeFactory.CloneReturnReason(r, newStoreId));
+                clonedReturnReasons++;
             }
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Partial error cloning non-transactional store artifacts from {SourceStoreId} to {NewStoreId}", sourceId, newStoreId);
         }
+
+        return clonedReturnReasons;
     }
 
     private static bool HasDomainConflict(

@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Refusé",
   "account.returnStatusRequested": "Demandé",
   "account.returnTypeRefundShort": "Remboursement",
-  "account.returnWindowNotice": "Les retours sont acceptés sous {0} jours après la commande.",
+  "account.returnWindowNotice": "Les retours sont acceptés dans les {0} jours suivant la livraison ou l'expédition.",
   "account.updateReturnTracking": "Mettre à jour le suivi du retour",
   "checkout.cadenceDaily": "Quotidien",
   "checkout.cadenceWeekly": "Hebdomadaire",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Il s'agit de votre moyen de paiement par défaut. Un autre moyen enregistré deviendra votre choix par défaut s'il y en a un.",
   "account.removePaymentMethodSubscriptionWarning": "Vous avez des abonnements actifs auprès de ce prestataire. La suppression de ce moyen peut affecter les prochains renouvellements.",
   "cart.loadError": "Impossible de charger votre panier pour le moment.",
-  "cart.loadNetworkError": "Erreur réseau lors du chargement de votre panier."
+  "cart.loadNetworkError": "Erreur réseau lors du chargement de votre panier.",
+  "account.returnInstructionsHeading": "Instructions d'expédition du retour",
+  "account.returnAddressInstructions": "Indiquez clairement le numéro RMA {0} sur ou dans votre colis et expédiez-le à :",
+  "account.returnRestockingFee": "Frais de restockage : -{0}",
+  "account.returnReceivedOfRequested": "Reçu {0} sur {1}",
+  "account.cancelReturnReasonLabel": "Motif d'annulation (facultatif)",
+  "account.showingReturnsOf": "Affichage de {0} sur {1} retours",
+  "account.loadMoreReturns": "Charger plus de retours",
+  "account.returnStepperAriaLabel": "Avancement du retour {0}"
 }

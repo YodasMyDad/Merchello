@@ -95,8 +95,17 @@ export class MerchelloGiftCardsListElement extends UmbElementMixin(LitElement) {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    const params = new URLSearchParams(window.location.search);
+    const initialSearch = params.get("search");
+    if (initialSearch) {
+      this._search = initialSearch;
+    }
+    const initialCardId = params.get("id");
     window.addEventListener("merchello:store-changed", this._onStoreChanged);
     void this._loadGiftCards();
+    if (initialCardId) {
+      void this._selectCard(initialCardId);
+    }
   }
 
   override disconnectedCallback(): void {

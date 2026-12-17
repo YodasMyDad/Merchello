@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Avvist",
   "account.returnStatusRequested": "Forespurt",
   "account.returnTypeRefundShort": "Refusjon",
-  "account.returnWindowNotice": "Returer godtas innen {0} dager etter bestilling.",
+  "account.returnWindowNotice": "Retur godtas innen {0} dager etter levering eller forsendelse.",
   "account.updateReturnTracking": "Oppdater retursporing",
   "checkout.cadenceDaily": "Daglig",
   "checkout.cadenceWeekly": "Ukentlig",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Dette er din standard betalingsmetode. En annen lagret metode blir standard hvis en er tilgjengelig.",
   "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne leverandøren. Å fjerne denne metoden kan påvirke kommende fornyelser.",
   "cart.loadError": "Kunne ikke laste handlekurven din akkurat nå.",
-  "cart.loadNetworkError": "Nettverksfeil ved lasting av handlekurven din."
+  "cart.loadNetworkError": "Nettverksfeil ved lasting av handlekurven din.",
+  "account.returnInstructionsHeading": "Instruksjoner for retursending",
+  "account.returnAddressInstructions": "Oppgi RMA {0} tydelig på eller inne i pakken og send til:",
+  "account.returnRestockingFee": "Returgebyr: -{0}",
+  "account.returnReceivedOfRequested": "Mottatt {0} av {1}",
+  "account.cancelReturnReasonLabel": "Årsak til kansellering (valgfritt)",
+  "account.showingReturnsOf": "Viser {0} av {1} returer",
+  "account.loadMoreReturns": "Last inn flere returer",
+  "account.returnStepperAriaLabel": "Returfremdrift for {0}"
 }

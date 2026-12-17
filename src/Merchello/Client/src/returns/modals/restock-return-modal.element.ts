@@ -23,6 +23,7 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
   @state() private _lines: Record<string, RestockLineSelection> = {};
   @state() private _isLoading = true;
   @state() private _isSaving = false;
+  @state() private _warehouseLoadError: string | null = null;
   @state() private _errorMessage: string | null = null;
 
   override connectedCallback(): void {
@@ -32,9 +33,15 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
 
   private async _initialize(): Promise<void> {
     this._isLoading = true;
-    const { data } = await MerchelloApi.getWarehouses();
+    this._warehouseLoadError = null;
+    const { data, error } = await MerchelloApi.getWarehouses();
     if (!this.isConnected) return;
 
+    if (error) {
+      this._warehouseLoadError =
+        error.message ||
+        localizeTerm(this, "merchelloReturns_failedToLoadWarehouses", "Unable to load warehouses.");
+    }
     this._warehouses = data ?? [];
     const fallbackWarehouseId = this._warehouses[0]?.id ?? "";
 
@@ -129,6 +136,23 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
     return html`
       <umb-body-layout headline=${headline}>
         <div id="main">
+          ${this._warehouseLoadError
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._warehouseLoadError}</span>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._initialize()}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : nothing}
+
           ${this._errorMessage
             ? html`
                 <div class="error-banner" role="alert">
@@ -177,10 +201,15 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
                               warehouseId: li.warehouseId ?? "",
                             };
                             const warehouseOptions = this._warehouses.map((w) => ({
-                              name: w.name || w.code || w.id,
+                              name:
+                                w.name ||
+                                w.code ||
+                                localizeTerm(this, "merchelloReturns_unnamedWarehouse", "Unnamed warehouse"),
                               value: w.id,
                               selected: w.id === sel.warehouseId,
                             }));
+                            const qtyId = `restock-qty-${li.id}`;
+                            const whId = `restock-wh-${li.id}`;
 
                             return html`
                               <div class="item-card">
@@ -201,10 +230,11 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
 
                                 <div class="item-grid">
                                   <uui-form-layout-item>
-                                    <uui-label slot="label">
+                                    <uui-label slot="label" for=${qtyId}>
                                       ${localizeTerm(this, "merchelloReturns_quantityToRestockLabel", "Qty to Restock")}
                                     </uui-label>
                                     <uui-input
+                                      id=${qtyId}
                                       type="number"
                                       min="0"
                                       max=${String(remaining)}
@@ -231,10 +261,11 @@ export class MerchelloRestockReturnModalElement extends UmbModalBaseElement<
                                   ${warehouseOptions.length > 0
                                     ? html`
                                         <uui-form-layout-item>
-                                          <uui-label slot="label">
+                                          <uui-label slot="label" for=${whId}>
                                             ${localizeTerm(this, "merchelloCommon_warehouse", "Warehouse")}
                                           </uui-label>
                                           <uui-select
+                                            id=${whId}
                                             label=${localizeTerm(this, "merchelloCommon_warehouse", "Warehouse")}
                                             .options=${warehouseOptions}
                                             @change=${(e: Event) =>

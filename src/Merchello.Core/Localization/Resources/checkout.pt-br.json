@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Rejeitado",
   "account.returnStatusRequested": "Solicitado",
   "account.returnTypeRefundShort": "Reembolso",
-  "account.returnWindowNotice": "Devoluções são aceitas em até {0} dias após a realização do pedido.",
+  "account.returnWindowNotice": "Devoluções são aceitas em até {0} dias após a entrega ou o envio.",
   "account.updateReturnTracking": "Atualizar rastreamento da devolução",
   "checkout.cadenceDaily": "Diária",
   "checkout.cadenceWeekly": "Semanal",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Esta é a sua forma de pagamento padrão. Outra forma salva se tornará a padrão, se disponível.",
   "account.removePaymentMethodSubscriptionWarning": "Você tem assinaturas ativas com este provedor. Remover esta forma de pagamento pode afetar as próximas renovações.",
   "cart.loadError": "Não foi possível carregar seu carrinho no momento.",
-  "cart.loadNetworkError": "Erro de rede ao carregar seu carrinho."
+  "cart.loadNetworkError": "Erro de rede ao carregar seu carrinho.",
+  "account.returnInstructionsHeading": "Instruções de envio da devolução",
+  "account.returnAddressInstructions": "Inclua o código RMA {0} de forma visível fora ou dentro do pacote e envie para:",
+  "account.returnRestockingFee": "Taxa de reabastecimento: -{0}",
+  "account.returnReceivedOfRequested": "Recebido {0} de {1}",
+  "account.cancelReturnReasonLabel": "Motivo do cancelamento (opcional)",
+  "account.showingReturnsOf": "Exibindo {0} de {1} devoluções",
+  "account.loadMoreReturns": "Carregar mais devoluções",
+  "account.returnStepperAriaLabel": "Progresso da devolução {0}"
 }

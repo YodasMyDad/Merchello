@@ -65,5 +65,6 @@
   "account.reorderedItemsPartial": "Added {0} item(s) to your cart. {1} item(s) are no longer available.",
   "account.postalCodeOptionalField": "ZIP / Postal code (optional)",
   "cart.loadError": "Unable to load your cart right now.",
-  "cart.loadNetworkError": "Network error loading your cart."
+  "cart.loadNetworkError": "Network error loading your cart.",
+  "account.returnAddressInstructions": "Include RMA {0} clearly on or inside your package and ship to:"
 }

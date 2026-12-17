@@ -160,6 +160,7 @@ export interface ReturnDetailDto {
   currencySymbol: string;
   storeCurrencyCode: string;
   storeCurrencySymbol: string;
+  pricingExchangeRate?: number | null;
   refundAmountInStoreCurrency?: number | null;
   formattedRefundAmountInStoreCurrency?: string | null;
   pricesIncludeTax: boolean;
@@ -191,6 +192,7 @@ export interface ReturnDetailDto {
   lineItems: ReturnLineItemDto[];
   refundablePayments: ReturnRefundablePaymentDto[];
   customerStoreCreditCards?: ReturnCustomerGiftCardDto[];
+  warnings?: string[];
 }
 
 export interface ReturnReasonDto {
@@ -330,6 +332,7 @@ export interface UpdateReturnReasonDto {
 
 export interface ReturnQueryParams {
   status?: ReturnStatus;
+  statuses?: ReturnStatus[];
   returnType?: ReturnType;
   search?: string;
   invoiceId?: string;

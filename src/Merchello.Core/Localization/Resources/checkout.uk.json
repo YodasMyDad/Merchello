@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Відхилено",
   "account.returnStatusRequested": "Запитано",
   "account.returnTypeRefundShort": "Повернення коштів",
-  "account.returnWindowNotice": "Повернення приймаються протягом {0} днів із моменту оформлення замовлення.",
+  "account.returnWindowNotice": "Повернення приймаються протягом {0} днів із моменту доставки або відправлення.",
   "account.updateReturnTracking": "Оновити відстеження повернення",
   "checkout.cadenceDaily": "Щодня",
   "checkout.cadenceWeekly": "Щотижня",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Це ваш основний спосіб оплати. Якщо є інший збережений спосіб, він стане основним.",
   "account.removePaymentMethodSubscriptionWarning": "У вас є активні підписки в цього провайдера. Видалення цього способу може вплинути на майбутні подовження.",
   "cart.loadError": "Не вдалося завантажити кошик прямо зараз.",
-  "cart.loadNetworkError": "Помилка мережі під час завантаження кошика."
+  "cart.loadNetworkError": "Помилка мережі під час завантаження кошика.",
+  "account.returnInstructionsHeading": "Інструкції щодо відправлення повернення",
+  "account.returnAddressInstructions": "Чітко вкажіть номер RMA {0} на посилці або всередині та надішліть за адресою:",
+  "account.returnRestockingFee": "Комісія за поповнення складу: -{0}",
+  "account.returnReceivedOfRequested": "Отримано {0} з {1}",
+  "account.cancelReturnReasonLabel": "Причина скасування (необов'язково)",
+  "account.showingReturnsOf": "Показано {0} з {1} повернень",
+  "account.loadMoreReturns": "Завантажити ще повернення",
+  "account.returnStepperAriaLabel": "Перебіг повернення для {0}"
 }

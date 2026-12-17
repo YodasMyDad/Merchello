@@ -10,6 +10,7 @@ using Merchello.Core.GiftCards.Extensions;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Extensions;
@@ -296,6 +297,19 @@ public class CustomerAccountService(
             .ToList();
 
         var paymentFee = invoice.PaymentFee ?? 0m;
+        var selfServiceReturnsEnabled = true;
+        if (storeSettingsService != null)
+        {
+            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            selfServiceReturnsEnabled = runtimeSettings.Returns?.EnableCustomerSelfServiceReturns ?? true;
+        }
+
+        var canRequestReturn =
+            selfServiceReturnsEnabled &&
+            !invoice.IsCancelled &&
+            payStatus.TotalPaid > 0m &&
+            payStatus.Status != InvoicePaymentStatus.ChargedBack &&
+            payStatus.Status != InvoicePaymentStatus.Refunded;
 
         return new CustomerOrderDetailDto
         {
@@ -322,6 +336,8 @@ public class CustomerAccountService(
             PaymentStatus = payStatus.StatusDisplay,
             FulfillmentStatus = ResolveFulfillmentSummary(orders),
             IsCancelled = invoice.IsCancelled,
+            SelfServiceReturnsEnabled = selfServiceReturnsEnabled,
+            CanRequestReturn = canRequestReturn,
             Shipments = shipments
         };
     }

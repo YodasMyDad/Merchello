@@ -56,10 +56,17 @@ const VALID_TABS: ReadonlySet<ReturnStatusTab> = new Set([
   "cancelled",
 ]);
 
+const VALID_RETURN_TYPES: ReadonlySet<string> = new Set([
+  String(ReturnType.Refund),
+  String(ReturnType.Exchange),
+  String(ReturnType.StoreCredit),
+]);
+
 @customElement("merchello-returns-list")
 export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
   @state() private _returns: ReturnListItemDto[] = [];
   @state() private _stats: ReturnStatsDto | null = null;
+  @state() private _statsError = false;
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
   @state() private _page = 1;
@@ -133,7 +140,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
       this._activeTab = tab;
     }
     const type = params.get("type");
-    if (type) {
+    if (type && VALID_RETURN_TYPES.has(type)) {
       this._returnTypeFilter = type;
     }
     const q = params.get("q");
@@ -185,32 +192,54 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadStats(): Promise<void> {
-    const { data } = await MerchelloApi.getReturnStats();
+    const { data, error } = await MerchelloApi.getReturnStats();
     if (!this.#isConnected) return;
-    if (data) {
-      this._stats = data;
+    if (error || !data) {
+      console.warn("Failed to load return summary statistics:", error?.message);
+      this._statsError = true;
+      return;
+    }
+    this._statsError = false;
+    this._stats = data;
+  }
+
+  private _mapTabToStatusFilter(tab: ReturnStatusTab): { status?: ReturnStatus; statuses?: ReturnStatus[] } {
+    switch (tab) {
+      case "requested":
+        return { statuses: [ReturnStatus.Requested, ReturnStatus.Pending] };
+      case "approved":
+        return { status: ReturnStatus.Approved };
+      case "inTransit":
+        return { status: ReturnStatus.InTransit };
+      case "received":
+        return { statuses: [ReturnStatus.Received, ReturnStatus.Processing] };
+      case "completed":
+        return { status: ReturnStatus.Completed };
+      case "rejected":
+        return { status: ReturnStatus.Rejected };
+      case "cancelled":
+        return { status: ReturnStatus.Cancelled };
+      default:
+        return {};
     }
   }
 
-  private _mapTabToStatus(tab: ReturnStatusTab): ReturnStatus | undefined {
-    switch (tab) {
-      case "requested":
-        return ReturnStatus.Requested;
-      case "approved":
-        return ReturnStatus.Approved;
-      case "inTransit":
-        return ReturnStatus.InTransit;
-      case "received":
-        return ReturnStatus.Received;
-      case "completed":
-        return ReturnStatus.Completed;
-      case "rejected":
-        return ReturnStatus.Rejected;
-      case "cancelled":
-        return ReturnStatus.Cancelled;
-      default:
-        return undefined;
-    }
+  private get _hasActiveFilters(): boolean {
+    return (
+      this._activeTab !== "all" ||
+      this._returnTypeFilter !== "all" ||
+      this._searchTerm.trim().length > 0
+    );
+  }
+
+  private _clearFilters(): void {
+    this._activeTab = "all";
+    this._returnTypeFilter = "all";
+    this._searchTerm = "";
+    this._pendingSearchTerm = "";
+    this._page = 1;
+    this._syncQueryParams();
+    void this._loadReturns();
   }
 
   private async _loadReturns(): Promise<void> {
@@ -218,10 +247,11 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
     this._isLoading = true;
     this._errorMessage = null;
 
+    const statusFilter = this._mapTabToStatusFilter(this._activeTab);
     const params: ReturnQueryParams = {
       page: this._page,
       pageSize: this._pageSize,
-      status: this._mapTabToStatus(this._activeTab),
+      ...statusFilter,
       returnType:
         this._returnTypeFilter && this._returnTypeFilter !== "all"
           ? (Number(this._returnTypeFilter) as ReturnType)
@@ -399,6 +429,20 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderStatsBar() {
+    if (this._statsError && !this._stats) {
+      return html`
+        <div class="stats-degraded" role="status">
+          <uui-icon name="icon-alert"></uui-icon>
+          <span>
+            ${localizeTerm(
+              this,
+              "merchelloReturns_statsUnavailableNotice",
+              "Summary KPI totals are temporarily unavailable.",
+            )}
+          </span>
+        </div>
+      `;
+    }
     if (!this._stats) return nothing;
     const stats = this._stats;
 
@@ -579,31 +623,52 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
           ${this._isLoading
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
             : this._returns.length === 0
-              ? html`
-                  <merchello-empty-state
-                    icon="icon-undo"
-                    headline=${localizeTerm(this, "merchelloReturns_noReturnsFound", "No returns found")}
-                    message=${localizeTerm(
-                      this,
-                      "merchelloReturns_noReturnsDescription",
-                      "Customer return requests and staff-initiated RMAs will appear here. You can also create a return from any order detail page.",
-                    )}
-                  >
-                    ${this._canWrite
-                      ? html`
-                          <uui-button
-                            slot="actions"
-                            look="primary"
-                            label=${createReturnLabel}
-                            @click=${() => void this._openCreateReturnModal()}
-                          >
-                            <uui-icon name="icon-add"></uui-icon>
-                            ${createReturnLabel}
-                          </uui-button>
-                        `
-                      : nothing}
-                  </merchello-empty-state>
-                `
+              ? this._hasActiveFilters
+                ? html`
+                    <merchello-empty-state
+                      icon="icon-search"
+                      headline=${localizeTerm(this, "merchelloReturns_noMatchingReturnsHeadline", "No matching returns")}
+                      message=${localizeTerm(
+                        this,
+                        "merchelloReturns_noMatchingReturnsMessage",
+                        "No returns match your current filters or search query. Try adjusting or clearing your filters.",
+                      )}
+                    >
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloReturns_clearFiltersButton", "Clear filters")}
+                        @click=${this._clearFilters}
+                      >
+                        ${localizeTerm(this, "merchelloReturns_clearFiltersButton", "Clear filters")}
+                      </uui-button>
+                    </merchello-empty-state>
+                  `
+                : html`
+                    <merchello-empty-state
+                      icon="icon-undo"
+                      headline=${localizeTerm(this, "merchelloReturns_noReturnsFound", "No returns found")}
+                      message=${localizeTerm(
+                        this,
+                        "merchelloReturns_noReturnsDescription",
+                        "Customer return requests and staff-initiated RMAs will appear here. You can also create a return from any order detail page.",
+                      )}
+                    >
+                      ${this._canWrite
+                        ? html`
+                            <uui-button
+                              slot="actions"
+                              look="primary"
+                              label=${createReturnLabel}
+                              @click=${() => void this._openCreateReturnModal()}
+                            >
+                              <uui-icon name="icon-add"></uui-icon>
+                              ${createReturnLabel}
+                            </uui-button>
+                          `
+                        : nothing}
+                    </merchello-empty-state>
+                  `
               : html`
                   <div class="table-container">
                     <uui-table>
@@ -789,6 +854,18 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
         border-radius: var(--uui-border-radius);
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
+      }
+
+      .stats-degraded {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-2) var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+        color: var(--uui-color-text-alt);
+        font-size: 0.8125rem;
       }
     `,
   ];

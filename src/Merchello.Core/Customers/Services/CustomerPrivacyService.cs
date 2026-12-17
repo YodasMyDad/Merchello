@@ -224,8 +224,11 @@ public class CustomerPrivacyService(
                     }
                 }
                 var downloadLinkCount = downloadLinkIds.Count;
-                var returnCount = await db.Returns.AsNoTracking()
-                    .CountAsync(r => r.CustomerId == customerId, ct);
+                var returnIds = await db.Returns.AsNoTracking()
+                    .Where(r => r.CustomerId == customerId)
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+                var returnCount = returnIds.Count;
 
                 var subscriptions = await db.Subscriptions.AsNoTracking()
                     .Where(s => s.CustomerId == customerId)
@@ -273,7 +276,8 @@ public class CustomerPrivacyService(
                     ct,
                     draftOrderIds,
                     giftCardIds,
-                    subscriptionIds);
+                    subscriptionIds,
+                    returnIds: returnIds);
                 var outboundCount = matchingOutboundIds.Count;
 
                 List<string> hardDeleteBlockers = [];
@@ -825,6 +829,7 @@ public class CustomerPrivacyService(
                         .ToListAsync(ct);
                     var dsarGiftCardIds = giftCards.Select(gc => gc.Id).ToList();
                     var dsarSubscriptionIds = subscriptions.Select(s => s.Id).ToList();
+                    var dsarReturnIds = returnEntities.Select(r => r.Id).ToList();
 
                     var matchingEmailIds = await GetMatchingOutboundDeliveryIdsAsync(
                         db,
@@ -840,7 +845,8 @@ public class CustomerPrivacyService(
                         ct,
                         dsarDraftOrderIds,
                         dsarGiftCardIds,
-                        dsarSubscriptionIds);
+                        dsarSubscriptionIds,
+                        returnIds: dsarReturnIds);
 
                     foreach (var chunk in matchingEmailIds.Chunk(SqlInClauseChunkSize))
                     {
@@ -1696,6 +1702,24 @@ public class CustomerPrivacyService(
             var reviewInvitationsToAnonymize = reviewInvitationsById.Values.ToList();
             var reviewInvitationIds = reviewInvitationsToAnonymize.Select(i => i.Id).ToList();
 
+            var customerReturnIdsForDeliveries = (await db.Returns.AsNoTracking()
+                    .Where(r => r.CustomerId == trackedCustomer.Id)
+                    .Select(r => r.Id)
+                    .ToListAsync(ct))
+                .ToHashSet();
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.Returns.AsNoTracking()
+                    .Where(r => chunkIds.Contains(r.InvoiceId))
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+                foreach (var rid in batch)
+                {
+                    customerReturnIdsForDeliveries.Add(rid);
+                }
+            }
+
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup (single batched pass across all historical emails)
             var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
                 db,
@@ -1712,7 +1736,8 @@ public class CustomerPrivacyService(
                 ownedDraftOrderIds,
                 giftCardIds,
                 subscriptionIds,
-                reviewInvitationIds);
+                reviewInvitationIds,
+                customerReturnIdsForDeliveries.ToList());
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -2861,6 +2886,23 @@ public class CustomerPrivacyService(
                     .Where(s => s.CustomerId == customerId)
                     .Select(s => s.Id)
                     .ToListAsync(CancellationToken.None);
+                var cleanupReturnIds = (await db.Returns.AsNoTracking()
+                        .Where(r => r.CustomerId == customerId)
+                        .Select(r => r.Id)
+                        .ToListAsync(CancellationToken.None))
+                    .ToHashSet();
+                foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Returns.AsNoTracking()
+                        .Where(r => chunkIds.Contains(r.InvoiceId))
+                        .Select(r => r.Id)
+                        .ToListAsync(CancellationToken.None);
+                    foreach (var rid in batch)
+                    {
+                        cleanupReturnIds.Add(rid);
+                    }
+                }
 
                 return await GetMatchingOutboundDeliveryIdsAsync(
                     db,
@@ -2875,7 +2917,8 @@ public class CustomerPrivacyService(
                     emailOnly: false,
                     CancellationToken.None,
                     giftCardIds: giftCardIds,
-                    subscriptionIds: subscriptionIds);
+                    subscriptionIds: subscriptionIds,
+                    returnIds: cleanupReturnIds.ToList());
             });
             scope.Complete();
         }
@@ -2955,7 +2998,8 @@ public class CustomerPrivacyService(
         List<Guid>? draftOrderIds = null,
         List<Guid>? giftCardIds = null,
         List<Guid>? subscriptionIds = null,
-        List<Guid>? reviewInvitationIds = null)
+        List<Guid>? reviewInvitationIds = null,
+        List<Guid>? returnIds = null)
     {
         IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
         if (emailOnly)
@@ -3053,6 +3097,10 @@ public class CustomerPrivacyService(
         if (reviewInvitationIds is { Count: > 0 })
         {
             await AddEntityMatchesAsync(baseQuery, "ReviewInvitation", reviewInvitationIds, matchingIds, ct);
+        }
+        if (returnIds is { Count: > 0 })
+        {
+            await AddEntityMatchesAsync(baseQuery, "Return", returnIds, matchingIds, ct);
         }
 
         return matchingIds;

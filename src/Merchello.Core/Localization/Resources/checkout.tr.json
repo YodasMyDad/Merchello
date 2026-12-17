@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Reddedildi",
   "account.returnStatusRequested": "Talep Edildi",
   "account.returnTypeRefundShort": "Para İadesi",
-  "account.returnWindowNotice": "İadeler sipariş tarihinden itibaren {0} gün içinde kabul edilir.",
+  "account.returnWindowNotice": "İadeler teslimat veya gönderim tarihinden itibaren {0} gün içinde kabul edilir.",
   "account.updateReturnTracking": "İade Takibini Güncelle",
   "checkout.cadenceDaily": "Günlük",
   "checkout.cadenceWeekly": "Haftalık",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Bu sizin varsayılan ödeme yönteminizdir. Başka bir kayıtlı yöntem varsa varsayılan olarak ayarlanacaktır.",
   "account.removePaymentMethodSubscriptionWarning": "Bu sağlayıcıda aktif abonelikleriniz var. Bu yöntemi kaldırmak yaklaşan yenilemeleri etkileyebilir.",
   "cart.loadError": "Sepetiniz şu anda yüklenemiyor.",
-  "cart.loadNetworkError": "Sepetiniz yüklenirken ağ hatası oluştu."
+  "cart.loadNetworkError": "Sepetiniz yüklenirken ağ hatası oluştu.",
+  "account.returnInstructionsHeading": "İade gönderim talimatları",
+  "account.returnAddressInstructions": "RMA {0} numarasını paketin üzerine veya içine açıkça ekleyin ve şu adrese gönderin:",
+  "account.returnRestockingFee": "Yeniden stoklama ücreti: -{0}",
+  "account.returnReceivedOfRequested": "{1} üründen {0} tanesi teslim alındı",
+  "account.cancelReturnReasonLabel": "İptal nedeni (isteğe bağlı)",
+  "account.showingReturnsOf": "{1} iadeden {0} tanesi gösteriliyor",
+  "account.loadMoreReturns": "Daha fazla iade yükle",
+  "account.returnStepperAriaLabel": "{0} için iade ilerlemesi"
 }

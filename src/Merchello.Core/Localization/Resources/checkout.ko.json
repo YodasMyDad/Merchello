@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "거절됨",
   "account.returnStatusRequested": "요청됨",
   "account.returnTypeRefundShort": "환불",
-  "account.returnWindowNotice": "주문일로부터 {0}일 이내에 반품이 가능합니다.",
+  "account.returnWindowNotice": "반품은 배송 또는 발송일로부터 {0}일 이내에 접수할 수 있습니다.",
   "account.updateReturnTracking": "반송 추적 업데이트",
   "checkout.cadenceDaily": "매일",
   "checkout.cadenceWeekly": "매주",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "기본 결제 수단입니다. 다른 저장된 수단이 있으면 기본 수단으로 자동 설정됩니다.",
   "account.removePaymentMethodSubscriptionWarning": "이 결제 제공업체에 활성 구독이 있습니다. 삭제 시 다가오는 자동 갱신에 영향을 줄 수 있습니다.",
   "cart.loadError": "지금은 장바구니를 불러올 수 없습니다.",
-  "cart.loadNetworkError": "장바구니를 불러오는 중 네트워크 오류가 발생했습니다."
+  "cart.loadNetworkError": "장바구니를 불러오는 중 네트워크 오류가 발생했습니다.",
+  "account.returnInstructionsHeading": "반품 배송 안내",
+  "account.returnAddressInstructions": "소포 겉면이나 내부에 RMA 번호 {0}을(를) 명확히 기재하여 아래 주소로 보내 주세요:",
+  "account.returnRestockingFee": "재입고 수수료: -{0}",
+  "account.returnReceivedOfRequested": "{1}개 중 {0}개 수령됨",
+  "account.cancelReturnReasonLabel": "취소 사유 (선택 사항)",
+  "account.showingReturnsOf": "총 {1}건 중 {0}건의 반품 표시 중",
+  "account.loadMoreReturns": "반품 더 보기",
+  "account.returnStepperAriaLabel": "{0} 반품 진행 상태"
 }

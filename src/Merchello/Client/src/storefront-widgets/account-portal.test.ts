@@ -2024,4 +2024,370 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     await el.updateComplete;
     expect(el.shadowRoot?.querySelector("form.password-form .banner.error")).toBeNull();
   });
+
+  it("P1-01 (Phase 5): renders return stepper, return shipping address callout, restocking fee, received ratio, pagination, accessible cancel input, gated Request Return CTA, and JPY/netLineTotal estimate", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.includes("/orders?page=1")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-unpaid",
+                  invoiceNumber: "INV-2001",
+                  dateCreated: "2026-06-01T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 100,
+                  formattedTotal: "$100.00",
+                  paymentStatus: "Unpaid",
+                  fulfillmentStatus: "Pending",
+                  itemCount: 1,
+                },
+                {
+                  id: "inv-jpy",
+                  invoiceNumber: "INV-2002",
+                  dateCreated: "2026-06-02T00:00:00Z",
+                  currencyCode: "JPY",
+                  currencySymbol: "¥",
+                  total: 1000,
+                  formattedTotal: "¥1,000",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Shipped",
+                  itemCount: 1,
+                },
+              ],
+              totalOrders: 2,
+              page: 1,
+              pageSize: 20,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-unpaid")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-unpaid",
+              invoiceNumber: "INV-2001",
+              dateCreated: "2026-06-01T00:00:00Z",
+              currencyCode: "USD",
+              currencySymbol: "$",
+              subTotal: 100,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 100,
+              formattedTotal: "$100.00",
+              paymentStatus: "Unpaid",
+              fulfillmentStatus: "Pending",
+              selfServiceReturnsEnabled: true,
+              canRequestReturn: false,
+              itemCount: 1,
+              lineItems: [
+                { id: "li-u1", name: "Unpaid Hat", quantity: 1, unitPrice: 100, formattedTotal: "$100.00" },
+              ],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-jpy")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-jpy",
+              invoiceNumber: "INV-2002",
+              dateCreated: "2026-06-02T00:00:00Z",
+              currencyCode: "JPY",
+              currencySymbol: "¥",
+              subTotal: 1000,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 1000,
+              formattedTotal: "¥1,000",
+              paymentStatus: "Paid",
+              fulfillmentStatus: "Shipped",
+              selfServiceReturnsEnabled: true,
+              canRequestReturn: true,
+              itemCount: 1,
+              lineItems: [
+                { id: "li-j1", name: "Matcha Bowl", quantity: 3, unitPrice: 334, formattedTotal: "¥1,000" },
+              ],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-jpy/return-eligibility")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              isEligible: true,
+              currencyCode: "JPY",
+              currencySymbol: "¥",
+              returnWindowDays: 30,
+              returnWindowExpiresUtc: "2026-07-02T00:00:00Z",
+              allowedReturnTypes: [1, 3],
+              lineItems: [
+                {
+                  lineItemId: "li-j1",
+                  name: "Matcha Bowl",
+                  sku: "MB-01",
+                  quantityOrdered: 3,
+                  quantityAlreadyReturned: 0,
+                  quantityReturnable: 3,
+                  effectiveRefundableUnitAmount: 334,
+                  formattedEffectiveRefundableUnitAmount: "¥334",
+                  netLineTotal: 1000,
+                  alreadyReturnedRefundAmount: 0,
+                  isEligible: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/return-reasons")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: "rr-1", name: "Wrong item", requiresCustomerComment: true },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-jpy/returns") && method === "POST") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: "Comment is required for this reason." }), { status: 400 }),
+        );
+      }
+      if (url.includes("/returns?page=1")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: "ret-approved",
+                rmaNumber: "RMA-5001",
+                invoiceId: "inv-jpy",
+                invoiceNumber: "INV-2002",
+                status: 30,
+                statusLabel: "Approved",
+                returnType: 1,
+                returnTypeLabel: "Refund",
+                currencyCode: "USD",
+                currencySymbol: "$",
+                refundAmount: 45,
+                formattedRefundAmount: "$45.00",
+                restockingFee: 5,
+                formattedRestockingFee: "$5.00",
+                returnAddress: "Merchello Returns Dock\nUnit 4, Logistics Way\nLondon SW1A 1AA",
+                canSubmitTracking: true,
+                canCancel: true,
+                dateRequested: "2026-06-03T10:00:00Z",
+                dateApproved: "2026-06-04T10:00:00Z",
+                lineItems: [
+                  {
+                    id: "rli-1",
+                    name: "Merino Scarf",
+                    quantityRequested: 2,
+                    quantityReceived: 1,
+                    formattedRefundAmount: "$50.00",
+                    returnReasonName: "Wrong size",
+                  },
+                ],
+              },
+            ]),
+            {
+              status: 200,
+              headers: {
+                "X-Total-Count": "2",
+                "X-Has-More": "true",
+              },
+            },
+          ),
+        );
+      }
+      if (url.includes("/returns?page=2")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: "ret-rejected",
+                rmaNumber: "RMA-5000",
+                invoiceId: "inv-jpy",
+                invoiceNumber: "INV-2002",
+                status: 40,
+                statusLabel: "Rejected",
+                returnType: 1,
+                returnTypeLabel: "Refund",
+                currencyCode: "USD",
+                currencySymbol: "$",
+                refundAmount: 0,
+                formattedRefundAmount: "$0.00",
+                restockingFee: 0,
+                formattedRestockingFee: "$0.00",
+                rejectionReason: "Outside return window",
+                canSubmitTracking: false,
+                canCancel: false,
+                dateRequested: "2026-05-01T10:00:00Z",
+                lineItems: [],
+              },
+            ]),
+            {
+              status: 200,
+              headers: {
+                "X-Total-Count": "2",
+                "X-Has-More": "false",
+              },
+            },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    // 1. Unpaid order hides Request Return button
+    const viewButtons = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "View Details",
+    ) as HTMLButtonElement[];
+    viewButtons[0].click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(
+      Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "Request Return",
+      ),
+    ).toBeUndefined();
+
+    // 2. Paid JPY order shows Request Return, caps 3 x ¥334 at netLineTotal ¥1,000, and renders inline role="alert" on 400
+    const backBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Back to Orders"),
+    ) as HTMLButtonElement;
+    backBtn.click();
+    await el.updateComplete;
+
+    const viewButtons2 = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "View Details",
+    ) as HTMLButtonElement[];
+    viewButtons2[1].click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const requestReturnBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Request Return",
+    ) as HTMLButtonElement | undefined;
+    expect(requestReturnBtn).toBeDefined();
+    requestReturnBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Select item qty 3 (3 * 334 = 1002, capped by netLineTotal = 1000)
+    const itemCheckbox = el.shadowRoot?.querySelector<HTMLInputElement>('.return-request-card input[type="checkbox"]');
+    expect(itemCheckbox).not.toBeNull();
+    itemCheckbox!.checked = true;
+    itemCheckbox!.dispatchEvent(new Event("change", { bubbles: true }));
+    await el.updateComplete;
+
+    const qtyInput = el.shadowRoot?.querySelector<HTMLInputElement>('.return-request-card input[type="number"]');
+    expect(qtyInput).not.toBeNull();
+    qtyInput!.value = "3";
+    qtyInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+
+    const returnCardText = el.shadowRoot?.querySelector(".return-request-card")?.textContent ?? "";
+    expect(returnCardText).toContain("1,000");
+    expect(returnCardText).not.toContain("1,002");
+
+    // Submit without comment triggers client-side inline alert inside .return-request-card
+    const returnForm = el.shadowRoot?.querySelector<HTMLFormElement>("form.return-request-card");
+    returnForm!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    const inlineAlert = el.shadowRoot?.querySelector('.return-request-card [role="alert"]');
+    expect(inlineAlert?.textContent).toContain("Please add a comment");
+
+    // Fill comment and submit -> server 400 also renders inline alert inside .return-request-card
+    const commentInput = el.shadowRoot?.querySelector<HTMLInputElement>('.return-request-card input[type="text"]');
+    expect(commentInput).not.toBeNull();
+    commentInput!.value = "Wrong color";
+    commentInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    returnForm!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector('.return-request-card [role="alert"]')?.textContent).toContain(
+      "Comment is required",
+    );
+
+    // 3. Returns tab: stepper, return shipping address callout (<br>), restocking fee, received 1 of 2, accessible cancel input, and Load more pagination
+    const returnsTab = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []).find(
+      (t) => t.textContent?.trim() === "Returns",
+    )!;
+    returnsTab.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Stepper & current step
+    const stepper = el.shadowRoot?.querySelector(".return-stepper");
+    expect(stepper).not.toBeNull();
+    expect(stepper?.querySelector('[aria-current="step"]')).not.toBeNull();
+
+    // Multiline return shipping address callout + RMA number
+    const addressCallout = el.shadowRoot?.querySelector(".return-address-callout");
+    expect(addressCallout).not.toBeNull();
+    expect(addressCallout?.textContent).toContain("RMA-5001");
+    expect(addressCallout?.querySelectorAll(".return-address-lines br").length).toBe(2);
+
+    // Restocking fee deduction & partial received ratio
+    expect(el.shadowRoot?.querySelector(".return-fee-line")?.textContent).toContain("-$5.00");
+    expect(el.shadowRoot?.textContent).toContain("Received 1 of 2");
+
+    // Accessible cancel input paired with <label for> and aria-label
+    const cancelBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Cancel Return",
+    ) as HTMLButtonElement;
+    cancelBtn.click();
+    await el.updateComplete;
+    const cancelInput = el.shadowRoot?.querySelector<HTMLInputElement>(".cancel-reason-input");
+    expect(cancelInput).not.toBeNull();
+    expect(cancelInput!.id).toBeTruthy();
+    expect(cancelInput!.getAttribute("aria-label")).toBeTruthy();
+    expect(el.shadowRoot?.querySelector(`label[for="${cancelInput!.id}"]`)).not.toBeNull();
+
+    // Pagination: Showing 1 of 2 returns + Load more returns fetches page 2 (Rejected return with terminal stepper)
+    expect(el.shadowRoot?.textContent).toContain("Showing 1 of 2 returns");
+    const loadMoreBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Load more returns",
+    ) as HTMLButtonElement;
+    expect(loadMoreBtn).toBeDefined();
+    loadMoreBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.textContent).toContain("RMA-5000");
+    expect(el.shadowRoot?.textContent).toContain("Outside return window");
+    expect(
+      Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "Load more returns",
+      ),
+    ).toBeUndefined();
+  });
 });

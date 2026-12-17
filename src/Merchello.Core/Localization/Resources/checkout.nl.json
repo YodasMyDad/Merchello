@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Afgewezen",
   "account.returnStatusRequested": "Aangevraagd",
   "account.returnTypeRefundShort": "Terugbetaling",
-  "account.returnWindowNotice": "Retouren worden geaccepteerd binnen {0} dagen na het plaatsen van de bestelling.",
+  "account.returnWindowNotice": "Retourzendingen worden geaccepteerd binnen {0} dagen na levering of verzending.",
   "account.updateReturnTracking": "Retourtracking bijwerken",
   "checkout.cadenceDaily": "Dagelijks",
   "checkout.cadenceWeekly": "Wekelijks",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Dit is je standaard betaalmethode. Een andere opgeslagen methode wordt automatisch als standaard ingesteld indien beschikbaar.",
   "account.removePaymentMethodSubscriptionWarning": "Je hebt actieve abonnementen bij deze provider. Het verwijderen van deze methode kan toekomstige verlengingen beïnvloeden.",
   "cart.loadError": "Kan je winkelwagen momenteel niet laden.",
-  "cart.loadNetworkError": "Netwerkfout bij het laden van je winkelwagen."
+  "cart.loadNetworkError": "Netwerkfout bij het laden van je winkelwagen.",
+  "account.returnInstructionsHeading": "Verzendinstructies voor retour",
+  "account.returnAddressInstructions": "Vermeld RMA {0} duidelijk op of in uw pakket en verzend naar:",
+  "account.returnRestockingFee": "Herbevoorradingskosten: -{0}",
+  "account.returnReceivedOfRequested": "{0} van {1} ontvangen",
+  "account.cancelReturnReasonLabel": "Reden voor annulering (optioneel)",
+  "account.showingReturnsOf": "{0} van {1} retourzendingen weergegeven",
+  "account.loadMoreReturns": "Meer retourzendingen laden",
+  "account.returnStepperAriaLabel": "Retourvoortgang voor {0}"
 }

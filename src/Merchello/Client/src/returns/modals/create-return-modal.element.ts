@@ -2,8 +2,9 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
-import type { OrderListItemDto } from "@orders/types/order.types.js";
+import { InvoicePaymentStatus, type OrderListItemDto } from "@orders/types/order.types.js";
 import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
@@ -84,6 +85,38 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
       return;
     }
     this._orderResults = (data?.items ?? []).filter((o) => !o.isCancelled);
+  }
+
+  private _isOrderPaidForReturn(order: OrderListItemDto): boolean {
+    if (order.paymentStatus === undefined || order.paymentStatus === null) {
+      return true;
+    }
+    return (
+      order.paymentStatus === InvoicePaymentStatus.Paid ||
+      order.paymentStatus === InvoicePaymentStatus.PartiallyPaid ||
+      order.paymentStatus === InvoicePaymentStatus.PartiallyRefunded
+    );
+  }
+
+  private _toggleSelectAllEligible(): void {
+    if (!this._eligibility) return;
+    const eligibleItems = this._eligibility.lineItems.filter((li) => li.isEligible && li.quantityReturnable > 0);
+    if (eligibleItems.length === 0) return;
+
+    const allSelected = eligibleItems.every((li) => this._selections[li.lineItemId]?.selected);
+    const next: Record<string, ReturnLineSelection> = { ...this._selections };
+    for (const item of eligibleItems) {
+      const existing = next[item.lineItemId];
+      if (!existing) continue;
+      next[item.lineItemId] = {
+        ...existing,
+        selected: !allSelected,
+        quantity: !allSelected ? item.quantityReturnable : existing.quantity,
+        quantityRaw: !allSelected ? String(item.quantityReturnable) : existing.quantityRaw,
+      };
+    }
+    this._selections = next;
+    this._errorMessage = null;
   }
 
   private _handleOrderSearchInput(e: Event): void {
@@ -299,15 +332,27 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
               `
             : html`
                 <div class="order-picker-list">
-                  ${this._orderResults.map(
-                    (order) => html`
+                  ${this._orderResults.map((order) => {
+                    const isPaid = this._isOrderPaidForReturn(order);
+                    return html`
                       <button
                         type="button"
-                        class="order-option"
+                        class="order-option ${!isPaid ? "ineligible-order" : ""}"
+                        ?disabled=${!isPaid}
                         @click=${() => this._pickOrder(order)}
                       >
                         <div class="order-option-main">
-                          <strong>${order.invoiceNumber}</strong>
+                          <div class="order-option-title">
+                            <strong>${order.invoiceNumber}</strong>
+                            ${!isPaid
+                              ? html`
+                                  <span class="badge unpaid">
+                                    ${order.paymentStatusDisplay ||
+                                    localizeTerm(this, "merchelloReturns_unpaidOrderBadge", "Unpaid")}
+                                  </span>
+                                `
+                              : nothing}
+                          </div>
                           <span class="muted">${order.customerName}</span>
                         </div>
                         <div class="order-option-meta">
@@ -315,8 +360,8 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                           <strong>${formatCurrency(order.total, order.currencyCode, order.currencySymbol)}</strong>
                         </div>
                       </button>
-                    `,
-                  )}
+                    `;
+                  })}
                 </div>
               `}
       </uui-box>
@@ -349,6 +394,9 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
 
     const estimatedTotal = this._getEstimatedRefundTotal();
     const selectedCount = this._getSelectedCount();
+    const eligibleItemsCount =
+      this._eligibility?.lineItems.filter((li) => li.isEligible && li.quantityReturnable > 0).length ?? 0;
+    const allEligibleSelected = eligibleItemsCount > 0 && selectedCount === eligibleItemsCount;
     const canChangeOrder = !this.data?.invoiceId;
 
     return html`
@@ -414,9 +462,25 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                           <uui-box
                             headline=${localizeTerm(this, "merchelloReturns_selectItemsHeading", "Select Items to Return")}
                           >
-                            ${canChangeOrder
-                              ? html`
-                                  <div slot="header-actions">
+                            <div slot="header-actions" class="box-header-actions">
+                              ${eligibleItemsCount > 1
+                                ? html`
+                                    <uui-button
+                                      compact
+                                      look="secondary"
+                                      label=${allEligibleSelected
+                                        ? localizeTerm(this, "merchelloReturns_clearSelection", "Clear selection")
+                                        : localizeTerm(this, "merchelloReturns_selectAllEligible", "Select all eligible")}
+                                      @click=${this._toggleSelectAllEligible}
+                                    >
+                                      ${allEligibleSelected
+                                        ? localizeTerm(this, "merchelloReturns_clearSelection", "Clear selection")
+                                        : localizeTerm(this, "merchelloReturns_selectAllEligible", "Select all eligible")}
+                                    </uui-button>
+                                  `
+                                : nothing}
+                              ${canChangeOrder
+                                ? html`
                                     <uui-button
                                       compact
                                       look="secondary"
@@ -425,9 +489,9 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                                     >
                                       ${localizeTerm(this, "merchelloReturns_changeOrder", "Change Order")}
                                     </uui-button>
-                                  </div>
-                                `
-                              : nothing}
+                                  `
+                                : nothing}
+                            </div>
 
                             <div class="items-list">
                               ${this._eligibility.lineItems.map((item) => {
@@ -474,8 +538,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                                       ? html`
                                           <div class="item-fields">
                                             <uui-form-layout-item>
-                                              <uui-label slot="label">${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</uui-label>
+                                              <uui-label slot="label" for=${`create-qty-${item.lineItemId}`}>
+                                                ${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
+                                              </uui-label>
                                               <uui-input
+                                                id=${`create-qty-${item.lineItemId}`}
                                                 type="number"
                                                 min="1"
                                                 max=${String(item.quantityReturnable)}
@@ -505,10 +572,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                                             </uui-form-layout-item>
 
                                             <uui-form-layout-item>
-                                              <uui-label slot="label" required>
+                                              <uui-label slot="label" for=${`create-reason-${item.lineItemId}`} required>
                                                 ${localizeTerm(this, "merchelloReturns_returnReasonLabel", "Return Reason")}
                                               </uui-label>
                                               <uui-select
+                                                id=${`create-reason-${item.lineItemId}`}
                                                 label=${localizeTerm(this, "merchelloReturns_returnReasonLabel", "Return Reason")}
                                                 .options=${reasonOptions}
                                                 @change=${(e: Event) =>
@@ -519,10 +587,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                                             </uui-form-layout-item>
 
                                             <uui-form-layout-item class="full-span">
-                                              <uui-label slot="label" ?required=${Boolean(selectedReason?.requiresCustomerComment)}>
+                                              <uui-label slot="label" for=${`create-comment-${item.lineItemId}`} ?required=${Boolean(selectedReason?.requiresCustomerComment)}>
                                                 ${localizeTerm(this, "merchelloReturns_itemCommentLabel", "Item Comment")}
                                               </uui-label>
                                               <uui-input
+                                                id=${`create-comment-${item.lineItemId}`}
                                                 label=${localizeTerm(this, "merchelloReturns_itemCommentLabel", "Item Comment")}
                                                 placeholder=${selectedReason?.requiresCustomerComment
                                                   ? localizeTerm(this, "merchelloReturns_commentRequiredPlaceholder", "Required details for this reason...")
@@ -546,10 +615,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                           <uui-box headline=${localizeTerm(this, "merchelloReturns_returnOptionsHeadline", "Return Options & Notes")}>
                             <div class="form-grid">
                               <uui-form-layout-item>
-                                <uui-label slot="label">
+                                <uui-label slot="label" for="create-return-type">
                                   ${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
                                 </uui-label>
                                 <uui-select
+                                  id="create-return-type"
                                   label=${localizeTerm(this, "merchelloReturns_resolutionTypeLabel", "Resolution Type")}
                                   .options=${returnTypeOptions}
                                   @change=${(e: Event) =>
@@ -558,10 +628,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                               </uui-form-layout-item>
 
                               <uui-form-layout-item>
-                                <uui-label slot="label">
+                                <uui-label slot="label" for="create-auto-approve">
                                   ${localizeTerm(this, "merchelloReturns_autoApproveLabel", "Auto-approve RMA")}
                                 </uui-label>
                                 <uui-checkbox
+                                  id="create-auto-approve"
                                   label=${localizeTerm(this, "merchelloReturns_autoApproveCheckbox", "Immediately mark this return as Approved")}
                                   ?checked=${this._autoApprove}
                                   @change=${(e: Event) => (this._autoApprove = (e.target as HTMLInputElement).checked)}
@@ -572,10 +643,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                             </div>
 
                             <uui-form-layout-item>
-                              <uui-label slot="label">
+                              <uui-label slot="label" for="create-customer-notes">
                                 ${localizeTerm(this, "merchelloReturns_customerNotesLabel", "Customer Notes")}
                               </uui-label>
                               <uui-textarea
+                                id="create-customer-notes"
                                 label=${localizeTerm(this, "merchelloReturns_customerNotesLabel", "Customer Notes")}
                                 .value=${this._customerNotes}
                                 @input=${(e: Event) => (this._customerNotes = (e.target as HTMLTextAreaElement).value)}
@@ -583,10 +655,11 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                             </uui-form-layout-item>
 
                             <uui-form-layout-item>
-                              <uui-label slot="label">
+                              <uui-label slot="label" for="create-staff-notes">
                                 ${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
                               </uui-label>
                               <uui-textarea
+                                id="create-staff-notes"
                                 label=${localizeTerm(this, "merchelloReturns_staffNotesLabel", "Staff Notes (Internal)")}
                                 .value=${this._staffNotes}
                                 @input=${(e: Event) => (this._staffNotes = (e.target as HTMLTextAreaElement).value)}
@@ -649,6 +722,7 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    badgeStyles,
     css`
       :host {
         --merchello-modal-min-width: 100%;
@@ -700,9 +774,26 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
         transition: background-color 0.12s ease, border-color 0.12s ease;
       }
 
-      .order-option:hover {
+      .order-option:hover:not(:disabled) {
         background: var(--uui-color-surface-emphasis);
         border-color: var(--uui-color-interactive);
+      }
+
+      .order-option.ineligible-order {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .order-option-title {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .box-header-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
       }
 
       .order-option-main,

@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL вебсайту",
     "yourStoreNamePlaceholder": "Назва вашого магазину",
     "doubleOptInEmailNoticePrefix": "Подвійне підтвердження потребує увімкненої конфігурації листа підтвердження маркетингу клієнта. Керуйте нею та увімкніть її в",
-    "doubleOptInWebsiteUrlWarning": "URL вебсайту магазину наразі порожній (вкладка «Загальні»). Налаштуйте абсолютний URL магазину, щоб посилання підтвердження працювали в листах клієнтам."
+    "doubleOptInWebsiteUrlWarning": "URL вебсайту магазину наразі порожній (вкладка «Загальні»). Налаштуйте абсолютний URL магазину, щоб посилання підтвердження працювали в листах клієнтам.",
+    "failedToLoadReturnReasons": "Не вдалося завантажити причини повернення.",
+    "toggleReasonActiveAria": "Перемкнути активність для %0%",
+    "moveReasonUpAria": "Перемістити %0% вгору",
+    "moveReasonDownAria": "Перемістити %0% вниз",
+    "editReasonAria": "Редагувати %0%",
+    "deleteReasonAria": "Видалити %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Додати власний лист",

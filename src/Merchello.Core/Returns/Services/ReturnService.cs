@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Authorization.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.ExchangeRates.Helpers;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -13,6 +16,7 @@ using Merchello.Core.Notifications.Return;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
@@ -49,23 +53,11 @@ public class ReturnService(
     IMerchelloMultiStoreService? multiStoreService = null,
     IRefundAuthorizationService? refundAuthorizationService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IPaymentProviderManager? paymentProviderManager = null) : IReturnService
+    IPaymentProviderManager? paymentProviderManager = null,
+    IExchangeRateCache? exchangeRateCache = null) : IReturnService
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> ReturnLocks = new();
     private static readonly object ReturnLockGate = new();
-    private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> InvoiceLocks = new();
-    private static readonly object InvoiceLockGate = new();
-
-    private static readonly (string Name, string Description, bool RequiresComment, int SortOrder)[] DefaultReasons =
-    [
-        ("Wrong size or fit", "Item did not fit as expected.", false, 10),
-        ("Item damaged in transit", "Item arrived damaged or with damaged packaging.", false, 20),
-        ("Defective or faulty", "Item is defective, broken, or not functioning properly.", false, 30),
-        ("Wrong item received", "Received a different product or variant than ordered.", false, 40),
-        ("Item not as described", "Item differed materially from the product description or photos.", false, 50),
-        ("Changed mind / no longer needed", "Customer no longer wants or needs the item.", false, 60),
-        ("Other", "Another return reason specified in the customer comments.", true, 70)
-    ];
 
     public string GenerateRmaNumber() => returnFactory.GenerateRmaNumber();
 
@@ -101,7 +93,7 @@ public class ReturnService(
         Return? hydrated = null;
         var autoApprove = !parameters.IsCustomerSelfService && parameters.AutoApprove;
 
-        using (await AcquireInvoiceLockAsync(parameters.InvoiceId, cancellationToken))
+        await InvoicePaymentLocks.ExecuteLockedAsync(parameters.InvoiceId, async () =>
         {
             Invoice? invoice;
             List<Return> existingReturns;
@@ -139,13 +131,13 @@ public class ReturnService(
             if (invoice == null)
             {
                 result.AddErrorMessage("Invoice not found.");
-                return result;
+                return;
             }
 
             if (parameters.CustomerId.HasValue && invoice.CustomerId != parameters.CustomerId.Value)
             {
                 result.AddErrorMessage("Invoice not found.");
-                return result;
+                return;
             }
 
             var invoiceStoreScopeTarget = await storeContext.ResolveStoreScopeTargetAsync(
@@ -165,20 +157,20 @@ public class ReturnService(
             if (!eligibility.IsEligible)
             {
                 result.AddErrorMessage(eligibility.IneligibleReason ?? "This order is not eligible for a return.");
-                return result;
+                return;
             }
 
             if (parameters.IsCustomerSelfService && !eligibility.AllowedReturnTypes.Contains(parameters.ReturnType))
             {
                 result.AddErrorMessage($"Return resolution '{parameters.ReturnType.GetReturnTypeLabel()}' is not enabled for self-service returns.");
-                return result;
+                return;
             }
 
             if (parameters.OrderId.HasValue &&
                 !(invoice.Orders?.Any(o => o.Id == parameters.OrderId.Value) ?? false))
             {
                 result.AddErrorMessage("The specified order does not belong to this invoice.");
-                return result;
+                return;
             }
 
             Dictionary<Guid, ReturnReason> reasonsById;
@@ -202,7 +194,7 @@ public class ReturnService(
                 if (!eligibilityByLineId.TryGetValue(item.OriginalLineItemId, out var eligibleItem))
                 {
                     result.AddErrorMessage($"Line item '{item.OriginalLineItemId}' is not a returnable item on this order.");
-                    return result;
+                    return;
                 }
 
                 if (!eligibleItem.IsEligible || item.QuantityRequested > eligibleItem.QuantityReturnable)
@@ -211,25 +203,25 @@ public class ReturnService(
                         !eligibleItem.IsEligible && !string.IsNullOrWhiteSpace(eligibleItem.IneligibleReason)
                             ? $"'{eligibleItem.Name}': {eligibleItem.IneligibleReason}"
                             : $"Requested return quantity ({item.QuantityRequested}) for '{eligibleItem.Name}' exceeds the returnable quantity ({eligibleItem.QuantityReturnable}).");
-                    return result;
+                    return;
                 }
 
                 if (!reasonsById.TryGetValue(item.ReturnReasonId, out var reason))
                 {
                     result.AddErrorMessage("Selected return reason was not found.");
-                    return result;
+                    return;
                 }
 
                 if (!reason.IsActive)
                 {
                     result.AddErrorMessage($"Return reason '{reason.Name}' is no longer active.");
-                    return result;
+                    return;
                 }
 
                 if (reason.RequiresCustomerComment && string.IsNullOrWhiteSpace(item.CustomerComments))
                 {
                     result.AddErrorMessage($"Return reason '{reason.Name}' requires customer comments.");
-                    return result;
+                    return;
                 }
             }
 
@@ -302,7 +294,7 @@ public class ReturnService(
             if (await notificationPublisher.PublishCancelableAsync(requestingNotification, cancellationToken))
             {
                 result.AddErrorMessage(requestingNotification.CancelReason ?? "Return request was cancelled.");
-                return result;
+                return;
             }
 
             if (autoApprove)
@@ -311,7 +303,7 @@ public class ReturnService(
                 if (await notificationPublisher.PublishCancelableAsync(approvingNotification, cancellationToken))
                 {
                     result.AddErrorMessage(approvingNotification.CancelReason ?? "Return auto-approval was cancelled.");
-                    return result;
+                    return;
                 }
 
                 var statusChanging = new ReturnStatusChangingNotification(
@@ -322,7 +314,7 @@ public class ReturnService(
                 if (await notificationPublisher.PublishCancelableAsync(statusChanging, cancellationToken))
                 {
                     result.AddErrorMessage(statusChanging.CancelReason ?? "Return status change was cancelled.");
-                    return result;
+                    return;
                 }
             }
 
@@ -397,10 +389,15 @@ public class ReturnService(
                     result.AddErrorMessage("Unable to create return request due to a unique RMA number conflict. Please try again.");
                 }
 
-                return result;
+                return;
             }
 
             hydrated = await LoadHydratedReturnAsync(returnEntity.Id, CancellationToken.None) ?? returnEntity;
+        }, cancellationToken);
+
+        if (hydrated == null)
+        {
+            return result;
         }
 
         await PublishReturnNotificationsAsync(hydrated.StoreId, async ct =>
@@ -1264,28 +1261,131 @@ public class ReturnService(
                 return result;
             }
 
-            // Acquire invoice lock in strict ReturnLock -> InvoiceLock hierarchy so concurrent settlements on the same invoice serialize
-            using (await AcquireInvoiceLockAsync(invoice.Id, cancellationToken))
+            // Acquire unified per-invoice payment lock in strict ReturnLock -> InvoicePaymentLocks hierarchy
+            // so concurrent RMA settlements and direct PaymentService refunds on the same invoice serialize.
+            await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
             {
                 // Reload invoice payments & completed store-credit returns under the invoice lock
                 existing = await LoadHydratedReturnAsync(parameters.ReturnId, cancellationToken);
                 if (existing == null || existing.Invoice == null)
                 {
                     result.AddErrorMessage("Return not found.");
-                    return result;
+                    return;
                 }
 
                 if (existing.Status is not (ReturnStatus.Received or ReturnStatus.Processing) ||
                     existing.RefundPaymentId.HasValue || existing.GiftCardId.HasValue)
                 {
                     result.AddErrorMessage("A refund or store credit has already been settled for this return.");
-                    return result;
+                    return;
                 }
 
                 invoice = existing.Invoice;
+                var currencyCode = existing.CurrencyCode;
+                var idempotencyKey = $"return-refund-{existing.Id:N}";
+
+                // P1-03 crash-recovery reconciliation: if a previous attempt already committed a refund payment or
+                // store-credit transaction for this RMA before the process crashed, reconcile directly to Completed
+                // without hitting ceiling errors, calling the payment gateway again, or minting a duplicate card.
+                Payment? recoveredRefundPayment = null;
+                GiftCardTransaction? recoveredCreditTx = null;
+                using (var recoveryScope = efCoreScopeProvider.CreateScope())
+                {
+                    (recoveredRefundPayment, recoveredCreditTx) = await recoveryScope.ExecuteWithContextAsync(async db =>
+                    {
+                        var committedRefund = await db.Payments
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(
+                                p => p.IdempotencyKey == idempotencyKey &&
+                                     p.PaymentSuccess &&
+                                     p.InvoiceId == existing.InvoiceId,
+                                cancellationToken);
+
+                        GiftCardTransaction? committedCredit = null;
+                        if (committedRefund == null)
+                        {
+                            committedCredit = await db.GiftCardTransactions
+                                .AsNoTracking()
+                                .Include(t => t.GiftCard)
+                                .Where(t => t.ReturnId == existing.Id &&
+                                            (t.TransactionType == GiftCardTransactionType.Refund ||
+                                             t.TransactionType == GiftCardTransactionType.Activation))
+                                .OrderByDescending(t => t.DateCreated)
+                                .FirstOrDefaultAsync(cancellationToken);
+                        }
+
+                        return (committedRefund, committedCredit);
+                    });
+                    recoveryScope.Complete();
+                }
+
+                if (recoveredRefundPayment != null || recoveredCreditTx?.GiftCard != null)
+                {
+                    oldStatus = existing.Status;
+                    createdRefundPayment = recoveredRefundPayment;
+                    creditedGiftCard = recoveredRefundPayment == null ? recoveredCreditTx?.GiftCard : null;
+                    settledAmount = recoveredRefundPayment != null
+                        ? Math.Abs(recoveredRefundPayment.Amount)
+                        : Math.Abs(recoveredCreditTx!.Amount);
+
+                    var reconciledType = parameters.ReturnTypeOverride ?? existing.ReturnType;
+                    if (recoveredRefundPayment != null && reconciledType == ReturnType.StoreCredit)
+                    {
+                        reconciledType = ReturnType.Refund;
+                    }
+                    else if (creditedGiftCard != null && reconciledType == ReturnType.Refund)
+                    {
+                        reconciledType = ReturnType.StoreCredit;
+                    }
+
+                    var reconciledRestockingFee = currencyService.Round(
+                        Math.Max(0m, parameters.RestockingFee ?? existing.RestockingFee),
+                        currencyCode);
+                    var reconciledStoreEquivalent = createdRefundPayment?.AmountInStoreCurrency.HasValue == true
+                        ? Math.Abs(createdRefundPayment.AmountInStoreCurrency.Value)
+                        : paymentFactory.CalculateAmountInStoreCurrency(
+                            settledAmount,
+                            currencyCode,
+                            invoice.StoreCurrencyCode,
+                            invoice.PricingExchangeRate);
+
+                    using (var reconcileScope = efCoreScopeProvider.CreateScope())
+                    {
+                        await reconcileScope.ExecuteWriteWithContextAsync(async db =>
+                        {
+                            var tracked = await db.Returns
+                                .FirstOrDefaultAsync(r => r.Id == parameters.ReturnId, CancellationToken.None);
+                            if (tracked == null)
+                            {
+                                return false;
+                            }
+
+                            var now = DateTime.UtcNow;
+                            tracked.ReturnType = reconciledType;
+                            tracked.RestockingFee = reconciledRestockingFee;
+                            tracked.RefundAmount = settledAmount;
+                            tracked.RefundAmountInStoreCurrency = reconciledStoreEquivalent;
+                            tracked.RefundPaymentId = createdRefundPayment?.Id;
+                            tracked.GiftCardId = creditedGiftCard?.Id;
+                            tracked.Status = ReturnStatus.Completed;
+                            tracked.DateCompleted = now;
+                            tracked.DateUpdated = now;
+                            tracked.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+                            await db.SaveChangesAsync(CancellationToken.None);
+                            return true;
+                        });
+                        reconcileScope.Complete();
+                    }
+
+                    logger.LogInformation(
+                        "Reconciled previously committed settlement for return {ReturnId} ({RmaNumber}) to Completed.",
+                        existing.Id,
+                        existing.RmaNumber);
+                    updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+                    return;
+                }
 
                 var effectiveReturnType = parameters.ReturnTypeOverride ?? existing.ReturnType;
-                var currencyCode = existing.CurrencyCode;
                 var itemsRefundTotal = currencyService.Round(
                     (existing.LineItems ?? []).Sum(li => li.RefundAmount),
                     currencyCode);
@@ -1296,13 +1396,13 @@ public class ReturnService(
                 if (restockingFee < 0m)
                 {
                     result.AddErrorMessage("Restocking fee cannot be negative.");
-                    return result;
+                    return;
                 }
 
                 if (restockingFee > itemsRefundTotal)
                 {
                     result.AddErrorMessage("Restocking fee cannot exceed the returned items total.");
-                    return result;
+                    return;
                 }
 
                 decimal targetRefundAmount;
@@ -1323,13 +1423,13 @@ public class ReturnService(
                 if (effectiveReturnType is ReturnType.Refund or ReturnType.StoreCredit && targetRefundAmount <= 0m)
                 {
                     result.AddErrorMessage("Refund amount must be greater than zero.");
-                    return result;
+                    return;
                 }
 
                 if (effectiveReturnType == ReturnType.Exchange && targetRefundAmount < 0m)
                 {
                     result.AddErrorMessage("Refund amount cannot be negative.");
-                    return result;
+                    return;
                 }
 
                 var requiresPaymentRefund = effectiveReturnType == ReturnType.Refund ||
@@ -1337,7 +1437,7 @@ public class ReturnService(
                 var requiresStoreCredit = effectiveReturnType == ReturnType.StoreCredit ||
                     (effectiveReturnType == ReturnType.Exchange && targetRefundAmount > 0m && parameters.GiftCardId.HasValue);
 
-                // Verify invoice payment status & remaining unsettled ceiling across cash refunds + store credit returns
+                // Verify invoice payment status & remaining unsettled ceiling across cash refunds, chargebacks, and store credit returns
                 if (requiresPaymentRefund || requiresStoreCredit)
                 {
                     var paymentDetails = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
@@ -1349,10 +1449,22 @@ public class ReturnService(
                         StoreCurrencyCode = invoice.StoreCurrencyCode
                     });
 
+                    if (paymentDetails.Status == InvoicePaymentStatus.ChargedBack || paymentDetails.TotalChargedBack > 0m)
+                    {
+                        result.AddErrorMessage("Cannot settle a monetary refund or store credit for an invoice with a lost chargeback.");
+                        return;
+                    }
+
+                    if (paymentDetails.HasActiveDispute)
+                    {
+                        result.AddErrorMessage("Cannot settle a monetary refund or store credit while a payment dispute is active on this invoice.");
+                        return;
+                    }
+
                     if (paymentDetails.TotalPaid <= 0m)
                     {
                         result.AddErrorMessage("Cannot settle a monetary refund or store credit for an unpaid invoice.");
-                        return result;
+                        return;
                     }
 
                     decimal priorStoreCreditSettled;
@@ -1372,43 +1484,45 @@ public class ReturnService(
                         priorStoreCreditSettled = currencyService.Round(priorCredits.Sum(), currencyCode);
                     }
 
-                    var settledPaymentRefunds = currencyService.Round(
-                        (invoice.Payments ?? [])
-                            .SelectMany(p => p.Refunds ?? [])
-                            .Where(r => r.PaymentSuccess)
-                            .Sum(r => Math.Abs(r.Amount)),
-                        currencyCode);
-
                     var remainingUnsettled = currencyService.Round(
-                        Math.Max(0m, paymentDetails.TotalPaid - settledPaymentRefunds - priorStoreCreditSettled),
+                        Math.Max(0m, paymentDetails.NetPayment - priorStoreCreditSettled),
                         currencyCode);
 
                     if (targetRefundAmount > remainingUnsettled)
                     {
                         result.AddErrorMessage(
                             $"Settlement amount ({currencyService.FormatAmount(targetRefundAmount, currencyCode)}) exceeds the invoice's remaining unsettled amount ({currencyService.FormatAmount(remainingUnsettled, currencyCode)}).");
-                        return result;
+                        return;
                     }
                 }
 
-                // Validate exchange invoice link if supplied
+                // Validate exchange invoice link if supplied (block self-link and enforce same-store isolation even in All Stores mode)
                 if (parameters.ExchangeInvoiceId.HasValue)
                 {
+                    if (parameters.ExchangeInvoiceId.Value == existing.InvoiceId)
+                    {
+                        result.AddErrorMessage("A return cannot link to its own original invoice as an exchange order.");
+                        return;
+                    }
+
+                    var targetStoreId = existing.StoreId ?? invoice.StoreId;
                     bool exchangeExists;
                     using (var checkScope = efCoreScopeProvider.CreateScope())
                     {
                         exchangeExists = await checkScope.ExecuteWithContextAsync(async db =>
                             await db.Invoices
                                 .AsNoTracking()
-                                .ApplyStoreScope(storeContext, i => i.StoreId)
-                                .AnyAsync(i => i.Id == parameters.ExchangeInvoiceId.Value && !i.IsDeleted, cancellationToken));
+                                .Where(i => i.Id == parameters.ExchangeInvoiceId.Value &&
+                                            !i.IsDeleted &&
+                                            i.StoreId == targetStoreId)
+                                .AnyAsync(cancellationToken));
                         checkScope.Complete();
                     }
 
                     if (!exchangeExists)
                     {
                         result.AddErrorMessage("Linked exchange invoice was not found.");
-                        return result;
+                        return;
                     }
                 }
 
@@ -1418,14 +1532,14 @@ public class ReturnService(
                 if (await notificationPublisher.PublishCancelableAsync(refundingNotification, cancellationToken))
                 {
                     result.AddErrorMessage(refundingNotification.CancelReason ?? "Return settlement was cancelled.");
-                    return result;
+                    return;
                 }
 
                 var statusChanging = new ReturnStatusChangingNotification(existing, oldStatus, ReturnStatus.Completed);
                 if (await notificationPublisher.PublishCancelableAsync(statusChanging, cancellationToken))
                 {
                     result.AddErrorMessage(statusChanging.CancelReason ?? "Return status change was cancelled.");
-                    return result;
+                    return;
                 }
 
                 var refundReason = !string.IsNullOrWhiteSpace(parameters.Reason)
@@ -1446,7 +1560,7 @@ public class ReturnService(
                         result.AddErrorMessage(parameters.PaymentId.HasValue
                             ? "The specified payment was not found or cannot be refunded for this invoice."
                             : "No refundable captured payment was found for this invoice.");
-                        return result;
+                        return;
                     }
 
                     // Validate ceiling via IPaymentService.PreviewRefundAsync (single source of truth)
@@ -1461,7 +1575,7 @@ public class ReturnService(
                     if (!previewRes.Success || previewRes.ResultObject == null)
                     {
                         result.AddErrorMessage(previewRes.Messages.FirstOrDefault()?.Message ?? "Unable to preview refund for the selected payment.");
-                        return result;
+                        return;
                     }
 
                     var preview = previewRes.ResultObject;
@@ -1469,10 +1583,9 @@ public class ReturnService(
                     {
                         result.AddErrorMessage(
                             $"Return refund amount ({currencyService.FormatAmount(targetRefundAmount, currencyCode)}) exceeds the payment's remaining refundable amount ({currencyService.FormatAmount(preview.RefundableAmount, currencyCode)}).");
-                        return result;
+                        return;
                     }
 
-                    var idempotencyKey = $"return-refund-{existing.Id:N}";
                     var useManualRefund = parameters.IsManualRefund ||
                         string.IsNullOrWhiteSpace(targetPayment.PaymentProviderAlias) ||
                         string.Equals(targetPayment.PaymentProviderAlias, Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) ||
@@ -1518,7 +1631,7 @@ public class ReturnService(
                             result.AddErrorMessage("Refund processing failed.");
                         }
 
-                        return result;
+                        return;
                     }
 
                     createdRefundPayment = paymentRefundRes.ResultObject;
@@ -1542,7 +1655,7 @@ public class ReturnService(
                         {
                             result.AddErrorMessage(
                                 authDecision.DenialReason ?? "You are not authorized to issue store credit of this amount.");
-                            return result;
+                            return;
                         }
                     }
 
@@ -1555,25 +1668,25 @@ public class ReturnService(
                         if (cardCheck == null)
                         {
                             result.AddErrorMessage("Specified gift card / store credit account was not found.");
-                            return result;
+                            return;
                         }
 
                         if (!string.Equals(cardCheck.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
                         {
                             result.AddErrorMessage($"Gift card currency ({cardCheck.CurrencyCode}) does not match return currency ({currencyCode}).");
-                            return result;
+                            return;
                         }
 
                         if (cardCheck.Status is not (GiftCardStatus.Active or GiftCardStatus.Depleted))
                         {
                             result.AddErrorMessage($"Cannot credit gift card because its status is {cardCheck.Status}.");
-                            return result;
+                            return;
                         }
 
                         if (cardCheck.ExpirationDate.HasValue && cardCheck.ExpirationDate.Value <= DateTime.UtcNow)
                         {
                             result.AddErrorMessage("Cannot credit an expired gift card / store credit account.");
-                            return result;
+                            return;
                         }
 
                         var belongsToCustomer =
@@ -1584,22 +1697,31 @@ public class ReturnService(
                         if (!belongsToCustomer)
                         {
                             result.AddErrorMessage("The specified gift card / store credit account does not belong to this customer.");
-                            return result;
+                            return;
                         }
                     }
                     else
                     {
-                        // Reuse an existing active reloadable StoreCredit card for this customer & currency if present
+                        // Reuse an existing active reloadable StoreCredit card strictly owned by THIS customer
+                        // (never reload a card issued to a different customer who happens to share a billing email).
                         var customerCards = await giftCardService.GetGiftCardsForCustomerAsync(
                             existing.CustomerId,
                             invoice.BillingAddress.Email,
                             cancellationToken);
-                        var existingCreditCard = customerCards.FirstOrDefault(c =>
-                            c.CardType == GiftCardType.StoreCredit &&
-                            c.IsReloadable &&
-                            c.Status is GiftCardStatus.Active or GiftCardStatus.Depleted &&
-                            string.Equals(c.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase) &&
-                            (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow));
+                        var existingCreditCard = customerCards
+                            .Where(c =>
+                                c.CardType == GiftCardType.StoreCredit &&
+                                c.IsReloadable &&
+                                c.Status is GiftCardStatus.Active or GiftCardStatus.Depleted &&
+                                string.Equals(c.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow) &&
+                                (c.IssuedToCustomerId == existing.CustomerId ||
+                                 (!c.IssuedToCustomerId.HasValue &&
+                                  !string.IsNullOrWhiteSpace(invoice.BillingAddress?.Email) &&
+                                  string.Equals(c.RecipientEmail, invoice.BillingAddress.Email, StringComparison.OrdinalIgnoreCase))))
+                            .OrderByDescending(c => c.IssuedToCustomerId == existing.CustomerId)
+                            .ThenByDescending(c => c.DateCreated)
+                            .FirstOrDefault();
                         existingCardId = existingCreditCard?.Id;
                     }
 
@@ -1621,7 +1743,7 @@ public class ReturnService(
                         if (!creditRes.Success || creditRes.ResultObject == null)
                         {
                             result.AddErrorMessage(creditRes.Messages.FirstOrDefault()?.Message ?? "Failed to credit store credit account.");
-                            return result;
+                            return;
                         }
 
                         creditedGiftCard = creditRes.ResultObject;
@@ -1650,7 +1772,7 @@ public class ReturnService(
                         if (!createCardRes.Success || createCardRes.ResultObject == null)
                         {
                             result.AddErrorMessage(createCardRes.Messages.FirstOrDefault()?.Message ?? "Failed to issue store credit.");
-                            return result;
+                            return;
                         }
 
                         creditedGiftCard = createCardRes.ResultObject;
@@ -1712,6 +1834,11 @@ public class ReturnService(
                 }
 
                 updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+            }, cancellationToken);
+
+            if (updated == null)
+            {
+                return result;
             }
         }
 
@@ -1993,7 +2120,12 @@ public class ReturnService(
                     .ThenInclude(li => li.ReturnReason)
                 .AsQueryable();
 
-            if (parameters.Status.HasValue)
+            if (parameters.Statuses is { Count: > 0 })
+            {
+                var statusList = parameters.Statuses.Distinct().ToList();
+                query = query.Where(r => statusList.Contains(r.Status));
+            }
+            else if (parameters.Status.HasValue)
             {
                 query = query.Where(r => r.Status == parameters.Status.Value);
             }
@@ -2025,23 +2157,23 @@ public class ReturnService(
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
-                var term = parameters.Search.Trim();
+                var lowered = parameters.Search.Trim().ToLowerInvariant();
                 if (parameters.CanSearchCustomerEmail)
                 {
                     query = query.Where(r =>
-                        r.RmaNumber.Contains(term) ||
-                        (r.TrackingNumber != null && r.TrackingNumber.Contains(term)) ||
+                        r.RmaNumber.ToLower().Contains(lowered) ||
+                        (r.TrackingNumber != null && r.TrackingNumber.ToLower().Contains(lowered)) ||
                         (r.Invoice != null &&
-                         (r.Invoice.InvoiceNumber.Contains(term) ||
-                          (r.Invoice.BillingAddress.Name != null && r.Invoice.BillingAddress.Name.Contains(term)) ||
-                          (r.Invoice.BillingAddress.Email != null && r.Invoice.BillingAddress.Email.Contains(term)))));
+                         (r.Invoice.InvoiceNumber.ToLower().Contains(lowered) ||
+                          (r.Invoice.BillingAddress.Name != null && r.Invoice.BillingAddress.Name.ToLower().Contains(lowered)) ||
+                          (r.Invoice.BillingAddress.Email != null && r.Invoice.BillingAddress.Email.ToLower().Contains(lowered)))));
                 }
                 else
                 {
                     query = query.Where(r =>
-                        r.RmaNumber.Contains(term) ||
-                        (r.TrackingNumber != null && r.TrackingNumber.Contains(term)) ||
-                        (r.Invoice != null && r.Invoice.InvoiceNumber.Contains(term)));
+                        r.RmaNumber.ToLower().Contains(lowered) ||
+                        (r.TrackingNumber != null && r.TrackingNumber.ToLower().Contains(lowered)) ||
+                        (r.Invoice != null && r.Invoice.InvoiceNumber.ToLower().Contains(lowered)));
                 }
             }
 
@@ -2080,23 +2212,39 @@ public class ReturnService(
 
         var storeCurrencySymbol = currencyService.GetCurrency(storeCurrencyCode).Symbol;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
-            await db.Returns
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, r => r.StoreId)
-                .Select(r => new
-                {
-                    r.Status,
-                    r.RefundAmount,
-                    r.RefundAmountInStoreCurrency,
-                    r.RestockingFee,
-                    r.CurrencyCode,
-                    InvoiceStoreCurrencyCode = r.Invoice != null ? r.Invoice.StoreCurrencyCode : null,
-                    PricingExchangeRate = r.Invoice != null ? r.Invoice.PricingExchangeRate : null
-                })
-                .ToListAsync(cancellationToken));
-        scope.Complete();
+        List<(Guid? StoreId, ReturnStatus Status, decimal RefundAmount, decimal? RefundAmountInStoreCurrency, decimal RestockingFee, string CurrencyCode, string? InvoiceStoreCurrencyCode, decimal? PricingExchangeRate)> rows;
+        Dictionary<Guid, string?> storeCurrencies;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            (rows, storeCurrencies) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var returnRows = await db.Returns
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Select(r => new
+                    {
+                        StoreId = r.StoreId ?? (r.Invoice != null ? r.Invoice.StoreId : null),
+                        r.Status,
+                        r.RefundAmount,
+                        r.RefundAmountInStoreCurrency,
+                        r.RestockingFee,
+                        r.CurrencyCode,
+                        InvoiceStoreCurrencyCode = r.Invoice != null ? r.Invoice.StoreCurrencyCode : null,
+                        PricingExchangeRate = r.Invoice != null ? r.Invoice.PricingExchangeRate : null
+                    })
+                    .ToListAsync(cancellationToken);
+
+                var currencyLookup = await db.MerchelloStores
+                    .AsNoTracking()
+                    .Where(s => !string.IsNullOrEmpty(s.StoreCurrencyCode))
+                    .ToDictionaryAsync(s => s.Id, s => s.StoreCurrencyCode, cancellationToken);
+
+                return (
+                    returnRows.Select(r => (r.StoreId, r.Status, r.RefundAmount, r.RefundAmountInStoreCurrency, r.RestockingFee, r.CurrencyCode, r.InvoiceStoreCurrencyCode, r.PricingExchangeRate)).ToList(),
+                    currencyLookup);
+            });
+            scope.Complete();
+        }
 
         var stats = new ReturnSummaryStats
         {
@@ -2104,6 +2252,25 @@ public class ReturnService(
             StoreCurrencyCode = storeCurrencyCode,
             StoreCurrencySymbol = storeCurrencySymbol
         };
+
+        var completedSourceCurrencies = rows
+            .Where(r => r.Status == ReturnStatus.Completed)
+            .SelectMany(r => new[]
+            {
+                r.InvoiceStoreCurrencyCode,
+                r.StoreId.HasValue && storeCurrencies.TryGetValue(r.StoreId.Value, out var sc) ? sc : null,
+                r.CurrencyCode
+            })
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var fx = await ReportingCurrencyConverter.CreateAsync(
+            exchangeRateCache,
+            currencyService,
+            completedSourceCurrencies,
+            storeCurrencyCode,
+            cancellationToken);
 
         decimal totalRefunded = 0m;
         decimal totalRestocking = 0m;
@@ -2132,13 +2299,46 @@ public class ReturnService(
                     break;
                 case ReturnStatus.Completed:
                     stats.CompletedCount++;
-                    totalRefunded += row.RefundAmountInStoreCurrency ?? row.RefundAmount;
-                    var feeInStore = paymentFactory.CalculateAmountInStoreCurrency(
+
+                    var rowStoreCurrency = !string.IsNullOrWhiteSpace(row.InvoiceStoreCurrencyCode)
+                        ? row.InvoiceStoreCurrencyCode!
+                        : (row.StoreId.HasValue && storeCurrencies.TryGetValue(row.StoreId.Value, out var mappedCurrency) && !string.IsNullOrWhiteSpace(mappedCurrency)
+                            ? mappedCurrency
+                            : storeCurrencyCode);
+
+                    var refundSourceAmount = row.RefundAmountInStoreCurrency
+                        ?? paymentFactory.CalculateAmountInStoreCurrency(
+                            row.RefundAmount,
+                            row.CurrencyCode,
+                            rowStoreCurrency,
+                            row.PricingExchangeRate);
+                    var refundSourceCurrency = refundSourceAmount.HasValue ? rowStoreCurrency : row.CurrencyCode;
+                    var convertedRefund = fx.Convert(refundSourceAmount ?? row.RefundAmount, refundSourceCurrency);
+                    if (convertedRefund.HasValue)
+                    {
+                        totalRefunded += convertedRefund.Value;
+                    }
+                    else
+                    {
+                        fx.RecordSkipped(refundSourceCurrency, storeCurrencyCode, refundSourceAmount ?? row.RefundAmount);
+                    }
+
+                    var feeInRowStore = paymentFactory.CalculateAmountInStoreCurrency(
                         row.RestockingFee,
                         row.CurrencyCode,
-                        row.InvoiceStoreCurrencyCode ?? storeCurrencyCode,
+                        rowStoreCurrency,
                         row.PricingExchangeRate);
-                    totalRestocking += feeInStore ?? row.RestockingFee;
+                    var feeSourceCurrency = feeInRowStore.HasValue ? rowStoreCurrency : row.CurrencyCode;
+                    var convertedFee = fx.Convert(feeInRowStore ?? row.RestockingFee, feeSourceCurrency);
+                    if (convertedFee.HasValue)
+                    {
+                        totalRestocking += convertedFee.Value;
+                    }
+                    else
+                    {
+                        fx.RecordSkipped(feeSourceCurrency, storeCurrencyCode, feeInRowStore ?? row.RestockingFee);
+                    }
+
                     break;
                 case ReturnStatus.Rejected:
                     stats.RejectedCount++;
@@ -2148,6 +2348,8 @@ public class ReturnService(
                     break;
             }
         }
+
+        fx.LogSkipped(logger, nameof(GetReturnStatsAsync));
 
         stats.TotalRefundedInStoreCurrency = currencyService.Round(totalRefunded, storeCurrencyCode);
         stats.TotalRestockingFeesInStoreCurrency = currencyService.Round(totalRestocking, storeCurrencyCode);
@@ -2255,8 +2457,13 @@ public class ReturnService(
                     .Where(c =>
                         c.Status is GiftCardStatus.Active or GiftCardStatus.Depleted &&
                         string.Equals(c.CurrencyCode, ret.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                        (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow))
-                    .OrderByDescending(c => c.CardType == GiftCardType.StoreCredit)
+                        (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow) &&
+                        (c.IssuedToCustomerId == ret.CustomerId ||
+                         (!c.IssuedToCustomerId.HasValue &&
+                          !string.IsNullOrWhiteSpace(ret.Invoice?.BillingAddress?.Email) &&
+                          string.Equals(c.RecipientEmail, ret.Invoice.BillingAddress.Email, StringComparison.OrdinalIgnoreCase))))
+                    .OrderByDescending(c => c.IssuedToCustomerId == ret.CustomerId)
+                    .ThenByDescending(c => c.CardType == GiftCardType.StoreCredit)
                     .ThenByDescending(c => c.IsReloadable)
                     .ThenByDescending(c => c.DateCreated)
                     .Select(c => new ReturnCustomerGiftCardDto
@@ -2273,10 +2480,25 @@ public class ReturnService(
                     .ToList();
             }
 
-            foreach (var payment in (ret.Invoice?.Payments ?? [])
+            var paymentsForDetail = ret.Invoice?.Payments ?? [];
+            var detailPaymentStatus = ret.Invoice != null
+                ? paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = paymentsForDetail,
+                    InvoiceTotal = ret.Invoice.Total,
+                    CurrencyCode = ret.Invoice.CurrencyCode,
+                    InvoiceTotalInStoreCurrency = ret.Invoice.TotalInStoreCurrency,
+                    StoreCurrencyCode = ret.Invoice.StoreCurrencyCode
+                })
+                : null;
+            var detailRemainingUnsettled = currencyService.Round(
+                Math.Max(0m, (detailPaymentStatus?.NetPayment ?? 0m) - priorStoreCreditSettled),
+                ret.CurrencyCode);
+
+            foreach (var payment in paymentsForDetail
                 .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess && p.CaptureStatus == PaymentCaptureStatus.Captured))
             {
-                var remaining = payment.GetRemainingRefundableAmount(currencyService);
+                var remaining = Math.Min(payment.GetRemainingRefundableAmount(currencyService), detailRemainingUnsettled);
                 if (remaining <= 0m)
                 {
                     continue;
@@ -2312,7 +2534,7 @@ public class ReturnService(
         }
 
         var payments = ret.Invoice?.Payments ?? [];
-        var totalPaid = ret.Invoice != null
+        var paymentStatusDetails = ret.Invoice != null
             ? paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
             {
                 Payments = payments,
@@ -2320,14 +2542,15 @@ public class ReturnService(
                 CurrencyCode = ret.Invoice.CurrencyCode,
                 InvoiceTotalInStoreCurrency = ret.Invoice.TotalInStoreCurrency,
                 StoreCurrencyCode = ret.Invoice.StoreCurrencyCode
-            }).TotalPaid
-            : 0m;
-        var settledPaymentRefunds = currencyService.Round(
-            payments.SelectMany(p => p.Refunds ?? []).Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)),
-            ret.CurrencyCode);
+            })
+            : null;
         var remainingUnsettled = currencyService.Round(
-            Math.Max(0m, totalPaid - settledPaymentRefunds - priorStoreCreditSettled),
+            Math.Max(0m, (paymentStatusDetails?.NetPayment ?? 0m) - priorStoreCreditSettled),
             ret.CurrencyCode);
+        var isBlockedByChargebackOrDispute = paymentStatusDetails != null &&
+            (paymentStatusDetails.Status == InvoicePaymentStatus.ChargedBack ||
+             paymentStatusDetails.TotalChargedBack > 0m ||
+             paymentStatusDetails.HasActiveDispute);
 
         var shippedLineItemIds = GetShippedLineItemIds(ret.Invoice);
         var hasRestockedItems = items.Any(li => li.QuantityRestocked > 0);
@@ -2371,6 +2594,7 @@ public class ReturnService(
             CurrencySymbol = symbol,
             StoreCurrencyCode = storeCurrencyCode,
             StoreCurrencySymbol = storeSymbol,
+            PricingExchangeRate = ret.Invoice?.PricingExchangeRate,
             RefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency,
             FormattedRefundAmountInStoreCurrency = ret.RefundAmountInStoreCurrency.HasValue
                 ? currencyService.FormatWithSymbol(ret.RefundAmountInStoreCurrency.Value, storeSymbol)
@@ -2399,7 +2623,10 @@ public class ReturnService(
             CanMarkInTransit = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,
             CanReceive = ret.Status is ReturnStatus.Approved or ReturnStatus.InTransit,
             CanRestock = canRestockAny,
-            CanRefund = ret.Status is ReturnStatus.Received or ReturnStatus.Processing && !ret.RefundPaymentId.HasValue && !ret.GiftCardId.HasValue,
+            CanRefund = ret.Status is ReturnStatus.Received or ReturnStatus.Processing &&
+                        !ret.RefundPaymentId.HasValue &&
+                        !ret.GiftCardId.HasValue &&
+                        !isBlockedByChargebackOrDispute,
             CanCancel = ret.Status is not (ReturnStatus.Completed or ReturnStatus.Rejected or ReturnStatus.Cancelled) && !hasRestockedItems,
             LineItems = items.Select(li =>
             {
@@ -2808,15 +3035,9 @@ public class ReturnService(
                     return false;
                 }
 
-                foreach (var (name, description, requiresComment, sortOrder) in DefaultReasons)
+                foreach (var defaultReason in returnFactory.CreateDefaultReturnReasons(stampStoreId))
                 {
-                    db.ReturnReasons.Add(returnFactory.CreateReturnReason(
-                        name,
-                        description,
-                        requiresComment,
-                        isActive: true,
-                        sortOrder: sortOrder,
-                        storeId: stampStoreId));
+                    db.ReturnReasons.Add(defaultReason);
                 }
 
                 await db.SaveChangesAsync(cancellationToken);
@@ -2877,7 +3098,7 @@ public class ReturnService(
             StoreCurrencyCode = invoice.StoreCurrencyCode
         });
 
-        eligibility.RemainingRefundablePaymentAmount = currencyService.Round(
+        var rawRefundablePaymentAmount = currencyService.Round(
             payments
                 .Where(p => p.PaymentType == PaymentType.Payment && p.PaymentSuccess && p.CaptureStatus == PaymentCaptureStatus.Captured)
                 .Sum(p =>
@@ -2887,22 +3108,17 @@ public class ReturnService(
                 }),
             invoice.CurrencyCode);
 
-        var settledPaymentRefunds = currencyService.Round(
-            payments
-                .SelectMany(p => p.Refunds ?? [])
-                .Where(r => r.PaymentSuccess)
-                .Sum(r => Math.Abs(r.Amount)),
-            invoice.CurrencyCode);
         var settledStoreCreditReturns = currencyService.Round(
             existingReturns
                 .Where(r => r.Status == ReturnStatus.Completed && r.GiftCardId.HasValue && !r.RefundPaymentId.HasValue)
                 .Sum(r => r.RefundAmount),
             invoice.CurrencyCode);
         eligibility.RemainingUnsettledInvoiceAmount = currencyService.Round(
-            Math.Max(0m, paymentDetails.TotalPaid - settledPaymentRefunds - settledStoreCreditReturns),
+            Math.Max(0m, paymentDetails.NetPayment - settledStoreCreditReturns),
             invoice.CurrencyCode);
+        eligibility.RemainingRefundablePaymentAmount = Math.Min(rawRefundablePaymentAmount, eligibility.RemainingUnsettledInvoiceAmount);
 
-        if (paymentDetails.Status == InvoicePaymentStatus.ChargedBack)
+        if (paymentDetails.Status == InvoicePaymentStatus.ChargedBack || paymentDetails.TotalChargedBack > 0m)
         {
             eligibility.IsEligible = false;
             eligibility.IneligibleReason = "Orders with a lost chargeback cannot be returned.";
@@ -2939,20 +3155,16 @@ public class ReturnService(
             .ToList();
 
         var isInvoiceTaxExempt =
-            (invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptRaw) &&
-             bool.TryParse(taxExemptRaw.UnwrapJsonElement()?.ToString(), out var parsedTaxExempt) &&
-             parsedTaxExempt) ||
+            InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice) ||
             (invoice.Tax <= 0m && !invoice.PricesIncludeTax);
 
         var allRawLineItems = allLineItems.Select(x => x.LineItem).ToList();
-        var discountedTaxableByLineId = LineItemTaxCalculationExtensions
-            .BuildDiscountedTaxableLineItems(
+        var discountedLineTotalsById = LineItemTaxCalculationExtensions
+            .BuildReconciledDiscountedLineTotals(
                 allRawLineItems,
                 currencyService,
                 invoice.CurrencyCode,
-                invoice.PricesIncludeTax)
-            .Where(t => t.LineItemId.HasValue)
-            .ToDictionary(t => t.LineItemId!.Value);
+                invoice.PricesIncludeTax);
 
         // Compute pre-non-tax-reducing total (including tax if applicable) per product/custom/addon line
         var productLines = allLineItems
@@ -2962,15 +3174,26 @@ public class ReturnService(
         var postTaxTotalByLineId = new Dictionary<Guid, decimal>(productLines.Count);
         foreach (var (_, li) in productLines)
         {
-            var discountedUnit = discountedTaxableByLineId.TryGetValue(li.Id, out var taxableLine)
-                ? taxableLine.Amount
-                : li.Amount;
+            var discountedLine = discountedLineTotalsById.TryGetValue(li.Id, out var reconciledTotal)
+                ? reconciledTotal
+                : currencyService.Round(li.Amount * li.Quantity, invoice.CurrencyCode);
 
-            var discountedLine = discountedUnit * li.Quantity;
-            var withTax = invoice.PricesIncludeTax || isInvoiceTaxExempt || !li.IsTaxable || li.TaxRate <= 0m
-                ? currencyService.Round(discountedLine, invoice.CurrencyCode)
-                : currencyService.Round(discountedLine * (1m + (li.TaxRate / 100m)), invoice.CurrencyCode);
-            postTaxTotalByLineId[li.Id] = Math.Max(0m, withTax);
+            decimal paidLineTotal;
+            if (invoice.PricesIncludeTax)
+            {
+                // Under gross pricing + B2B TaxExempt, strip embedded home VAT (net = Round(gross / (1 + rate)))
+                paidLineTotal = isInvoiceTaxExempt && li.IsTaxable && li.TaxRate > 0m
+                    ? currencyService.Round(discountedLine / (1m + (li.TaxRate / 100m)), invoice.CurrencyCode)
+                    : currencyService.Round(discountedLine, invoice.CurrencyCode);
+            }
+            else
+            {
+                paidLineTotal = isInvoiceTaxExempt || !li.IsTaxable || li.TaxRate <= 0m
+                    ? currencyService.Round(discountedLine, invoice.CurrencyCode)
+                    : currencyService.Round(discountedLine * (1m + (li.TaxRate / 100m)), invoice.CurrencyCode);
+            }
+
+            postTaxTotalByLineId[li.Id] = Math.Max(0m, paidLineTotal);
         }
 
         // Pro-rate non-tax-reducing discounts (e.g. non-taxable IPriceAdjuster credits) across product lines so refunds never exceed paid totals
@@ -2998,6 +3221,62 @@ public class ReturnService(
                         : Math.Min(lineTotal, currencyService.Round(totalNonTaxReducingAbs * (lineTotal / totalPostTax), invoice.CurrencyCode));
                     postTaxTotalByLineId[liId] = currencyService.Round(Math.Max(0m, lineTotal - allocation), invoice.CurrencyCode);
                     remainingDiscountToAllocate = Math.Max(0m, remainingDiscountToAllocate - allocation);
+                }
+            }
+        }
+
+        // Under gross pricing, reconcile taxable product lines against Invoice.AdjustedSubTotal whenever embedded home VAT
+        // was stripped (e.g. B2B tax-exempt with zeroed line TaxRate) or re-based for cross-border dynamic VAT.
+        // Skip reconciliation if AdjustedSubTotal was populated net of VAT (legacy/manual invoices where AdjustedSubTotal + Tax ~= Total).
+        if (invoice.PricesIncludeTax && invoice.AdjustedSubTotal > 0m && productLines.Count > 0)
+        {
+            var nonCancelledShipping = (invoice.Orders ?? [])
+                .Where(o => o.Status != OrderStatus.Cancelled)
+                .Sum(o => o.ShippingCost);
+            var paymentFee = invoice.PaymentFee ?? 0m;
+            var expectedTotalIfGross = invoice.AdjustedSubTotal + nonCancelledShipping + paymentFee;
+            var expectedTotalIfNet = expectedTotalIfGross + invoice.Tax;
+            var adjustedSubTotalIsNetExclTax =
+                invoice.Tax > 0m &&
+                Math.Abs(expectedTotalIfNet - invoice.Total) < Math.Abs(expectedTotalIfGross - invoice.Total);
+
+            if (!adjustedSubTotalIsNetExclTax)
+            {
+                var nonReturnableGiftCardTotal = allRawLineItems
+                    .Where(li => li.LineItemType == LineItemType.GiftCard)
+                    .Sum(li => currencyService.Round(Math.Max(0m, li.Amount * li.Quantity), invoice.CurrencyCode));
+                var targetMerchandiseTotal = currencyService.Round(
+                    Math.Max(0m, invoice.AdjustedSubTotal - nonReturnableGiftCardTotal),
+                    invoice.CurrencyCode);
+                var currentMerchandiseTotal = currencyService.Round(postTaxTotalByLineId.Values.Sum(), invoice.CurrencyCode);
+
+                if (targetMerchandiseTotal != currentMerchandiseTotal)
+                {
+                    var nonTaxableSum = productLines
+                        .Where(x => !x.LineItem.IsTaxable)
+                        .Sum(x => postTaxTotalByLineId[x.LineItem.Id]);
+                    var taxableLines = productLines
+                        .Where(x => x.LineItem.IsTaxable && postTaxTotalByLineId[x.LineItem.Id] > 0m)
+                        .ToList();
+                    var currentTaxableSum = taxableLines.Sum(x => postTaxTotalByLineId[x.LineItem.Id]);
+                    var targetTaxableSum = currencyService.Round(
+                        Math.Max(0m, targetMerchandiseTotal - nonTaxableSum),
+                        invoice.CurrencyCode);
+
+                    if (taxableLines.Count > 0 && currentTaxableSum > 0m && targetTaxableSum != currentTaxableSum)
+                    {
+                        var remainingTarget = targetTaxableSum;
+                        for (var idx = 0; idx < taxableLines.Count; idx++)
+                        {
+                            var liId = taxableLines[idx].LineItem.Id;
+                            var currentVal = postTaxTotalByLineId[liId];
+                            var adjustedVal = idx == taxableLines.Count - 1
+                                ? Math.Max(0m, currencyService.Round(remainingTarget, invoice.CurrencyCode))
+                                : Math.Max(0m, currencyService.Round(targetTaxableSum * (currentVal / currentTaxableSum), invoice.CurrencyCode));
+                            postTaxTotalByLineId[liId] = adjustedVal;
+                            remainingTarget = Math.Max(0m, currencyService.Round(remainingTarget - adjustedVal, invoice.CurrencyCode));
+                        }
+                    }
                 }
             }
         }
@@ -3253,9 +3532,6 @@ public class ReturnService(
 
     private static Task<IDisposable> AcquireReturnLockAsync(Guid returnId, CancellationToken ct)
         => AcquireKeyedLockAsync(ReturnLocks, ReturnLockGate, returnId, ct);
-
-    private static Task<IDisposable> AcquireInvoiceLockAsync(Guid invoiceId, CancellationToken ct)
-        => AcquireKeyedLockAsync(InvoiceLocks, InvoiceLockGate, invoiceId, ct);
 
     private static async Task<IDisposable> AcquireKeyedLockAsync(
         ConcurrentDictionary<Guid, RefCountedSemaphore> lockMap,

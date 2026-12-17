@@ -674,7 +674,13 @@
     "websiteUrlLabel": "网站 URL",
     "yourStoreNamePlaceholder": "您的商店名称",
     "doubleOptInEmailNoticePrefix": "双重确认需要启用「客户营销确认」邮件配置。请在以下位置管理并启用：",
-    "doubleOptInWebsiteUrlWarning": "商店网站 URL 当前为空（常规选项卡）。请配置完整的绝对商店 URL，以确保客户邮件中的双重确认链接可正常访问。"
+    "doubleOptInWebsiteUrlWarning": "商店网站 URL 当前为空（常规选项卡）。请配置完整的绝对商店 URL，以确保客户邮件中的双重确认链接可正常访问。",
+    "failedToLoadReturnReasons": "无法加载退货原因。",
+    "toggleReasonActiveAria": "切换 %0% 的启用状态",
+    "moveReasonUpAria": "上移 %0%",
+    "moveReasonDownAria": "下移 %0%",
+    "editReasonAria": "编辑 %0%",
+    "deleteReasonAria": "删除 %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "添加自定义邮件",

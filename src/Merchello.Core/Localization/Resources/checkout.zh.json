@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "已拒绝",
   "account.returnStatusRequested": "已申请",
   "account.returnTypeRefundShort": "退款",
-  "account.returnWindowNotice": "下单后 {0} 天内支持退货。",
+  "account.returnWindowNotice": "退货须在送达或发货后的 {0} 天内提出。",
   "account.updateReturnTracking": "更新退货物流追踪",
   "checkout.cadenceDaily": "每日",
   "checkout.cadenceWeekly": "每周",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "这是您的默认支付方式。如有其他已保存的支付方式，系统将自动将其设为默认。",
   "account.removePaymentMethodSubscriptionWarning": "您在此支付服务商处有生效中的订阅。移除此支付方式可能会影响即将到来的续费。",
   "cart.loadError": "目前无法加载您的购物车。",
-  "cart.loadNetworkError": "加载购物车时发生网络错误。"
+  "cart.loadNetworkError": "加载购物车时发生网络错误。",
+  "account.returnInstructionsHeading": "退货寄送说明",
+  "account.returnAddressInstructions": "请在包裹外部或内部清晰注明 RMA {0}，并寄送至：",
+  "account.returnRestockingFee": "退货手续费：-{0}",
+  "account.returnReceivedOfRequested": "已收到 {0} / {1}",
+  "account.cancelReturnReasonLabel": "取消原因（可选）",
+  "account.showingReturnsOf": "显示 {0} / {1} 条退货记录",
+  "account.loadMoreReturns": "加载更多退货记录",
+  "account.returnStepperAriaLabel": "{0} 的退货进度"
 }

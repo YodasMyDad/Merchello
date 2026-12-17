@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Website-URL",
     "yourStoreNamePlaceholder": "Ihr Shopname",
     "doubleOptInEmailNoticePrefix": "Double-Opt-In erfordert eine aktivierte E-Mail-Konfiguration für die Marketing-Bestätigung. Verwalten und aktivieren Sie sie unter",
-    "doubleOptInWebsiteUrlWarning": "Die Shop-Website-URL ist derzeit leer (Tab Allgemein). Konfigurieren Sie eine absolute Shop-URL, damit Double-Opt-In-Bestätigungslinks in Kunden-E-Mails funktionieren."
+    "doubleOptInWebsiteUrlWarning": "Die Shop-Website-URL ist derzeit leer (Tab Allgemein). Konfigurieren Sie eine absolute Shop-URL, damit Double-Opt-In-Bestätigungslinks in Kunden-E-Mails funktionieren.",
+    "failedToLoadReturnReasons": "Rückgabegründe konnten nicht geladen werden.",
+    "toggleReasonActiveAria": "%0% aktiv umschalten",
+    "moveReasonUpAria": "%0% nach oben verschieben",
+    "moveReasonDownAria": "%0% nach unten verschieben",
+    "editReasonAria": "%0% bearbeiten",
+    "deleteReasonAria": "%0% löschen"
   },
   "merchelloEmail": {
     "addCustomEmail": "Benutzerdefinierte E-Mail hinzufügen",

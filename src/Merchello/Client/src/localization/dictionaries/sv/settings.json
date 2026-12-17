@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Webbplatsens URL",
     "yourStoreNamePlaceholder": "Ditt butiksnamn",
     "doubleOptInEmailNoticePrefix": "Dubbel opt-in kräver en aktiverad e-postkonfiguration för kundmarknadsföringsbekräftelse. Hantera och aktivera den under",
-    "doubleOptInWebsiteUrlWarning": "Butikens webbplats-URL är för närvarande tom (fliken Allmänt). Konfigurera en absolut URL så att bekräftelselänkar fungerar i kundmejl."
+    "doubleOptInWebsiteUrlWarning": "Butikens webbplats-URL är för närvarande tom (fliken Allmänt). Konfigurera en absolut URL så att bekräftelselänkar fungerar i kundmejl.",
+    "failedToLoadReturnReasons": "Kunde inte ladda returskäl.",
+    "toggleReasonActiveAria": "Växla aktiv för %0%",
+    "moveReasonUpAria": "Flytta %0% uppåt",
+    "moveReasonDownAria": "Flytta %0% nedåt",
+    "editReasonAria": "Redigera %0%",
+    "deleteReasonAria": "Ta bort %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

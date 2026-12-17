@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Gwrthodwyd",
   "account.returnStatusRequested": "Gofynnwyd",
   "account.returnTypeRefundShort": "Ad-daliad",
-  "account.returnWindowNotice": "Derbynnir dychweliadau o fewn {0} diwrnod o osod yr archeb.",
+  "account.returnWindowNotice": "Derbynnir dychweliadau o fewn {0} diwrnod o ddanfon neu anfon.",
   "account.updateReturnTracking": "Diweddaru Olrhain Dychweliad",
   "checkout.cadenceDaily": "Yn ddyddiol",
   "checkout.cadenceWeekly": "Yn wythnosol",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Dyma eich dull talu diofyn. Bydd dull arall sydd wedi'i gadw yn dod yn ddiofyn os yw ar gael.",
   "account.removePaymentMethodSubscriptionWarning": "Mae gennych danysgrifiadau gweithredol gyda'r darparwr hwn. Gall tynnu'r dull hwn effeithio ar adnewyddiadau sydd ar ddod.",
   "cart.loadError": "Methu â llwytho'ch basged ar hyn o bryd.",
-  "cart.loadNetworkError": "Gwall rhwydwaith wrth lwytho'ch basged."
+  "cart.loadNetworkError": "Gwall rhwydwaith wrth lwytho'ch basged.",
+  "account.returnInstructionsHeading": "Cyfarwyddiadau cludo dychwelyd",
+  "account.returnAddressInstructions": "Cynhwyswch RMA {0} yn glir ar neu y tu mewn i'ch parsel ac anfonwch at:",
+  "account.returnRestockingFee": "Ffi ail-stocio: -{0}",
+  "account.returnReceivedOfRequested": "Derbyniwyd {0} o {1}",
+  "account.cancelReturnReasonLabel": "Rheswm canslo (dewisol)",
+  "account.showingReturnsOf": "Yn dangos {0} o {1} dychweliad",
+  "account.loadMoreReturns": "Llwytho mwy o ddychweliadau",
+  "account.returnStepperAriaLabel": "Cynnydd dychwelyd ar gyfer {0}"
 }

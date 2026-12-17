@@ -5,6 +5,7 @@ namespace Merchello.Core.Returns.Services.Parameters;
 public class ReturnQueryParameters
 {
     public ReturnStatus? Status { get; init; }
+    public IReadOnlyList<ReturnStatus>? Statuses { get; init; }
     public ReturnType? ReturnType { get; init; }
     public string? Search { get; init; }
     public Guid? InvoiceId { get; init; }

@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL site web",
     "yourStoreNamePlaceholder": "Numele magazinului dvs.",
     "doubleOptInEmailNoticePrefix": "Double opt-in necesită o configurație activată pentru e-mailul de confirmare marketing client. Gestionați și activați-o în",
-    "doubleOptInWebsiteUrlWarning": "URL-ul site-ului magazinului este gol (fila General). Configurați un URL absolut pentru ca linkurile de confirmare să funcționeze în e-mailurile clienților."
+    "doubleOptInWebsiteUrlWarning": "URL-ul site-ului magazinului este gol (fila General). Configurați un URL absolut pentru ca linkurile de confirmare să funcționeze în e-mailurile clienților.",
+    "failedToLoadReturnReasons": "Nu s-au putut încărca motivele de retur.",
+    "toggleReasonActiveAria": "Comută activ pentru %0%",
+    "moveReasonUpAria": "Mută %0% în sus",
+    "moveReasonDownAria": "Mută %0% în jos",
+    "editReasonAria": "Editează %0%",
+    "deleteReasonAria": "Șterge %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

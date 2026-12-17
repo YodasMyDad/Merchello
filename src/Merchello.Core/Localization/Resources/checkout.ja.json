@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "却下",
   "account.returnStatusRequested": "申請済み",
   "account.returnTypeRefundShort": "返金",
-  "account.returnWindowNotice": "ご注文から{0}日以内の返品を受け付けています。",
+  "account.returnWindowNotice": "返品は配送または発送から{0}日以内に受け付けています。",
   "account.updateReturnTracking": "返送追跡情報を更新",
   "checkout.cadenceDaily": "毎日",
   "checkout.cadenceWeekly": "毎週",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "これは既定のお支払い方法です。他に保存済みの方法がある場合、そちらが既定に設定されます。",
   "account.removePaymentMethodSubscriptionWarning": "このプロバイダーで有効な定期購入があります。削除すると次回の更新に影響する場合があります。",
   "cart.loadError": "現在カートを読み込めません。",
-  "cart.loadNetworkError": "カートの読み込み中にネットワークエラーが発生しました。"
+  "cart.loadNetworkError": "カートの読み込み中にネットワークエラーが発生しました。",
+  "account.returnInstructionsHeading": "返品の発送手順",
+  "account.returnAddressInstructions": "RMA番号 {0} を荷物の外側または内側に明記し、下記宛先までお送りください：",
+  "account.returnRestockingFee": "返品手数料: -{0}",
+  "account.returnReceivedOfRequested": "{1}点中{0}点受領済み",
+  "account.cancelReturnReasonLabel": "キャンセル理由（任意）",
+  "account.showingReturnsOf": "{1}件中{0}件の返品を表示中",
+  "account.loadMoreReturns": "さらに返品を読み込む",
+  "account.returnStepperAriaLabel": "{0} の返品進捗"
 }

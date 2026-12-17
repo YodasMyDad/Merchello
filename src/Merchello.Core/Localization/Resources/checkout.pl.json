@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Odrzucono",
   "account.returnStatusRequested": "Zgłoszono",
   "account.returnTypeRefundShort": "Zwrot pieniędzy",
-  "account.returnWindowNotice": "Zwroty są przyjmowane w ciągu {0} dni od złożenia zamówienia.",
+  "account.returnWindowNotice": "Zwroty są przyjmowane w ciągu {0} dni od dostawy lub wysyłki.",
   "account.updateReturnTracking": "Zaktualizuj śledzenie zwrotu",
   "checkout.cadenceDaily": "Codziennie",
   "checkout.cadenceWeekly": "Co tydzień",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "To jest Twoja domyślna metoda płatności. Inna zapisana metoda zostanie ustawiona jako domyślna, jeśli jest dostępna.",
   "account.removePaymentMethodSubscriptionWarning": "Masz aktywne subskrypcje u tego dostawcy. Usunięcie tej metody może wpłynąć na nadchodzące odnowienia.",
   "cart.loadError": "Nie można teraz załadować koszyka.",
-  "cart.loadNetworkError": "Błąd sieci podczas ładowania koszyka."
+  "cart.loadNetworkError": "Błąd sieci podczas ładowania koszyka.",
+  "account.returnInstructionsHeading": "Instrukcje wysyłki zwrotu",
+  "account.returnAddressInstructions": "Umieść numer RMA {0} wyraźnie na przesyłce lub wewnątrz niej i wyślij na adres:",
+  "account.returnRestockingFee": "Opłata za ponowne przyjęcie: -{0}",
+  "account.returnReceivedOfRequested": "Otrzymano {0} z {1}",
+  "account.cancelReturnReasonLabel": "Powód anulowania (opcjonalnie)",
+  "account.showingReturnsOf": "Wyświetlono {0} z {1} zwrotów",
+  "account.loadMoreReturns": "Wczytaj więcej zwrotów",
+  "account.returnStepperAriaLabel": "Postęp zwrotu {0}"
 }

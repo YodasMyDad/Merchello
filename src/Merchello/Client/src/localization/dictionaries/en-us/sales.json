@@ -90,7 +90,8 @@
     "cancellationReasonPlaceholder": "Reason for canceling this return...",
     "cancelledHeadline": "Return Canceled",
     "cancelledMessage": "Return has been canceled.",
-    "timelineCancelled": "Return canceled"
+    "timelineCancelled": "Return canceled",
+    "cancelReturnConfirmContent": "Canceling closes RMA %0% permanently and cannot be undone. Reason: %1%"
   },
   "merchelloAnalytics": {
     "authorizedPending": "Authorized",

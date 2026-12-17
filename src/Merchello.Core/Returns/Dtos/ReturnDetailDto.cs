@@ -11,6 +11,7 @@ public class ReturnDetailDto : ReturnDto
     public string? TrackingNumber { get; set; }
     public string StoreCurrencyCode { get; set; } = "USD";
     public string StoreCurrencySymbol { get; set; } = "$";
+    public decimal? PricingExchangeRate { get; set; }
     public string? FormattedRefundAmountInStoreCurrency { get; set; }
     public string FormattedRestockingFee { get; set; } = string.Empty;
     public bool PricesIncludeTax { get; set; }
@@ -34,4 +35,5 @@ public class ReturnDetailDto : ReturnDto
     public List<ReturnLineItemDto> LineItems { get; set; } = [];
     public List<ReturnRefundablePaymentDto> RefundablePayments { get; set; } = [];
     public List<ReturnCustomerGiftCardDto> CustomerStoreCreditCards { get; set; } = [];
+    public List<string> Warnings { get; set; } = [];
 }

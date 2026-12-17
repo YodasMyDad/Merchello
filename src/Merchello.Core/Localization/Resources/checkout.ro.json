@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Respins",
   "account.returnStatusRequested": "Solicitat",
   "account.returnTypeRefundShort": "Rambursare",
-  "account.returnWindowNotice": "Retururile sunt acceptate în termen de {0} zile de la plasarea comenzii.",
+  "account.returnWindowNotice": "Retururile sunt acceptate în termen de {0} zile de la livrare sau expediere.",
   "account.updateReturnTracking": "Actualizează urmărirea returului",
   "checkout.cadenceDaily": "Zilnic",
   "checkout.cadenceWeekly": "Săptămânal",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Aceasta este metoda ta de plată implicită. O altă metodă salvată va deveni implicită, dacă este disponibilă.",
   "account.removePaymentMethodSubscriptionWarning": "Ai abonamente active la acest furnizor. Eliminarea acestei metode poate afecta reînnoirile viitoare.",
   "cart.loadError": "Nu s-a putut încărca coșul în acest moment.",
-  "cart.loadNetworkError": "Eroare de rețea la încărcarea coșului."
+  "cart.loadNetworkError": "Eroare de rețea la încărcarea coșului.",
+  "account.returnInstructionsHeading": "Instrucțiuni de expediere a returului",
+  "account.returnAddressInstructions": "Includeți clar numărul RMA {0} pe colet sau în interiorul acestuia și expediați la:",
+  "account.returnRestockingFee": "Taxă de reaprovizionare: -{0}",
+  "account.returnReceivedOfRequested": "Primit {0} din {1}",
+  "account.cancelReturnReasonLabel": "Motivul anulării (opțional)",
+  "account.showingReturnsOf": "Se afișează {0} din {1} retururi",
+  "account.loadMoreReturns": "Încarcă mai multe retururi",
+  "account.returnStepperAriaLabel": "Progresul returului {0}"
 }

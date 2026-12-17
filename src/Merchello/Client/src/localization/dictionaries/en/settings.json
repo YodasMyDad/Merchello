@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Website URL",
     "yourStoreNamePlaceholder": "Your Store Name",
     "doubleOptInEmailNoticePrefix": "Double opt-in requires an enabled Customer Marketing Confirmation email configuration. Manage and enable it in",
-    "doubleOptInWebsiteUrlWarning": "Store Website URL is currently blank (General tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails."
+    "doubleOptInWebsiteUrlWarning": "Store Website URL is currently blank (General tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails.",
+    "failedToLoadReturnReasons": "Unable to load return reasons.",
+    "toggleReasonActiveAria": "Toggle %0% active",
+    "moveReasonUpAria": "Move %0% up",
+    "moveReasonDownAria": "Move %0% down",
+    "editReasonAria": "Edit %0%",
+    "deleteReasonAria": "Delete %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

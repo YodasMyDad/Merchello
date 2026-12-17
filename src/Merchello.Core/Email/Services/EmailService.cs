@@ -85,6 +85,7 @@ public class EmailService(
         Constants.EmailTopics.CheckoutAbandonedReminder,
         Constants.EmailTopics.CheckoutAbandonedFinal,
         Constants.EmailTopics.GiftCardDelivered,
+        Constants.EmailTopics.ReturnRefunded,
         Constants.EmailTopics.DraftOrderPaymentLink,
         Constants.EmailTopics.ReviewRequest,
         Constants.EmailTopics.ReviewReminder
@@ -1787,7 +1788,7 @@ public class EmailService(
             }
         }
 
-        foreach (var nestedName in new[] { "Invoice", "Order", "AbandonedCheckout", "Basket", "Customer" })
+        foreach (var nestedName in new[] { "Invoice", "Order", "Return", "AbandonedCheckout", "Basket", "Customer" })
         {
             var nested = type.GetProperty(nestedName)?.GetValue(notification);
             if (nested == null)

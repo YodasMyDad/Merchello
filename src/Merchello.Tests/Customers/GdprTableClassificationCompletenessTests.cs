@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
@@ -11,6 +12,7 @@ using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
@@ -491,6 +493,84 @@ public class GdprTableClassificationCompletenessTests
             EmailRecipients = "staff-bcc@example.test",
             EmailSubject = $"Review request for {marker}",
             EmailBody = $"Review link for Mark {marker}",
+            Status = OutboundDeliveryStatus.Succeeded,
+            DateCreated = DateTime.UtcNow
+        });
+
+        var returnReason = new ReturnReason
+        {
+            Id = Guid.NewGuid(),
+            Name = "GDPR Reason",
+            IsActive = true,
+            SortOrder = 1,
+            DateCreated = DateTime.UtcNow
+        };
+        _fixture.DbContext.ReturnReasons.Add(returnReason);
+
+        var originalLine = builder.CreateLineItem(order, name: "GDPR Item", quantity: 1, amount: 60m, isTaxable: false, taxRate: 0m);
+        var seededReturnId = Guid.NewGuid();
+        var seededReturn = new Return
+        {
+            Id = seededReturnId,
+            InvoiceId = invoice.Id,
+            CustomerId = customer.Id,
+            RmaNumber = $"RMA-GDPR-{marker[..6]}",
+            Status = ReturnStatus.Requested,
+            ReturnType = ReturnType.Refund,
+            CurrencyCode = "USD",
+            RefundAmount = 60m,
+            RefundAmountInStoreCurrency = 60m,
+            CustomerNotes = $"Customer return note for Mark {marker}",
+            StaffNotes = $"Staff return note for {email}",
+            RejectionReason = $"Rejected note for {marker}",
+            CancellationReason = $"Cancelled note for {marker}",
+            TrackingNumber = "1Z999AA10123456784",
+            ExtendedData = new Dictionary<string, object> { ["contact"] = email },
+            DateCreated = DateTime.UtcNow,
+            DateUpdated = DateTime.UtcNow,
+            LineItems =
+            [
+                new ReturnLineItem
+                {
+                    Id = Guid.NewGuid(),
+                    ReturnId = seededReturnId,
+                    OriginalLineItemId = originalLine.Id,
+                    ReturnReasonId = returnReason.Id,
+                    Name = "GDPR Item",
+                    Sku = "GDPR-1",
+                    QuantityRequested = 1,
+                    UnitPrice = 60m,
+                    CustomerComments = $"Returned by Mark {marker} ({email})"
+                }
+            ]
+        };
+        _fixture.DbContext.Returns.Add(seededReturn);
+
+        _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Webhook,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = Constants.WebhookTopics.ReturnRequested,
+            EntityType = "Return",
+            EntityId = seededReturn.Id,
+            EmailRecipients = null,
+            RequestBody = $"{{\"customer\":\"Mark {marker}\",\"email\":\"{email}\"}}",
+            Status = OutboundDeliveryStatus.Succeeded,
+            DateCreated = DateTime.UtcNow
+        });
+
+        _fixture.DbContext.OutboundDeliveries.Add(new OutboundDelivery
+        {
+            Id = Guid.NewGuid(),
+            DeliveryType = OutboundDeliveryType.Email,
+            ConfigurationId = Guid.NewGuid(),
+            Topic = Constants.EmailTopics.ReturnRequested,
+            EntityType = "Return",
+            EntityId = seededReturn.Id,
+            EmailRecipients = "merchant@example.test",
+            EmailSubject = $"New return from Mark {marker}",
+            EmailBody = $"Customer {email} requested return {marker}",
             Status = OutboundDeliveryStatus.Succeeded,
             DateCreated = DateTime.UtcNow
         });

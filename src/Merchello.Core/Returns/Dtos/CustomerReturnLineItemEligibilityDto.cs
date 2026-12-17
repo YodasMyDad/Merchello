@@ -13,6 +13,8 @@ public class CustomerReturnLineItemEligibilityDto
     public int QuantityReturnable { get; set; }
     public decimal EffectiveRefundableUnitAmount { get; set; }
     public string FormattedEffectiveRefundableUnitAmount { get; set; } = string.Empty;
+    public decimal NetLineTotal { get; set; }
+    public decimal AlreadyReturnedRefundAmount { get; set; }
     public bool IsEligible { get; set; }
     public string? IneligibleReason { get; set; }
 }

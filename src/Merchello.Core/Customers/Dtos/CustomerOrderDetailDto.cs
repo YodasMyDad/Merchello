@@ -27,5 +27,7 @@ public class CustomerOrderDetailDto
     public string PaymentStatus { get; set; } = string.Empty;
     public string FulfillmentStatus { get; set; } = string.Empty;
     public bool IsCancelled { get; set; }
+    public bool SelfServiceReturnsEnabled { get; set; }
+    public bool CanRequestReturn { get; set; }
     public List<CustomerShipmentDto> Shipments { get; set; } = [];
 }

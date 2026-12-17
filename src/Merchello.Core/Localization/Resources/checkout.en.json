@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Rejected",
   "account.returnStatusRequested": "Requested",
   "account.returnTypeRefundShort": "Refund",
-  "account.returnWindowNotice": "Returns are accepted within {0} days of order placement.",
+  "account.returnWindowNotice": "Returns are accepted within {0} days of delivery or shipment.",
   "account.updateReturnTracking": "Update Return Tracking",
   "checkout.cadenceDaily": "Daily",
   "checkout.cadenceWeekly": "Weekly",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "This is your default payment method. Another saved method will become your default if available.",
   "account.removePaymentMethodSubscriptionWarning": "You have active subscriptions with this provider. Removing this method may affect upcoming renewals.",
   "cart.loadError": "Unable to load your basket right now.",
-  "cart.loadNetworkError": "Network error loading your basket."
+  "cart.loadNetworkError": "Network error loading your basket.",
+  "account.returnInstructionsHeading": "Return shipping instructions",
+  "account.returnAddressInstructions": "Include RMA {0} clearly on or inside your parcel and ship to:",
+  "account.returnRestockingFee": "Restocking fee: -{0}",
+  "account.returnReceivedOfRequested": "Received {0} of {1}",
+  "account.cancelReturnReasonLabel": "Cancellation reason (optional)",
+  "account.showingReturnsOf": "Showing {0} of {1} returns",
+  "account.loadMoreReturns": "Load more returns",
+  "account.returnStepperAriaLabel": "Return progress for {0}"
 }

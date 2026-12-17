@@ -72,6 +72,7 @@ export class MerchelloReturnReasonModalElement extends UmbModalBaseElement<
       ? await MerchelloApi.updateReturnReason(this.data.reason.id, payload)
       : await MerchelloApi.createReturnReason(payload);
 
+    if (!this.isConnected) return;
     this._isSaving = false;
 
     if (error) {

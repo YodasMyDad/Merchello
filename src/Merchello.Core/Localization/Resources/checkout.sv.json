@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Avvisad",
   "account.returnStatusRequested": "Begärd",
   "account.returnTypeRefundShort": "Återbetalning",
-  "account.returnWindowNotice": "Returer accepteras inom {0} dagar från beställning.",
+  "account.returnWindowNotice": "Returer accepteras inom {0} dagar från leverans eller avsändning.",
   "account.updateReturnTracking": "Uppdatera returspårning",
   "checkout.cadenceDaily": "Dagligen",
   "checkout.cadenceWeekly": "Veckovis",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Detta är din standardbetalningsmetod. En annan sparad metod blir standard om någon finns tillgänglig.",
   "account.removePaymentMethodSubscriptionWarning": "Du har aktiva prenumerationer hos denna leverantör. Att ta bort metoden kan påverka kommande förnyelser.",
   "cart.loadError": "Det gick inte att läsa in din varukorg just nu.",
-  "cart.loadNetworkError": "Nätverksfel vid inläsning av din varukorg."
+  "cart.loadNetworkError": "Nätverksfel vid inläsning av din varukorg.",
+  "account.returnInstructionsHeading": "Instruktioner för returfrakt",
+  "account.returnAddressInstructions": "Ange RMA {0} tydligt på eller inuti paketet och skicka till:",
+  "account.returnRestockingFee": "Återlageravgift: -{0}",
+  "account.returnReceivedOfRequested": "Mottaget {0} av {1}",
+  "account.cancelReturnReasonLabel": "Orsak till avbokning (valfritt)",
+  "account.showingReturnsOf": "Visar {0} av {1} returer",
+  "account.loadMoreReturns": "Ladda fler returer",
+  "account.returnStepperAriaLabel": "Returstatus för {0}"
 }

@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Web Sitesi URL",
     "yourStoreNamePlaceholder": "Mağazanızın Adı",
     "doubleOptInEmailNoticePrefix": "Çift onay, etkinleştirilmiş bir Müşteri Pazarlama Onayı e-posta yapılandırması gerektirir. Şuradan yönetip etkinleştirin:",
-    "doubleOptInWebsiteUrlWarning": "Mağaza Web Sitesi URL'si şu anda boş (Genel sekmesi). Çift onay bağlantılarının müşteri e-postalarında çalışması için tam bir mağaza URL'si yapılandırın."
+    "doubleOptInWebsiteUrlWarning": "Mağaza Web Sitesi URL'si şu anda boş (Genel sekmesi). Çift onay bağlantılarının müşteri e-postalarında çalışması için tam bir mağaza URL'si yapılandırın.",
+    "failedToLoadReturnReasons": "İade nedenleri yüklenemedi.",
+    "toggleReasonActiveAria": "%0% etkinliğini değiştir",
+    "moveReasonUpAria": "%0% öğesini yukarı taşı",
+    "moveReasonDownAria": "%0% öğesini aşağı taşı",
+    "editReasonAria": "%0% öğesini düzenle",
+    "deleteReasonAria": "%0% öğesini sil"
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

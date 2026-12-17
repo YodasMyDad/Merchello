@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL web stranice",
     "yourStoreNamePlaceholder": "Naziv vaše prodavnice",
     "doubleOptInEmailNoticePrefix": "Dvostruka prijava zahtijeva omogućenu e-mail konfiguraciju za potvrdu marketinga kupca. Upravljajte i omogućite je u",
-    "doubleOptInWebsiteUrlWarning": "URL web stranice prodavnice je trenutno prazan (kartica Općenito). Konfigurišite apsolutni URL kako bi linkovi potvrde radili u e-mailovima kupaca."
+    "doubleOptInWebsiteUrlWarning": "URL web stranice prodavnice je trenutno prazan (kartica Općenito). Konfigurišite apsolutni URL kako bi linkovi potvrde radili u e-mailovima kupaca.",
+    "failedToLoadReturnReasons": "Nije moguće učitati razloge povrata.",
+    "toggleReasonActiveAria": "Promijeni aktivnost za %0%",
+    "moveReasonUpAria": "Pomjeri %0% gore",
+    "moveReasonDownAria": "Pomjeri %0% dolje",
+    "editReasonAria": "Uredi %0%",
+    "deleteReasonAria": "Obriši %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođeni e-mail",

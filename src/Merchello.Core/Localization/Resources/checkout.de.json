@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Abgelehnt",
   "account.returnStatusRequested": "Angefordert",
   "account.returnTypeRefundShort": "Erstattung",
-  "account.returnWindowNotice": "Rücksendungen werden innerhalb von {0} Tagen nach Bestelldatum akzeptiert.",
+  "account.returnWindowNotice": "Rückgaben werden innerhalb von {0} Tagen nach Lieferung oder Versand akzeptiert.",
   "account.updateReturnTracking": "Rücksendungsverfolgung aktualisieren",
   "checkout.cadenceDaily": "Täglich",
   "checkout.cadenceWeekly": "Wöchentlich",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Dies ist Ihre Standard-Zahlungsmethode. Falls vorhanden, wird eine andere gespeicherte Methode als Standard festgelegt.",
   "account.removePaymentMethodSubscriptionWarning": "Sie haben aktive Abonnements bei diesem Anbieter. Das Entfernen dieser Methode kann anstehende Verlängerungen beeinträchtigen.",
   "cart.loadError": "Ihr Warenkorb konnte derzeit nicht geladen werden.",
-  "cart.loadNetworkError": "Netzwerkfehler beim Laden Ihres Warenkorbs."
+  "cart.loadNetworkError": "Netzwerkfehler beim Laden Ihres Warenkorbs.",
+  "account.returnInstructionsHeading": "Anweisungen für den Rückversand",
+  "account.returnAddressInstructions": "Vermerken Sie RMA {0} deutlich außen oder im Paket und senden Sie es an:",
+  "account.returnRestockingFee": "Wiedereinlagerungsgebühr: -{0}",
+  "account.returnReceivedOfRequested": "{0} von {1} erhalten",
+  "account.cancelReturnReasonLabel": "Stornierungsgrund (optional)",
+  "account.showingReturnsOf": "{0} von {1} Rückgaben angezeigt",
+  "account.loadMoreReturns": "Weitere Rückgaben laden",
+  "account.returnStepperAriaLabel": "Rückgabefortschritt für {0}"
 }

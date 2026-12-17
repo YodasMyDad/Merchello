@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Отклонено",
   "account.returnStatusRequested": "Запрошено",
   "account.returnTypeRefundShort": "Возврат средств",
-  "account.returnWindowNotice": "Возврат принимается в течение {0} дней с момента оформления заказа.",
+  "account.returnWindowNotice": "Возврат принимается в течение {0} дней с момента доставки или отправки.",
   "account.updateReturnTracking": "Обновить отслеживание возврата",
   "checkout.cadenceDaily": "Ежедневно",
   "checkout.cadenceWeekly": "Еженедельно",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Это ваш основной способ оплаты. Если есть другой сохранённый способ, он станет основным.",
   "account.removePaymentMethodSubscriptionWarning": "У вас есть активные подписки у этого провайдера. Удаление этого способа может повлиять на предстоящие продления.",
   "cart.loadError": "Не удалось загрузить корзину прямо сейчас.",
-  "cart.loadNetworkError": "Ошибка сети при загрузке корзины."
+  "cart.loadNetworkError": "Ошибка сети при загрузке корзины.",
+  "account.returnInstructionsHeading": "Инструкции по отправке возврата",
+  "account.returnAddressInstructions": "Чётко укажите номер RMA {0} на посылке или внутри неё и отправьте по адресу:",
+  "account.returnRestockingFee": "Комиссия за пополнение запаса: -{0}",
+  "account.returnReceivedOfRequested": "Получено {0} из {1}",
+  "account.cancelReturnReasonLabel": "Причина отмены (необязательно)",
+  "account.showingReturnsOf": "Показано {0} из {1} возвратов",
+  "account.loadMoreReturns": "Загрузить ещё возвраты",
+  "account.returnStepperAriaLabel": "Статус возврата {0}"
 }

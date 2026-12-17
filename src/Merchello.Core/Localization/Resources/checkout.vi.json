@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Từ chối",
   "account.returnStatusRequested": "Đã yêu cầu",
   "account.returnTypeRefundShort": "Hoàn tiền",
-  "account.returnWindowNotice": "Chấp nhận hoàn trả trong vòng {0} ngày kể từ khi đặt hàng.",
+  "account.returnWindowNotice": "Trả hàng được chấp nhận trong vòng {0} ngày kể từ ngày giao hàng hoặc gửi hàng.",
   "account.updateReturnTracking": "Cập nhật vận đơn hoàn trả",
   "checkout.cadenceDaily": "Hàng ngày",
   "checkout.cadenceWeekly": "Hàng tuần",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Đây là phương thức thanh toán mặc định của bạn. Một phương thức đã lưu khác sẽ trở thành mặc định nếu có.",
   "account.removePaymentMethodSubscriptionWarning": "Bạn có gói đăng ký đang hoạt động với nhà cung cấp này. Việc xóa phương thức này có thể ảnh hưởng đến lần gia hạn tới.",
   "cart.loadError": "Không thể tải giỏ hàng của bạn lúc này.",
-  "cart.loadNetworkError": "Lỗi mạng khi tải giỏ hàng của bạn."
+  "cart.loadNetworkError": "Lỗi mạng khi tải giỏ hàng của bạn.",
+  "account.returnInstructionsHeading": "Hướng dẫn gửi trả hàng",
+  "account.returnAddressInstructions": "Ghi rõ mã RMA {0} bên ngoài hoặc bên trong kiện hàng và gửi về:",
+  "account.returnRestockingFee": "Phí nhập kho lại: -{0}",
+  "account.returnReceivedOfRequested": "Đã nhận {0} trên {1}",
+  "account.cancelReturnReasonLabel": "Lý do hủy (tùy chọn)",
+  "account.showingReturnsOf": "Đang hiển thị {0} trong tổng số {1} yêu cầu trả hàng",
+  "account.loadMoreReturns": "Tải thêm yêu cầu trả hàng",
+  "account.returnStepperAriaLabel": "Tiến độ trả hàng cho {0}"
 }

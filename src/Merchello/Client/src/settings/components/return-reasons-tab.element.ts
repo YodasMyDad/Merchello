@@ -26,6 +26,7 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
 
   @state() private _reasons: ReturnReasonDto[] = [];
   @state() private _isLoading = true;
+  @state() private _loadError: string | null = null;
   @state() private _togglingIds: Set<string> = new Set();
 
   #reasonSorter = new UmbSorterController<ReturnReasonDto>(this, {
@@ -88,12 +89,16 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
 
   private async _loadReasons(): Promise<void> {
     this._isLoading = true;
+    this._loadError = null;
     const { data, error } = await MerchelloApi.getReturnReasons(false);
     if (!this.#isConnected) return;
 
     if (error) {
+      this._loadError =
+        error.message ||
+        localizeTerm(this, "merchelloSettings_failedToLoadReturnReasons", "Unable to load return reasons.");
       this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: this._loadError },
       });
     } else if (data) {
       this._reasons = data;
@@ -274,31 +279,46 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
 
         ${this._isLoading
           ? html`<div class="loading"><uui-loader></uui-loader></div>`
-          : this._reasons.length === 0
+          : this._loadError
             ? html`
-                <merchello-empty-state
-                  icon="icon-undo"
-                  headline=${localizeTerm(this, "merchelloSettings_noReturnReasons", "No return reasons configured yet.")}
-                  message=${localizeTerm(
-                    this,
-                    "merchelloSettings_noReturnReasonsMessage",
-                    "Add return reasons so customers and staff can categorize returned items.",
-                  )}
-                >
-                  ${this._canWrite
-                    ? html`
-                        <uui-button slot="actions" look="primary" label=${addLabel} @click=${() => void this._openReasonModal()}>
-                          <uui-icon name="icon-add"></uui-icon>
-                          ${addLabel}
-                        </uui-button>
-                      `
-                    : nothing}
-                </merchello-empty-state>
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._loadError}</span>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadReasons()}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
               `
-            : nothing}
+            : this._reasons.length === 0
+              ? html`
+                  <merchello-empty-state
+                    icon="icon-undo"
+                    headline=${localizeTerm(this, "merchelloSettings_noReturnReasons", "No return reasons configured yet.")}
+                    message=${localizeTerm(
+                      this,
+                      "merchelloSettings_noReturnReasonsMessage",
+                      "Add return reasons so customers and staff can categorize returned items.",
+                    )}
+                  >
+                    ${this._canWrite
+                      ? html`
+                          <uui-button slot="actions" look="primary" label=${addLabel} @click=${() => void this._openReasonModal()}>
+                            <uui-icon name="icon-add"></uui-icon>
+                            ${addLabel}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </merchello-empty-state>
+                `
+              : nothing}
 
         <!-- Always keep container mounted for UmbSorterController -->
-        <div class="sortable-list" ?hidden=${this._isLoading || this._reasons.length === 0}>
+        <div class="sortable-list" ?hidden=${this._isLoading || Boolean(this._loadError) || this._reasons.length === 0}>
           ${this._reasons.map(
             (reason, index) => html`
               <div
@@ -345,17 +365,36 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
                   ${this._canWrite
                     ? html`
                         <uui-toggle
-                          label=${localizeTerm(this, "merchelloCommon_active", "Active")}
+                          label=${localizeTerm(
+                            this,
+                            "merchelloSettings_toggleReasonActiveAria",
+                            "Toggle %0% active",
+                            reason.name,
+                          )}
                           .checked=${reason.isActive}
                           ?disabled=${this._togglingIds.has(reason.id)}
                           @change=${(e: Event) =>
                             void this._toggleActive(reason, (e.target as HTMLInputElement).checked)}
-                        ></uui-toggle>
+                        >
+                          <uui-visually-hidden>
+                            ${localizeTerm(
+                              this,
+                              "merchelloSettings_toggleReasonActiveAria",
+                              "Toggle %0% active",
+                              reason.name,
+                            )}
+                          </uui-visually-hidden>
+                        </uui-toggle>
                         <div class="move-buttons">
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloSettings_moveUp", "Move up")}
+                            label=${localizeTerm(
+                              this,
+                              "merchelloSettings_moveReasonUpAria",
+                              "Move %0% up",
+                              reason.name,
+                            )}
                             ?disabled=${index === 0}
                             @click=${() => this._moveReason(index, -1)}
                           >
@@ -364,7 +403,12 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloSettings_moveDown", "Move down")}
+                            label=${localizeTerm(
+                              this,
+                              "merchelloSettings_moveReasonDownAria",
+                              "Move %0% down",
+                              reason.name,
+                            )}
                             ?disabled=${index === this._reasons.length - 1}
                             @click=${() => this._moveReason(index, 1)}
                           >
@@ -374,7 +418,7 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
                         <uui-button
                           compact
                           look="secondary"
-                          label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                          label=${localizeTerm(this, "merchelloSettings_editReasonAria", "Edit %0%", reason.name)}
                           @click=${() => void this._openReasonModal(reason)}
                         >
                           <uui-icon name="icon-edit"></uui-icon>
@@ -383,7 +427,7 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
                           compact
                           look="secondary"
                           color="danger"
-                          label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                          label=${localizeTerm(this, "merchelloSettings_deleteReasonAria", "Delete %0%", reason.name)}
                           @click=${() => void this._deleteReason(reason)}
                         >
                           <uui-icon name="icon-trash"></uui-icon>
@@ -421,6 +465,17 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
       display: flex;
       justify-content: center;
       padding: var(--uui-size-space-6);
+    }
+
+    .error-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      font-size: 0.875rem;
     }
 
     .sortable-list {

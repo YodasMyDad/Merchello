@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "Afvist",
   "account.returnStatusRequested": "Anmodet",
   "account.returnTypeRefundShort": "Refusion",
-  "account.returnWindowNotice": "Returneringer accepteres inden for {0} dage efter ordredatoen.",
+  "account.returnWindowNotice": "Returneringer accepteres inden for {0} dage efter levering eller afsendelse.",
   "account.updateReturnTracking": "Opdater retursporing",
   "checkout.cadenceDaily": "Dagligt",
   "checkout.cadenceWeekly": "Ugentligt",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "Dette er din standardbetalingsmetode. En anden gemt metode bliver din standard, hvis en er tilgængelig.",
   "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne udbyder. Fjernelse af denne metode kan påvirke kommende fornyelser.",
   "cart.loadError": "Kunne ikke indlæse din kurv lige nu.",
-  "cart.loadNetworkError": "Netværksfejl ved indlæsning af din kurv."
+  "cart.loadNetworkError": "Netværksfejl ved indlæsning af din kurv.",
+  "account.returnInstructionsHeading": "Returforsendelsesinstruktioner",
+  "account.returnAddressInstructions": "Angiv RMA {0} tydeligt på eller inde i pakken, og send til:",
+  "account.returnRestockingFee": "Returgebyr: -{0}",
+  "account.returnReceivedOfRequested": "Modtaget {0} af {1}",
+  "account.cancelReturnReasonLabel": "Årsag til annullering (valgfri)",
+  "account.showingReturnsOf": "Viser {0} af {1} returneringer",
+  "account.loadMoreReturns": "Indlæs flere returneringer",
+  "account.returnStepperAriaLabel": "Returstatus for {0}"
 }

@@ -674,7 +674,13 @@
     "websiteUrlLabel": "Website-URL",
     "yourStoreNamePlaceholder": "Jouw winkelnaam",
     "doubleOptInEmailNoticePrefix": "Dubbele opt-in vereist een ingeschakelde e-mailconfiguratie voor marketingbevestiging. Beheer en schakel deze in via",
-    "doubleOptInWebsiteUrlWarning": "De website-URL van de winkel is momenteel leeg (tabblad Algemeen). Configureer een absolute winkel-URL zodat bevestigingslinks in klantmails werken."
+    "doubleOptInWebsiteUrlWarning": "De website-URL van de winkel is momenteel leeg (tabblad Algemeen). Configureer een absolute winkel-URL zodat bevestigingslinks in klantmails werken.",
+    "failedToLoadReturnReasons": "Kan retourredenen niet laden.",
+    "toggleReasonActiveAria": "%0% actief schakelen",
+    "moveReasonUpAria": "%0% omhoog verplaatsen",
+    "moveReasonDownAria": "%0% omlaag verplaatsen",
+    "editReasonAria": "%0% bewerken",
+    "deleteReasonAria": "%0% verwijderen"
   },
   "merchelloEmail": {
     "addCustomEmail": "Aangepaste e-mail toevoegen",

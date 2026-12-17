@@ -65,10 +65,23 @@
 
 @if (!string.IsNullOrWhiteSpace(Model.Store.ReturnAddress))
 {
+    var returnAddressLines = Model.Store.ReturnAddress
+        .Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace('\r', '\n')
+        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 <mj-section padding="10px 20px">
   <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
     <mj-text font-weight="bold" padding-bottom="4px">Return Address</mj-text>
-    <mj-text padding-top="0">@Model.Store.ReturnAddress</mj-text>
+    <mj-text padding-top="0">
+      @for (var i = 0; i < returnAddressLines.Length; i++)
+      {
+          if (i > 0)
+          {
+              <br />
+          }
+          @returnAddressLines[i]
+      }
+    </mj-text>
   </mj-column>
 </mj-section>
 }

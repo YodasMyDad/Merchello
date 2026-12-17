@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL del sitio web",
     "yourStoreNamePlaceholder": "Nombre de tu tienda",
     "doubleOptInEmailNoticePrefix": "El doble opt-in requiere una configuración de correo de Confirmación de marketing del cliente habilitada. Adminístrala y actívala en",
-    "doubleOptInWebsiteUrlWarning": "La URL del sitio web de la tienda está vacía actualmente (pestaña General). Configura una URL absoluta para que los enlaces de confirmación funcionen en los correos de los clientes."
+    "doubleOptInWebsiteUrlWarning": "La URL del sitio web de la tienda está vacía actualmente (pestaña General). Configura una URL absoluta para que los enlaces de confirmación funcionen en los correos de los clientes.",
+    "failedToLoadReturnReasons": "No se pudieron cargar los motivos de devolución.",
+    "toggleReasonActiveAria": "Activar o desactivar %0%",
+    "moveReasonUpAria": "Subir %0%",
+    "moveReasonDownAria": "Bajar %0%",
+    "editReasonAria": "Editar %0%",
+    "deleteReasonAria": "Eliminar %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Añadir correo personalizado",

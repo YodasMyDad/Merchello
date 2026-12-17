@@ -741,7 +741,7 @@
   "account.returnStatusRejected": "مرفوض",
   "account.returnStatusRequested": "مطلوب",
   "account.returnTypeRefundShort": "استرداد",
-  "account.returnWindowNotice": "تُقبل المرتجعات خلال {0} يوماً من تقديم الطلب.",
+  "account.returnWindowNotice": "يُقبل الإرجاع خلال {0} يومًا من التسليم أو الشحن.",
   "account.updateReturnTracking": "تحديث تتبع الإرجاع",
   "checkout.cadenceDaily": "يومياً",
   "checkout.cadenceWeekly": "أسبوعياً",
@@ -830,5 +830,13 @@
   "account.removeDefaultPaymentMethodWarning": "هذه هي طريقة الدفع الافتراضية الخاصة بك. ستصبح طريقة محفوظة أخرى هي الافتراضية إن وُجدت.",
   "account.removePaymentMethodSubscriptionWarning": "لديك اشتراكات نشطة لدى مزود الدفع هذا. قد يؤثر حذف هذه الطريقة على التجديدات القادمة.",
   "cart.loadError": "تعذّر تحميل سلة التسوق حاليًا.",
-  "cart.loadNetworkError": "حدث خطأ في الشبكة أثناء تحميل سلة التسوق."
+  "cart.loadNetworkError": "حدث خطأ في الشبكة أثناء تحميل سلة التسوق.",
+  "account.returnInstructionsHeading": "تعليمات شحن المرتجع",
+  "account.returnAddressInstructions": "اكتب رقم الإرجاع {0} بوضوح على الطرد أو بداخله وأرسله إلى:",
+  "account.returnRestockingFee": "رسوم إعادة التخزين: -{0}",
+  "account.returnReceivedOfRequested": "تم استلام {0} من {1}",
+  "account.cancelReturnReasonLabel": "سبب الإلغاء (اختياري)",
+  "account.showingReturnsOf": "عرض {0} من أصل {1} مرتجع",
+  "account.loadMoreReturns": "تحميل المزيد من المرتجعات",
+  "account.returnStepperAriaLabel": "تقدم طلب الإرجاع {0}"
 }

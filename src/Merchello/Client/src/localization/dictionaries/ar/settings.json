@@ -674,7 +674,13 @@
     "websiteUrlLabel": "عنوان URL للموقع الإلكتروني",
     "yourStoreNamePlaceholder": "اسم متجرك",
     "doubleOptInEmailNoticePrefix": "يتطلب الاشتراك المزدوج تفعيل إعداد بريد تأكيد التسويق للعملاء. قم بإدارته وتفعيله في",
-    "doubleOptInWebsiteUrlWarning": "عنوان موقع المتجر فارغ حالياً (علامة التبويب عام). قم بتكوين عنوان URL مطلق للمتجر حتى تعمل روابط تأكيد الاشتراك المزدوج في رسائل العملاء."
+    "doubleOptInWebsiteUrlWarning": "عنوان موقع المتجر فارغ حالياً (علامة التبويب عام). قم بتكوين عنوان URL مطلق للمتجر حتى تعمل روابط تأكيد الاشتراك المزدوج في رسائل العملاء.",
+    "failedToLoadReturnReasons": "تعذر تحميل أسباب الإرجاع.",
+    "toggleReasonActiveAria": "تبديل تفعيل %0%",
+    "moveReasonUpAria": "نقل %0% للأعلى",
+    "moveReasonDownAria": "نقل %0% للأسفل",
+    "editReasonAria": "تعديل %0%",
+    "deleteReasonAria": "حذف %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

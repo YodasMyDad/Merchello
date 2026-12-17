@@ -11,6 +11,7 @@ using Merchello.Core.Returns.Models;
 using Merchello.Core.Returns.Services.Interfaces;
 using Merchello.Core.Returns.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -40,6 +41,7 @@ public class ReturnsApiController(
     [ProducesResponseType<ReturnPageDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetReturns(
         [FromQuery] ReturnStatus? status = null,
+        [FromQuery] ReturnStatus[]? statuses = null,
         [FromQuery] ReturnType? returnType = null,
         [FromQuery] string? search = null,
         [FromQuery] Guid? invoiceId = null,
@@ -58,6 +60,7 @@ public class ReturnsApiController(
         var paged = await returnService.QueryReturnsAsync(new ReturnQueryParameters
         {
             Status = status,
+            Statuses = statuses is { Length: > 0 } ? statuses : null,
             ReturnType = returnType,
             Search = search,
             InvoiceId = invoiceId,
@@ -221,7 +224,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/approve")]
@@ -249,7 +254,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/reject")]
@@ -275,7 +282,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/in-transit")]
@@ -302,7 +311,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/receive")]
@@ -335,7 +346,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/refund")]
@@ -417,7 +430,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/restock")]
@@ -447,7 +462,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpPost("returns/{id:guid}/cancel")]
@@ -473,7 +490,9 @@ public class ReturnsApiController(
             return error;
         }
 
-        return Ok(await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct));
+        var detail = await returnService.BuildReturnDetailDtoAsync(result.ResultObject!, ct);
+        detail.Warnings = ExtractWarnings(result);
+        return Ok(detail);
     }
 
     [HttpGet("return-reasons")]
@@ -659,6 +678,13 @@ public class ReturnsApiController(
             }).ToList()
         };
     }
+
+    private static List<string> ExtractWarnings<T>(Core.Shared.Models.CrudResult<T> result) =>
+        result.Messages
+            .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+            .Select(m => m.Message!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     private static ReturnReasonDto MapReason(ReturnReason reason) => new()
     {

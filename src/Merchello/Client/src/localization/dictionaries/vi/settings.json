@@ -674,7 +674,13 @@
     "websiteUrlLabel": "URL trang web",
     "yourStoreNamePlaceholder": "Tên cửa hàng của bạn",
     "doubleOptInEmailNoticePrefix": "Xác nhận hai bước yêu cầu bật cấu hình email Xác nhận tiếp thị khách hàng. Quản lý và bật cấu hình này tại",
-    "doubleOptInWebsiteUrlWarning": "URL trang web cửa hàng hiện đang trống (tab Chung). Hãy cấu hình URL tuyệt đối để liên kết xác nhận hoạt động trong email gửi khách hàng."
+    "doubleOptInWebsiteUrlWarning": "URL trang web cửa hàng hiện đang trống (tab Chung). Hãy cấu hình URL tuyệt đối để liên kết xác nhận hoạt động trong email gửi khách hàng.",
+    "failedToLoadReturnReasons": "Không thể tải lý do trả hàng.",
+    "toggleReasonActiveAria": "Bật/tắt kích hoạt cho %0%",
+    "moveReasonUpAria": "Di chuyển %0% lên",
+    "moveReasonDownAria": "Di chuyển %0% xuống",
+    "editReasonAria": "Chỉnh sửa %0%",
+    "deleteReasonAria": "Xóa %0%"
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",
