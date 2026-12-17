@@ -49,6 +49,9 @@
     var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
     var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
 
+    // Text colour for primary buttons: white on dark brand colours, near-black on light ones.
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+
     var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
     var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
@@ -85,6 +88,7 @@
         :root {
             --color-primary: @primaryColor;
             --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
             --color-accent: @accentColor;
             --color-accent-rgb: @accentRgb;
             --color-error: @errorColor;
@@ -164,7 +168,7 @@
     </main>
 
     <!-- Footer -->
-    <footer class="checkout-footer border-t@(Model.IsSinglePageCheckout ? " pb-32 lg:pb-0" : "")">
+    <footer class="checkout-footer border-t">
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-6">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
                 <div class="flex flex-wrap items-center gap-4">

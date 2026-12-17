@@ -351,7 +351,7 @@
 
     function createProductCard(product, upsellRuleId, surfaceStyle) {
         const card = document.createElement('div');
-        card.className = 'border border-gray-200 rounded-lg p-4 bg-white flex flex-col gap-3 transition-all hover:bg-gray-50';
+        card.className = 'border border-gray-200 rounded-lg p-4 bg-surface flex flex-col gap-3 transition-all hover:bg-gray-50';
         applyElementStyle(card, getElementStyle(surfaceStyle, 'productCard'));
 
         const image = document.createElement('div');

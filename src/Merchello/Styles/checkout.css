@@ -4,11 +4,54 @@
  * Source file for Tailwind CSS processing.
  * Build command: npm run build:checkout (from Client folder)
  * Output: wwwroot/App_Plugins/Merchello/css/checkout.css
+ *
+ * Design system (keep every checkout surface on these primitives):
+ *   Sections ........ .checkout-section / .checkout-section-header / .checkout-section-title
+ *   Fields .......... .checkout-field (+ -input / -label / -error / -hint)  floating labels
+ *                     .checkout-input-compact / .checkout-label-compact       static labels (SDK + inline forms)
+ *                     .checkout-hosted-field                                  PCI iframe hosts
+ *   Choices ......... .checkout-choice-group / .checkout-choice / .checkout-choice-panel
+ *   Checks .......... .checkout-check
+ *   Notices ......... .checkout-notice + --info | --success | --warning | --error | --neutral
+ *   Buttons ......... .checkout-button-primary / -secondary / -cta / -apply, .checkout-link
  */
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ============================================
+ * Theme tokens
+ * The layout sets --checkout-text / --checkout-bg / --checkout-surface / --color-* from store settings.
+ * The neutral scale below is derived from them so gray-* utilities follow any merchant theme.
+ * ============================================ */
+:root {
+  --checkout-gray-50: color-mix(in srgb, var(--checkout-text, #111827) 3%, var(--checkout-bg, #ffffff));
+  --checkout-gray-100: color-mix(in srgb, var(--checkout-text, #111827) 6%, var(--checkout-bg, #ffffff));
+  --checkout-gray-200: color-mix(in srgb, var(--checkout-text, #111827) 11%, var(--checkout-bg, #ffffff));
+  --checkout-gray-300: color-mix(in srgb, var(--checkout-text, #111827) 19%, var(--checkout-bg, #ffffff));
+  --checkout-gray-400: color-mix(in srgb, var(--checkout-text, #111827) 42%, var(--checkout-bg, #ffffff));
+  --checkout-gray-500: color-mix(in srgb, var(--checkout-text, #111827) 60%, var(--checkout-bg, #ffffff));
+  --checkout-gray-600: color-mix(in srgb, var(--checkout-text, #111827) 76%, var(--checkout-bg, #ffffff));
+  --checkout-gray-700: color-mix(in srgb, var(--checkout-text, #111827) 87%, var(--checkout-bg, #ffffff));
+  --checkout-gray-800: color-mix(in srgb, var(--checkout-text, #111827) 95%, var(--checkout-bg, #ffffff));
+  --checkout-gray-900: var(--checkout-text, #111827);
+
+  --checkout-accent: rgb(var(--color-accent-rgb, 0 102 255));
+  --checkout-accent-soft: color-mix(in srgb, rgb(var(--color-accent-rgb, 0 102 255)) 6%, var(--checkout-surface, #ffffff));
+  --checkout-error: rgb(var(--color-error-rgb, 220 38 38));
+  /* Positive text (FREE, savings, confirmations): green that leans toward the text colour so it stays legible on dark themes */
+  --checkout-success: color-mix(in srgb, #15803d 78%, var(--checkout-text, #111827));
+  --checkout-control-border: var(--checkout-gray-300);
+  --checkout-radius: 0.5rem;
+  --checkout-radius-lg: 0.75rem;
+}
+
+/* Native checkboxes and radios follow the store accent colour everywhere in checkout */
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--checkout-accent);
+}
 
 /* Stretch Light-DOM checkout host to full height of <main> so the desktop split-column sidebar reaches the footer */
 merchello-checkout {
@@ -16,6 +59,11 @@ merchello-checkout {
   flex-direction: column;
   flex: 1 0 auto;
   width: 100%;
+}
+
+/* A real box for the express block, so it can be measured / observed while its wallets load on demand */
+merchello-express-checkout {
+  display: block;
 }
 
 /* Desktop: always show order summary regardless of mobile toggle state */
@@ -30,6 +78,13 @@ merchello-checkout {
   opacity: 0;
   pointer-events: none;
   min-height: 1px;
+}
+
+/* SDK hosts collapse completely while they have no content so they never add stray spacing */
+#hosted-fields-container:empty,
+#widget-container:empty,
+#direct-form-container:empty {
+  display: none;
 }
 
 /* Rich text styling for Terms & Privacy modals (replaces missing @tailwindcss/typography) */
@@ -90,8 +145,10 @@ merchello-checkout {
   color: var(--checkout-text, #111827);
 }
 
-/* Custom checkout component classes */
 @layer components {
+  /* ============================================
+   * Surfaces
+   * ============================================ */
   .checkout-summary-bg {
     background-color: var(--checkout-surface-subtle, #fafafa);
   }
@@ -100,52 +157,552 @@ merchello-checkout {
     border-color: var(--checkout-border, #e5e7eb);
   }
 
-  .checkout-input {
-    @apply w-full px-4 py-3 border rounded-lg
-           focus:ring-2 focus:ring-accent focus:border-accent
-           focus-visible:outline-none
-           transition-colors;
-    background-color: var(--checkout-surface, #ffffff);
-    color: var(--checkout-text, #111827);
-    border-color: var(--checkout-border, #d1d5db);
-  }
-
-  .checkout-button-primary {
-    @apply px-8 py-3 bg-primary text-white font-medium rounded-lg
-           hover:opacity-90 focus:ring-2 focus:ring-offset-2 focus:ring-primary
-           focus-visible:outline-none
-           transition-all disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-
-  .checkout-button-secondary {
-    @apply px-8 py-3 border font-medium rounded-lg
-           focus:ring-2 focus:ring-offset-2 focus:ring-gray-300
-           focus-visible:outline-none
-           transition-all;
-    background-color: var(--checkout-surface, #ffffff);
-    color: var(--checkout-text, #374151);
-    border-color: var(--checkout-border, #d1d5db);
-  }
-
-  .checkout-button-secondary:hover {
-    background-color: var(--checkout-surface-subtle, #f9fafb);
-  }
-
-  .checkout-link {
-    @apply text-accent hover:underline focus-visible:outline-none
-           focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2;
-  }
-
   .checkout-card {
-    @apply rounded-lg border p-6;
+    @apply rounded-xl border p-6;
     background-color: var(--checkout-surface-subtle, #f9fafb);
     border-color: var(--checkout-border, #e5e7eb);
     color: var(--checkout-text, #111827);
   }
 
+  .checkout-summary-card {
+    @apply rounded-xl border p-6;
+    background-color: var(--checkout-surface-subtle, #f9fafb);
+    border-color: var(--checkout-border, #e5e7eb);
+    color: var(--checkout-text, #111827);
+  }
+
+  /* Inset panel: sign-in, create-account password, billing address, delivery date */
+  .checkout-panel {
+    @apply rounded-xl border p-3.5 sm:p-4;
+    background-color: var(--checkout-gray-50);
+    border-color: var(--checkout-gray-200);
+  }
+
+  /* ============================================
+   * Sections (uniform rhythm, no dividers)
+   * ============================================ */
+  .checkout-section {
+    @apply mb-9;
+  }
+
+  .checkout-section-header {
+    @apply flex items-baseline justify-between gap-3 mb-3.5;
+  }
+
+  .checkout-section-title {
+    @apply font-heading text-xl font-semibold;
+    color: var(--checkout-text, #111827);
+    letter-spacing: -0.01em;
+  }
+
+  .checkout-subsection-title {
+    @apply text-base font-semibold mb-3;
+    color: var(--checkout-text, #111827);
+  }
+
+  .checkout-section-hint {
+    @apply text-sm mt-1;
+    color: var(--checkout-gray-500);
+  }
+
+  /* ============================================
+   * Floating-label fields
+   * Markup: <div class="checkout-field"><input class="checkout-field-input" placeholder=" "><label class="checkout-field-label">
+   * ============================================ */
+  .checkout-field {
+    @apply relative;
+  }
+
+  .checkout-field-input {
+    @apply block w-full border text-base;
+    height: 3.25rem;
+    padding: 1.375rem 0.75rem 0.375rem;
+    line-height: 1.25rem;
+    border-radius: var(--checkout-radius);
+    background-color: var(--checkout-surface, #ffffff);
+    color: var(--checkout-text, #111827);
+    border-color: var(--checkout-control-border);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  /* 16px on small screens prevents iOS Safari auto-zoom on focus */
+  @screen sm {
+    .checkout-field-input {
+      font-size: 0.9375rem;
+    }
+  }
+
+  .checkout-field-input::placeholder {
+    color: transparent;
+  }
+
+  .checkout-field-input:focus::placeholder {
+    color: var(--checkout-gray-400);
+  }
+
+  .checkout-field-input:hover:not(:focus):not([aria-invalid="true"]):not(:disabled) {
+    border-color: var(--checkout-gray-400);
+  }
+
+  .checkout-field-input:focus {
+    outline: none;
+    border-color: var(--checkout-accent);
+    box-shadow: 0 0 0 1px var(--checkout-accent);
+  }
+
+  .checkout-field-input:disabled {
+    background-color: var(--checkout-gray-50);
+    color: var(--checkout-gray-500);
+    cursor: not-allowed;
+  }
+
+  .checkout-field-input[aria-invalid="true"],
+  .checkout-field-input.checkout-input-error {
+    border-color: var(--checkout-error);
+    box-shadow: 0 0 0 1px var(--checkout-error);
+  }
+
+  .checkout-field-input--valid:not(:focus) {
+    border-color: #16a34a;
+  }
+
+  .checkout-field-input--trailing {
+    padding-inline-end: 3.75rem;
+  }
+
+  select.checkout-field-input {
+    padding-inline-end: 2.5rem;
+    cursor: pointer;
+    text-overflow: ellipsis;
+  }
+
+  .checkout-field-label {
+    @apply absolute truncate pointer-events-none;
+    inset-inline-start: 0.8125rem;
+    inset-inline-end: 0.8125rem;
+    top: 0.4375rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--checkout-gray-500);
+    transition: top 0.12s ease, font-size 0.12s ease, line-height 0.12s ease;
+  }
+
+  /* Resting state: label sits where the value will go */
+  .checkout-field-input:placeholder-shown:not(:focus) ~ .checkout-field-label {
+    top: 1rem;
+    font-size: 0.9375rem;
+    line-height: 1.25rem;
+  }
+
+  .checkout-field-input--trailing ~ .checkout-field-label,
+  select.checkout-field-input ~ .checkout-field-label {
+    inset-inline-end: 2.75rem;
+  }
+
+  .checkout-field-trailing {
+    @apply absolute flex items-center;
+    inset-inline-end: 0.5rem;
+    top: 0;
+    height: 3.25rem;
+  }
+
+  .checkout-field-chevron {
+    @apply absolute pointer-events-none w-4 h-4;
+    inset-inline-end: 0.875rem;
+    top: 1.125rem;
+    color: var(--checkout-gray-500);
+  }
+
+  .checkout-field-error {
+    @apply flex items-start gap-1.5 mt-1.5 text-[0.8125rem] leading-snug;
+    color: var(--checkout-error);
+  }
+
+  .checkout-field-error svg {
+    @apply w-4 h-4 flex-shrink-0 mt-px;
+  }
+
+  .checkout-field-hint {
+    @apply mt-1.5 text-[0.8125rem] leading-snug;
+    color: var(--checkout-gray-500);
+  }
+
+  /* Small text button that lives inside a field (Show / Hide password) */
+  .checkout-field-action {
+    @apply px-2 py-1.5 text-xs font-semibold rounded-md;
+    color: var(--checkout-gray-600);
+  }
+
+  .checkout-field-action:hover {
+    color: var(--checkout-text, #111827);
+    background-color: var(--checkout-gray-100);
+  }
+
+  .checkout-field-action:focus-visible {
+    outline: 2px solid var(--checkout-accent);
+    outline-offset: 1px;
+  }
+
+  /* ============================================
+   * Static-label inputs (payment SDK adapters, inline summary inputs, upsell selects)
+   * Same metrics, border, radius and focus treatment as floating fields.
+   * ============================================ */
+  .checkout-input,
+  .checkout-input-compact {
+    @apply block w-full px-3 border text-base sm:text-sm;
+    min-height: 2.75rem;
+    padding-top: 0.5625rem;
+    padding-bottom: 0.5625rem;
+    border-radius: var(--checkout-radius);
+    background-color: var(--checkout-surface, #ffffff);
+    color: var(--checkout-text, #111827);
+    border-color: var(--checkout-control-border);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .checkout-input::placeholder,
+  .checkout-input-compact::placeholder {
+    color: var(--checkout-gray-500);
+  }
+
+  .checkout-input:focus,
+  .checkout-input-compact:focus {
+    outline: none;
+    border-color: var(--checkout-accent);
+    box-shadow: 0 0 0 1px var(--checkout-accent);
+  }
+
+  .checkout-input:disabled,
+  .checkout-input-compact:disabled {
+    background-color: var(--checkout-gray-50);
+    color: var(--checkout-gray-500);
+    cursor: not-allowed;
+  }
+
+  .checkout-label-compact {
+    @apply block text-[0.8125rem] font-medium mb-1.5;
+    color: var(--checkout-gray-700);
+  }
+
+  /* PCI hosted-field iframe hosts (Stripe Card Elements, Braintree, Worldpay) */
+  .checkout-hosted-field {
+    @apply flex items-center px-3 border;
+    height: 3rem;
+    border-radius: var(--checkout-radius);
+    background-color: var(--checkout-surface, #ffffff);
+    border-color: var(--checkout-control-border);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .checkout-hosted-field:focus-within,
+  .checkout-hosted-field.is-focused {
+    border-color: var(--checkout-accent);
+    box-shadow: 0 0 0 1px var(--checkout-accent);
+  }
+
+  .checkout-hosted-field.is-invalid {
+    border-color: var(--checkout-error);
+    box-shadow: 0 0 0 1px var(--checkout-error);
+  }
+
+  /* ============================================
+   * Checkbox rows
+   * ============================================ */
+  .checkout-check {
+    @apply flex items-start gap-3 cursor-pointer select-none text-sm leading-5;
+    color: var(--checkout-gray-800);
+  }
+
+  .checkout-check input[type="checkbox"],
+  .checkout-check input[type="radio"] {
+    @apply flex-shrink-0 cursor-pointer;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.0625rem;
+  }
+
+  .checkout-check input:disabled {
+    @apply cursor-not-allowed;
+  }
+
+  /* Required consent boxes (order terms, recurring billing) flag themselves when left unticked. */
+  .checkout-check input[aria-invalid="true"] {
+    outline: 2px solid var(--checkout-error);
+    outline-offset: 1px;
+  }
+
+  /* ============================================
+   * Choice groups (shipping methods, payment methods, saved cards)
+   * One bordered list with hairline dividers; the selected row gets the accent ring.
+   * Rows draw their own 1px ring so a selected row can cover its neighbours' dividers.
+   * ============================================ */
+  .checkout-choice-group {
+    @apply flex flex-col;
+    gap: 1px;
+    padding: 1px;
+  }
+
+  .checkout-choice,
+  .checkout-choice-panel {
+    @apply relative;
+    background-color: var(--checkout-surface, #ffffff);
+    box-shadow: 0 0 0 1px var(--checkout-control-border);
+  }
+
+  .checkout-choice {
+    @apply flex items-start gap-3 px-4 py-3.5 cursor-pointer;
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .checkout-choice input[type="radio"] {
+    @apply flex-shrink-0 cursor-pointer;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin-top: 0.0625rem;
+  }
+
+  .checkout-choice:hover {
+    background-color: var(--checkout-gray-50);
+  }
+
+  .checkout-choice--selected,
+  .checkout-choice--selected:hover {
+    background-color: var(--checkout-accent-soft);
+    box-shadow: 0 0 0 1px var(--checkout-accent);
+    z-index: 1;
+  }
+
+  .checkout-choice:has(input:focus-visible) {
+    box-shadow: 0 0 0 2px var(--checkout-accent);
+    z-index: 2;
+  }
+
+  /* The row carries the focus ring, so drop the radio's own outline wherever :has() works. */
+  @supports selector(:has(*)) {
+    .checkout-choice input[type="radio"]:focus-visible {
+      outline: none;
+    }
+  }
+
+  .checkout-choice--disabled,
+  .checkout-choice--disabled:hover {
+    @apply cursor-not-allowed;
+    background-color: var(--checkout-gray-50);
+    opacity: 0.6;
+  }
+
+  /* Provider-supplied method icon. Providers ship SVGs with and without explicit sizes, so size them here. */
+  .checkout-choice-icon {
+    @apply flex flex-shrink-0 items-center self-center;
+    color: var(--checkout-gray-600);
+  }
+
+  .checkout-choice-icon svg,
+  .checkout-choice-icon img {
+    display: block;
+    height: 1.5rem;
+    width: auto;
+    min-width: 1.5rem;
+    max-width: 4rem;
+  }
+
+  /* Error notices take focus after a failed attempt; the notice itself is the indicator. */
+  [data-checkout-error-anchor]:focus {
+    outline: none;
+  }
+
+  [data-checkout-error-anchor]:focus-visible {
+    outline: 2px solid var(--checkout-error);
+    outline-offset: 2px;
+  }
+
+  /* The only option on offer is stated, not offered: no radio, no hover, no selected tint. */
+  .checkout-choice--static,
+  .checkout-choice--static:hover {
+    cursor: default;
+    background-color: var(--checkout-surface, #ffffff);
+  }
+
+  .checkout-choice-panel {
+    @apply p-4;
+    background-color: var(--checkout-gray-50);
+  }
+
+  /* Host container while no panel is shown: still a flex item so CSS order keeps it under the selected row */
+  .checkout-choice-panel-idle {
+    margin-top: -1px;
+  }
+
+  .checkout-choice--first {
+    border-start-start-radius: var(--checkout-radius-lg);
+    border-start-end-radius: var(--checkout-radius-lg);
+  }
+
+  .checkout-choice--last {
+    border-end-start-radius: var(--checkout-radius-lg);
+    border-end-end-radius: var(--checkout-radius-lg);
+  }
+
+  .checkout-choice-title {
+    @apply text-sm font-medium;
+    color: var(--checkout-text, #111827);
+  }
+
+  .checkout-choice-description {
+    @apply text-[0.8125rem] mt-0.5;
+    color: var(--checkout-gray-500);
+  }
+
+  .checkout-choice-price {
+    @apply flex-shrink-0 text-sm font-semibold text-end;
+    color: var(--checkout-text, #111827);
+  }
+
+  /* Small status pill (Next day, Default, Expired, Added, fee labels) */
+  .checkout-badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold leading-4;
+    background-color: var(--checkout-gray-100);
+    color: var(--checkout-gray-700);
+  }
+
+  .checkout-badge--success {
+    @apply bg-green-100 text-green-800;
+  }
+
+  .checkout-badge--danger {
+    @apply bg-red-100 text-red-700;
+  }
+
+  .checkout-badge--info {
+    @apply bg-blue-50 text-blue-700;
+  }
+
+  /* ============================================
+   * Notices (one treatment for every banner / callout)
+   * ============================================ */
+  .checkout-notice {
+    @apply flex items-start gap-3 rounded-xl border px-4 py-3.5 text-sm leading-snug;
+  }
+
+  .checkout-notice > svg {
+    @apply w-5 h-5 flex-shrink-0;
+  }
+
+  .checkout-notice--neutral {
+    background-color: var(--checkout-gray-50);
+    border-color: var(--checkout-gray-200);
+    color: var(--checkout-gray-700);
+  }
+
+  .checkout-notice--info {
+    @apply border-blue-200 bg-blue-50 text-blue-900;
+  }
+
+  .checkout-notice--info > svg {
+    @apply text-blue-600;
+  }
+
+  .checkout-notice--success {
+    @apply border-green-200 bg-green-50 text-green-900;
+  }
+
+  .checkout-notice--success > svg {
+    @apply text-green-600;
+  }
+
+  .checkout-notice--warning {
+    @apply border-amber-300 bg-amber-50 text-amber-900;
+  }
+
+  .checkout-notice--warning > svg {
+    @apply text-amber-600;
+  }
+
+  .checkout-notice--error {
+    @apply border-red-200 bg-red-50 text-red-800;
+  }
+
+  .checkout-notice--error > svg {
+    @apply text-red-600;
+  }
+
+  /* ============================================
+   * Buttons & links
+   * ============================================ */
+  .checkout-button-primary {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3 bg-primary font-semibold text-sm
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary
+           disabled:cursor-not-allowed;
+    border-radius: var(--checkout-radius);
+    color: var(--color-primary-contrast, #ffffff);
+    transition: opacity 0.15s ease, transform 0.1s ease;
+  }
+
+  .checkout-button-primary:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+
+  .checkout-button-primary:active:not(:disabled) {
+    transform: scale(0.99);
+  }
+
+  .checkout-button-primary:disabled {
+    opacity: 0.55;
+  }
+
+  /* The single order-placing call to action */
+  .checkout-button-cta {
+    @apply w-full text-base;
+    min-height: 3.5rem;
+  }
+
+  .checkout-button-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-6 py-3 border font-semibold text-sm
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-accent
+           disabled:cursor-not-allowed disabled:opacity-50;
+    border-radius: var(--checkout-radius);
+    background-color: var(--checkout-surface, #ffffff);
+    color: var(--checkout-text, #374151);
+    border-color: var(--checkout-control-border);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .checkout-button-secondary:hover:not(:disabled) {
+    background-color: var(--checkout-gray-50);
+    border-color: var(--checkout-gray-400);
+  }
+
+  /* Inline "Apply" button beside discount / gift card inputs: muted until there is something to apply */
+  .checkout-button-apply {
+    @apply inline-flex items-center justify-center px-4 font-semibold text-sm flex-shrink-0 bg-primary
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary;
+    min-height: 2.75rem;
+    border-radius: var(--checkout-radius);
+    color: var(--color-primary-contrast, #ffffff);
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+
+  .checkout-button-apply:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+
+  .checkout-button-apply:disabled {
+    @apply cursor-not-allowed;
+    background-color: var(--checkout-gray-200);
+    color: var(--checkout-gray-500);
+  }
+
+  .checkout-link {
+    @apply text-accent font-medium rounded-sm hover:underline focus-visible:outline-none
+           focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2;
+  }
+
+  /* Legacy radio cards (multi-step host overrides) */
   .checkout-radio-card {
-    @apply flex items-center gap-4 p-4 border border-gray-200 rounded-lg
-           cursor-pointer hover:border-accent transition-colors;
+    @apply flex items-center gap-4 p-4 border rounded-lg cursor-pointer hover:border-accent transition-colors;
+    border-color: var(--checkout-control-border);
   }
 
   .checkout-radio-card-selected {
@@ -174,14 +731,18 @@ merchello-checkout {
   /* Icon button with accessible touch target */
   .checkout-icon-button {
     @apply inline-flex items-center justify-center rounded-lg
-           hover:bg-gray-100 focus-visible:outline-none
+           focus-visible:outline-none
            focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2
            transition-colors;
     min-width: 44px;
     min-height: 44px;
   }
 
-  /* Mobile sticky action bar */
+  .checkout-icon-button:hover {
+    background-color: var(--checkout-gray-100);
+  }
+
+  /* Mobile sticky action bar (not used by the built-in single-page checkout; kept for host overrides) */
   .checkout-sticky-actions {
     @apply fixed bottom-0 left-0 right-0 border-t
            p-4 shadow-lg z-50;
@@ -191,17 +752,20 @@ merchello-checkout {
     padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   }
 
-  /* Loading skeleton animation */
+  /* Loading skeletons */
   .checkout-skeleton {
-    @apply animate-pulse bg-gray-200 rounded;
+    @apply animate-pulse rounded;
+    background-color: var(--checkout-gray-200);
   }
 
   .checkout-skeleton-text {
-    @apply h-4 bg-gray-200 rounded animate-pulse;
+    @apply h-4 rounded animate-pulse;
+    background-color: var(--checkout-gray-200);
   }
 
   .checkout-skeleton-button {
-    @apply h-12 bg-gray-200 rounded-lg animate-pulse;
+    @apply h-12 rounded-lg animate-pulse;
+    background-color: var(--checkout-gray-200);
   }
 
   /* Screen reader only - visually hidden but accessible */
@@ -212,6 +776,59 @@ merchello-checkout {
   /* Focus visible indicator for custom elements */
   .checkout-focusable:focus-visible {
     @apply outline-none ring-2 ring-accent ring-offset-2;
+  }
+
+  .checkout-collapsible {
+    @apply overflow-hidden transition-all duration-300;
+  }
+
+  @screen lg {
+    .checkout-summary-sticky {
+      @apply sticky top-4;
+    }
+  }
+
+  /* Legacy shipping option cards (multi-step host overrides) */
+  .checkout-shipping-option {
+    @apply flex items-start gap-3 p-3 border rounded-lg cursor-pointer hover:border-accent transition-colors;
+    border-color: var(--checkout-control-border);
+  }
+
+  .checkout-shipping-option-selected {
+    @apply border-accent bg-accent/5 ring-1 ring-accent;
+  }
+
+  .checkout-shipping-option-disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
+
+  .checkout-loading-overlay {
+    @apply absolute inset-0 flex items-center justify-center z-10;
+    background-color: color-mix(in srgb, var(--checkout-surface, #ffffff) 80%, transparent);
+  }
+
+  .checkout-success-indicator {
+    @apply inline-flex items-center gap-1 text-green-600 text-sm;
+  }
+
+  .checkout-mobile-summary-toggle {
+    @apply flex items-center justify-between w-full p-4 border rounded-lg text-start;
+    background-color: var(--checkout-gray-50);
+    border-color: var(--checkout-gray-200);
+  }
+
+  .checkout-price {
+    @apply font-medium;
+    color: var(--checkout-text, #111827);
+  }
+
+  .checkout-price-strikethrough {
+    @apply line-through text-sm;
+    color: var(--checkout-gray-500);
+  }
+
+  .checkout-price-discount {
+    @apply text-green-700 font-medium;
   }
 }
 
@@ -244,121 +861,46 @@ merchello-checkout {
   @apply sr-only;
 }
 
-/* Error message styling with role="alert" */
+.checkout-text-success {
+  color: var(--checkout-success);
+}
+
+/* Inline error text (payment adapters + DirectForm fields) */
 .checkout-error {
-  @apply text-error text-sm mt-1;
+  @apply text-[0.8125rem] leading-snug mt-1.5;
+  color: var(--checkout-error);
 }
 
-/* Form field with error state */
-.checkout-input-error {
-  @apply border-error focus:ring-error focus:border-error;
+/* Static-label field error state */
+.checkout-input-error,
+.checkout-input-compact[aria-invalid="true"] {
+  border-color: var(--checkout-error);
+  box-shadow: 0 0 0 1px var(--checkout-error);
 }
 
-/* ============================================
- * Single-Page Checkout Styles
- * ============================================ */
-
-/* Compact mode - smaller inputs and tighter spacing for single-page checkout.
-   Uses text-base (16px) on mobile to prevent iOS Safari auto-zoom on focus. */
-@layer components {
-  .checkout-input-compact {
-    @apply w-full px-3 py-2.5 sm:py-2 text-base sm:text-sm border rounded-lg
-           focus:ring-2 focus:ring-accent/25 focus:border-accent
-           focus-visible:outline-none
-           transition-colors;
-    background-color: var(--checkout-surface, #ffffff);
-    color: var(--checkout-text, #111827);
-    border-color: var(--checkout-border, #d1d5db);
-  }
-
-  .checkout-label-compact {
-    @apply block text-xs font-medium mb-0.5;
-    color: var(--checkout-text-muted, #374151);
-  }
-
-  /* Section styling for single-page checkout */
-  .checkout-section {
-    @apply border-b pb-6 mb-6;
-    border-color: var(--checkout-border, #e5e7eb);
-  }
-
-  .checkout-section:last-child {
-    @apply border-b-0 mb-0;
-  }
-
-  .checkout-section-header {
-    @apply text-lg font-semibold mb-4;
-    color: var(--checkout-text, #111827);
-  }
-
-  /* Collapsible section for billing address */
-  .checkout-collapsible {
-    @apply overflow-hidden transition-all duration-300;
-  }
-
-  /* Order summary card - sticky on desktop */
-  .checkout-summary-card {
-    @apply rounded-lg border p-6;
-    background-color: var(--checkout-surface-subtle, #f9fafb);
-    border-color: var(--checkout-border, #e5e7eb);
-    color: var(--checkout-text, #111827);
-  }
-
-  @screen lg {
-    .checkout-summary-sticky {
-      @apply sticky top-4;
-    }
-  }
-
-  /* Shipping option card - compact version */
-  .checkout-shipping-option {
-    @apply flex items-start gap-3 p-3 border border-gray-200 rounded-lg
-           cursor-pointer hover:border-accent transition-colors;
-  }
-
-  .checkout-shipping-option-selected {
-    @apply border-accent bg-accent/5 ring-1 ring-accent;
-  }
-
-  .checkout-shipping-option-disabled {
-    @apply opacity-50 cursor-not-allowed hover:border-gray-200;
-  }
-
-  /* Loading overlay for async operations */
-  .checkout-loading-overlay {
-    @apply absolute inset-0 bg-white/80 flex items-center justify-center z-10;
-  }
-
-  /* Success indicator */
-  .checkout-success-indicator {
-    @apply inline-flex items-center gap-1 text-green-600 text-sm;
-  }
-
-  /* Mobile order summary toggle */
-  .checkout-mobile-summary-toggle {
-    @apply flex items-center justify-between w-full p-4 bg-gray-50
-           border border-gray-200 rounded-lg text-start;
-  }
-
-  /* Price display */
-  .checkout-price {
-    @apply font-medium text-gray-900;
-  }
-
-  .checkout-price-strikethrough {
-    @apply text-gray-400 line-through text-sm;
-  }
-
-  .checkout-price-discount {
-    @apply text-green-600 font-medium;
-  }
+.checkout-input-error:focus {
+  border-color: var(--checkout-error);
+  box-shadow: 0 0 0 1px var(--checkout-error);
 }
 
-/* Animations for single-page checkout */
+/* Autofilled fields keep their floating label raised (separate rules: unknown pseudo-classes drop a whole selector list) */
+.checkout-field-input:-webkit-autofill ~ .checkout-field-label {
+  top: 0.4375rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+.checkout-field-input:autofill ~ .checkout-field-label {
+  top: 0.4375rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* Animations */
 @keyframes checkout-slide-down {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-6px);
   }
   to {
     opacity: 1;
@@ -376,9 +918,23 @@ merchello-checkout {
 }
 
 .checkout-animate-slide-down {
-  animation: checkout-slide-down 0.3s ease-out;
+  animation: checkout-slide-down 0.2s ease-out;
 }
 
 .checkout-animate-fade-in {
   animation: checkout-fade-in 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkout-animate-slide-down,
+  .checkout-animate-fade-in {
+    animation: none;
+  }
+
+  .checkout-field-label,
+  .checkout-field-input,
+  .checkout-choice,
+  .checkout-button-primary {
+    transition: none;
+  }
 }

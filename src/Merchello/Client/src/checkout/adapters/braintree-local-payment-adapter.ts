@@ -170,7 +170,7 @@ function renderLocalPaymentButton(
   button.type = "button";
   button.id = "braintree-local-payment-btn";
   button.className =
-    "w-full max-w-xs h-12 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-gray-100 hover:bg-gray-200 text-sm font-medium text-gray-800 transition-colors disabled:opacity-60";
+    "checkout-button-secondary w-full max-w-xs disabled:opacity-60";
   button.textContent = `Pay with ${displayName}`;
 
   const info = document.createElement("p");
@@ -179,7 +179,7 @@ function renderLocalPaymentButton(
 
   const errorEl = document.createElement("div");
   errorEl.id = "braintree-local-payment-error";
-  errorEl.className = "text-sm text-red-600 text-center";
+  errorEl.className = "checkout-error text-center";
   errorEl.setAttribute("role", "alert");
 
   wrapper.append(button, info, errorEl);

@@ -167,7 +167,7 @@ public class StripePaymentProvider(
             DisplayName = "Credit/Debit Card (Redirect)",
             Icon = "icon-credit-card",
             IconHtml = CardIconSvg,
-            Description = "Pay via Stripe Checkout - redirects to Stripe's hosted payment page.",
+            Description = "You'll be redirected to Stripe to complete your purchase securely.",
             IntegrationType = PaymentIntegrationType.Redirect,
             IsExpressCheckout = false,
             DefaultSortOrder = 20,
@@ -179,7 +179,7 @@ public class StripePaymentProvider(
             DisplayName = "Credit/Debit Card",
             Icon = "icon-credit-card",
             IconHtml = CardIconSvg,
-            Description = "Pay with Visa, Mastercard, American Express using inline card fields.",
+            Description = "Pay securely with your credit or debit card.",
             IntegrationType = PaymentIntegrationType.HostedFields,
             IsExpressCheckout = false,
             DefaultSortOrder = 10,
@@ -191,7 +191,7 @@ public class StripePaymentProvider(
             DisplayName = "Credit/Debit Card (Hosted Fields)",
             Icon = "icon-credit-card",
             IconHtml = CardIconSvg,
-            Description = "Individual hosted fields for card number, expiry, and CVC with per-field styling.",
+            Description = "Pay securely with your credit or debit card.",
             IntegrationType = PaymentIntegrationType.HostedFields,
             IsExpressCheckout = false,
             DefaultSortOrder = 15,
@@ -435,7 +435,9 @@ public class StripePaymentProvider(
                         ProductData = new SessionLineItemPriceDataProductDataOptions
                         {
                             Name = request.Description ?? "Invoice Payment",
-                            Description = $"Invoice #{request.InvoiceId}"
+                            // Shown to the shopper on Stripe's hosted page. The description already names the
+                            // invoice number; the raw invoice id is only a fallback (it stays in the metadata).
+                            Description = request.Description is null ? $"Invoice #{request.InvoiceId}" : null
                         }
                     },
                     Quantity = 1

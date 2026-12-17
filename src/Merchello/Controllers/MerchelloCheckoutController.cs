@@ -549,7 +549,12 @@ public class MerchelloCheckoutController(
                     CountryCode = defaultCountryCode,
                     StateCode = defaultStateCode,
                     AutoSelectShipping = true,
-                    Email = effectiveEmail
+                    Email = effectiveEmail,
+                    // Reloading or returning to /checkout must keep the shipping methods the customer already
+                    // chose; auto-select only fills in shipments that have no valid choice yet.
+                    PreviousShippingSelections = session?.SelectedShippingOptions is { Count: > 0 } savedSelections
+                        ? savedSelections.ToDictionary(selection => selection.Key.ToString(), selection => selection.Value)
+                        : null
                 }, ct);
 
             if (initResult.Success && initResult.ResultObject != null)

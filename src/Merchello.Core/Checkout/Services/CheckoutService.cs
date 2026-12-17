@@ -24,6 +24,7 @@ using Merchello.Core.Notifications.CheckoutNotifications;
 using Merchello.Core.Notifications.OrderGrouping;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Extensions;
@@ -3200,6 +3201,11 @@ public class CheckoutService(
                     }
                 }
 
+                if (!isDraftLockedFull)
+                {
+                    await SyncUnpaidCheckoutInvoiceAddressesAsync(fullUpdatedBasket.Id, cancellationToken);
+                }
+
                 result.ResultObject = fullUpdatedBasket;
                 return result;
             }
@@ -4752,6 +4758,74 @@ public class CheckoutService(
             MemberGroupNames = memberGroupNames,
             StorePricesIncludeTax = storePricesIncludeTax
         }, ct);
+    }
+
+    /// <summary>
+    /// Payment forms that load inside the checkout page (hosted fields, widgets) create the invoice as soon as
+    /// the form mounts and reuse it when the shopper presses Pay. Anything corrected in between (street, phone,
+    /// a different billing address) reaches the basket and the session but not that invoice, so the final
+    /// addresses are mirrored onto it here, before the charge. Only this basket's own unpaid invoice is touched.
+    /// </summary>
+    private async Task SyncUnpaidCheckoutInvoiceAddressesAsync(Guid basketId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var session = await checkoutSessionService.GetSessionAsync(basketId, cancellationToken);
+            if (session.InvoiceId is not { } invoiceId || invoiceId == Guid.Empty)
+            {
+                return;
+            }
+
+            var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+            if (invoice == null ||
+                invoice.BasketId != basketId ||
+                invoice.IsCancelled ||
+                invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true)
+            {
+                return;
+            }
+
+            if (!CheckoutAddressesMatch(invoice.BillingAddress, session.BillingAddress))
+            {
+                (await invoiceService.UpdateBillingAddressAsync(invoiceId, session.BillingAddress, cancellationToken))
+                    .LogErrorMessages(logger);
+            }
+
+            if (!CheckoutAddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
+            {
+                (await invoiceService.UpdateShippingAddressAsync(invoiceId, session.ShippingAddress, cancellationToken))
+                    .LogErrorMessages(logger);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The addresses themselves are saved; a failed mirror must not block the shopper from paying.
+            logger.LogError(ex, "Failed to sync checkout addresses to the unpaid invoice for basket {BasketId}", basketId);
+        }
+    }
+
+    private static bool CheckoutAddressesMatch(Address? left, Address? right)
+    {
+        if (left == null || right == null)
+        {
+            return left == null && right == null;
+        }
+
+        static bool Same(string? a, string? b) =>
+            string.Equals(a?.Trim() ?? string.Empty, b?.Trim() ?? string.Empty, StringComparison.Ordinal);
+
+        return Same(left.Name, right.Name) &&
+               Same(left.Company, right.Company) &&
+               Same(left.AddressOne, right.AddressOne) &&
+               Same(left.AddressTwo, right.AddressTwo) &&
+               Same(left.TownCity, right.TownCity) &&
+               Same(left.CountyState?.Name, right.CountyState?.Name) &&
+               Same(left.CountyState?.RegionCode, right.CountyState?.RegionCode) &&
+               Same(left.PostalCode, right.PostalCode) &&
+               Same(left.Country, right.Country) &&
+               Same(left.CountryCode, right.CountryCode) &&
+               Same(left.Email, right.Email) &&
+               Same(left.Phone, right.Phone);
     }
 
     private static bool IsDraftLockedBasket(Basket? basket) =>

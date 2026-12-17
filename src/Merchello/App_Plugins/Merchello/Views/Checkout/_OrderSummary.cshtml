@@ -96,7 +96,7 @@
 
                         <div class="flex gap-4 items-start">
                             <div class="relative flex-shrink-0">
-                                <div class="w-16 h-16 bg-white rounded-lg border border-gray-200 flex items-center justify-center overflow-hidden">
+                                <div class="w-16 h-16 bg-surface rounded-lg border border-gray-200 flex items-center justify-center overflow-hidden">
                                     @if (!string.IsNullOrEmpty(item.ImageUrl))
                                     {
                                         <img src="@item.ImageUrl"
@@ -110,19 +110,22 @@
                                         </svg>
                                     }
                                 </div>
-                                <span class="absolute -top-2 -end-2 w-5 h-5 bg-[rgba(114,114,114,0.9)] text-white text-xs font-medium rounded-full flex items-center justify-center">
+                                <span class="absolute -top-2 -end-2 min-w-[1.375rem] h-[1.375rem] px-1.5 bg-gray-600 text-surface text-xs font-semibold rounded-full flex items-center justify-center">
                                     @item.Quantity
                                 </span>
                             </div>
 
                             <div class="flex-1 min-w-0">
                                 <p class="text-sm font-medium text-gray-900 leading-tight">@item.ProductRootName</p>
-                                @{ var backorderBadge = FormatBackorderBadge(item); }
+                                @{
+                                    var backorderBadge = FormatBackorderBadge(item);
+                                }
                                 @if (!string.IsNullOrEmpty(backorderBadge))
                                 {
-                                    <p class="mt-1">
-                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold" style="background-color: #8a6500; color: #ffffff;">@backorderBadge</span>
-                                    </p>
+                                    <span class="inline-flex items-center rounded-full px-2 py-0.5 mt-1 text-[11px] font-semibold"
+                                          style="background-color: #8a6500; color: #ffffff;">
+                                        @backorderBadge
+                                    </span>
                                 }
                                 @if (item.SelectedOptions.Count > 0)
                                 {

@@ -45,6 +45,7 @@ import {
   isValidEmail,
   mergeAddressDto,
   validateAddressFields,
+  validateSingleAddressField,
 } from "../utils/validation.js";
 
 const PAYMENT_CONTAINER_IDS: Record<number, string> = {
@@ -236,6 +237,10 @@ export class CheckoutEngine extends EventTarget {
   private _initializedDefaultBumpProducts = new Set<string>();
   private _lastCapturedEmail = "";
   private _lastCapturedAddressHash = "";
+  private _basketWriteQueue: Promise<void> = Promise.resolve();
+  private _isBillingTaxAddressDirty = false;
+  private readonly _touchedAddressFields = new Set<string>();
+  private _scopedGeneralError: { message: string; scope: "shipping" | "payment" } | null = null;
   private _lastUpsellCountryCode = "";
   private _lastUpsellCurrency = "";
   private _expressError: string | null = null;
@@ -254,6 +259,7 @@ export class CheckoutEngine extends EventTarget {
     super();
     this._api = api;
     this._paymentHost = paymentHost ?? new PaymentHost();
+    this._paymentHost.translate = (key, fallback, ...args) => this.t(key, fallback, ...args);
     if (initial.storeKey) {
       this._paymentHost.storeKey = initial.storeKey;
     }
@@ -408,9 +414,9 @@ export class CheckoutEngine extends EventTarget {
       expressConfig: initialExpressConfig,
 
       upsells: dto.upsells ?? { inline: [], interstitial: [], orderBump: [] },
-      isInterstitialDismissed: !(dto.upsells?.interstitial ?? []).some(
-        (u) => u.products.length > 0 || Boolean(u.message?.trim()),
-      ),
+      isInterstitialDismissed:
+        !(dto.upsells?.interstitial ?? []).some((u) => u.products.length > 0 || Boolean(u.message?.trim())) ||
+        CheckoutEngine._wasInterstitialDismissedFor(dto.basket.id),
       isInlineUpsellsCollapsed: false,
       selectedUpsellVariants: {},
       addingUpsellProductId: null,
@@ -586,11 +592,34 @@ export class CheckoutEngine extends EventTarget {
     if (this._isDeferredDirectForm(method)) {
       return true;
     }
+    // The server only opens a payment session for a signed-in customer on these orders. Asking earlier just
+    // fails, so the form waits for the account (see createAccountAndContinue).
+    if (this.needsAccountBeforePayment) {
+      return false;
+    }
     return (
       isValidEmail(this._state.email) &&
       this.hasRequiredAddressForPayment &&
       this.allItemsShippable &&
       this.allShippingSelected
+    );
+  }
+
+  /** Digital goods and subscriptions belong to an account: true while one is required and nobody is signed in. */
+  public get needsAccountBeforePayment(): boolean {
+    return !this._state.isLoggedIn && (this._state.hasDigitalProducts || this.hasSubscriptionItems);
+  }
+
+  /** True when the selected method shows its form in the page and that form cannot load without an account. */
+  public get isPaymentFormWaitingForAccount(): boolean {
+    const method = this.selectedPaymentMethod;
+    return Boolean(
+      method &&
+        this.needsAccountBeforePayment &&
+        !this._state.paymentSession &&
+        !this.isZeroTotalOrder &&
+        method.integrationType !== IntegrationType.Redirect &&
+        !this._isDeferredDirectForm(method),
     );
   }
 
@@ -774,9 +803,24 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  /**
+   * Every call that writes the basket goes through this queue, one at a time. Background saves (email and
+   * address capture on blur, shipping re-quotes, payment session set-up) used to overlap whenever several
+   * fields changed at once (fast tabbing, password managers), and the server then rejected the slower
+   * write with a basket concurrency conflict. A failed write never blocks the ones behind it.
+   */
+  private _enqueueBasketWrite<T>(write: () => Promise<T>): Promise<T> {
+    const run = this._basketWriteQueue.then(write);
+    this._basketWriteQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   private async _captureEmailQuietly(email: string): Promise<void> {
     try {
-      const res = await this._api.captureEmail(email);
+      const res = await this._enqueueBasketWrite(() => this._api.captureEmail(email));
       if (res.success) {
         const isFirstCapture = !this._lastCapturedEmail;
         this._lastCapturedEmail = email;
@@ -797,8 +841,7 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ acceptsMarketing });
     const trimmedEmail = this._state.email.trim();
     if (isValidEmail(trimmedEmail)) {
-      const payload = this._buildSaveAddressesPayload(null);
-      void this._api.captureAddress(payload).catch(() => {
+      void this._enqueueBasketWrite(() => this._api.captureAddress(this._buildSaveAddressesPayload(null))).catch(() => {
         // Non-critical background persistence
       });
     }
@@ -851,8 +894,16 @@ export class CheckoutEngine extends EventTarget {
         newAccountPassword: "",
         passwordErrors: [],
         isPasswordValid: false,
+        // A "please sign in" rejection (e.g. purchase orders) is resolved by signing in.
+        paymentError: null,
       });
 
+      // Signing in can merge the member's saved basket into this one, which drops the server-side
+      // shipping selection. Re-quote first (re-applying the customer's current choice) so the
+      // selected method and the totals shown can never disagree.
+      if (this._state.requiresShipping && this._state.shippingAddress.countryCode) {
+        await this.recalculateShipping();
+      }
       await this.refreshStateFromServer();
       void this.loadSavedAddresses();
       if (this.selectedPaymentMethod?.methodAlias?.toLowerCase() === "purchaseorder") {
@@ -1027,6 +1078,7 @@ export class CheckoutEngine extends EventTarget {
   ): void {
     const current = addressType === "shipping" ? this._state.shippingAddress : this._state.billingAddress;
     const updated: AddressDto = { ...current, [field]: value };
+    this._touchedAddressFields.add(`${addressType}.${field}`);
 
     if (field === "countryCode") {
       const list = addressType === "shipping" ? this._state.shippingCountries : this._state.billingCountries;
@@ -1072,6 +1124,60 @@ export class CheckoutEngine extends EventTarget {
       void this.recalculateShipping();
     } else if (field === "postalCode" && addressType === "shipping" && this._state.requiresShipping) {
       this._schedulePostalShippingRecalc();
+    }
+
+    // With nothing to deliver, tax and the total are worked out from the billing address. Remember that it
+    // moved so the next save re-reads the totals (and the payment form is rebuilt if the amount changed).
+    if (
+      addressType === "billing" &&
+      !this._state.requiresShipping &&
+      (field === "countryCode" || field === "regionCode" || field === "postalCode")
+    ) {
+      this._isBillingTaxAddressDirty = true;
+      if (field !== "postalCode") {
+        void this.captureCurrentAddresses();
+      }
+    }
+  }
+
+  /**
+   * On-blur validation for a single address field. Only fields the shopper has actually edited are checked,
+   * so tabbing through an untouched form never produces errors; everything is validated on submit.
+   */
+  public validateAddressFieldOnBlur(addressType: "shipping" | "billing", field: keyof AddressDto): void {
+    if (!this._touchedAddressFields.has(`${addressType}.${field}`)) {
+      return;
+    }
+    const s = this._state;
+    const address = addressType === "shipping" ? s.shippingAddress : s.billingAddress;
+    const requirePhone =
+      addressType === "shipping" ? s.billingSameAsShipping && s.isBillingPhoneRequired : s.isBillingPhoneRequired;
+    const requireRegion = (addressType === "shipping" ? s.shippingRegions : s.billingRegions).length > 0;
+    const message = validateSingleAddressField(addressType, field, address, {
+      requirePhone,
+      requireRegion,
+      t: (k, fb, ...a) => this.t(k, fb, ...a),
+    });
+    // Blur only ever raises an error. Clearing happens on edit (updateAddressField), so a server-side
+    // error for a field the shopper has not changed yet is never dismissed just by tabbing away.
+    if (message) {
+      this._setError(`${addressType}.${field === "countyState" ? "regionCode" : field}`, message);
+    }
+  }
+
+  /**
+   * Section a submit-blocking general error belongs to ("shipping" or "payment"), or "" when the error is
+   * page-level. Lets the UI show the message inside the section the shopper has to act on.
+   */
+  public get generalErrorScope(): "shipping" | "payment" | "" {
+    const scoped = this._scopedGeneralError;
+    return scoped && this._state.generalError && scoped.message === this._state.generalError ? scoped.scope : "";
+  }
+
+  private _clearScopedGeneralError(scope: "shipping" | "payment"): void {
+    if (this.generalErrorScope === scope) {
+      this._scopedGeneralError = null;
+      this._patch({ generalError: "" });
     }
   }
 
@@ -1292,18 +1398,31 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
-    const hash = JSON.stringify(payload);
-    if (hash === this._lastCapturedAddressHash) {
+    if (JSON.stringify(payload) === this._lastCapturedAddressHash) {
       return;
     }
 
     try {
-      const res = await this._api.captureAddress(payload);
-      if (res.success) {
-        this._lastCapturedAddressHash = hash;
-      }
+      // The payload is built when the write actually runs, so a burst of blurs collapses into one save
+      // of the latest address instead of one request per field.
+      await this._enqueueBasketWrite(async () => {
+        const latest = this._buildSaveAddressesPayload(null);
+        const hash = JSON.stringify(latest);
+        if (hash === this._lastCapturedAddressHash) {
+          return;
+        }
+        const res = await this._api.captureAddress(latest);
+        if (res.success) {
+          this._lastCapturedAddressHash = hash;
+        }
+      });
     } catch {
       // Non-critical background persistence
+    }
+
+    if (this._isBillingTaxAddressDirty && !this._state.requiresShipping && !this._isSubmittingOrRedirecting()) {
+      this._isBillingTaxAddressDirty = false;
+      await this.refreshStateFromServer();
     }
 
     const activeMethod = this.selectedPaymentMethod;
@@ -1353,21 +1472,27 @@ export class CheckoutEngine extends EventTarget {
     });
 
     try {
-      const response = await this._api.initialize(
-        {
-          countryCode: addr.countryCode,
-          regionCode: addr.regionCode || null,
-          stateCode: addr.regionCode || null,
-          postalCode: addr.postalCode || null,
-          autoSelectShipping: true,
-          email: isValidEmail(this._state.email) ? this._state.email.trim() : null,
-          previousShippingSelections:
-            Object.keys(this._state.shippingSelections).length > 0
-              ? this._state.shippingSelections
-              : undefined,
-        },
-        controller.signal,
-      );
+      const response = await this._enqueueBasketWrite(() => {
+        // Superseded while waiting its turn: a newer re-quote is queued behind this one.
+        if (controller.signal.aborted) {
+          throw new DOMException("Shipping re-quote superseded", "AbortError");
+        }
+        return this._api.initialize(
+          {
+            countryCode: addr.countryCode,
+            regionCode: addr.regionCode || null,
+            stateCode: addr.regionCode || null,
+            postalCode: addr.postalCode || null,
+            autoSelectShipping: true,
+            email: isValidEmail(this._state.email) ? this._state.email.trim() : null,
+            previousShippingSelections:
+              Object.keys(this._state.shippingSelections).length > 0
+                ? this._state.shippingSelections
+                : undefined,
+          },
+          controller.signal,
+        );
+      });
 
       if (controller.signal.aborted || requestId !== this._shippingRequestId || this._isSubmittingOrRedirecting()) {
         return;
@@ -1477,6 +1602,11 @@ export class CheckoutEngine extends EventTarget {
       deliveryDates: nextDates,
       shippingError: null,
     });
+    // Drop the section-level submit error only once nothing in the shipping section still blocks the order
+    // (every shipment has a method, no stock or unshippable items).
+    if (!this.hasStockErrors && this.allItemsShippable && this.allShippingSelected) {
+      this._clearScopedGeneralError("shipping");
+    }
 
     await this._persistShippingSelections(nextSelections, nextDates);
 
@@ -1546,7 +1676,9 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ isApplyingGiftCard: true, giftCardError: "", giftCardSuccess: "" });
     try {
-      const response = await this._api.applyGiftCard(code, this._state.giftCardPinInput.trim() || null);
+      const response = await this._enqueueBasketWrite(() =>
+        this._api.applyGiftCard(code, this._state.giftCardPinInput.trim() || null),
+      );
       if (!response.success) {
         this._patch({
           isApplyingGiftCard: false,
@@ -1587,7 +1719,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ removingGiftCardId: giftCardId, giftCardError: "", giftCardSuccess: "" });
     try {
-      const response = await this._api.removeGiftCard(giftCardId);
+      const response = await this._enqueueBasketWrite(() => this._api.removeGiftCard(giftCardId));
       if (!response.success) {
         this._patch({
           removingGiftCardId: null,
@@ -1653,9 +1785,39 @@ export class CheckoutEngine extends EventTarget {
       const addresses = await this._api.getSavedAddresses();
       if (!this._isDisposed) {
         this._patch({ savedAddresses: addresses });
+        await this._prefillDefaultShippingAddress();
       }
     } catch {
       // Non-critical convenience enhancement
+    }
+  }
+
+  /** A signed-in customer who has not typed a delivery address yet starts from their default saved one. */
+  private async _prefillDefaultShippingAddress(): Promise<void> {
+    if (!this._state.requiresShipping) {
+      return;
+    }
+
+    const current = this._state.shippingAddress;
+    const hasStartedAddress =
+      Boolean(current.addressOne.trim() || current.townCity.trim() || current.postalCode.trim()) ||
+      [...this._touchedAddressFields].some((key) => key.startsWith("shipping."));
+    if (hasStartedAddress) {
+      return;
+    }
+
+    const defaultAddress = this._state.savedAddresses.find((saved) => {
+      const countryCode = (saved.countryCode ?? "").toUpperCase();
+      const isBillingOnly = ["1", "billing"].includes(String(saved.addressType).toLowerCase());
+      return (
+        saved.isDefault &&
+        !isBillingOnly &&
+        Boolean(saved.addressOne?.trim()) &&
+        this._state.shippingCountries.some((country) => country.code.toUpperCase() === countryCode)
+      );
+    });
+    if (defaultAddress) {
+      await this.applySavedAddress("shipping", defaultAddress.id);
     }
   }
 
@@ -1705,7 +1867,7 @@ export class CheckoutEngine extends EventTarget {
       discountWarnings: [],
     });
     try {
-      const response = await this._api.applyDiscount(code);
+      const response = await this._enqueueBasketWrite(() => this._api.applyDiscount(code));
       const warnings = (response.warnings ?? []).filter((w) => typeof w === "string" && w.trim().length > 0);
 
       if (!response.success) {
@@ -1783,7 +1945,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ removingDiscountId: discountId, discountError: "", discountSuccess: "" });
     try {
-      const response = await this._api.removeDiscount(discountId);
+      const response = await this._enqueueBasketWrite(() => this._api.removeDiscount(discountId));
       const warnings = (response.warnings ?? []).filter((w) => typeof w === "string" && w.trim().length > 0);
       if (!response.success) {
         this._patch({
@@ -1882,6 +2044,7 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
     await this._paymentHost.teardownCurrentAdapter(true);
+    this._clearScopedGeneralError("payment");
     this._patch({
       selectedSavedMethodId: saved.id,
       selectedPaymentMethodKey: "",
@@ -1907,6 +2070,7 @@ export class CheckoutEngine extends EventTarget {
     }
 
     await this._paymentHost.teardownCurrentAdapter(true);
+    this._clearScopedGeneralError("payment");
     this._patch({
       selectedSavedMethodId: null,
       selectedPaymentMethodKey: key,
@@ -1936,10 +2100,12 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
     try {
-      const updatedBasket = await this._api.selectPaymentMethod({
-        providerAlias: providerAlias ?? null,
-        methodAlias: methodAlias ?? null,
-      });
+      const updatedBasket = await this._enqueueBasketWrite(() =>
+        this._api.selectPaymentMethod({
+          providerAlias: providerAlias ?? null,
+          methodAlias: methodAlias ?? null,
+        }),
+      );
       if (updatedBasket && typeof updatedBasket.total === "number") {
         const warnings = (updatedBasket.warnings ?? []).filter(
           (w): w is string => typeof w === "string" && w.trim().length > 0,
@@ -1990,10 +2156,15 @@ export class CheckoutEngine extends EventTarget {
       ...(save ? {} : { setAsDefaultMethod: false }),
     });
 
-    // Re-init HostedFields session so Stripe / Braintree apply setup_future_usage
+    // Re-init HostedFields session so Stripe / Braintree apply setup_future_usage. Providers only accept the
+    // choice when the session is created (Stripe rejects it at confirm time), which is why the payment section
+    // asks for it above the card fields: made first, it costs the shopper nothing.
     const active = this.selectedPaymentMethod;
     if (active && active.integrationType === IntegrationType.HostedFields && this._state.paymentSession) {
       this._invalidatePaymentSessionAndScheduleReinit();
+      this.announce(
+        this.t("checkout.paymentFormReloading", "Updating the payment form. Enter your card details once it has reloaded."),
+      );
     }
   }
 
@@ -2025,7 +2196,7 @@ export class CheckoutEngine extends EventTarget {
       // Ensure email is captured when valid so backend can initialize provider customer/session cleanly
       const trimmedEmail = this._state.email.trim();
       if (isValidEmail(trimmedEmail) && trimmedEmail !== this._lastCapturedEmail) {
-        const captureRes = await this._api.captureEmail(trimmedEmail);
+        const captureRes = await this._enqueueBasketWrite(() => this._api.captureEmail(trimmedEmail));
         if (captureRes.success) {
           this._lastCapturedEmail = trimmedEmail;
         }
@@ -2044,15 +2215,17 @@ export class CheckoutEngine extends EventTarget {
         return null;
       }
 
-      const session = await this._api.initiatePayment({
-        providerAlias: method.providerAlias,
-        methodAlias: method.methodAlias || null,
-        returnUrl: getReturnUrl(),
-        cancelUrl: getCancelUrl(),
-        savePaymentMethod: this._state.savePaymentMethod,
-        acceptedTerms: this._state.acceptedTerms,
-        acceptedRecurringBilling: this._state.acceptedRecurringBilling,
-      });
+      const session = await this._enqueueBasketWrite(() =>
+        this._api.initiatePayment({
+          providerAlias: method.providerAlias,
+          methodAlias: method.methodAlias || null,
+          returnUrl: getReturnUrl(),
+          cancelUrl: getCancelUrl(),
+          savePaymentMethod: this._state.savePaymentMethod,
+          acceptedTerms: this._state.acceptedTerms,
+          acceptedRecurringBilling: this._state.acceptedRecurringBilling,
+        }),
+      );
 
       if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
         return null;
@@ -2194,6 +2367,7 @@ export class CheckoutEngine extends EventTarget {
 
   public dismissInterstitial(): void {
     this._patch({ isInterstitialDismissed: true, paymentError: null });
+    CheckoutEngine._rememberInterstitialDismissed(this._state.basket.id);
     this.announce(this.t("checkout.continuingToCheckout", "Continuing to checkout."));
 
     const activeMethod = this.selectedPaymentMethod;
@@ -2309,7 +2483,7 @@ export class CheckoutEngine extends EventTarget {
 
     this._patch({ removingLineItemId: lineItemId, generalError: "" });
     try {
-      const result = await this._api.removeLineItemFromBasket(lineItemId);
+      const result = await this._enqueueBasketWrite(() => this._api.removeLineItemFromBasket(lineItemId));
       if (!result.success) {
         this._patch({
           removingLineItemId: null,
@@ -2382,7 +2556,7 @@ export class CheckoutEngine extends EventTarget {
         ])
         .catch(() => undefined);
 
-      const addResult = await this._api.addProductToBasket(productIdToAdd, 1);
+      const addResult = await this._enqueueBasketWrite(() => this._api.addProductToBasket(productIdToAdd, 1));
       if (!addResult.success) {
         this._patch({
           addingUpsellProductId: null,
@@ -2425,7 +2599,8 @@ export class CheckoutEngine extends EventTarget {
   // Order Validation & Submission
   // =========================================================
 
-  public validateForSubmit(): boolean {
+  /** Contact, account password and address checks: everything that must be right before payment can start. */
+  private _collectContactAndAddressErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     const s = this._state;
     const translate = (k: string, fb: string, ...a: Array<string | number>): string => this.t(k, fb, ...a);
@@ -2473,7 +2648,26 @@ export class CheckoutEngine extends EventTarget {
           }),
         );
       }
+    } else {
+      Object.assign(
+        errors,
+        validateAddressFields("billing", s.billingAddress, {
+          requirePhone: s.isBillingPhoneRequired,
+          requireRegion: s.billingRegions.length > 0,
+          t: translate,
+        }),
+      );
+    }
 
+    return errors;
+  }
+
+  public validateForSubmit(): boolean {
+    const s = this._state;
+    const translate = (k: string, fb: string, ...a: Array<string | number>): string => this.t(k, fb, ...a);
+    const errors = this._collectContactAndAddressErrors();
+
+    if (s.requiresShipping) {
       for (const group of s.shippingGroups) {
         const selectedKey = s.shippingSelections[group.groupId];
         const option = group.shippingOptions.find((o) => o.selectionKey === selectedKey);
@@ -2485,15 +2679,6 @@ export class CheckoutEngine extends EventTarget {
           }
         }
       }
-    } else {
-      Object.assign(
-        errors,
-        validateAddressFields("billing", s.billingAddress, {
-          requirePhone: s.isBillingPhoneRequired,
-          requireRegion: s.billingRegions.length > 0,
-          t: translate,
-        }),
-      );
     }
 
     if (s.orderTerms.showCheckbox && s.orderTerms.checkboxRequired && !s.acceptedTerms) {
@@ -2511,30 +2696,114 @@ export class CheckoutEngine extends EventTarget {
     }
 
     let generalError = "";
+    let generalErrorScope: "shipping" | "payment" | "" = "";
     if (this.hasStockErrors) {
       generalError = this.t(
         "checkout.outOfStockSubmitError",
         "One or more items in your order are out of stock or unavailable. Please remove them to continue.",
       );
+      generalErrorScope = "shipping";
     } else if (!this.allItemsShippable) {
       generalError = this.t(
         "checkout.unshippableSubmitError",
         "One or more items cannot be shipped to your selected address.",
       );
+      generalErrorScope = "shipping";
     } else if (!this.allShippingSelected) {
       generalError = this.t(
         "checkout.selectShippingEveryShipment",
         "Please select a shipping method for every shipment.",
       );
+      generalErrorScope = "shipping";
     } else if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
-      generalError = this.t("checkout.selectPaymentMethod", "Please select a payment method.");
+      // With nothing to choose from, "please select" would be a dead end: say what is actually wrong.
+      const hasAnyMethod = this._state.paymentMethods.length > 0 || this._state.savedPaymentMethods.length > 0;
+      generalError = hasAnyMethod
+        ? this.t("checkout.selectPaymentMethod", "Please select a payment method.")
+        : this.hasSubscriptionItems
+          ? this.t(
+              "checkout.noSubscriptionPaymentMethodsAvailable",
+              "No subscription-capable payment methods are currently available for your cart. Please contact support.",
+            )
+          : this.t(
+              "checkout.noPaymentMethodsAvailable",
+              "No payment methods are currently available. Please contact support.",
+            );
+      generalErrorScope = "payment";
     }
 
+    this._scopedGeneralError = generalError && generalErrorScope ? { message: generalError, scope: generalErrorScope } : null;
     this._patch({ errors, generalError });
     return Object.keys(errors).length === 0 && !generalError;
   }
 
+  /**
+   * Account-required orders (digital goods, subscriptions) paid with a form that loads in the page: create the
+   * account first, then load the form. Without this the shopper's first "Pay" could only ever fail, because
+   * there are no card fields to fill in until the account exists.
+   */
+  public async createAccountAndContinue(): Promise<void> {
+    if (!this.isPaymentFormWaitingForAccount || this._isSubmittingOrRedirecting() || this._state.isPaymentFormInitializing) {
+      return;
+    }
+
+    const errors = this._collectContactAndAddressErrors();
+    if (Object.keys(errors).length > 0) {
+      const errorCount = Object.keys(errors).length;
+      this._patch({ errors, paymentError: null });
+      this.announce(
+        errorCount === 1
+          ? this.t("checkout.fixFormErrorSingle", "Please fix 1 form error before continuing.")
+          : this.t("checkout.fixFormErrorsPlural", "Please fix {0} form errors before continuing.", errorCount),
+      );
+      return;
+    }
+
+    this._patch({ isPaymentFormInitializing: true, paymentError: null, generalError: "" });
+    try {
+      const result = await this._enqueueBasketWrite(() =>
+        this._api.saveAddresses(this._buildSaveAddressesPayload(this._state.newAccountPassword || null)),
+      );
+      if (!result.success) {
+        this._patch({
+          isPaymentFormInitializing: false,
+          paymentError: extractDetailedError(result, this.t("checkout.saveAddressesError", "Unable to save addresses.")),
+        });
+        return;
+      }
+
+      await this.refreshStateFromServer();
+      this._patch({ isPaymentFormInitializing: false });
+      if (!this._state.isLoggedIn) {
+        this._patch({
+          paymentError: this.t(
+            "checkout.accountCreationFailed",
+            "We couldn't create an account with these details. If you already have an account, sign in above.",
+          ),
+        });
+        return;
+      }
+
+      this._patch({ newAccountPassword: "", createAccount: false });
+      this.announce(
+        this.t("checkout.accountCreatedEnterPayment", "Account created. Enter your payment details to complete your order."),
+      );
+      await this.initializeSelectedPaymentForm();
+    } catch {
+      this._patch({
+        isPaymentFormInitializing: false,
+        paymentError: this.t("checkout.saveAddressesError", "Unable to save addresses."),
+      });
+    }
+  }
+
   public async submitOrder(): Promise<void> {
+    // No card fields exist yet on an account-required order: this press creates the account and loads them.
+    if (this.isPaymentFormWaitingForAccount) {
+      await this.createAccountAndContinue();
+      return;
+    }
+
     if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
       return;
     }
@@ -2544,8 +2813,15 @@ export class CheckoutEngine extends EventTarget {
       this._paymentReinitTimer = null;
     }
 
-    if (!this.validateForSubmit()) {
-      const errorCount = Object.keys(this._state.errors).length;
+    // Validate the active DirectForm payment fields (e.g. Purchase Order number) in the same pass as the
+    // rest of the form so the shopper sees every problem at once instead of a second round of errors.
+    const paymentFieldErrorCount = this._validateActiveDirectFormFields();
+    if (!this.validateForSubmit() || paymentFieldErrorCount > 0) {
+      if (paymentFieldErrorCount > 0 && this._state.paymentError) {
+        // The inline field errors replace any message left over from a previous payment attempt.
+        this._patch({ paymentError: null });
+      }
+      const errorCount = Object.keys(this._state.errors).length + paymentFieldErrorCount;
       this.announce(
         errorCount > 0
           ? errorCount === 1
@@ -2581,8 +2857,11 @@ export class CheckoutEngine extends EventTarget {
           ? this._state.newAccountPassword
           : null;
 
-      // 1. Persist addresses (and create account if requested)
-      const addressResult = await this._api.saveAddresses(this._buildSaveAddressesPayload(passwordToCreate));
+      // 1. Persist addresses (and create account if requested). Queued so any background save still in
+      // flight finishes first; the remaining submit steps then run strictly one after another.
+      const addressResult = await this._enqueueBasketWrite(() =>
+        this._api.saveAddresses(this._buildSaveAddressesPayload(passwordToCreate)),
+      );
       if (addressResult.warnings && addressResult.warnings.length > 0) {
         this._patch({ discountWarnings: addressResult.warnings });
       }
@@ -3202,11 +3481,10 @@ export class CheckoutEngine extends EventTarget {
     const previousTotal = this._state.basket.displayTotal;
     const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
     try {
-      const response = await this._api.saveShipping({
-        selections,
-        quotedCosts: this._buildQuotedCosts(),
-        deliveryDates,
-      });
+      const quotedCosts = this._buildQuotedCosts();
+      const response = await this._enqueueBasketWrite(() =>
+        this._api.saveShipping({ selections, quotedCosts, deliveryDates }),
+      );
 
       if (!response.success) {
         this._patch({
@@ -3621,6 +3899,36 @@ export class CheckoutEngine extends EventTarget {
   }
 
   private static readonly SAVED_ATTEMPT_STORAGE_KEY = "merchello_saved_payment_attempt";
+  private static readonly INTERSTITIAL_DISMISSED_STORAGE_KEY = "merchello_interstitial_dismissed";
+
+  /** Offers the customer already skipped stay skipped for this basket when the page reloads or they come back. */
+  private static _wasInterstitialDismissedFor(basketId: string | null | undefined): boolean {
+    if (!basketId) {
+      return false;
+    }
+    try {
+      return (
+        typeof sessionStorage !== "undefined" &&
+        sessionStorage.getItem(CheckoutEngine.INTERSTITIAL_DISMISSED_STORAGE_KEY) === basketId
+      );
+    } catch {
+      // Ignore storage access errors in restricted/private contexts
+      return false;
+    }
+  }
+
+  private static _rememberInterstitialDismissed(basketId: string | null | undefined): void {
+    if (!basketId) {
+      return;
+    }
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.setItem(CheckoutEngine.INTERSTITIAL_DISMISSED_STORAGE_KEY, basketId);
+      }
+    } catch {
+      // Ignore storage write errors
+    }
+  }
 
   private _buildSavedPaymentAttemptFingerprint(savedPaymentMethodId: string): string {
     const b = this._state.basket;
@@ -3675,6 +3983,31 @@ export class CheckoutEngine extends EventTarget {
     } catch {
       // Ignore storage removal errors
     }
+  }
+
+  /**
+   * Runs client validation on the rendered DirectForm payment fields and shows inline errors.
+   * Returns the number of invalid fields (0 when no DirectForm is active).
+   */
+  private _validateActiveDirectFormFields(): number {
+    const method = this.selectedPaymentMethod;
+    const fields = this._state.paymentSession?.formFields;
+    if (
+      this.isZeroTotalOrder ||
+      !method ||
+      method.integrationType !== IntegrationType.DirectForm ||
+      !fields ||
+      fields.length === 0
+    ) {
+      return 0;
+    }
+    const validation = this._paymentHost.validateFormData(fields);
+    if (validation.isValid) {
+      this._paymentHost.clearErrors();
+      return 0;
+    }
+    this._paymentHost.displayErrors(validation.errors);
+    return Object.keys(validation.errors).length;
   }
 
   private _setError(field: string, message: string): void {

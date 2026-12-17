@@ -29,6 +29,9 @@ let elementsInstance: StripeSdkElements | null = null;
 let paymentElement: StripeSdkElement | null = null;
 let currentSession: PaymentSessionResultDto | null = null;
 let currentContainer: HTMLElement | null = null;
+// True when the card form was mounted without its own country / postcode inputs because the checkout's
+// billing address already answers them. Stripe then requires both values on every confirm call.
+let hidesBillingAddressFields = false;
 
 function waitForMountableElement(element: HTMLElement, timeoutMs = 5000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -110,7 +113,7 @@ function buildBillingDetails(options: PaymentSubmitOptions): Record<string, unkn
   const billing = options.billingAddress ?? ctx?.billingAddress;
   const email = options.email ?? ctx?.email;
 
-  if (!billing && !email) {
+  if (!billing && !email && !hidesBillingAddressFields) {
     return undefined;
   }
 
@@ -126,11 +129,37 @@ function buildBillingDetails(options: PaymentSubmitOptions): Record<string, unkn
     if (billing.region) address.state = billing.region;
     if (billing.postalCode) address.postal_code = billing.postalCode;
     if (billing.countryCode) address.country = billing.countryCode;
+    if (hidesBillingAddressFields) {
+      address.country = address.country ?? "";
+      address.postal_code = address.postal_code ?? "";
+    }
     if (Object.keys(address).length > 0) {
       details.address = address;
     }
   }
+  if (hidesBillingAddressFields && !details.address) {
+    details.address = { country: "", postal_code: "" };
+  }
   return Object.keys(details).length > 0 ? details : undefined;
+}
+
+/**
+ * The shopper has already given their billing address in the checkout, so the card form starts from it and
+ * does not ask for country / postcode a second time.
+ */
+function buildPaymentElementOptions(): Record<string, unknown> {
+  hidesBillingAddressFields = false;
+  const elementOptions: Record<string, unknown> = { layout: "tabs" };
+  const hasBillingCountry = Boolean(getCustomerContext()?.billingAddress?.countryCode);
+  const defaults = buildBillingDetails({});
+  if (defaults) {
+    elementOptions.defaultValues = { billingDetails: defaults };
+  }
+  if (hasBillingCountry) {
+    hidesBillingAddressFields = true;
+    elementOptions.fields = { billingDetails: { address: { country: "never", postalCode: "never" } } };
+  }
+  return elementOptions;
 }
 
 const stripePaymentAdapter: IMerchelloPaymentAdapter = {
@@ -167,11 +196,11 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
 
       const mountTarget = document.createElement("div");
       mountTarget.id = "stripe-payment-element";
-      mountTarget.className = "mb-3";
+      mountTarget.className = "";
 
       const errorsEl = document.createElement("div");
       errorsEl.id = "stripe-payment-errors";
-      errorsEl.className = "text-red-600 text-sm mt-2 hidden";
+      errorsEl.className = "checkout-error hidden";
       errorsEl.setAttribute("role", "alert");
 
       wrapper.appendChild(mountTarget);
@@ -182,15 +211,18 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         clientSecret,
         appearance: {
           theme: "stripe",
+          // Floating labels match the checkout's own contact / address fields.
+          labels: "floating",
           variables: getStripeThemeVariables(),
         },
       });
 
       await waitForMountableElement(mountTarget, 5000);
 
+      const paymentElementOptions = buildPaymentElementOptions();
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 2; attempt++) {
-        paymentElement = elementsInstance.create("payment", { layout: "tabs" });
+        paymentElement = elementsInstance.create("payment", paymentElementOptions);
         const readyPromise = waitForPaymentElementReady(paymentElement, 6000);
         paymentElement.mount(mountTarget);
         try {
@@ -232,9 +264,14 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
     }
     setErrorText("");
     try {
+      const tokenizeBillingDetails = buildBillingDetails({});
+      const tokenizeConfirmParams: Record<string, unknown> = { return_url: buildReturnUrl("", {}) };
+      if (tokenizeBillingDetails) {
+        tokenizeConfirmParams.payment_method_data = { billing_details: tokenizeBillingDetails };
+      }
       const { error, paymentIntent } = await stripeInstance.confirmPayment({
         elements: elementsInstance,
-        confirmParams: { return_url: buildReturnUrl("", {}) },
+        confirmParams: tokenizeConfirmParams,
         redirect: "if_required",
       });
       if (error) {
@@ -379,6 +416,7 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
       paymentElement = null;
     }
     elementsInstance = null;
+    hidesBillingAddressFields = false;
     currentSession = null;
     currentContainer = null;
   },

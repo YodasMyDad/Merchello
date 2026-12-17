@@ -31,6 +31,46 @@ const DEFAULT_METHOD_ICONS: Record<string, string> = {
   bank: `<svg class="w-6 h-6 text-gray-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h18M4 10v8m4-8v8m4-8v8m4-8v8m4-8v8M2 18h20M12 3l9 5H3l9-5z"/></svg>`,
 };
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createSvgIcon(viewBox: string, pathAttributes: Record<string, string>, isStroked: boolean): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", viewBox);
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", isStroked ? "none" : "currentColor");
+  if (isStroked) {
+    svg.setAttribute("stroke", "currentColor");
+  }
+  const path = document.createElementNS(SVG_NS, "path");
+  for (const [name, value] of Object.entries(pathAttributes)) {
+    path.setAttribute(name, value);
+  }
+  svg.appendChild(path);
+  return svg;
+}
+
+function createChevronIcon(): SVGSVGElement {
+  const svg = createSvgIcon(
+    "0 0 24 24",
+    { "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "2", d: "M19 9l-7 7-7-7" },
+    true,
+  );
+  svg.setAttribute("class", "checkout-field-chevron");
+  return svg;
+}
+
+function createErrorIcon(): SVGSVGElement {
+  return createSvgIcon(
+    "0 0 20 20",
+    {
+      "fill-rule": "evenodd",
+      "clip-rule": "evenodd",
+      d: "M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z",
+    },
+    false,
+  );
+}
+
 export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
@@ -47,6 +87,8 @@ export class PaymentHost implements PaymentHostApi {
   public invoiceId: string | null = null;
   public isProcessing = false;
   public error: string | null = null;
+  /** Localizer supplied by the checkout engine; falls back to the English literal when absent. */
+  public translate?: (key: string, fallback: string, ...args: Array<string | number>) => string;
 
   private _renderSequence = 0;
   private _callbacks: PaymentHostCallbacks;
@@ -187,35 +229,45 @@ export class PaymentHost implements PaymentHostApi {
     }
   }
 
+  private _t(key: string, fallback: string, ...args: Array<string | number>): string {
+    if (this.translate) {
+      return this.translate(key, fallback, ...args);
+    }
+    return fallback.replace(/\{(\d+)\}/g, (match, index: string) => {
+      const value = args[Number(index)];
+      return value === undefined ? match : String(value);
+    });
+  }
+
+  /**
+   * Builds DirectForm provider fields (purchase order number, bank reference, ...) with the same
+   * floating-label markup as the contact and address fields so the payment panel is visually identical.
+   */
   public createFormFields(fields: PaymentFormFieldDto[]): DocumentFragment {
     const fragment = document.createDocumentFragment();
 
-    for (const field of fields) {
+    fields.forEach((field, index) => {
       const wrapper = document.createElement("div");
-      wrapper.className = "mb-4";
+      wrapper.className = index > 0 ? "mt-3.5" : "";
+      wrapper.setAttribute("data-payment-field", field.key);
 
+      const normalizedType = (field.fieldType || "text").toLowerCase();
+      const isTextarea = normalizedType === "textarea";
+      const isSelect = normalizedType === "select" && Array.isArray(field.options);
+
+      // Same convention as the rest of checkout: required is the default, optional fields say so.
       const label = document.createElement("label");
-      label.className = "checkout-label-compact";
       label.htmlFor = field.key;
-      label.textContent = field.label;
-
-      if (field.isRequired) {
-        const star = document.createElement("span");
-        star.className = "text-red-500 ms-0.5";
-        star.setAttribute("aria-hidden", "true");
-        star.textContent = "*";
-        label.appendChild(star);
-      }
-
-      wrapper.appendChild(label);
+      label.textContent = field.isRequired
+        ? field.label
+        : `${field.label} (${this._t("checkout.optional", "optional")})`;
 
       let inputEl: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-      const normalizedType = (field.fieldType || "text").toLowerCase();
 
-      if (normalizedType === "select" && Array.isArray(field.options)) {
+      if (isSelect) {
         const select = document.createElement("select");
-        select.className = "checkout-input-compact";
-        for (const opt of field.options) {
+        select.className = "checkout-field-input";
+        for (const opt of field.options ?? []) {
           const option = document.createElement("option");
           option.value = opt.value;
           option.textContent = opt.label;
@@ -225,10 +277,10 @@ export class PaymentHost implements PaymentHostApi {
           select.appendChild(option);
         }
         inputEl = select;
-      } else if (normalizedType === "textarea") {
+      } else if (isTextarea) {
         const textarea = document.createElement("textarea");
         textarea.rows = 3;
-        textarea.className = "checkout-input-compact";
+        textarea.className = "checkout-input";
         textarea.value = field.defaultValue ?? "";
         if (field.placeholder) {
           textarea.placeholder = field.placeholder;
@@ -248,38 +300,65 @@ export class PaymentHost implements PaymentHostApi {
         } else {
           input.type = "text";
         }
-        input.className = "checkout-input-compact";
+        input.className = "checkout-field-input";
         input.value = field.defaultValue ?? "";
-        if (field.placeholder) {
-          input.placeholder = field.placeholder;
+        // The floating label rests inside the field while the placeholder is shown, so every
+        // text-like input needs one (a single space when the provider supplies none). Date inputs
+        // always show their own format, so the label must stay raised: no placeholder there.
+        if (input.type !== "date") {
+          input.placeholder = field.placeholder || " ";
         }
         inputEl = input;
       }
 
+      const descriptionId = field.description ? `${field.key}-hint` : "";
       inputEl.id = field.key;
       inputEl.name = field.key;
+      inputEl.setAttribute("aria-required", field.isRequired ? "true" : "false");
       if (field.isRequired) {
         inputEl.required = true;
       }
       inputEl.addEventListener("input", () => {
         inputEl.classList.remove("checkout-input-error");
         inputEl.removeAttribute("aria-invalid");
-        inputEl.removeAttribute("aria-describedby");
-        const existingError = wrapper.querySelector(".field-error");
-        existingError?.remove();
+        if (descriptionId) {
+          inputEl.setAttribute("aria-describedby", descriptionId);
+        } else {
+          inputEl.removeAttribute("aria-describedby");
+        }
+        wrapper.querySelector(".field-error")?.remove();
       });
 
-      wrapper.appendChild(inputEl);
+      if (descriptionId) {
+        inputEl.setAttribute("aria-describedby", descriptionId);
+      }
+
+      if (isTextarea) {
+        label.className = "checkout-label-compact";
+        wrapper.appendChild(label);
+        wrapper.appendChild(inputEl);
+      } else {
+        const fieldEl = document.createElement("div");
+        fieldEl.className = "checkout-field";
+        label.className = "checkout-field-label";
+        fieldEl.appendChild(inputEl);
+        fieldEl.appendChild(label);
+        if (isSelect) {
+          fieldEl.appendChild(createChevronIcon());
+        }
+        wrapper.appendChild(fieldEl);
+      }
 
       if (field.description) {
         const desc = document.createElement("p");
-        desc.className = "text-xs text-gray-500 mt-1";
+        desc.id = descriptionId;
+        desc.className = "checkout-field-hint";
         desc.textContent = field.description;
         wrapper.appendChild(desc);
       }
 
       fragment.appendChild(wrapper);
-    }
+    });
 
     return fragment;
   }
@@ -333,13 +412,15 @@ export class PaymentHost implements PaymentHostApi {
 
       const value = element.value.trim();
       if (field.isRequired && !value) {
-        errors[field.key] = field.validationMessage || `${field.label} is required.`;
+        errors[field.key] =
+          field.validationMessage || this._t("checkout.fieldRequired", "{0} is required.", field.label);
         isValid = false;
         continue;
       }
 
       if (value && (field.fieldType || "").toLowerCase() === "email" && !isValidEmail(value)) {
-        errors[field.key] = field.validationMessage || `Please enter a valid ${field.label.toLowerCase()}.`;
+        errors[field.key] =
+          field.validationMessage || this._t("checkout.invalidEmail", "Please enter a valid email address.");
         isValid = false;
         continue;
       }
@@ -348,7 +429,8 @@ export class PaymentHost implements PaymentHostApi {
         try {
           const regex = new RegExp(field.validationPattern);
           if (!regex.test(value)) {
-            errors[field.key] = field.validationMessage || `${field.label} is invalid.`;
+            errors[field.key] =
+              field.validationMessage || this._t("checkout.fieldInvalid", "{0} is invalid.", field.label);
             isValid = false;
           }
         } catch (regexError) {
@@ -368,15 +450,24 @@ export class PaymentHost implements PaymentHostApi {
         continue;
       }
       const errorId = `${key}-error`;
+      const fieldWrapper = element.closest<HTMLElement>("[data-payment-field]");
+      const hintId = fieldWrapper?.querySelector<HTMLElement>(".checkout-field-hint")?.id;
       element.classList.add("checkout-input-error");
       element.setAttribute("aria-invalid", "true");
-      element.setAttribute("aria-describedby", errorId);
+      element.setAttribute("aria-describedby", hintId ? `${errorId} ${hintId}` : errorId);
+      // Same presentation as renderFieldError(): icon + message, linked via aria-describedby.
+      // No role="alert" per field; the engine announces the error count once through its live region.
       const errorEl = document.createElement("p");
       errorEl.id = errorId;
-      errorEl.className = "field-error checkout-error text-xs mt-1";
-      errorEl.setAttribute("role", "alert");
-      errorEl.textContent = message;
-      element.parentElement.appendChild(errorEl);
+      errorEl.className = "field-error checkout-field-error";
+      errorEl.appendChild(createErrorIcon());
+      const text = document.createElement("span");
+      text.textContent = message;
+      errorEl.appendChild(text);
+      // Fields rendered by createFormFields(): place the error under the floating-label box.
+      // Anything else (adapter-owned markup): directly after the control itself.
+      const anchor = fieldWrapper?.querySelector(".checkout-field") ?? element;
+      anchor.insertAdjacentElement("afterend", errorEl);
     }
   }
 
@@ -389,7 +480,12 @@ export class PaymentHost implements PaymentHostApi {
     scope.querySelectorAll(".checkout-input-error").forEach((el) => {
       el.classList.remove("checkout-input-error");
       el.removeAttribute("aria-invalid");
-      el.removeAttribute("aria-describedby");
+      const hintId = el.closest("[data-payment-field]")?.querySelector(".checkout-field-hint")?.id;
+      if (hintId) {
+        el.setAttribute("aria-describedby", hintId);
+      } else {
+        el.removeAttribute("aria-describedby");
+      }
     });
   }
 

@@ -412,6 +412,114 @@ describe("Payment & Express Adapters", () => {
     );
   });
 
+  it("Stripe Payment Element starts from the checkout billing address and never asks for country / postcode again", async () => {
+    const createMock = vi.fn((_type: string, _options?: Record<string, unknown>) => {
+      const handlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+      return {
+        on: (event: string, fn: (evt: Record<string, unknown>) => void) => {
+          handlers[event] = fn;
+        },
+        mount: () => {
+          queueMicrotask(() => handlers["ready"]?.({}));
+        },
+        destroy: vi.fn(),
+      };
+    });
+    const confirmPaymentMock = vi.fn().mockResolvedValue({ paymentIntent: { id: "pi_fields_1", status: "succeeded" } });
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({ elements: vi.fn(() => ({ create: createMock })), confirmPayment: confirmPaymentMock })),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true, invoiceId: "inv-fields" }) })),
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 100,
+      top: 0,
+      left: 0,
+      bottom: 100,
+      right: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    let billingAddress: Record<string, string> | null = {
+      name: "Stella Stripe",
+      line1: "10 Card Street",
+      city: "London",
+      postalCode: "SW1A 1AA",
+      countryCode: "GB",
+      phone: "07123456789",
+    };
+    window.MerchelloPayment = {
+      getCustomerContext: () => ({ email: "stella@example.com", billingAddress }),
+    } as unknown as Window["MerchelloPayment"];
+
+    const session = {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards-elements",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_secret_fields",
+      sdkConfiguration: { publishableKey: "pk_test_fields" },
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripePaymentAdapter.render(container, session);
+
+    expect(createMock).toHaveBeenLastCalledWith("payment", {
+      layout: "tabs",
+      defaultValues: {
+        billingDetails: {
+          name: "Stella Stripe",
+          email: "stella@example.com",
+          phone: "07123456789",
+          address: { line1: "10 Card Street", city: "London", postal_code: "SW1A 1AA", country: "GB" },
+        },
+      },
+      fields: { billingDetails: { address: { country: "never", postalCode: "never" } } },
+    });
+
+    // A later correction to the billing address is what the charge is confirmed with.
+    billingAddress = { name: "Stella Stripe", line1: "77 Corrected Avenue", city: "Leeds", countryCode: "GB" };
+    await stripePaymentAdapter.submit("inv-fields", {});
+    const confirmArgs = confirmPaymentMock.mock.calls[0]?.[0] as {
+      confirmParams: {
+        setup_future_usage?: string;
+        payment_method_data: { billing_details: { address: Record<string, string> } };
+      };
+    };
+    // Stripe rejects setup_future_usage at confirm time; it is only ever set when the session is created.
+    await stripePaymentAdapter.submit("inv-fields", { savePaymentMethod: true });
+    const saveArgs = confirmPaymentMock.mock.calls[1]?.[0] as { confirmParams: { setup_future_usage?: string } };
+    expect(confirmArgs.confirmParams.setup_future_usage).toBeUndefined();
+    expect(saveArgs.confirmParams.setup_future_usage).toBeUndefined();
+    // Stripe rejects the confirm when a hidden field's key is missing, so the postcode key is always sent.
+    expect(confirmArgs.confirmParams.payment_method_data.billing_details.address).toEqual({
+      line1: "77 Corrected Avenue",
+      city: "Leeds",
+      country: "GB",
+      postal_code: "",
+    });
+    stripePaymentAdapter.teardown?.();
+
+    // Without a billing country yet, Stripe keeps its own country / postcode inputs.
+    billingAddress = null;
+    const container2 = document.createElement("div");
+    document.body.appendChild(container2);
+    await stripePaymentAdapter.render(container2, session);
+    expect(createMock).toHaveBeenLastCalledWith("payment", {
+      layout: "tabs",
+      defaultValues: { billingDetails: { email: "stella@example.com" } },
+    });
+    stripePaymentAdapter.teardown?.();
+    delete window.MerchelloPayment;
+  });
+
   it("FE-02: hosted-field adapters and DirectForm forward idempotencyKey (including WorldPay 3DS suffix)", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const okJsonResponse = (body: Record<string, unknown>) => ({

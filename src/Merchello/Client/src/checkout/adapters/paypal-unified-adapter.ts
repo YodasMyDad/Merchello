@@ -355,7 +355,7 @@ async function renderStandardButton(
 
     const errorHost = document.createElement("div");
     errorHost.id = "paypal-errors";
-    errorHost.className = "text-red-600 text-sm mt-2 hidden";
+    errorHost.className = "checkout-error hidden";
     errorHost.setAttribute("role", "alert");
 
     wrapper.appendChild(buttonHost);

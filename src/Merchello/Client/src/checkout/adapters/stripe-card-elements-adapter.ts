@@ -109,7 +109,7 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
       numberLabel.textContent = "Card number";
       const numberBox = document.createElement("div");
       numberBox.id = "stripe-card-number";
-      numberBox.className = "h-11 px-3 border border-gray-300 rounded-lg bg-white flex items-center";
+      numberBox.className = "checkout-hosted-field";
       const numberMount = document.createElement("div");
       numberMount.className = "w-full";
       numberBox.appendChild(numberMount);
@@ -125,7 +125,7 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
       expLabel.textContent = "Expiry date";
       const expBox = document.createElement("div");
       expBox.id = "stripe-card-expiry";
-      expBox.className = "h-11 px-3 border border-gray-300 rounded-lg bg-white flex items-center";
+      expBox.className = "checkout-hosted-field";
       const expMount = document.createElement("div");
       expMount.className = "w-full";
       expBox.appendChild(expMount);
@@ -138,7 +138,7 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
       cvcLabel.textContent = "Security code";
       const cvcBox = document.createElement("div");
       cvcBox.id = "stripe-card-cvc";
-      cvcBox.className = "h-11 px-3 border border-gray-300 rounded-lg bg-white flex items-center";
+      cvcBox.className = "checkout-hosted-field";
       const cvcMount = document.createElement("div");
       cvcMount.className = "w-full";
       cvcBox.appendChild(cvcMount);
@@ -166,7 +166,7 @@ const stripeCardElementsAdapter: IMerchelloPaymentAdapter = {
 
       const errorsEl = document.createElement("div");
       errorsEl.id = "stripe-errors";
-      errorsEl.className = "text-red-600 text-sm";
+      errorsEl.className = "checkout-error";
       errorsEl.setAttribute("role", "alert");
 
       wrapper.append(numberField, row, nameField, errorsEl);

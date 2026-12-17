@@ -1,6 +1,7 @@
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { CheckoutEngine } from "../engine/checkout-engine.js";
+import { renderTextField } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 const FOCUSABLE_SELECTOR =
@@ -103,13 +104,13 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
         }}
       >
         <div
-          class="relative rounded-xl p-6 max-w-sm w-full shadow-2xl"
+          class="relative rounded-2xl p-6 max-w-sm w-full shadow-2xl"
           style="background-color: var(--checkout-surface, #ffffff); color: var(--checkout-text, #111827);"
         >
           <button
             type="button"
             @click=${() => this.engine.closeForgotPasswordModal()}
-            class="absolute top-3 end-3 checkout-icon-button text-gray-400 hover:text-gray-700"
+            class="absolute top-2 end-2 checkout-icon-button text-gray-500 hover:text-gray-900"
             aria-label=${this.engine.t("checkout.close", "Close")}
           >
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -117,7 +118,7 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
             </svg>
           </button>
 
-          <h3 id="forgot-password-title" class="font-heading text-lg font-semibold mb-3">
+          <h3 id="forgot-password-title" class="font-heading text-xl font-semibold mb-2 pe-10">
             ${this.engine.t("checkout.resetPassword", "Reset Password")}
           </h3>
 
@@ -139,8 +140,8 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
                       </svg>
                     </div>
-                    <p class="text-sm font-medium">${this.engine.t("checkout.checkYourEmail", "Check your email")}</p>
-                    <p class="text-xs text-gray-600 mt-1 mb-4">
+                    <p class="text-base font-semibold">${this.engine.t("checkout.checkYourEmail", "Check your email")}</p>
+                    <p class="text-sm text-gray-600 mt-1 mb-5">
                       ${this.engine.t("checkout.resetLinkSentPrefix", "If an account exists for")}
                       <strong class="font-medium">${s.email}</strong>,
                       ${this.engine.t("checkout.resetLinkSentSuffix", "a password reset link is on its way.")}
@@ -148,7 +149,7 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
                     <button
                       type="button"
                       @click=${() => this.engine.closeForgotPasswordModal()}
-                      class="checkout-button-secondary text-sm py-2 px-5"
+                      class="checkout-button-secondary w-full"
                     >
                       ${this.engine.t("checkout.close", "Close")}
                     </button>
@@ -159,32 +160,30 @@ export class MerchelloForgotPasswordModalElement extends LightDomElement {
                     ${this.engine.t("checkout.resetPasswordPrompt", "We'll send a password reset link to your email address.")}
                   </p>
                   <div class="mb-4">
-                    <label for="forgot-password-email" class="checkout-label-compact">
-                      ${this.engine.t("checkout.email", "Email")}
-                    </label>
-                    <input
-                      id="forgot-password-email"
-                      type="email"
-                      .value=${s.email}
-                      disabled
-                      class="checkout-input-compact bg-gray-50 cursor-not-allowed"
-                    />
+                    ${renderTextField({
+                      id: "forgot-password-email",
+                      label: this.engine.t("checkout.email", "Email"),
+                      type: "email",
+                      value: s.email,
+                      isDisabled: true,
+                      onInput: () => undefined,
+                    })}
                   </div>
                   ${s.forgotPasswordError
-                    ? html`<p role="alert" class="text-xs text-red-600 mb-3">${s.forgotPasswordError}</p>`
+                    ? html`<p role="alert" class="checkout-error mb-4 -mt-1">${s.forgotPasswordError}</p>`
                     : nothing}
-                  <div class="flex gap-2.5">
+                  <div class="flex flex-col-reverse sm:flex-row gap-2.5">
                     <button
                       type="button"
                       @click=${() => this.engine.closeForgotPasswordModal()}
-                      class="flex-1 checkout-button-secondary text-sm py-2 px-4"
+                      class="flex-1 checkout-button-secondary"
                     >
                       ${this.engine.t("checkout.cancel", "Cancel")}
                     </button>
                     <button
                       type="button"
                       @click=${() => void this.engine.sendForgotPasswordEmail()}
-                      class="flex-1 checkout-button-primary text-sm py-2 px-4"
+                      class="flex-1 checkout-button-primary"
                     >
                       ${this.engine.t("checkout.sendResetLink", "Send reset link")}
                     </button>

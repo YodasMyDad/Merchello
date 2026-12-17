@@ -537,7 +537,7 @@ const shopPayPaymentAdapter: IMerchelloPaymentAdapter = {
 
       const errorHost = document.createElement("div");
       errorHost.id = "shoppay-errors";
-      errorHost.className = "text-red-600 text-sm mt-2 hidden";
+      errorHost.className = "checkout-error hidden";
       errorHost.setAttribute("role", "alert");
 
       wrapper.appendChild(buttonHost);

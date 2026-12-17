@@ -1,5 +1,5 @@
 import type { AddressDto } from "../types/checkout.types.js";
-import type { CheckoutTranslator } from "./formatting.js";
+import { getPostalCodeLabel, getRegionLabel, type CheckoutTranslator } from "./formatting.js";
 
 const defaultTranslate: CheckoutTranslator = (_key, fallback) => fallback;
 
@@ -108,11 +108,21 @@ export function validateAddressFields(
   if (!address.townCity?.trim()) {
     errors[`${prefix}.townCity`] = t("checkout.cityRequired", "City is required.");
   }
+  // Region and postal messages name the field exactly as it is labelled for the selected country
+  // (County / State / Province, Postcode / ZIP code / Eircode) so the error never contradicts the label.
   if (options.requireRegion && !address.regionCode?.trim() && !address.countyState?.trim()) {
-    errors[`${prefix}.regionCode`] = t("checkout.regionRequired", "State or region is required.");
+    errors[`${prefix}.regionCode`] = t(
+      "checkout.fieldRequired",
+      "{0} is required.",
+      getRegionLabel(address.countryCode, t),
+    );
   }
   if (isPostalCodeRequired(address.countryCode) && !address.postalCode?.trim()) {
-    errors[`${prefix}.postalCode`] = t("checkout.postalCodeRequired", "Postal code is required.");
+    errors[`${prefix}.postalCode`] = t(
+      "checkout.fieldRequired",
+      "{0} is required.",
+      getPostalCodeLabel(address.countryCode, t),
+    );
   }
   if (options.requirePhone && !address.phone?.trim()) {
     errors[`${prefix}.phone`] = t("checkout.phoneRequired", "Phone number is required.");
@@ -121,6 +131,20 @@ export function validateAddressFields(
   }
 
   return errors;
+}
+
+/**
+ * Validates one address field in isolation (used for on-blur validation of fields the shopper has edited).
+ * Returns the error message, or undefined when the field is valid.
+ */
+export function validateSingleAddressField(
+  prefix: "shipping" | "billing",
+  field: keyof AddressDto,
+  address: AddressDto,
+  options: { requirePhone: boolean; requireRegion: boolean; t?: CheckoutTranslator },
+): string | undefined {
+  const errorField = field === "countyState" ? "regionCode" : field;
+  return validateAddressFields(prefix, address, options)[`${prefix}.${errorField}`];
 }
 
 export function hasCompleteAddress(

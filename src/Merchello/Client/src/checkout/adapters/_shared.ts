@@ -429,7 +429,7 @@ export async function fetchWithTimeout(
 export function renderAdapterError(container: HTMLElement, message: string): void {
   container.replaceChildren();
   const wrapper = document.createElement("div");
-  wrapper.className = "text-red-700 text-sm p-4 bg-red-50 border border-red-200 rounded-lg";
+  wrapper.className = "checkout-notice checkout-notice--error block";
   wrapper.setAttribute("role", "alert");
 
   const title = document.createElement("p");

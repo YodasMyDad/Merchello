@@ -5,6 +5,7 @@ import { IntegrationType, PaymentHost } from "./engine/payment-host.js";
 import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
 import { buildUpsellElementStyle } from "./utils/security.js";
 import "./components/merchello-address-form.js";
+import "./components/merchello-billing-section.js";
 import "./components/merchello-checkout.js";
 import "./components/merchello-order-summary.js";
 import "./components/merchello-password-reset.js";
@@ -12,6 +13,7 @@ import "./components/merchello-payment-return.js";
 import "./components/merchello-payment-section.js";
 import "./components/merchello-shipping-section.js";
 import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
+import type { MerchelloBillingSectionElement } from "./components/merchello-billing-section.js";
 import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
 import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
 import type { MerchelloPasswordResetElement } from "./components/merchello-password-reset.js";
@@ -267,16 +269,29 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(el.textContent).toContain("Postcode");
   });
 
-  it("renders saved payment methods, billing address toggle, and clickable terms button in <merchello-payment-section>", async () => {
+  it("renders saved payment methods and clickable terms button in <merchello-payment-section>, with no billing block", async () => {
     const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
     const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
     el.engine = engine;
     document.body.appendChild(el);
     await el.updateComplete;
 
-    expect(el.textContent).toContain("Saved payment methods");
-    expect(el.textContent).toContain("Visa ending in 4242");
-    expect(el.textContent).toContain("Use shipping address as billing address");
+    // Saved cards and standard methods share one choice list (single radio group), so there is exactly
+    // one way to pick how to pay.
+    const choiceGroup = el.querySelector<HTMLElement>(".checkout-choice-group");
+    expect(choiceGroup).not.toBeNull();
+    expect(choiceGroup?.textContent).toContain("Visa ending in 4242");
+    const radioNames = new Set(
+      Array.from(choiceGroup?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []).map((r) => r.name),
+    );
+    expect(radioNames.size).toBe(1);
+    // Billing is its own section ahead of payment: nothing address-related sits between the card form and Pay.
+    expect(el.textContent).not.toContain("Use shipping address as billing address");
+    expect(el.querySelector("merchello-address-form")).toBeNull();
+
+    // The pay button lives in the form flow at every breakpoint (type=submit, full-width CTA).
+    const payButton = el.querySelector<HTMLButtonElement>("button.checkout-button-cta");
+    expect(payButton?.type).toBe("submit");
 
     const termsButton = Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Terms");
     expect(termsButton).not.toBeUndefined();
@@ -483,8 +498,10 @@ describe("Light-DOM Lit Checkout Components", () => {
 
     const leftColumn = grid?.querySelector<HTMLElement>(".lg\\:col-span-7");
     expect(leftColumn).not.toBeNull();
-    expect(leftColumn?.classList.contains("pb-32")).toBe(true);
-    expect(leftColumn?.classList.contains("lg:pb-10")).toBe(true);
+    expect(leftColumn?.classList.contains("pb-12")).toBe(true);
+    // No fixed mobile action bar: the form column needs no reserved dead space beneath it.
+    expect(leftColumn?.classList.contains("pb-32")).toBe(false);
+    expect(el.querySelector(".checkout-sticky-actions")).toBeNull();
   });
 
   it("Phase 1 (P2-04): merchello-contact-section renders accessible double opt-in hint when enabled and checked", async () => {
@@ -518,5 +535,243 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(hint).not.toBeNull();
     expect(hint?.textContent).toContain("confirmation link");
     expect(checkbox?.getAttribute("aria-describedby")).toBe("checkout-marketing-double-optin-hint");
+  });
+
+  it("keeps the payment form host a positioned flex item and wraps any mounted provider form in the panel", async () => {
+    const engine = new CheckoutEngine(
+      makePayload({ isLoggedIn: false, savedPaymentMethods: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const container = el.querySelector<HTMLElement>("#payment-form-container");
+    expect(container).not.toBeNull();
+    // `display: contents` would drop the CSS order and let SDK hosts jump under the first method row
+    expect(container?.classList.contains("contents")).toBe(false);
+    expect(container?.style.order).toBe("1");
+
+    // A provider form that is still mounted (session being refreshed) must stay inside the panel
+    el.querySelector<HTMLElement>("#hosted-fields-container")?.appendChild(document.createElement("iframe"));
+    el.requestUpdate();
+    await el.updateComplete;
+    const refreshed = el.querySelector<HTMLElement>("#payment-form-container");
+    expect(refreshed?.classList.contains("checkout-choice-panel")).toBe(true);
+    expect(refreshed?.classList.contains("checkout-choice-panel-idle")).toBe(false);
+    expect(refreshed?.style.order).toBe("1");
+  });
+
+  it("asks for the billing address before payment: a toggle for delivered orders, the full form for digital-only", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const billing = document.createElement("merchello-billing-section") as MerchelloBillingSectionElement;
+    billing.engine = engine;
+    document.body.appendChild(billing);
+    await billing.updateComplete;
+
+    expect(billing.querySelector("h2")?.textContent?.trim()).toBe("Billing address");
+    const toggle = billing.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.checked).toBe(true);
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(billing.querySelector("merchello-address-form")).toBeNull();
+
+    vi.spyOn(CheckoutApiClient.prototype, "captureAddress").mockResolvedValue({ success: true });
+    engine.setBillingSameAsShipping(false);
+    billing.requestUpdate();
+    await billing.updateComplete;
+    expect(billing.querySelector<HTMLInputElement>('input[type="checkbox"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(billing.querySelector("#checkout-billing-address-panel merchello-address-form")).not.toBeNull();
+    billing.remove();
+
+    // Digital-only: no delivery address exists, so the billing form is always shown and has no toggle
+    const digitalEngine = new CheckoutEngine(
+      makePayload({ hasDigitalProducts: true, requiresShipping: false, isDigitalOnly: true, shippingGroups: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    vi.spyOn(digitalEngine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const digitalBilling = document.createElement("merchello-billing-section") as MerchelloBillingSectionElement;
+    digitalBilling.engine = digitalEngine;
+    document.body.appendChild(digitalBilling);
+    await digitalBilling.updateComplete;
+    expect(digitalBilling.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(digitalBilling.querySelector("merchello-address-form")).not.toBeNull();
+  });
+
+  it("orders the sections by what depends on what: addresses first, then payment", async () => {
+    const order = (root: HTMLElement): string[] =>
+      Array.from(
+        root.querySelectorAll(
+          "merchello-contact-section, #checkout-delivery-heading, merchello-shipping-section, merchello-billing-section, merchello-payment-section",
+        ),
+      ).map((node) => (node.id === "checkout-delivery-heading" ? "delivery" : node.tagName.toLowerCase().replace("merchello-", "")));
+
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+    expect(order(el)).toEqual(["contact-section", "delivery", "shipping-section", "billing-section", "payment-section"]);
+    el.remove();
+
+    const digitalEngine = new CheckoutEngine(
+      makePayload({ hasDigitalProducts: true, requiresShipping: false, isDigitalOnly: true, shippingGroups: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    vi.spyOn(digitalEngine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const digitalEl = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    digitalEl.engine = digitalEngine;
+    document.body.appendChild(digitalEl);
+    await digitalEl.updateComplete;
+    expect(order(digitalEl)).toEqual(["contact-section", "billing-section", "shipping-section", "payment-section"]);
+  });
+
+  it("states a lone shipping method instead of offering it as a radio, and keeps radios when there is a choice", async () => {
+    const engine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-shipping-section") as MerchelloShippingSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const loneGroup = el.querySelector<HTMLElement>(".checkout-choice-group");
+    expect(loneGroup?.getAttribute("role")).toBe("group");
+    expect(loneGroup?.querySelector('input[type="radio"]')).toBeNull();
+    const loneRow = loneGroup?.querySelector<HTMLElement>(".checkout-choice");
+    expect(loneRow?.tagName).toBe("DIV");
+    expect(loneRow?.classList.contains("checkout-choice--static")).toBe(true);
+    expect(loneRow?.classList.contains("checkout-choice--selected")).toBe(false);
+    expect(loneRow?.textContent).toContain("Scheduled Courier");
+    expect(loneRow?.textContent).toContain("$5.00");
+    // Its delivery date panel still hangs beneath the stated method
+    expect(loneGroup?.querySelector("input[type='date']")).not.toBeNull();
+
+    const base = makePayload().state.shippingGroups[0];
+    const twoOptionEngine = new CheckoutEngine(
+      makePayload({
+        shippingGroups: [
+          {
+            ...base,
+            shippingOptions: [
+              ...base.shippingOptions,
+              { ...base.shippingOptions[0], id: "opt-2", name: "Express", selectionKey: "so:opt-2", cost: 9, formattedCost: "$9.00" },
+            ],
+          },
+        ],
+      }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    el.engine = twoOptionEngine;
+    await el.updateComplete;
+    const choiceGroup = el.querySelector<HTMLElement>(".checkout-choice-group");
+    expect(choiceGroup?.getAttribute("role")).toBe("radiogroup");
+    expect(choiceGroup?.querySelectorAll('input[type="radio"]').length).toBe(2);
+    expect(choiceGroup?.querySelector(".checkout-choice--static")).toBeNull();
+    expect(choiceGroup?.querySelector(".checkout-choice--selected")?.textContent).toContain("Scheduled Courier");
+
+    // A lone method that is not the active selection stays a radio so it can always be chosen
+    const unselectedEngine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    (unselectedEngine as unknown as { _patch(patch: Record<string, unknown>): void })._patch({ shippingSelections: {} });
+    el.engine = unselectedEngine;
+    await el.updateComplete;
+    expect(unselectedEngine.allShippingSelected).toBe(false);
+    expect(el.querySelectorAll('.checkout-choice-group input[type="radio"]').length).toBe(1);
+    expect(el.querySelector(".checkout-choice--static")).toBeNull();
+  });
+
+  it("states a lone payment method instead of offering it as a radio, with its form panel still attached", async () => {
+    const engine = new CheckoutEngine(
+      makePayload({ isLoggedIn: false, savedPaymentMethods: [] }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const group = el.querySelector<HTMLElement>(".checkout-choice-group");
+    expect(group?.getAttribute("role")).toBe("group");
+    expect(group?.querySelector('input[type="radio"]')).toBeNull();
+    const row = group?.querySelector<HTMLElement>(".checkout-choice");
+    expect(row?.tagName).toBe("DIV");
+    expect(row?.classList.contains("checkout-choice--static")).toBe(true);
+    expect(row?.classList.contains("checkout-choice--selected")).toBe(false);
+    expect(row?.textContent).toContain("Credit Card");
+    expect(row?.style.order).toBe("0");
+    expect(group?.querySelector<HTMLElement>("#payment-form-container")?.style.order).toBe("1");
+
+    // Saved card + standard method = a real choice: both stay radios in one group
+    const choiceEngine = new CheckoutEngine(makePayload(), new CheckoutApiClient(), new PaymentHost());
+    vi.spyOn(choiceEngine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    el.engine = choiceEngine;
+    await el.updateComplete;
+    const choiceGroup = el.querySelector<HTMLElement>(".checkout-choice-group");
+    expect(choiceGroup?.getAttribute("role")).toBe("radiogroup");
+    expect(choiceGroup?.querySelectorAll('input[type="radio"]').length).toBe(2);
+    expect(choiceGroup?.querySelector(".checkout-choice--static")).toBeNull();
+  });
+
+  it("offers a retry and hides the save-card option when the provider form failed to load", async () => {
+    const engine = new CheckoutEngine(makePayload({ savedPaymentMethods: [] }), new CheckoutApiClient(), new PaymentHost());
+    const initialize = vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    vi.spyOn(engine, "canInitializePaymentForm").mockReturnValue(true);
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    (engine as unknown as { _patch(patch: Record<string, unknown>): void })._patch({
+      paymentError: "Payment provider 'stripe' is not available.",
+      paymentSession: null,
+      isPaymentFormInitializing: false,
+    });
+    el.requestUpdate();
+    await el.updateComplete;
+
+    expect(el.textContent).toContain("Payment provider 'stripe' is not available.");
+    // No card form on screen, so nothing to save and no empty panel under the method
+    expect(el.textContent).not.toContain("Save payment method");
+    expect(el.querySelector("#payment-form-container")?.classList.contains("checkout-choice-panel-idle")).toBe(true);
+
+    const retry = Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Try again");
+    expect(retry).not.toBeUndefined();
+    initialize.mockClear();
+    retry?.click();
+    expect(initialize).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps focus in the payment section when the account step gives way to the card form", async () => {
+    const engine = new CheckoutEngine(makePayload({ savedPaymentMethods: [] }), new CheckoutApiClient(), new PaymentHost());
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    const canInitialize = vi.spyOn(engine, "canInitializePaymentForm").mockReturnValue(false);
+    const waitingForAccount = vi.spyOn(engine, "isPaymentFormWaitingForAccount", "get").mockReturnValue(true);
+    const el = document.createElement("merchello-payment-section") as MerchelloPaymentSectionElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const accountButton = el.querySelector<HTMLButtonElement>("[data-payment-account-continue]");
+    expect(accountButton?.type).toBe("submit");
+    expect(el.textContent).toContain("This order needs an account.");
+    accountButton?.focus();
+    expect(document.activeElement).toBe(accountButton);
+
+    // Account created: the prompt is replaced by the provider form
+    waitingForAccount.mockReturnValue(false);
+    canInitialize.mockReturnValue(true);
+    el.requestUpdate();
+    await el.updateComplete;
+
+    expect(el.querySelector("[data-payment-account-continue]")).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(el.contains(document.activeElement)).toBe(true);
   });
 });

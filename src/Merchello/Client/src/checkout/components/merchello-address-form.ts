@@ -4,6 +4,7 @@ import type { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { AddressDto } from "../types/checkout.types.js";
 import { getPostalCodeLabel, getRegionLabel } from "../utils/formatting.js";
 import { isPostalCodeRequired } from "../utils/validation.js";
+import { renderSelectField, renderTextField, spinnerIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 @customElement("merchello-address-form")
@@ -31,7 +32,8 @@ export class MerchelloAddressFormElement extends LightDomElement {
     this.engine.updateAddressField(this.addressType, field, value);
   }
 
-  private _onFieldBlur(): void {
+  private _onFieldBlur(field: keyof AddressDto): void {
+    this.engine.validateAddressFieldOnBlur(this.addressType, field);
     void this.engine.captureCurrentAddresses();
   }
 
@@ -67,36 +69,29 @@ export class MerchelloAddressFormElement extends LightDomElement {
     const countries = prefix === "shipping" ? s.shippingCountries : s.billingCountries;
     const regions = prefix === "shipping" ? s.shippingRegions : s.billingRegions;
     const isLoadingRegions = prefix === "shipping" ? s.isLoadingShippingRegions : s.isLoadingBillingRegions;
-    const lookup = prefix === "shipping" ? s.shippingLookup : s.billingLookup;
     const showLookup = this._isLookupSupported(addr.countryCode);
 
-    const autocompleteSection = prefix === "shipping" ? "shipping" : "billing";
+    const section = prefix === "shipping" ? "shipping" : "billing";
     const err = (field: string): string | undefined => s.errors[`${prefix}.${field}`];
-    const postalRequired = isPostalCodeRequired(addr.countryCode);
     const translate = (k: string, fb: string, ...a: Array<string | number>): string => this.engine.t(k, fb, ...a);
+    const optional = this.engine.t("checkout.optional", "optional");
     const regionLabel = getRegionLabel(addr.countryCode, translate);
     const postalLabel = getPostalCodeLabel(addr.countryCode, translate);
-    const activeDescendantId =
-      lookup.isOpen && lookup.activeIndex >= 0 ? `${prefix}-lookup-opt-${lookup.activeIndex}` : nothing;
 
     return html`
       <div class="space-y-3">
-        <!-- Country / Region FIRST (Shopify Delivery-first pattern) -->
-        <div>
-          <label for="${prefix}-country" class="checkout-label-compact">
-            ${this.engine.t("checkout.countryRegion", "Country / Region")} <span class="text-red-500" aria-hidden="true">*</span>
-          </label>
-          <select
-            id="${prefix}-country"
-            name="${prefix}Country"
-            autocomplete="${autocompleteSection} country"
-            .value=${addr.countryCode}
-            @change=${(e: Event) => this._onFieldInput("countryCode", e)}
-            @blur=${() => this._onFieldBlur()}
-            aria-invalid=${err("countryCode") ? "true" : "false"}
-            aria-describedby=${err("countryCode") ? `${prefix}-countryCode-error` : nothing}
-            class="checkout-input-compact ${err("countryCode") ? "checkout-input-error" : ""}"
-          >
+        <!-- Country / Region first: it drives region lists, postal rules, address lookup and shipping rates -->
+        ${renderSelectField({
+          id: `${prefix}-country`,
+          name: `${prefix}Country`,
+          label: this.engine.t("checkout.countryRegion", "Country / Region"),
+          value: addr.countryCode,
+          autocomplete: `${section} country`,
+          isRequired: true,
+          error: err("countryCode"),
+          onChange: (e: Event) => this._onFieldInput("countryCode", e),
+          onBlur: () => this._onFieldBlur("countryCode"),
+          options: html`
             <option value="">${this.engine.t("checkout.selectCountry", "Select country")}</option>
             ${countries.map(
               (c) => html`
@@ -105,278 +100,239 @@ export class MerchelloAddressFormElement extends LightDomElement {
                 </option>
               `,
             )}
-          </select>
-          ${err("countryCode") ? html`<p id="${prefix}-countryCode-error" role="alert" class="checkout-error text-xs">${err("countryCode")}</p>` : nothing}
+          `,
+        })}
+
+        ${renderTextField({
+          id: `${prefix}-name`,
+          name: `${prefix}Name`,
+          label: this.engine.t("checkout.fullName", "Full name"),
+          value: addr.name,
+          autocomplete: `${section} name`,
+          autocapitalize: "words",
+          spellcheck: false,
+          enterkeyhint: "next",
+          isRequired: true,
+          error: err("name"),
+          onInput: (e: Event) => this._onFieldInput("name", e),
+          onBlur: () => this._onFieldBlur("name"),
+        })}
+
+        ${renderTextField({
+          id: `${prefix}-company`,
+          name: `${prefix}Company`,
+          label: this.engine.t("checkout.company", "Company"),
+          optionalText: optional,
+          value: addr.company,
+          autocomplete: `${section} organization`,
+          autocapitalize: "words",
+          enterkeyhint: "next",
+          onInput: (e: Event) => this._onFieldInput("company", e),
+          onBlur: () => this._onFieldBlur("company"),
+        })}
+
+        ${showLookup ? this._renderLookup() : nothing}
+
+        ${renderTextField({
+          id: `${prefix}-address-one`,
+          name: `${prefix}AddressOne`,
+          label: this.engine.t("checkout.address", "Address"),
+          value: addr.addressOne,
+          autocomplete: `${section} address-line1`,
+          autocapitalize: "words",
+          spellcheck: false,
+          enterkeyhint: "next",
+          isRequired: true,
+          error: err("addressOne"),
+          onInput: (e: Event) => this._onFieldInput("addressOne", e),
+          onBlur: () => this._onFieldBlur("addressOne"),
+        })}
+
+        ${renderTextField({
+          id: `${prefix}-address-two`,
+          name: `${prefix}AddressTwo`,
+          label: this.engine.t("checkout.addressLine2", "Apartment, suite, etc."),
+          optionalText: optional,
+          value: addr.addressTwo,
+          autocomplete: `${section} address-line2`,
+          autocapitalize: "words",
+          spellcheck: false,
+          enterkeyhint: "next",
+          onInput: (e: Event) => this._onFieldInput("addressTwo", e),
+          onBlur: () => this._onFieldBlur("addressTwo"),
+        })}
+
+        <!-- City takes the full row on phones; region + postal code share the next row -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div class="col-span-2 sm:col-span-1">
+            ${renderTextField({
+              id: `${prefix}-city`,
+              name: `${prefix}City`,
+              label: this.engine.t("checkout.city", "City"),
+              value: addr.townCity,
+              autocomplete: `${section} address-level2`,
+              autocapitalize: "words",
+              spellcheck: false,
+              enterkeyhint: "next",
+              isRequired: true,
+              error: err("townCity"),
+              onInput: (e: Event) => this._onFieldInput("townCity", e),
+              onBlur: () => this._onFieldBlur("townCity"),
+            })}
+          </div>
+
+          ${regions.length > 0
+            ? renderSelectField({
+                id: `${prefix}-region`,
+                name: `${prefix}Region`,
+                label: regionLabel,
+                value: addr.regionCode,
+                autocomplete: `${section} address-level1`,
+                isRequired: true,
+                isDisabled: isLoadingRegions,
+                error: err("regionCode"),
+                onChange: (e: Event) => this._onFieldInput("regionCode", e),
+                onBlur: () => this._onFieldBlur("regionCode"),
+                options: html`
+                  <option value="">${this.engine.t("checkout.selectRegion", "Select {0}", regionLabel.toLowerCase())}</option>
+                  ${regions.map(
+                    (r) => html`
+                      <option value=${r.regionCode} ?selected=${r.regionCode.toUpperCase() === addr.regionCode.toUpperCase()}>
+                        ${r.name}
+                      </option>
+                    `,
+                  )}
+                `,
+              })
+            : renderTextField({
+                id: `${prefix}-region`,
+                name: `${prefix}Region`,
+                label: regionLabel,
+                optionalText: optional,
+                value: addr.countyState,
+                autocomplete: `${section} address-level1`,
+                autocapitalize: "words",
+                spellcheck: false,
+                enterkeyhint: "next",
+                error: err("regionCode"),
+                onInput: (e: Event) => this._onFieldInput("countyState", e),
+                onBlur: () => this._onFieldBlur("countyState"),
+              })}
+
+          ${renderTextField({
+            id: `${prefix}-postal`,
+            name: `${prefix}PostalCode`,
+            label: postalLabel,
+            optionalText: optional,
+            value: addr.postalCode,
+            autocomplete: `${section} postal-code`,
+            autocapitalize: "characters",
+            spellcheck: false,
+            enterkeyhint: "next",
+            isRequired: isPostalCodeRequired(addr.countryCode),
+            error: err("postalCode"),
+            onInput: (e: Event) => this._onFieldInput("postalCode", e),
+            onBlur: () => this._onFieldBlur("postalCode"),
+          })}
         </div>
 
-        <!-- Full Name -->
-        <div>
-          <label for="${prefix}-name" class="checkout-label-compact">
-            ${this.engine.t("checkout.fullName", "Full name")} <span class="text-red-500" aria-hidden="true">*</span>
-          </label>
+        ${renderTextField({
+          id: `${prefix}-phone`,
+          name: `${prefix}Phone`,
+          type: "tel",
+          label: this.engine.t("checkout.phone", "Phone"),
+          optionalText: this.engine.t("checkout.phoneOptionalDelivery", "optional, for delivery updates"),
+          value: addr.phone,
+          autocomplete: `${section} tel`,
+          inputmode: "tel",
+          enterkeyhint: "next",
+          isRequired: this.requirePhone,
+          error: err("phone"),
+          onInput: (e: Event) => this._onFieldInput("phone", e),
+          onBlur: () => this._onFieldBlur("phone"),
+        })}
+      </div>
+    `;
+  }
+
+  /** Address lookup autocomplete (combobox) shown when a lookup provider supports the selected country. */
+  private _renderLookup(): TemplateResult {
+    const s = this.engine.state;
+    const prefix = this.addressType;
+    const lookup = prefix === "shipping" ? s.shippingLookup : s.billingLookup;
+    const activeDescendantId =
+      lookup.isOpen && lookup.activeIndex >= 0 ? `${prefix}-lookup-opt-${lookup.activeIndex}` : nothing;
+
+    return html`
+      <div class="relative">
+        <div class="checkout-field">
           <input
-            id="${prefix}-name"
-            name="${prefix}Name"
+            id="${prefix}-lookup"
             type="text"
-            autocomplete="${autocompleteSection} name"
-            .value=${addr.name}
-            @input=${(e: Event) => this._onFieldInput("name", e)}
-            @blur=${() => this._onFieldBlur()}
-            placeholder=${this.engine.t("checkout.fullName", "Full name")}
-            aria-invalid=${err("name") ? "true" : "false"}
-            aria-describedby=${err("name") ? `${prefix}-name-error` : nothing}
-            class="checkout-input-compact ${err("name") ? "checkout-input-error" : ""}"
+            role="combobox"
+            autocomplete="off"
+            spellcheck="false"
+            aria-autocomplete="list"
+            aria-expanded=${lookup.isOpen ? "true" : "false"}
+            aria-controls="${prefix}-lookup-list"
+            aria-activedescendant=${activeDescendantId}
+            aria-describedby=${lookup.error ? `${prefix}-lookup-hint` : nothing}
+            .value=${lookup.query}
+            @input=${(e: Event) => this.engine.onAddressLookupInput(prefix, (e.target as HTMLInputElement).value)}
+            @keydown=${(e: KeyboardEvent) => this._onLookupKeydown(e)}
+            @blur=${() => window.setTimeout(() => this.engine.setAddressLookupOpen(prefix, false), 150)}
+            placeholder=${this.engine.t("checkout.addressLookupPlaceholder", "Start typing your address or postcode...")}
+            class="checkout-field-input checkout-field-input--trailing"
           />
-          ${err("name") ? html`<p id="${prefix}-name-error" role="alert" class="checkout-error text-xs">${err("name")}</p>` : nothing}
-        </div>
-
-        <!-- Company (Optional) -->
-        <div>
-          <label for="${prefix}-company" class="checkout-label-compact">
-            ${this.engine.t("checkout.company", "Company")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>
+          <label for="${prefix}-lookup" class="checkout-field-label">
+            ${this.engine.t("checkout.addressSearch", "Address search")}
+            (${this.engine.t("checkout.quickFill", "quick fill")})
           </label>
-          <input
-            id="${prefix}-company"
-            name="${prefix}Company"
-            type="text"
-            autocomplete="${autocompleteSection} organization"
-            .value=${addr.company}
-            @input=${(e: Event) => this._onFieldInput("company", e)}
-            @blur=${() => this._onFieldBlur()}
-            placeholder=${this.engine.t("checkout.companyName", "Company name")}
-            class="checkout-input-compact"
-          />
+          <div class="checkout-field-trailing pe-1.5 text-gray-500" aria-hidden="true">
+            ${lookup.isLoading
+              ? spinnerIcon("h-4 w-4")
+              : html`
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"></path>
+                  </svg>
+                `}
+          </div>
         </div>
 
-        <!-- Address Lookup Autocomplete (when enabled for selected country) -->
-        ${showLookup
+        ${lookup.isOpen && lookup.suggestions.length > 0
           ? html`
-              <div class="relative">
-                <label for="${prefix}-lookup" class="checkout-label-compact">
-                  ${this.engine.t("checkout.addressSearch", "Address search")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.quickFill", "quick fill")})</span>
-                </label>
-                <div class="relative">
-                  <input
-                    id="${prefix}-lookup"
-                    type="text"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded=${lookup.isOpen ? "true" : "false"}
-                    aria-controls="${prefix}-lookup-list"
-                    aria-activedescendant=${activeDescendantId}
-                    .value=${lookup.query}
-                    @input=${(e: Event) => this.engine.onAddressLookupInput(prefix, (e.target as HTMLInputElement).value)}
-                    @keydown=${(e: KeyboardEvent) => this._onLookupKeydown(e)}
-                    @blur=${() => window.setTimeout(() => this.engine.setAddressLookupOpen(prefix, false), 150)}
-                    placeholder=${this.engine.t("checkout.addressLookupPlaceholder", "Start typing your address or postcode...")}
-                    class="checkout-input-compact pe-9"
-                  />
-                  ${lookup.isLoading
-                    ? html`
-                        <span class="absolute end-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true">
-                          <svg class="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
-                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                          </svg>
-                        </span>
-                      `
-                    : nothing}
-                </div>
-
-                ${lookup.isOpen && lookup.suggestions.length > 0
-                  ? html`
-                      <ul
-                        id="${prefix}-lookup-list"
-                        role="listbox"
-                        class="absolute z-30 mt-1 w-full rounded-lg border border-gray-200 bg-white shadow-lg max-h-60 overflow-y-auto divide-y divide-gray-100"
-                      >
-                        ${lookup.suggestions.map(
-                          (item, idx) => html`
-                            <li
-                              id="${prefix}-lookup-opt-${idx}"
-                              role="option"
-                              aria-selected=${idx === lookup.activeIndex ? "true" : "false"}
-                              @mousedown=${(e: MouseEvent) => {
-                                e.preventDefault();
-                                void this.engine.selectAddressSuggestion(prefix, item.id);
-                              }}
-                              class="px-3.5 py-2.5 text-sm cursor-pointer transition-colors ${idx === lookup.activeIndex
-                                ? "bg-accent/10 text-gray-900"
-                                : "hover:bg-gray-50 text-gray-800"}"
-                            >
-                              <div class="font-medium">${item.label}</div>
-                              ${item.description
-                                ? html`<div class="text-xs text-gray-500">${item.description}</div>`
-                                : nothing}
-                            </li>
-                          `,
-                        )}
-                      </ul>
-                    `
-                  : nothing}
-                ${lookup.error ? html`<p class="text-xs text-amber-700 mt-1">${lookup.error}</p>` : nothing}
-              </div>
+              <ul
+                id="${prefix}-lookup-list"
+                role="listbox"
+                class="absolute z-30 mt-1 w-full rounded-lg border border-gray-200 bg-surface shadow-lg max-h-64 overflow-y-auto divide-y divide-gray-100"
+              >
+                ${lookup.suggestions.map(
+                  (item, idx) => html`
+                    <li
+                      id="${prefix}-lookup-opt-${idx}"
+                      role="option"
+                      aria-selected=${idx === lookup.activeIndex ? "true" : "false"}
+                      @mousedown=${(e: MouseEvent) => {
+                        e.preventDefault();
+                        void this.engine.selectAddressSuggestion(prefix, item.id);
+                      }}
+                      class="px-3.5 py-3 text-sm cursor-pointer transition-colors ${idx === lookup.activeIndex
+                        ? "bg-accent/10 text-gray-900"
+                        : "hover:bg-gray-50 text-gray-800"}"
+                    >
+                      <div class="font-medium">${item.label}</div>
+                      ${item.description
+                        ? html`<div class="text-xs text-gray-500 mt-0.5">${item.description}</div>`
+                        : nothing}
+                    </li>
+                  `,
+                )}
+              </ul>
             `
           : nothing}
-
-        <!-- Street Address Line 1 -->
-        <div>
-          <label for="${prefix}-address-one" class="checkout-label-compact">
-            ${this.engine.t("checkout.address", "Address")} <span class="text-red-500" aria-hidden="true">*</span>
-          </label>
-          <input
-            id="${prefix}-address-one"
-            name="${prefix}AddressOne"
-            type="text"
-            autocomplete="${autocompleteSection} address-line1"
-            .value=${addr.addressOne}
-            @input=${(e: Event) => this._onFieldInput("addressOne", e)}
-            @blur=${() => this._onFieldBlur()}
-            placeholder=${this.engine.t("checkout.streetAddress", "Street address")}
-            aria-invalid=${err("addressOne") ? "true" : "false"}
-            aria-describedby=${err("addressOne") ? `${prefix}-addressOne-error` : nothing}
-            class="checkout-input-compact ${err("addressOne") ? "checkout-input-error" : ""}"
-          />
-          ${err("addressOne") ? html`<p id="${prefix}-addressOne-error" role="alert" class="checkout-error text-xs">${err("addressOne")}</p>` : nothing}
-        </div>
-
-        <!-- Address Line 2 (with explicit label for accessibility) -->
-        <div>
-          <label for="${prefix}-address-two" class="checkout-label-compact">
-            ${this.engine.t("checkout.addressLine2", "Apartment, suite, etc.")} <span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>
-          </label>
-          <input
-            id="${prefix}-address-two"
-            name="${prefix}AddressTwo"
-            type="text"
-            autocomplete="${autocompleteSection} address-line2"
-            .value=${addr.addressTwo}
-            @input=${(e: Event) => this._onFieldInput("addressTwo", e)}
-            @blur=${() => this._onFieldBlur()}
-            placeholder=${this.engine.t("checkout.addressLine2Placeholder", "Apartment, suite, unit, floor")}
-            class="checkout-input-compact"
-          />
-        </div>
-
-        <!-- City / State-Region / Postal Code responsive row -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label for="${prefix}-city" class="checkout-label-compact">
-              ${this.engine.t("checkout.city", "City")} <span class="text-red-500" aria-hidden="true">*</span>
-            </label>
-            <input
-              id="${prefix}-city"
-              name="${prefix}City"
-              type="text"
-              autocomplete="${autocompleteSection} address-level2"
-              .value=${addr.townCity}
-              @input=${(e: Event) => this._onFieldInput("townCity", e)}
-              @blur=${() => this._onFieldBlur()}
-              placeholder=${this.engine.t("checkout.city", "City")}
-              aria-invalid=${err("townCity") ? "true" : "false"}
-              aria-describedby=${err("townCity") ? `${prefix}-townCity-error` : nothing}
-              class="checkout-input-compact ${err("townCity") ? "checkout-input-error" : ""}"
-            />
-            ${err("townCity") ? html`<p id="${prefix}-townCity-error" role="alert" class="checkout-error text-xs">${err("townCity")}</p>` : nothing}
-          </div>
-
-          <div>
-            <label for="${prefix}-region" class="checkout-label-compact">
-              ${regionLabel}
-              ${regions.length > 0
-                ? html`<span class="text-red-500" aria-hidden="true">*</span>`
-                : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>`}
-            </label>
-            ${regions.length > 0
-              ? html`
-                  <select
-                    id="${prefix}-region"
-                    name="${prefix}Region"
-                    autocomplete="${autocompleteSection} address-level1"
-                    .value=${addr.regionCode}
-                    ?disabled=${isLoadingRegions}
-                    @change=${(e: Event) => this._onFieldInput("regionCode", e)}
-                    @blur=${() => this._onFieldBlur()}
-                    aria-invalid=${err("regionCode") ? "true" : "false"}
-                    aria-describedby=${err("regionCode") ? `${prefix}-regionCode-error` : nothing}
-                    class="checkout-input-compact ${err("regionCode") ? "checkout-input-error" : ""}"
-                  >
-                    <option value="">${this.engine.t("checkout.selectRegion", "Select {0}", regionLabel.toLowerCase())}</option>
-                    ${regions.map(
-                      (r) => html`
-                        <option value=${r.regionCode} ?selected=${r.regionCode.toUpperCase() === addr.regionCode.toUpperCase()}>
-                          ${r.name}
-                        </option>
-                      `,
-                    )}
-                  </select>
-                `
-              : html`
-                  <input
-                    id="${prefix}-region"
-                    name="${prefix}Region"
-                    type="text"
-                    autocomplete="${autocompleteSection} address-level1"
-                    .value=${addr.countyState}
-                    @input=${(e: Event) => this._onFieldInput("countyState", e)}
-                    @blur=${() => this._onFieldBlur()}
-                    placeholder="${regionLabel}"
-                    aria-invalid=${err("regionCode") ? "true" : "false"}
-                    aria-describedby=${err("regionCode") ? `${prefix}-regionCode-error` : nothing}
-                    class="checkout-input-compact ${err("regionCode") ? "checkout-input-error" : ""}"
-                  />
-                `}
-            ${err("regionCode") ? html`<p id="${prefix}-regionCode-error" role="alert" class="checkout-error text-xs">${err("regionCode")}</p>` : nothing}
-          </div>
-
-          <div>
-            <label for="${prefix}-postal" class="checkout-label-compact">
-              ${postalLabel}
-              ${postalRequired
-                ? html`<span class="text-red-500" aria-hidden="true">*</span>`
-                : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.optional", "optional")})</span>`}
-            </label>
-            <input
-              id="${prefix}-postal"
-              name="${prefix}PostalCode"
-              type="text"
-              autocomplete="${autocompleteSection} postal-code"
-              .value=${addr.postalCode}
-              @input=${(e: Event) => this._onFieldInput("postalCode", e)}
-              @blur=${() => this._onFieldBlur()}
-              placeholder="${postalLabel}"
-              aria-invalid=${err("postalCode") ? "true" : "false"}
-              aria-describedby=${err("postalCode") ? `${prefix}-postalCode-error` : nothing}
-              class="checkout-input-compact ${err("postalCode") ? "checkout-input-error" : ""}"
-            />
-            ${err("postalCode") ? html`<p id="${prefix}-postalCode-error" role="alert" class="checkout-error text-xs">${err("postalCode")}</p>` : nothing}
-          </div>
-        </div>
-
-        <!-- Phone -->
-        <div>
-          <label for="${prefix}-phone" class="checkout-label-compact">
-            ${this.engine.t("checkout.phone", "Phone")}
-            ${this.requirePhone
-              ? html`<span class="text-red-500" aria-hidden="true">*</span>`
-              : html`<span class="text-gray-400 font-normal">(${this.engine.t("checkout.phoneOptionalDelivery", "optional, for delivery updates")})</span>`}
-          </label>
-          <input
-            id="${prefix}-phone"
-            name="${prefix}Phone"
-            type="tel"
-            autocomplete="${autocompleteSection} tel"
-            inputmode="tel"
-            .value=${addr.phone}
-            @input=${(e: Event) => this._onFieldInput("phone", e)}
-            @blur=${() => this._onFieldBlur()}
-            placeholder=${this.engine.t("checkout.phoneNumber", "Phone number")}
-            aria-invalid=${err("phone") ? "true" : "false"}
-            aria-describedby=${err("phone") ? `${prefix}-phone-error` : nothing}
-            class="checkout-input-compact ${err("phone") ? "checkout-input-error" : ""}"
-          />
-          ${err("phone") ? html`<p id="${prefix}-phone-error" role="alert" class="checkout-error text-xs">${err("phone")}</p>` : nothing}
-        </div>
+        ${lookup.error
+          ? html`<p id="${prefix}-lookup-hint" class="checkout-field-hint !text-amber-700">${lookup.error}</p>`
+          : nothing}
       </div>
     `;
   }

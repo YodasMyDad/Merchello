@@ -155,7 +155,7 @@ function buildDropInContainer(container: HTMLElement): void {
 
   const errorsEl = document.createElement("div");
   errorsEl.id = "opayo-errors";
-  errorsEl.className = "text-red-600 text-sm hidden";
+  errorsEl.className = "checkout-error hidden";
   errorsEl.setAttribute("role", "alert");
   errorsEl.setAttribute("aria-live", "polite");
 
@@ -201,7 +201,7 @@ function showThreeDsChallengeModal(acsUrl: string, creq: string): Promise<string
     overlay.setAttribute("aria-label", "3D Secure Card Verification");
 
     const modal = document.createElement("div");
-    modal.className = "bg-white rounded-lg shadow-xl max-w-md w-full overflow-hidden";
+    modal.className = "bg-surface rounded-xl shadow-2xl max-w-md w-full overflow-hidden";
 
     const header = document.createElement("div");
     header.className =

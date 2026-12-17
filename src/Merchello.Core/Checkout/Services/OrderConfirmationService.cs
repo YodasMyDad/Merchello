@@ -199,6 +199,15 @@ public class OrderConfirmationService(
         {
             foreach (var order in invoice.Orders)
             {
+                // A digital order has nothing to ship. Leaving it out of the shipment summaries lets the
+                // confirmation present "Instant digital delivery" rather than a shipping address and a free
+                // shipping line for goods that are downloaded.
+                if (order.ShippingCost == 0m &&
+                    string.Equals(order.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 var methodName = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
                     ? order.ShippingServiceName
                     : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
