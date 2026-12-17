@@ -1360,8 +1360,8 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
                         ${this._showLocationColumn
                           ? html`<uui-table-cell>${m.warehouseName || "—"}</uui-table-cell>`
                           : nothing}
-                        <uui-table-cell>
-                          <span class="badge badge-default">
+                        <uui-table-cell class="nowrap">
+                          <span class="badge badge-default nowrap">
                             ${this._getMovementTypeLabel(m.movementType, m.movementTypeLabel)}
                           </span>
                         </uui-table-cell>

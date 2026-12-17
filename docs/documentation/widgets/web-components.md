@@ -259,7 +259,7 @@ Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merch
 
 ## `<merchello-account-portal>`
 
-Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*`: paginated Orders with full financial breakdown, addresses, PDF invoice download, and 1-click Reorder; Subscriptions (pause/resume/cancel/billing portal); Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password; Gift Cards; Digital Downloads; Saved Payment Methods (add/set-default/remove); and header Sign Out with safe `returnUrl` preservation.
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` (CSRF-protected): paginated Orders with full financial breakdown, addresses, `application/pdf` invoice download, and 1-click Reorder; paginated self-service Returns with status timeline, return shipping instructions, and restocking fee visibility; Subscriptions (pause/resume/cancel/billing portal); WCAG-labeled Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password (with marketing double opt-in pending controls); Gift Cards; Digital Downloads; Saved Payment Methods (add via Light-DOM `<slot name="vault-mount">` for Stripe/Braintree or `<slot name="vault-custom-form">` for custom providers, set-default, remove); and header Sign Out with safe same-origin `returnUrl` preservation.
 
 ```html
 <merchello-account-portal
@@ -276,9 +276,10 @@ Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and
 | `api-base` | `"/api/merchello/account"` | Account API root |
 | `login-url` | `"/login"` | Sign-in link shown when the API returns `401` (automatically appends safe relative `?returnUrl=...` when on a non-root page) |
 | `return-url` | Current relative path | Optional explicit same-origin relative return path appended to `login-url` |
-| `logout-redirect-url` | `""` | Optional safe URL to navigate to after signing out (when omitted, renders the sign-in card in place) |
+| `logout-redirect-url` | `""` | Optional same-origin or relative URL to navigate to after signing out (external hosts rejected; when omitted, renders the sign-in card in place) |
 | `checkout-url` | Auto (`/checkout`) | Checkout link displayed after reordering |
 | `orders-page-size` | `20` | Number of orders fetched per page (1–100) for "Load more orders" pagination |
+| `culture` | Auto (`<html lang>`) | Optional BCP-47 culture override for localized portal strings and formatting |
 
 **Events dispatched:** `merchello:cart-updated` (on reorder &amp; sign-out), `merchello:signed-out`, `merchello:vault-setup-ready`.
 **CSS Parts:** `portal`, `header`, `sign-out-button`, `tabs`, `tab`, `panel`, `banner`, `button`.

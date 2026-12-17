@@ -91,7 +91,7 @@ Content-Type: application/json
 | **Invoices, Orders & Shipments** | Street addresses, recipient names, phone, email, company, and (by default) non-system staff/internal notes scrubbed. **Preserved:** invoice numbers, dates, line items, financial totals, locked `PricingExchangeRate` / `*InStoreCurrency` amounts, and tax jurisdiction codes (`CountryCode`, `RegionCode`). |
 | **Payments & Saved Methods** | Vaulted payment methods revoked at external providers (e.g., Stripe, Braintree, PayPal) and deleted locally; payment PII metadata scrubbed while preserving accounting amounts, currencies, and transaction references. |
 | **Addresses, Baskets, Segments, Downloads** | Saved `CustomerAddress` rows, active `Basket` rows, `CustomerSegmentMember` memberships, `DownloadLink` rows, and customer references in discount/upsell eligibility JSON rules deleted/cleaned. |
-| **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers scrubbed and queued email attachment folders deleted from disk. |
+| **Abandoned Checkouts & Outbound Deliveries** | Recovery tokens, emails, names, and serialized address snapshots scrubbed; `OutboundDelivery` email recipients/bodies/headers and webhook payloads (including `"Return"` webhooks & merchant notification emails) scrubbed, and queued email attachment folders deleted from disk. |
 | **Returns, Subscriptions, Gift Cards, Draft Orders &amp; Audit** | Customer-linked PII scrubbed across `Return`, `Subscription`, `GiftCard`, `DraftOrder`, and related audit tables while maintaining referential integrity. |
 
 ### Zero-PII Compliance Response & Sub-Processor Checklist
@@ -113,11 +113,11 @@ Every `Customer` stores passive consent-audit metadata (also included in DSAR ex
 | `MarketingConsentSource` | Origin of the change (e.g., `checkout`, `express_checkout`, `account_portal`, `backoffice`, `abandoned_checkout_unsubscribe`, `double_opt_in_confirmation`, `gdpr_erasure`, `import`, `ucp`). |
 | `MarketingOptInLevel` | `Unknown` (`0`), `SingleOptIn` (`10`), `ConfirmedOptIn` (`20`), or `PendingConfirmation` (`30`). |
 
-- **Immediate single-step opt-out:** Opting out at checkout, in the Account Portal, via UCP, or by clicking unsubscribe in an abandoned-cart recovery email (`AbandonedCheckoutService.UnsubscribeAsync`) immediately sets `AcceptsMarketing = false` and publishes `CustomerSavedNotification`.
+- **Immediate single-step opt-out & audit log:** Opting out at checkout, in the Account Portal, via UCP, or by clicking unsubscribe in an abandoned-cart recovery email (`AbandonedCheckoutService.UnsubscribeAsync`) immediately sets `AcceptsMarketing = false`, suppresses scheduled recovery emails, logs the transition to `AuditTrailEntries`, and publishes `CustomerSavedNotification`. Unrelated profile or backoffice edits never wipe `PendingConfirmation` or downgrade existing `SingleOptIn` consent.
 - **Optional double opt-in (off by default):** Stores that do not need double opt-in keep standard single opt-in with zero extra friction (`Checkout.RequireMarketingDoubleOptIn = false`). Merchants operating in stricter jurisdictions (e.g., DACH / GDPR double-opt-in markets) can enable **Require Marketing Double Opt-In** under **Merchello > Store Settings > Checkout**:
   1. Opting in at checkout or in the Account Portal sets `MarketingOptInLevel = PendingConfirmation` (keeping `AcceptsMarketing = false`) and publishes `CustomerMarketingConfirmationRequestedNotification` (email topic `customer.marketing_confirmation`, starter template `CustomerMarketingConfirmation.cshtml`).
-  2. The email contains a 7-day ASP.NET Data Protection-signed link to `/marketing/confirm?token=...` (`CustomerMarketingConsentController`, rate-limited 20/min/IP).
-  3. `GET /marketing/confirm` renders a confirmation button (preventing email link-scanners from auto-confirming); `POST /marketing/confirm` validates the token and upgrades the customer to `AcceptsMarketing = true` and `MarketingOptInLevel = ConfirmedOptIn`.
+  2. The email contains a 7-day ASP.NET Data Protection-signed link to `/marketing/confirm?token=...` bound to the request timestamp (`CustomerMarketingConsentController`, rate-limited 20/min/IP, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`).
+  3. `GET /marketing/confirm` renders a confirmation form with an antiforgery token (preventing email link-scanners from auto-confirming); `POST /marketing/confirm` verifies `[ValidateAntiForgeryToken]` and requires `PendingConfirmation` + matching request timestamp (blocking post-opt-out replay) before upgrading the customer to `AcceptsMarketing = true` and `MarketingOptInLevel = ConfirmedOptIn`.
 
 ---
 

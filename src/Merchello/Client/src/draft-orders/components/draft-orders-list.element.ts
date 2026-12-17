@@ -2127,10 +2127,10 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       .line-item-toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
       .line-items-table-wrap { margin-bottom: 8px; }
       .line-items-editor-table uui-input { width: 100%; }
-      .line-name-col { min-width: 200px; }
-      .line-sku-col { min-width: 110px; }
-      .line-qty-col { min-width: 82px; max-width: 104px; }
-      .line-price-col { min-width: 108px; max-width: 130px; }
+      .line-name-col { min-width: 155px; }
+      .line-sku-col { min-width: 96px; }
+      .line-qty-col { min-width: 72px; max-width: 92px; }
+      .line-price-col { min-width: 96px; max-width: 118px; }
       .line-name-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .line-name-cell uui-input { flex: 1 1 auto; }
       .catalog-tag { flex-shrink: 0; }

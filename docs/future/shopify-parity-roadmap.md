@@ -3,6 +3,7 @@
 Actionable, code-verified, phase-by-phase roadmap for closing the real ecommerce gaps between Merchello and Shopify—scoped deliberately for an **Umbraco CMS ecommerce package** (leveraging Umbraco Search, Umbraco 19 Core Segments, agency-owned frontends, ERPs/3PLs, and payment-gateway fraud tools rather than cloning Shopify's hosted theme builder, postage reselling, or WMS/ERP apps).
 
 > **Scope Revision (2026-12-17):** Phases 1–9 (plus the core Subscriptions lifecycle revamp in Phase 18) are **Done**. Remaining phases were pruned from 15 down to **10 focused active targets** (**Phases 10, 11, 12, 13, 15, 16, 18, 19, 20, 21**). Phases **14, 17, 22, 23, and 24** were moved to **Dropped / Deferred (On-Demand Backlog)** to keep Merchello lean and Umbraco-native. Phase numbers remain unchanged for clean commit and doc continuity.
+> **Adversarial Audit Hardening (2026-12-17):** Completed 8-agent adversarial code, security, financial-math, and enterprise UI/UX audit across Phases 1–8 (`37c85132`..`64afb142`), remediating all 157 verified findings (18 `P0`, 63 `P1`, 55 `P2`, 21 `P3`) with zero DB migrations, 28-language localization parity, 733/733 Vitest + 5,436/5,436 xUnit tests passing, and full live Backoffice & Storefront browser QA.
 
 ---
 
