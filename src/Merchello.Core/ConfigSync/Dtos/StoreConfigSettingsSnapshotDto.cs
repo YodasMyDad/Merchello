@@ -25,4 +25,5 @@ public class StoreConfigSettingsSnapshotDto
     public bool? HeadlessCatalogRequireApiKey { get; set; }
     public MerchelloStoreReviewsSettings? Reviews { get; set; }
     public MerchelloStoreReturnsSettings? Returns { get; set; }
+    public StoreConfigEmailBrandingSnapshotDto? EmailBranding { get; set; }
 }

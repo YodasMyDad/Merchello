@@ -10,6 +10,7 @@ public static class DocumentTemplateTokenCatalog
     public static IReadOnlyList<DocumentTemplateTokenDto> GetPrintTokens() =>
     [
         // Structured native PDF blocks
+        new() { Token = "{{block:orderMeta}}", Label = "Order Metadata", Category = "Blocks", Description = "Invoice/order reference number, date, PO number, due date, warehouse, and shipping method.", IsBlock = true },
         new() { Token = "{{block:addresses}}", Label = "Addresses Block", Category = "Blocks", Description = "Side-by-side Bill To and Ship To address columns.", IsBlock = true },
         new() { Token = "{{block:lineItems}}", Label = "Line Items Table", Category = "Blocks", Description = "Formatted line items table honoring column visibility toggles.", IsBlock = true },
         new() { Token = "{{block:totals}}", Label = "Totals Summary", Category = "Blocks", Description = "Right-aligned subtotal, discount, shipping, payment fee, tax, and total.", IsBlock = true },
@@ -67,6 +68,7 @@ public static class DocumentTemplateTokenCatalog
         "OrderStatus",
         "CustomOrderStatus",
         "ItemCount",
+        "TrackingNumbers",
         "BillingCountry",
         "ShippingCountry"
     ];

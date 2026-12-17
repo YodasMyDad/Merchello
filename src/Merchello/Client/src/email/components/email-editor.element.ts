@@ -2,7 +2,7 @@ import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_WORKSPACE_CONTEXT } from "@umbraco-cms/backoffice/workspace";
-import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -76,17 +76,30 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   @state() private _livePreviewError: string | null = null;
   @state() private _previewViewport: "desktop" | "mobile" = "desktop";
   @state() private _isLoadingStarterCopy = false;
+  @state() private _bodyTokenSearch = "";
+  @state() private _showAllTopicTokens = false;
+  @state() private _showStoreTokens = false;
+  @state() private _showLinkPopover = false;
+  @state() private _linkPopoverUrl = "";
+  @state() private _linkPopoverLabel = "";
+  @state() private _linkPopoverError: string | null = null;
+  @state() private _textareaAutocompleteTarget: "body" | "footer" | null = null;
+  @state() private _textareaAutocompleteTokens: TokenInfoDto[] = [];
+  @state() private _textareaAutocompleteIndex = 0;
 
   #workspaceContext?: MerchelloEmailsWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #saveShortcut!: MerchelloSaveShortcutController;
   #unsubscribeStoreSettings?: () => void;
   #isConnected = false;
   #topicDataRequestId = 0;
   #deliveriesRequestId = 0;
   #livePreviewRequestId = 0;
   #livePreviewTimer?: ReturnType<typeof setTimeout>;
+  #linkSelectionStart = 0;
+  #linkSelectionEnd = 0;
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -99,11 +112,16 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
-    new MerchelloSaveShortcutController(this, {
+    this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
       canSave: () =>
         !this._isSaving &&
         this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite),
+      isDirty: () => this._isDirty,
+      sameWorkspacePrefix: () => {
+        if (this._isNew) return "edit/emails/create";
+        return this._email?.id ? `edit/emails/${this._email.id}` : undefined;
+      },
     });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloEmailsWorkspaceContext;
@@ -381,6 +399,11 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       includeOrderSummary: this._formData.includeOrderSummary ?? true,
     };
     this._markDirty();
+    if (checked) {
+      this._clearFieldError("templatePath");
+    } else {
+      this._clearFieldError("bodyContent");
+    }
     if (checked && isBodyEmpty && this._formData.topic) {
       void this._handleLoadStarterCopy(true);
     } else if (this._activePath.includes("tab/content")) {
@@ -391,6 +414,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   private _handleHeadingExpressionChange(e: CustomEvent<{ value: string }>): void {
     this._formData = { ...this._formData, headingExpression: e.detail.value || null };
     this._markDirty();
+    this._clearFieldError("bodyContent");
     this._scheduleLivePreview();
   }
 
@@ -398,6 +422,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     const textarea = e.target as HTMLTextAreaElement;
     this._formData = { ...this._formData, bodyContent: textarea.value };
     this._markDirty();
+    this._clearFieldError("bodyContent");
+    this._updateTextareaAutocomplete("body", textarea);
     this._scheduleLivePreview();
   }
 
@@ -417,6 +443,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     const textarea = e.target as HTMLTextAreaElement;
     this._formData = { ...this._formData, footerCopyExpression: textarea.value || null };
     this._markDirty();
+    this._updateTextareaAutocomplete("footer", textarea);
     this._scheduleLivePreview();
   }
 
@@ -424,7 +451,131 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     const toggle = e.target as HTMLInputElement;
     this._formData = { ...this._formData, includeOrderSummary: toggle.checked };
     this._markDirty();
+    this._clearFieldError("bodyContent");
     this._scheduleLivePreview(true);
+  }
+
+  private _getSortedTokens(): { topicTokens: TokenInfoDto[]; storeTokens: TokenInfoDto[] } {
+    const topicTokens: TokenInfoDto[] = [];
+    const storeTokens: TokenInfoDto[] = [];
+    for (const token of this._availableTokens) {
+      if (token.path.toLowerCase().startsWith("store.")) {
+        storeTokens.push(token);
+      } else {
+        topicTokens.push(token);
+      }
+    }
+    return { topicTokens, storeTokens };
+  }
+
+  private _getPrioritizedTokens(): TokenInfoDto[] {
+    const { topicTokens, storeTokens } = this._getSortedTokens();
+    return [...topicTokens, ...storeTokens];
+  }
+
+  private _updateTextareaAutocomplete(target: "body" | "footer", textarea: HTMLTextAreaElement): void {
+    const cursorPos = textarea.selectionStart ?? 0;
+    const beforeCursor = textarea.value.slice(0, cursorPos);
+    const lastOpen = beforeCursor.lastIndexOf("{{");
+    const lastClose = beforeCursor.lastIndexOf("}}");
+    if (lastOpen > lastClose && lastOpen !== -1) {
+      const partial = beforeCursor.slice(lastOpen + 2).trim().toLowerCase();
+      const ordered = this._getPrioritizedTokens();
+      const matches = partial
+        ? ordered.filter(
+            (t) =>
+              t.path.toLowerCase().includes(partial) ||
+              t.displayName.toLowerCase().includes(partial),
+          )
+        : ordered;
+      this._textareaAutocompleteTarget = matches.length > 0 ? target : null;
+      this._textareaAutocompleteTokens = matches.slice(0, 20);
+      this._textareaAutocompleteIndex = 0;
+    } else if (this._textareaAutocompleteTarget === target) {
+      this._closeTextareaAutocomplete();
+    }
+  }
+
+  private _closeTextareaAutocomplete(): void {
+    this._textareaAutocompleteTarget = null;
+    this._textareaAutocompleteTokens = [];
+    this._textareaAutocompleteIndex = 0;
+  }
+
+  private _handleTextareaKeyDown(target: "body" | "footer", e: KeyboardEvent): void {
+    if (this._textareaAutocompleteTarget !== target || this._textareaAutocompleteTokens.length === 0) {
+      return;
+    }
+
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        this._textareaAutocompleteIndex = Math.min(
+          this._textareaAutocompleteIndex + 1,
+          this._textareaAutocompleteTokens.length - 1,
+        );
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        this._textareaAutocompleteIndex = Math.max(this._textareaAutocompleteIndex - 1, 0);
+        break;
+      case "Enter":
+      case "Tab":
+        e.preventDefault();
+        this._applyTextareaAutocompleteToken(
+          target,
+          this._textareaAutocompleteTokens[this._textareaAutocompleteIndex],
+        );
+        break;
+      case "Escape":
+        e.preventDefault();
+        this._closeTextareaAutocomplete();
+        break;
+    }
+  }
+
+  private _applyTextareaAutocompleteToken(target: "body" | "footer", token: TokenInfoDto): void {
+    const selector = target === "body" ? "#custom-body-editor" : "#custom-footer-editor";
+    const textarea = this.shadowRoot?.querySelector<HTMLTextAreaElement>(selector);
+    const current =
+      target === "body"
+        ? (this._formData.bodyContent ?? "")
+        : (this._formData.footerCopyExpression ?? "");
+    const cursorPos = textarea?.selectionStart ?? current.length;
+    const beforeCursor = current.slice(0, cursorPos);
+    const lastOpen = beforeCursor.lastIndexOf("{{");
+    if (lastOpen === -1) {
+      this._closeTextareaAutocomplete();
+      return;
+    }
+
+    const before = current.slice(0, lastOpen);
+    let after = current.slice(cursorPos);
+    const nextClose = after.indexOf("}}");
+    const nextOpen = after.indexOf("{{");
+    if (nextClose !== -1 && (nextOpen === -1 || nextClose < nextOpen)) {
+      const between = after.slice(0, nextClose);
+      if (/^[a-zA-Z0-9_.\s]*$/.test(between)) {
+        after = after.slice(nextClose + 2);
+      }
+    }
+
+    const updated = `${before}{{${token.path}}}${after}`;
+    if (target === "body") {
+      this._formData = { ...this._formData, bodyContent: updated };
+      this._clearFieldError("bodyContent");
+    } else {
+      this._formData = { ...this._formData, footerCopyExpression: updated };
+    }
+    this._markDirty();
+    this._scheduleLivePreview();
+    this._closeTextareaAutocomplete();
+
+    const newCaret = lastOpen + token.path.length + 4;
+    requestAnimationFrame(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(newCaret, newCaret);
+    });
   }
 
   private _insertIntoBodyEditor(before: string, after = "", defaultSelection = ""): void {
@@ -436,6 +587,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         bodyContent: `${current}${before}${defaultSelection}${after}`,
       };
       this._markDirty();
+      this._clearFieldError("bodyContent");
       this._scheduleLivePreview();
       return;
     }
@@ -447,6 +599,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     const updated = `${current.slice(0, start)}${replacement}${current.slice(end)}`;
     this._formData = { ...this._formData, bodyContent: updated };
     this._markDirty();
+    this._clearFieldError("bodyContent");
     this._scheduleLivePreview();
 
     const caretStart = start + before.length;
@@ -457,13 +610,150 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  private _insertIntoFooterEditor(text: string): void {
+    const textarea = this.shadowRoot?.querySelector<HTMLTextAreaElement>("#custom-footer-editor");
+    const current = this._formData.footerCopyExpression ?? "";
+    if (!textarea) {
+      this._formData = { ...this._formData, footerCopyExpression: `${current}${text}` };
+      this._markDirty();
+      this._scheduleLivePreview();
+      return;
+    }
+
+    const start = textarea.selectionStart ?? current.length;
+    const end = textarea.selectionEnd ?? current.length;
+    const updated = `${current.slice(0, start)}${text}${current.slice(end)}`;
+    this._formData = { ...this._formData, footerCopyExpression: updated };
+    this._markDirty();
+    this._scheduleLivePreview();
+    const caret = start + text.length;
+    requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(caret, caret);
+    });
+  }
+
+  private _handleOpenLinkPopover(): void {
+    const textarea = this.shadowRoot?.querySelector<HTMLTextAreaElement>("#custom-body-editor");
+    const current = this._formData.bodyContent ?? "";
+    const start = textarea?.selectionStart ?? current.length;
+    const end = textarea?.selectionEnd ?? current.length;
+    this.#linkSelectionStart = start;
+    this.#linkSelectionEnd = end;
+    const selectedText = current.slice(start, end);
+    this._linkPopoverLabel =
+      selectedText ||
+      localizeTerm(this, "merchelloEmail_placeholderLinkText", "link text");
+    this._linkPopoverUrl = "";
+    this._linkPopoverError = null;
+    this._showLinkPopover = true;
+  }
+
+  private _isValidLinkExpression(rawUrl: string): boolean {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
+    if (/^\{\{[a-zA-Z0-9_.]+(?:\s*\|\s*[^}]+)?\}\}/.test(trimmed)) return true;
+    if (/^https?:\/\/\S+$/i.test(trimmed)) return true;
+    if (/^mailto:[^\s<>]+@[^\s<>]+$/i.test(trimmed)) return true;
+    if (/^\/(?!\/)\S*$/.test(trimmed)) return true;
+    return false;
+  }
+
+  private _escapeHtmlAttribute(value: string): string {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  private _handleConfirmInsertLink(): void {
+    const url = this._linkPopoverUrl.trim();
+    if (!this._isValidLinkExpression(url)) {
+      this._linkPopoverError = localizeTerm(
+        this,
+        "merchelloEmail_linkUrlInvalid",
+        "Enter a valid https://, http://, mailto:, or {{token}} URL.",
+      );
+      return;
+    }
+
+    const label =
+      this._linkPopoverLabel.trim() ||
+      localizeTerm(this, "merchelloEmail_placeholderLinkText", "link text");
+    const anchorHtml = `<a href="${this._escapeHtmlAttribute(url)}">${this._escapeHtmlAttribute(label)}</a>`;
+
+    const current = this._formData.bodyContent ?? "";
+    const start = Math.min(this.#linkSelectionStart, current.length);
+    const end = Math.min(Math.max(this.#linkSelectionEnd, start), current.length);
+    const updated = `${current.slice(0, start)}${anchorHtml}${current.slice(end)}`;
+    this._formData = { ...this._formData, bodyContent: updated };
+    this._markDirty();
+    this._clearFieldError("bodyContent");
+    this._scheduleLivePreview();
+    this._showLinkPopover = false;
+    this._linkPopoverError = null;
+
+    const textarea = this.shadowRoot?.querySelector<HTMLTextAreaElement>("#custom-body-editor");
+    const caret = start + anchorHtml.length;
+    requestAnimationFrame(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(caret, caret);
+    });
+  }
+
   private _handleInsertTokenIntoBody(path: string): void {
     this._insertIntoBodyEditor(`{{${path}}}`);
+  }
+
+  private _hasExistingCustomCopy(): boolean {
+    return Boolean(
+      this._formData.headingExpression?.trim() ||
+        this._formData.bodyContent?.trim() ||
+        this._formData.ctaLabelExpression?.trim() ||
+        this._formData.ctaUrlExpression?.trim() ||
+        this._formData.footerCopyExpression?.trim(),
+    );
+  }
+
+  private async _confirmOverwrite(
+    headline: string,
+    content: string,
+    confirmLabel: string,
+  ): Promise<boolean> {
+    if (!this.#modalManager) return true;
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline,
+        content,
+        confirmLabel,
+        color: "danger",
+      },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async _handleLoadStarterCopy(silent = false): Promise<void> {
     const topic = this._formData.topic;
     if (!topic || this._isLoadingStarterCopy) return;
+
+    if (!silent && this._hasExistingCustomCopy()) {
+      const confirmed = await this._confirmOverwrite(
+        localizeTerm(this, "merchelloEmail_replaceCopyHeadline", "Replace Custom Email Copy"),
+        localizeTerm(
+          this,
+          "merchelloEmail_replaceCopyContent",
+          "Loading starter copy will replace your current heading, body, call-to-action, and footer copy.",
+        ),
+        localizeTerm(this, "merchelloEmail_loadStarterCopy", "Load Starter Copy"),
+      );
+      if (!confirmed || !this.#isConnected) return;
+    }
 
     this._isLoadingStarterCopy = true;
     const { data, error } = await MerchelloApi.getEmailTopicStarterCopy(topic);
@@ -493,6 +783,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       includeOrderSummary: data.includeOrderSummary,
     };
     this._markDirty();
+    this._clearFieldError("templatePath");
+    this._clearFieldError("bodyContent");
     this._scheduleLivePreview(true);
 
     if (!silent) {
@@ -509,7 +801,20 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _handleClearCustomCopy(): void {
+  private async _handleClearCustomCopy(): Promise<void> {
+    if (this._hasExistingCustomCopy()) {
+      const confirmed = await this._confirmOverwrite(
+        localizeTerm(this, "merchelloEmail_clearCopyHeadline", "Clear Custom Email Copy"),
+        localizeTerm(
+          this,
+          "merchelloEmail_clearCopyContent",
+          "Clearing custom copy will remove your current heading, body, call-to-action, and footer copy.",
+        ),
+        localizeTerm(this, "merchelloEmail_clearCustomCopy", "Clear Copy"),
+      );
+      if (!confirmed || !this.#isConnected) return;
+    }
+
     this._formData = {
       ...this._formData,
       headingExpression: null,
@@ -584,15 +889,19 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
     this._isLoadingLivePreview = false;
     if (error) {
+      this._livePreview = null;
       this._livePreviewError = error.message;
       return;
     }
 
-    this._livePreview = data ?? null;
     if (data && !data.success) {
+      this._livePreview = null;
       this._livePreviewError =
         data.errorMessage || localizeTerm(this, "merchelloEmail_previewFailed", "Failed to render preview.");
+      return;
     }
+
+    this._livePreview = data ?? null;
   }
 
   private _handleFromExpressionChange(e: CustomEvent<{ value: string }>): void {
@@ -651,11 +960,23 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     if (!this._formData.topic) {
       errors.topic = localizeTerm(this, "merchelloEmail_topicRequired", "Topic is required");
     }
-    if (!this._formData.templatePath) {
+    if (!this._formData.useCustomCopy && !this._formData.templatePath) {
       errors.templatePath = localizeTerm(
         this,
         "merchelloEmail_templateRequired",
         "Template is required",
+      );
+    }
+    if (
+      this._formData.useCustomCopy &&
+      !this._formData.headingExpression?.trim() &&
+      !this._formData.bodyContent?.trim() &&
+      this._formData.includeOrderSummary === false
+    ) {
+      errors.bodyContent = localizeTerm(
+        this,
+        "merchelloEmail_customCopyContentRequired",
+        "Enter a heading, body content, or enable the dynamic summary when using custom copy.",
       );
     }
     if (!this._formData.toExpression?.trim()) {
@@ -705,7 +1026,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         const createDto: CreateEmailConfigurationDto = {
           name: this._formData.name!,
           topic: this._formData.topic!,
-          templatePath: this._formData.templatePath!,
+          templatePath: this._formData.templatePath ?? "",
           toExpression: this._formData.toExpression!,
           subjectExpression: this._formData.subjectExpression!,
           enabled: this._formData.enabled ?? true,
@@ -755,13 +1076,14 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
               ),
             },
           });
+          this.#saveShortcut.allowNextNavigation();
           navigateToEmailDetail(data.id);
         }
       } else {
         const updateDto: UpdateEmailConfigurationDto = {
           name: this._formData.name!,
           topic: this._formData.topic!,
-          templatePath: this._formData.templatePath!,
+          templatePath: this._formData.templatePath ?? "",
           toExpression: this._formData.toExpression!,
           subjectExpression: this._formData.subjectExpression!,
           enabled: this._formData.enabled ?? true,
@@ -1005,6 +1327,42 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     );
   }
 
+  private _hasContentErrors(): boolean {
+    return !!(this._fieldErrors.subjectExpression || this._fieldErrors.bodyContent);
+  }
+
+  private _renderCrossTabErrorBanner(targetTab: "details" | "content"): unknown {
+    const hasTargetErrors =
+      targetTab === "details"
+        ? !!(
+            this._fieldErrors.name ||
+            this._fieldErrors.topic ||
+            this._fieldErrors.templatePath ||
+            this._fieldErrors.toExpression
+          )
+        : Boolean(this._fieldErrors.bodyContent);
+    if (!hasTargetErrors) return nothing;
+
+    const targetLabel =
+      targetTab === "details"
+        ? localizeTerm(this, "merchelloEmail_tabDetails", "Details")
+        : localizeTerm(this, "merchelloEmail_tabContent", "Content & Preview");
+
+    return html`
+      <div class="inline-warning" role="alert">
+        <uui-icon name="icon-alert"></uui-icon>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloEmail_errorsOnOtherTab",
+            "Fix the highlighted validation errors on the %0% tab before saving.",
+            targetLabel,
+          )}
+        </span>
+      </div>
+    `;
+  }
+
   private _getSelectedTemplateInfo(): EmailTemplateDto | undefined {
     if (!this._formData.templatePath) return undefined;
     return this._templates.find(
@@ -1117,9 +1475,11 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           href="${this._routerPath}/tab/content"
           ?active=${this._activePath.includes("tab/content")}>
           ${tabContentLabel}
-          ${this._formData.useCustomCopy
-            ? html`<uui-badge slot="extra" color="positive">✓</uui-badge>`
-            : nothing}
+          ${this._hasContentErrors()
+            ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>`
+            : this._formData.useCustomCopy
+              ? html`<uui-badge slot="extra" color="positive">✓</uui-badge>`
+              : nothing}
         </uui-tab>
         <uui-tab
           label=${tabAdvancedLabel}
@@ -1157,11 +1517,223 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     return this._renderDetailsTab();
   }
 
+  private _renderTextareaAutocomplete(target: "body" | "footer"): unknown {
+    if (
+      this._textareaAutocompleteTarget !== target ||
+      this._textareaAutocompleteTokens.length === 0
+    ) {
+      return nothing;
+    }
+
+    return html`
+      <div
+        class="textarea-autocomplete-dropdown"
+        role="listbox"
+        aria-label=${localizeTerm(
+          this,
+          "merchelloEmail_tokenSuggestionsAria",
+          "%0% token suggestions",
+          target === "body"
+            ? localizeTerm(this, "merchelloEmail_bodyContentLabel", "Body Content")
+            : localizeTerm(this, "merchelloEmail_footerCopyLabel", "Per-Email Footer Copy"),
+        )}>
+        ${this._textareaAutocompleteTokens.map(
+          (token, index) => html`
+            <div
+              role="option"
+              aria-selected=${index === this._textareaAutocompleteIndex ? "true" : "false"}
+              class="textarea-autocomplete-item ${index === this._textareaAutocompleteIndex ? "selected" : ""}"
+              @mousedown=${(e: MouseEvent) => {
+                e.preventDefault();
+                this._applyTextareaAutocompleteToken(target, token);
+              }}
+              @mouseenter=${() => {
+                this._textareaAutocompleteIndex = index;
+              }}>
+              <code>{{${token.path}}}</code>
+              <span>${token.displayName}</span>
+            </div>
+          `,
+        )}
+      </div>
+    `;
+  }
+
+  private _renderBodyTokenPicker(): unknown {
+    if (this._availableTokens.length === 0) return nothing;
+    const { topicTokens, storeTokens } = this._getSortedTokens();
+    const query = this._bodyTokenSearch.trim().toLowerCase();
+    const filterFn = (t: TokenInfoDto): boolean =>
+      !query ||
+      t.path.toLowerCase().includes(query) ||
+      t.displayName.toLowerCase().includes(query) ||
+      (t.description ?? "").toLowerCase().includes(query);
+
+    const filteredTopic = topicTokens.filter(filterFn);
+    const filteredStore = storeTokens.filter(filterFn);
+    const defaultVisibleLimit = 16;
+    const visibleTopic =
+      query || this._showAllTopicTokens
+        ? filteredTopic
+        : filteredTopic.slice(0, defaultVisibleLimit);
+    const showStoreChips = Boolean(query) || this._showStoreTokens;
+
+    return html`
+      <div class="inline-token-picker">
+        <div class="inline-token-picker-top">
+          <span class="inline-token-picker-label">
+            ${localizeTerm(
+              this,
+              "merchelloEmail_insertTokenPrompt",
+              "Click to insert token at cursor:",
+            )}
+          </span>
+          <uui-input
+            class="token-search-input"
+            type="search"
+            label=${localizeTerm(this, "merchelloEmail_searchTokensPlaceholder", "Search tokens...")}
+            placeholder=${localizeTerm(this, "merchelloEmail_searchTokensPlaceholder", "Search tokens...")}
+            .value=${this._bodyTokenSearch}
+            @input=${(e: Event) => {
+              this._bodyTokenSearch = (e.target as HTMLInputElement).value;
+            }}></uui-input>
+        </div>
+
+        ${filteredTopic.length === 0 && filteredStore.length === 0
+          ? html`
+              <p class="token-empty-hint">
+                ${localizeTerm(this, "merchelloEmail_noMatchingTokens", "No tokens match your search.")}
+              </p>
+            `
+          : html`
+              ${filteredTopic.length > 0
+                ? html`
+                    <div class="token-group-section">
+                      <div class="token-group-header">
+                        <span class="token-group-title">
+                          ${localizeTerm(
+                            this,
+                            "merchelloEmail_topicTokensGroup",
+                            "Topic Tokens (%0%)",
+                            filteredTopic.length,
+                          )}
+                        </span>
+                        ${!query && filteredTopic.length > defaultVisibleLimit
+                          ? html`
+                              <uui-button
+                                compact
+                                look="secondary"
+                                label=${this._showAllTopicTokens
+                                  ? localizeTerm(this, "merchelloEmail_showFewerTokens", "Show fewer")
+                                  : localizeTerm(
+                                      this,
+                                      "merchelloEmail_showAllTokens",
+                                      "Show all (%0%)",
+                                      filteredTopic.length,
+                                    )}
+                                @click=${() => {
+                                  this._showAllTopicTokens = !this._showAllTopicTokens;
+                                }}>
+                                ${this._showAllTopicTokens
+                                  ? localizeTerm(this, "merchelloEmail_showFewerTokens", "Show fewer")
+                                  : localizeTerm(
+                                      this,
+                                      "merchelloEmail_showAllTokens",
+                                      "Show all (%0%)",
+                                      filteredTopic.length,
+                                    )}
+                              </uui-button>
+                            `
+                          : nothing}
+                      </div>
+                      <div class="token-chips compact">
+                        ${visibleTopic.map(
+                          (token) => html`
+                            <button
+                              type="button"
+                              class="token-chip"
+                              title=${token.description || token.displayName}
+                              @click=${() => this._handleInsertTokenIntoBody(token.path)}>
+                              <code>{{${token.path}}}</code>
+                            </button>
+                          `,
+                        )}
+                      </div>
+                    </div>
+                  `
+                : nothing}
+
+              ${filteredStore.length > 0
+                ? html`
+                    <div class="token-group-section">
+                      <div class="token-group-header">
+                        <span class="token-group-title">
+                          ${localizeTerm(
+                            this,
+                            "merchelloEmail_storeTokensGroup",
+                            "Store Tokens (%0%)",
+                            filteredStore.length,
+                          )}
+                        </span>
+                        ${!query
+                          ? html`
+                              <uui-button
+                                compact
+                                look="secondary"
+                                label=${showStoreChips
+                                  ? localizeTerm(this, "merchelloEmail_hide", "Hide")
+                                  : localizeTerm(
+                                      this,
+                                      "merchelloEmail_showAllTokens",
+                                      "Show all (%0%)",
+                                      filteredStore.length,
+                                    )}
+                                @click=${() => {
+                                  this._showStoreTokens = !this._showStoreTokens;
+                                }}>
+                                ${showStoreChips
+                                  ? localizeTerm(this, "merchelloEmail_hide", "Hide")
+                                  : localizeTerm(
+                                      this,
+                                      "merchelloEmail_showAllTokens",
+                                      "Show all (%0%)",
+                                      filteredStore.length,
+                                    )}
+                              </uui-button>
+                            `
+                          : nothing}
+                      </div>
+                      ${showStoreChips
+                        ? html`
+                            <div class="token-chips compact">
+                              ${filteredStore.map(
+                                (token) => html`
+                                  <button
+                                    type="button"
+                                    class="token-chip"
+                                    title=${token.description || token.displayName}
+                                    @click=${() => this._handleInsertTokenIntoBody(token.path)}>
+                                    <code>{{${token.path}}}</code>
+                                  </button>
+                                `,
+                              )}
+                            </div>
+                          `
+                        : nothing}
+                    </div>
+                  `
+                : nothing}
+            `}
+      </div>
+    `;
+  }
+
   private _renderContentTab(): unknown {
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const useCustomCopy = Boolean(this._formData.useCustomCopy);
     const selectedTemplate = this._getSelectedTemplateInfo();
     const isHostOverride = selectedTemplate?.source === "SiteOverride";
+    const prioritizedTokens = this._getPrioritizedTokens();
     const useCustomCopyLabel = localizeTerm(
       this,
       "merchelloEmail_useCustomCopyLabel",
@@ -1172,9 +1744,13 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       "merchelloEmail_includeSummaryLabel",
       "Include Dynamic Order / Activity Summary",
     );
+    const footerQuickTokens = this._availableTokens.filter((t) =>
+      ["store.name", "store.email", "store.phone", "store.websiteUrl"].includes(t.path),
+    );
 
     return html`
       ${this._renderTopicDataWarning()}
+      ${this._renderCrossTabErrorBanner("details")}
       ${isHostOverride
         ? html`
             <div class="inline-info" role="status">
@@ -1191,388 +1767,513 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           `
         : nothing}
 
-      <div class="content-customizer-grid">
-        <div class="content-editor-column">
-          <uui-box
-            headline=${localizeTerm(
-              this,
-              "merchelloEmail_customCopyHeadline",
-              "Editable Email Copy",
-            )}>
-            <umb-property-layout
-              label=${useCustomCopyLabel}
-              description=${localizeTerm(
+      <div class="content-customizer-container">
+        <div class="content-customizer-grid">
+          <div class="content-editor-column">
+            <uui-box
+              headline=${localizeTerm(
                 this,
-                "merchelloEmail_useCustomCopyDescription",
-                "Customize the heading, body content, call-to-action button, and footer copy directly in Backoffice while keeping your Store Email Theme and header/footer branding.",
+                "merchelloEmail_customCopyHeadline",
+                "Editable Email Copy",
               )}>
-              <div slot="editor" class="custom-copy-toggle-row">
-                <uui-toggle
-                  label=${useCustomCopyLabel}
-                  ?disabled=${!canWriteSettings}
-                  .checked=${useCustomCopy}
-                  @change=${this._handleUseCustomCopyChange}>
-                  ${useCustomCopy
-                    ? localizeTerm(this, "merchelloEmail_customCopyEnabledState", "Using Backoffice Custom Copy")
-                    : localizeTerm(this, "merchelloEmail_customCopyDisabledState", "Using Razor Template File")}
-                </uui-toggle>
-                ${canWriteSettings && this._formData.topic
-                  ? html`
-                      <div class="custom-copy-actions">
-                        <uui-button
-                          compact
-                          look="secondary"
-                          label=${localizeTerm(this, "merchelloEmail_loadStarterCopy", "Load Starter Copy")}
-                          ?disabled=${this._isLoadingStarterCopy}
-                          @click=${() => void this._handleLoadStarterCopy(false)}>
-                          <uui-icon name="icon-wand"></uui-icon>
-                          ${localizeTerm(this, "merchelloEmail_loadStarterCopy", "Load Starter Copy")}
-                        </uui-button>
-                        ${useCustomCopy
+              <umb-property-layout
+                orientation="vertical"
+                label=${useCustomCopyLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloEmail_useCustomCopyDescription",
+                  "Customize the heading, body content, call-to-action button, and footer copy directly in Backoffice while keeping your Store Email Theme and header/footer branding.",
+                )}>
+                <div slot="editor" class="custom-copy-toggle-row">
+                  <uui-toggle
+                    label=${useCustomCopyLabel}
+                    ?disabled=${!canWriteSettings}
+                    .checked=${useCustomCopy}
+                    @change=${this._handleUseCustomCopyChange}>
+                    ${useCustomCopy
+                      ? localizeTerm(this, "merchelloEmail_customCopyEnabledState", "Using Backoffice Custom Copy")
+                      : localizeTerm(this, "merchelloEmail_customCopyDisabledState", "Using Razor Template File")}
+                  </uui-toggle>
+                  ${canWriteSettings && this._formData.topic
+                    ? html`
+                        <div class="custom-copy-actions">
+                          <uui-button
+                            compact
+                            look="secondary"
+                            label=${localizeTerm(this, "merchelloEmail_loadStarterCopy", "Load Starter Copy")}
+                            ?disabled=${this._isLoadingStarterCopy}
+                            @click=${() => void this._handleLoadStarterCopy(false)}>
+                            <uui-icon name="icon-wand"></uui-icon>
+                            ${localizeTerm(this, "merchelloEmail_loadStarterCopy", "Load Starter Copy")}
+                          </uui-button>
+                          ${useCustomCopy
+                            ? html`
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_clearCustomCopy", "Clear Copy")}
+                                  @click=${() => void this._handleClearCustomCopy()}>
+                                  ${localizeTerm(this, "merchelloEmail_clearCustomCopy", "Clear Copy")}
+                                </uui-button>
+                              `
+                            : nothing}
+                        </div>
+                      `
+                    : nothing}
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                orientation="vertical"
+                label=${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}
+                description=${localizeTerm(
+                  this,
+                  "merchelloEmail_subjectHint",
+                  "Email subject line expression. Type {{ for tokens or use {{token | fallback}}.",
+                )}
+                mandatory>
+                <div slot="editor">
+                  <merchello-token-autocomplete
+                    .value=${this._formData.subjectExpression || ""}
+                    .tokens=${prioritizedTokens}
+                    ?disabled=${!canWriteSettings}
+                    label=${localizeTerm(this, "merchelloEmail_subjectExpressionAria", "Subject expression")}
+                    placeholder=${localizeTerm(
+                      this,
+                      "merchelloEmail_subjectPlaceholder",
+                      "e.g., Order #{{invoice.invoiceNumber}} Confirmed",
+                    )}
+                    @value-changed=${this._handleSubjectExpressionChange}>
+                  </merchello-token-autocomplete>
+                  ${this._fieldErrors.subjectExpression
+                    ? html`<div class="field-error" role="alert">${this._fieldErrors.subjectExpression}</div>`
+                    : nothing}
+                </div>
+              </umb-property-layout>
+
+              ${useCustomCopy
+                ? html`
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${localizeTerm(this, "merchelloEmail_headingLabel", "Email Heading")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_headingDescription",
+                        "Primary headline rendered at the top of the email body. Supports {{token}} expressions.",
+                      )}>
+                      <merchello-token-autocomplete
+                        slot="editor"
+                        .value=${this._formData.headingExpression || ""}
+                        .tokens=${prioritizedTokens}
+                        ?disabled=${!canWriteSettings}
+                        label=${localizeTerm(this, "merchelloEmail_headingLabel", "Email Heading")}
+                        placeholder=${localizeTerm(
+                          this,
+                          "merchelloEmail_headingPlaceholder",
+                          "e.g., Thank you for your order, {{invoice.billingAddress.name | there}}!",
+                        )}
+                        @value-changed=${this._handleHeadingExpressionChange}>
+                      </merchello-token-autocomplete>
+                    </umb-property-layout>
+
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${localizeTerm(this, "merchelloEmail_bodyContentLabel", "Body Content")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_bodyContentDescription",
+                        "Write plain text or simple HTML (paragraphs, bold, italic, headings, lists, and links). Unsafe scripts and styles are automatically stripped.",
+                      )}>
+                      <div slot="editor" class="rich-body-editor">
+                        ${canWriteSettings
                           ? html`
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_clearCustomCopy", "Clear Copy")}
-                                @click=${this._handleClearCustomCopy}>
-                                ${localizeTerm(this, "merchelloEmail_clearCustomCopy", "Clear Copy")}
-                              </uui-button>
+                              <div class="formatting-toolbar" role="toolbar" aria-label=${localizeTerm(this, "merchelloEmail_formattingToolbarAria", "Text formatting")}>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_formatBold", "Bold")}
+                                  @click=${() =>
+                                    this._insertIntoBodyEditor(
+                                      "<strong>",
+                                      "</strong>",
+                                      localizeTerm(this, "merchelloEmail_placeholderBoldText", "bold text"),
+                                    )}>
+                                  <strong>B</strong>
+                                </uui-button>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_formatItalic", "Italic")}
+                                  @click=${() =>
+                                    this._insertIntoBodyEditor(
+                                      "<em>",
+                                      "</em>",
+                                      localizeTerm(this, "merchelloEmail_placeholderItalicText", "italic text"),
+                                    )}>
+                                  <em>I</em>
+                                </uui-button>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_formatParagraph", "Paragraph")}
+                                  @click=${() =>
+                                    this._insertIntoBodyEditor(
+                                      "<p>",
+                                      "</p>",
+                                      localizeTerm(this, "merchelloEmail_placeholderParagraphText", "Paragraph text"),
+                                    )}>
+                                  P
+                                </uui-button>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_formatHeading", "Subheading")}
+                                  @click=${() =>
+                                    this._insertIntoBodyEditor(
+                                      "<h3>",
+                                      "</h3>",
+                                      localizeTerm(this, "merchelloEmail_placeholderHeadingText", "Section Heading"),
+                                    )}>
+                                  H3
+                                </uui-button>
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  label=${localizeTerm(this, "merchelloEmail_formatBulletList", "Bullet List")}
+                                  @click=${() =>
+                                    this._insertIntoBodyEditor(
+                                      "<ul>\n  <li>",
+                                      "</li>\n</ul>",
+                                      localizeTerm(this, "merchelloEmail_placeholderListItemText", "List item"),
+                                    )}>
+                                  ${localizeTerm(this, "merchelloEmail_formatBulletListShort", "• List")}
+                                </uui-button>
+                                <uui-button
+                                  compact
+                                  look=${this._showLinkPopover ? "primary" : "secondary"}
+                                  label=${localizeTerm(this, "merchelloEmail_formatLink", "Insert Link")}
+                                  aria-expanded=${this._showLinkPopover ? "true" : "false"}
+                                  @click=${() => {
+                                    if (this._showLinkPopover) {
+                                      this._showLinkPopover = false;
+                                    } else {
+                                      this._handleOpenLinkPopover();
+                                    }
+                                  }}>
+                                  ${localizeTerm(this, "merchelloEmail_formatLinkShort", "Link")}
+                                </uui-button>
+                              </div>
+
+                              ${this._showLinkPopover
+                                ? html`
+                                    <div class="link-popover" role="group" aria-label=${localizeTerm(this, "merchelloEmail_formatLink", "Insert Link")}>
+                                      <div class="link-popover-fields">
+                                        <uui-input
+                                          type="text"
+                                          label=${localizeTerm(this, "merchelloEmail_linkUrlLabel", "Link URL")}
+                                          placeholder=${localizeTerm(
+                                            this,
+                                            "merchelloEmail_linkUrlPlaceholder",
+                                            "https://example.com or {{store.websiteUrl}}",
+                                          )}
+                                          .value=${this._linkPopoverUrl}
+                                          @input=${(e: Event) => {
+                                            this._linkPopoverUrl = (e.target as HTMLInputElement).value;
+                                            this._linkPopoverError = null;
+                                          }}></uui-input>
+                                        <uui-input
+                                          type="text"
+                                          label=${localizeTerm(this, "merchelloEmail_linkLabelInputLabel", "Link Text")}
+                                          placeholder=${localizeTerm(this, "merchelloEmail_placeholderLinkText", "link text")}
+                                          .value=${this._linkPopoverLabel}
+                                          @input=${(e: Event) => {
+                                            this._linkPopoverLabel = (e.target as HTMLInputElement).value;
+                                          }}></uui-input>
+                                      </div>
+                                      ${this._linkPopoverError
+                                        ? html`<div class="field-error" role="alert">${this._linkPopoverError}</div>`
+                                        : nothing}
+                                      <div class="link-popover-actions">
+                                        <uui-button
+                                          compact
+                                          look="secondary"
+                                          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                                          @click=${() => {
+                                            this._showLinkPopover = false;
+                                            this._linkPopoverError = null;
+                                          }}>
+                                          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                                        </uui-button>
+                                        <uui-button
+                                          compact
+                                          look="primary"
+                                          label=${localizeTerm(this, "merchelloEmail_insertLinkAction", "Insert Link")}
+                                          @click=${this._handleConfirmInsertLink}>
+                                          ${localizeTerm(this, "merchelloEmail_insertLinkAction", "Insert Link")}
+                                        </uui-button>
+                                      </div>
+                                    </div>
+                                  `
+                                : nothing}
+                            `
+                          : nothing}
+                        <div class="textarea-autocomplete-wrapper">
+                          <textarea
+                            id="custom-body-editor"
+                            class="body-textarea"
+                            rows="10"
+                            aria-label=${localizeTerm(this, "merchelloEmail_bodyContentLabel", "Body Content")}
+                            ?disabled=${!canWriteSettings}
+                            .value=${this._formData.bodyContent || ""}
+                            placeholder=${localizeTerm(
+                              this,
+                              "merchelloEmail_bodyContentPlaceholder",
+                              "<p>Hi {{invoice.billingAddress.name | there}},</p>\n<p>We have received your order #{{invoice.invoiceNumber}}.</p>",
+                            )}
+                            @input=${this._handleBodyContentInput}
+                            @keydown=${(e: KeyboardEvent) => this._handleTextareaKeyDown("body", e)}
+                            @blur=${() => {
+                              if (this._textareaAutocompleteTarget === "body") {
+                                this._closeTextareaAutocomplete();
+                              }
+                            }}></textarea>
+                          ${this._renderTextareaAutocomplete("body")}
+                        </div>
+                        ${this._fieldErrors.bodyContent
+                          ? html`<div class="field-error" role="alert">${this._fieldErrors.bodyContent}</div>`
+                          : nothing}
+
+                        ${canWriteSettings ? this._renderBodyTokenPicker() : nothing}
+                      </div>
+                    </umb-property-layout>
+
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${includeSummaryLabel}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_includeSummaryDescription",
+                        "Automatically include order items & totals, shipment tracking, abandoned cart items, or return details when available for this topic.",
+                      )}>
+                      <uui-toggle
+                        slot="editor"
+                        label=${includeSummaryLabel}
+                        ?disabled=${!canWriteSettings}
+                        .checked=${this._formData.includeOrderSummary ?? true}
+                        @change=${this._handleIncludeOrderSummaryChange}>
+                        <uui-visually-hidden>${includeSummaryLabel}</uui-visually-hidden>
+                      </uui-toggle>
+                    </umb-property-layout>
+
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${localizeTerm(this, "merchelloEmail_ctaLabel", "Call-to-Action Label")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_ctaLabelDescription",
+                        "Optional primary button label (leave empty to hide the button). Supports {{token}} expressions.",
+                      )}>
+                      <merchello-token-autocomplete
+                        slot="editor"
+                        .value=${this._formData.ctaLabelExpression || ""}
+                        .tokens=${prioritizedTokens}
+                        ?disabled=${!canWriteSettings}
+                        label=${localizeTerm(this, "merchelloEmail_ctaLabel", "Call-to-Action Label")}
+                        placeholder=${localizeTerm(this, "merchelloEmail_ctaLabelPlaceholder", "e.g., View Your Order")}
+                        @value-changed=${this._handleCtaLabelExpressionChange}>
+                      </merchello-token-autocomplete>
+                    </umb-property-layout>
+
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${localizeTerm(this, "merchelloEmail_ctaUrlLabel", "Call-to-Action URL")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_ctaUrlDescription",
+                        "Destination URL for the button (https://, http://, mailto:, or a {{token}} expression).",
+                      )}>
+                      <merchello-token-autocomplete
+                        slot="editor"
+                        .value=${this._formData.ctaUrlExpression || ""}
+                        .tokens=${prioritizedTokens}
+                        ?disabled=${!canWriteSettings}
+                        label=${localizeTerm(this, "merchelloEmail_ctaUrlLabel", "Call-to-Action URL")}
+                        placeholder=${localizeTerm(
+                          this,
+                          "merchelloEmail_ctaUrlPlaceholder",
+                          "e.g., {{store.websiteUrl}} or {{shipment.trackingUrl}}",
+                        )}
+                        @value-changed=${this._handleCtaUrlExpressionChange}>
+                      </merchello-token-autocomplete>
+                    </umb-property-layout>
+
+                    <umb-property-layout
+                      orientation="vertical"
+                      label=${localizeTerm(this, "merchelloEmail_footerCopyLabel", "Per-Email Footer Copy")}
+                      description=${localizeTerm(
+                        this,
+                        "merchelloEmail_footerCopyDescription",
+                        "Optional note rendered above the store footer and social links. Supports {{token}} expressions.",
+                      )}>
+                      <div slot="editor" class="rich-body-editor">
+                        <div class="textarea-autocomplete-wrapper">
+                          <textarea
+                            id="custom-footer-editor"
+                            class="footer-textarea"
+                            rows="3"
+                            aria-label=${localizeTerm(this, "merchelloEmail_footerCopyLabel", "Per-Email Footer Copy")}
+                            ?disabled=${!canWriteSettings}
+                            .value=${this._formData.footerCopyExpression || ""}
+                            placeholder=${localizeTerm(
+                              this,
+                              "merchelloEmail_footerCopyPlaceholder",
+                              "e.g., Questions about your order? Reply directly to this email.",
+                            )}
+                            @input=${this._handleFooterCopyChange}
+                            @keydown=${(e: KeyboardEvent) => this._handleTextareaKeyDown("footer", e)}
+                            @blur=${() => {
+                              if (this._textareaAutocompleteTarget === "footer") {
+                                this._closeTextareaAutocomplete();
+                              }
+                            }}></textarea>
+                          ${this._renderTextareaAutocomplete("footer")}
+                        </div>
+                        ${canWriteSettings && footerQuickTokens.length > 0
+                          ? html`
+                              <div class="footer-token-row">
+                                <span class="inline-token-picker-label">
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloEmail_insertFooterTokenPrompt",
+                                    "Insert token into footer:",
+                                  )}
+                                </span>
+                                <div class="token-chips">
+                                  ${footerQuickTokens.map(
+                                    (token) => html`
+                                      <button
+                                        type="button"
+                                        class="token-chip"
+                                        title=${token.description || token.displayName}
+                                        @click=${() => this._insertIntoFooterEditor(`{{${token.path}}}`)}>
+                                        <code>{{${token.path}}}</code>
+                                      </button>
+                                    `,
+                                  )}
+                                </div>
+                              </div>
                             `
                           : nothing}
                       </div>
-                    `
-                  : nothing}
-              </div>
-            </umb-property-layout>
-
-            <umb-property-layout
-              label=${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}
-              description=${localizeTerm(
-                this,
-                "merchelloEmail_subjectHint",
-                "Email subject line expression. Type {{ for tokens or use {{token | fallback}}.",
-              )}
-              mandatory>
-              <div slot="editor">
-                <merchello-token-autocomplete
-                  .value=${this._formData.subjectExpression || ""}
-                  .tokens=${this._availableTokens}
-                  ?disabled=${!canWriteSettings}
-                  label=${localizeTerm(this, "merchelloEmail_subjectExpressionAria", "Subject expression")}
-                  placeholder=${localizeTerm(
-                    this,
-                    "merchelloEmail_subjectPlaceholder",
-                    "e.g., Order #{{invoice.invoiceNumber}} Confirmed",
-                  )}
-                  @value-changed=${this._handleSubjectExpressionChange}>
-                </merchello-token-autocomplete>
-              </div>
-            </umb-property-layout>
-
-            ${useCustomCopy
-              ? html`
-                  <umb-property-layout
-                    label=${localizeTerm(this, "merchelloEmail_headingLabel", "Email Heading")}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_headingDescription",
-                      "Primary headline rendered at the top of the email body. Supports {{token}} expressions.",
-                    )}>
-                    <merchello-token-autocomplete
-                      slot="editor"
-                      .value=${this._formData.headingExpression || ""}
-                      .tokens=${this._availableTokens}
-                      ?disabled=${!canWriteSettings}
-                      label=${localizeTerm(this, "merchelloEmail_headingLabel", "Email Heading")}
-                      placeholder=${localizeTerm(
-                        this,
-                        "merchelloEmail_headingPlaceholder",
-                        "e.g., Thank you for your order, {{customer.firstName}}!",
-                      )}
-                      @value-changed=${this._handleHeadingExpressionChange}>
-                    </merchello-token-autocomplete>
-                  </umb-property-layout>
-
-                  <umb-property-layout
-                    label=${localizeTerm(this, "merchelloEmail_bodyContentLabel", "Body Content")}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_bodyContentDescription",
-                      "Write plain text or simple HTML (paragraphs, bold, italic, headings, lists, and links). Unsafe scripts and styles are automatically stripped.",
-                    )}>
-                    <div slot="editor" class="rich-body-editor">
-                      ${canWriteSettings
-                        ? html`
-                            <div class="formatting-toolbar" role="toolbar" aria-label=${localizeTerm(this, "merchelloEmail_formattingToolbarAria", "Text formatting")}>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatBold", "Bold")}
-                                @click=${() => this._insertIntoBodyEditor("<strong>", "</strong>", "bold text")}>
-                                <strong>B</strong>
-                              </uui-button>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatItalic", "Italic")}
-                                @click=${() => this._insertIntoBodyEditor("<em>", "</em>", "italic text")}>
-                                <em>I</em>
-                              </uui-button>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatParagraph", "Paragraph")}
-                                @click=${() => this._insertIntoBodyEditor("<p>", "</p>", "Paragraph text")}>
-                                P
-                              </uui-button>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatHeading", "Subheading")}
-                                @click=${() => this._insertIntoBodyEditor("<h3>", "</h3>", "Section Heading")}>
-                                H3
-                              </uui-button>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatBulletList", "Bullet List")}
-                                @click=${() => this._insertIntoBodyEditor("<ul>\n  <li>", "</li>\n</ul>", "List item")}>
-                                • List
-                              </uui-button>
-                              <uui-button
-                                compact
-                                look="secondary"
-                                label=${localizeTerm(this, "merchelloEmail_formatLink", "Insert Link")}
-                                @click=${() => this._insertIntoBodyEditor('<a href="https://">', "</a>", "link text")}>
-                                Link
-                              </uui-button>
-                            </div>
-                          `
-                        : nothing}
-                      <textarea
-                        id="custom-body-editor"
-                        class="body-textarea"
-                        rows="10"
-                        ?disabled=${!canWriteSettings}
-                        .value=${this._formData.bodyContent || ""}
-                        placeholder=${localizeTerm(
+                    </umb-property-layout>
+                  `
+                : html`
+                    <div class="custom-copy-inactive-note">
+                      <p>
+                        ${localizeTerm(
                           this,
-                          "merchelloEmail_bodyContentPlaceholder",
-                          "<p>Hi {{customer.firstName | there}},</p>\n<p>We have received your order #{{order.invoiceNumber}}.</p>",
+                          "merchelloEmail_razorModeSummary",
+                          "This email currently renders using the selected Razor MJML template. Store Email Theme colours, header logo, footer text, and social links configured in Store Settings still apply automatically.",
                         )}
-                        @input=${this._handleBodyContentInput}></textarea>
+                      </p>
+                    </div>
+                  `}
+            </uui-box>
+          </div>
 
-                      ${this._availableTokens.length > 0 && canWriteSettings
+          <div class="content-preview-column">
+            <uui-box>
+              <div class="live-preview-header" slot="header">
+                <span>${localizeTerm(this, "merchelloEmail_livePreviewHeadline", "Live Preview")}</span>
+                <div class="live-preview-controls">
+                  <uui-button
+                    compact
+                    look=${this._previewViewport === "desktop" ? "primary" : "secondary"}
+                    aria-pressed=${this._previewViewport === "desktop" ? "true" : "false"}
+                    label=${localizeTerm(this, "merchelloEmail_viewportDesktop", "Desktop")}
+                    @click=${() => {
+                      this._previewViewport = "desktop";
+                    }}>
+                    ${localizeTerm(this, "merchelloEmail_viewportDesktop", "Desktop")}
+                  </uui-button>
+                  <uui-button
+                    compact
+                    look=${this._previewViewport === "mobile" ? "primary" : "secondary"}
+                    aria-pressed=${this._previewViewport === "mobile" ? "true" : "false"}
+                    label=${localizeTerm(this, "merchelloEmail_viewportMobile", "Mobile")}
+                    @click=${() => {
+                      this._previewViewport = "mobile";
+                    }}>
+                    ${localizeTerm(this, "merchelloEmail_viewportMobile", "Mobile")}
+                  </uui-button>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
+                    ?disabled=${!this._canPreview() || this._isLoadingLivePreview}
+                    @click=${() => this._scheduleLivePreview(true)}>
+                    <uui-icon name="icon-refresh"></uui-icon>
+                  </uui-button>
+                </div>
+              </div>
+
+              ${!this._canPreview()
+                ? html`
+                    <p class="live-preview-empty">
+                      ${localizeTerm(
+                        this,
+                        "merchelloEmail_selectTopicAndTemplateFirst",
+                        "Select a topic and template first.",
+                      )}
+                    </p>
+                  `
+                : html`
+                    ${this._livePreview?.subject
+                      ? html`
+                          <div class="live-preview-subject">
+                            <strong>${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}:</strong>
+                            <span>${this._livePreview.subject}</span>
+                          </div>
+                        `
+                      : nothing}
+
+                    ${this._livePreview?.warnings && this._livePreview.warnings.length > 0
+                      ? html`
+                          <div class="inline-warning" role="status">
+                            <uui-icon name="icon-alert"></uui-icon>
+                            <ul>
+                              ${this._livePreview.warnings.map((w) => html`<li>${w}</li>`)}
+                            </ul>
+                          </div>
+                        `
+                      : nothing}
+
+                    ${this._livePreviewError
+                      ? html`
+                          <div class="inline-warning" role="alert">
+                            <uui-icon name="icon-alert"></uui-icon>
+                            <span>${this._livePreviewError}</span>
+                          </div>
+                        `
+                      : nothing}
+
+                    <div class="live-preview-frame-shell ${this._previewViewport === "mobile" ? "mobile" : ""}">
+                      ${this._isLoadingLivePreview
+                        ? html`<div class="live-preview-loading"><uui-loader></uui-loader></div>`
+                        : nothing}
+                      ${this._livePreview?.body
                         ? html`
-                            <div class="inline-token-picker">
-                              <span class="inline-token-picker-label">
-                                ${localizeTerm(
-                                  this,
-                                  "merchelloEmail_insertTokenPrompt",
-                                  "Click to insert token at cursor:",
-                                )}
-                              </span>
-                              <div class="token-chips compact">
-                                ${this._availableTokens.slice(0, 24).map(
-                                  (token) => html`
-                                    <button
-                                      type="button"
-                                      class="token-chip"
-                                      title=${token.description || token.displayName}
-                                      @click=${() => this._handleInsertTokenIntoBody(token.path)}>
-                                      <code>{{${token.path}}}</code>
-                                    </button>
-                                  `,
-                                )}
-                              </div>
-                            </div>
+                            <iframe
+                              class="live-preview-iframe"
+                              sandbox=""
+                              title=${localizeTerm(this, "merchelloEmail_livePreviewHeadline", "Live Preview")}
+                              .srcdoc=${this._livePreview.body}></iframe>
                           `
                         : nothing}
                     </div>
-                  </umb-property-layout>
-
-                  <umb-property-layout
-                    label=${includeSummaryLabel}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_includeSummaryDescription",
-                      "Automatically include order items & totals, shipment tracking, abandoned cart items, or return details when available for this topic.",
-                    )}>
-                    <uui-toggle
-                      slot="editor"
-                      label=${includeSummaryLabel}
-                      ?disabled=${!canWriteSettings}
-                      .checked=${this._formData.includeOrderSummary ?? true}
-                      @change=${this._handleIncludeOrderSummaryChange}>
-                      <uui-visually-hidden>${includeSummaryLabel}</uui-visually-hidden>
-                    </uui-toggle>
-                  </umb-property-layout>
-
-                  <umb-property-layout
-                    label=${localizeTerm(this, "merchelloEmail_ctaLabel", "Call-to-Action Label")}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_ctaLabelDescription",
-                      "Optional primary button label (leave empty to hide the button). Supports {{token}} expressions.",
-                    )}>
-                    <merchello-token-autocomplete
-                      slot="editor"
-                      .value=${this._formData.ctaLabelExpression || ""}
-                      .tokens=${this._availableTokens}
-                      ?disabled=${!canWriteSettings}
-                      label=${localizeTerm(this, "merchelloEmail_ctaLabel", "Call-to-Action Label")}
-                      placeholder=${localizeTerm(this, "merchelloEmail_ctaLabelPlaceholder", "e.g., View Your Order")}
-                      @value-changed=${this._handleCtaLabelExpressionChange}>
-                    </merchello-token-autocomplete>
-                  </umb-property-layout>
-
-                  <umb-property-layout
-                    label=${localizeTerm(this, "merchelloEmail_ctaUrlLabel", "Call-to-Action URL")}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_ctaUrlDescription",
-                      "Destination URL for the button (https://, http://, mailto:, or a {{token}} expression).",
-                    )}>
-                    <merchello-token-autocomplete
-                      slot="editor"
-                      .value=${this._formData.ctaUrlExpression || ""}
-                      .tokens=${this._availableTokens}
-                      ?disabled=${!canWriteSettings}
-                      label=${localizeTerm(this, "merchelloEmail_ctaUrlLabel", "Call-to-Action URL")}
-                      placeholder=${localizeTerm(
-                        this,
-                        "merchelloEmail_ctaUrlPlaceholder",
-                        "e.g., {{store.websiteUrl}} or {{shipment.trackingUrl}}",
-                      )}
-                      @value-changed=${this._handleCtaUrlExpressionChange}>
-                    </merchello-token-autocomplete>
-                  </umb-property-layout>
-
-                  <umb-property-layout
-                    label=${localizeTerm(this, "merchelloEmail_footerCopyLabel", "Per-Email Footer Copy")}
-                    description=${localizeTerm(
-                      this,
-                      "merchelloEmail_footerCopyDescription",
-                      "Optional note rendered above the store footer and social links. Supports {{token}} expressions.",
-                    )}>
-                    <uui-textarea
-                      slot="editor"
-                      label=${localizeTerm(this, "merchelloEmail_footerCopyLabel", "Per-Email Footer Copy")}
-                      ?disabled=${!canWriteSettings}
-                      .value=${this._formData.footerCopyExpression || ""}
-                      placeholder=${localizeTerm(
-                        this,
-                        "merchelloEmail_footerCopyPlaceholder",
-                        "e.g., Questions about your order? Reply directly to this email.",
-                      )}
-                      @input=${this._handleFooterCopyChange}>
-                    </uui-textarea>
-                  </umb-property-layout>
-                `
-              : html`
-                  <div class="custom-copy-inactive-note">
-                    <p>
-                      ${localizeTerm(
-                        this,
-                        "merchelloEmail_razorModeSummary",
-                        "This email currently renders using the selected Razor MJML template. Store Email Theme colours, header logo, footer text, and social links configured in Store Settings still apply automatically.",
-                      )}
-                    </p>
-                  </div>
-                `}
-          </uui-box>
-        </div>
-
-        <div class="content-preview-column">
-          <uui-box>
-            <div class="live-preview-header" slot="header">
-              <span>${localizeTerm(this, "merchelloEmail_livePreviewHeadline", "Live Preview")}</span>
-              <div class="live-preview-controls">
-                <uui-button
-                  compact
-                  look=${this._previewViewport === "desktop" ? "primary" : "secondary"}
-                  label=${localizeTerm(this, "merchelloEmail_viewportDesktop", "Desktop")}
-                  @click=${() => {
-                    this._previewViewport = "desktop";
-                  }}>
-                  ${localizeTerm(this, "merchelloEmail_viewportDesktop", "Desktop")}
-                </uui-button>
-                <uui-button
-                  compact
-                  look=${this._previewViewport === "mobile" ? "primary" : "secondary"}
-                  label=${localizeTerm(this, "merchelloEmail_viewportMobile", "Mobile")}
-                  @click=${() => {
-                    this._previewViewport = "mobile";
-                  }}>
-                  ${localizeTerm(this, "merchelloEmail_viewportMobile", "Mobile")}
-                </uui-button>
-                <uui-button
-                  compact
-                  look="secondary"
-                  label=${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
-                  ?disabled=${!this._canPreview() || this._isLoadingLivePreview}
-                  @click=${() => this._scheduleLivePreview(true)}>
-                  <uui-icon name="icon-refresh"></uui-icon>
-                </uui-button>
-              </div>
-            </div>
-
-            ${!this._canPreview()
-              ? html`
-                  <p class="live-preview-empty">
-                    ${localizeTerm(
-                      this,
-                      "merchelloEmail_selectTopicAndTemplateFirst",
-                      "Select a topic and template first.",
-                    )}
-                  </p>
-                `
-              : html`
-                  ${this._livePreview?.subject
-                    ? html`
-                        <div class="live-preview-subject">
-                          <strong>${localizeTerm(this, "merchelloEmail_subjectLabel", "Subject")}:</strong>
-                          <span>${this._livePreview.subject}</span>
-                        </div>
-                      `
-                    : nothing}
-
-                  ${this._livePreview?.warnings && this._livePreview.warnings.length > 0
-                    ? html`
-                        <div class="inline-warning" role="status">
-                          <uui-icon name="icon-alert"></uui-icon>
-                          <ul>
-                            ${this._livePreview.warnings.map((w) => html`<li>${w}</li>`)}
-                          </ul>
-                        </div>
-                      `
-                    : nothing}
-
-                  ${this._livePreviewError
-                    ? html`
-                        <div class="inline-warning" role="alert">
-                          <uui-icon name="icon-alert"></uui-icon>
-                          <span>${this._livePreviewError}</span>
-                        </div>
-                      `
-                    : nothing}
-
-                  <div class="live-preview-frame-shell ${this._previewViewport === "mobile" ? "mobile" : ""}">
-                    ${this._isLoadingLivePreview
-                      ? html`<div class="live-preview-loading"><uui-loader></uui-loader></div>`
-                      : nothing}
-                    ${this._livePreview?.body
-                      ? html`
-                          <iframe
-                            class="live-preview-iframe"
-                            sandbox=""
-                            title=${localizeTerm(this, "merchelloEmail_livePreviewHeadline", "Live Preview")}
-                            .srcdoc=${this._livePreview.body}></iframe>
-                        `
-                      : nothing}
-                  </div>
-                `}
-          </uui-box>
+                  `}
+            </uui-box>
+          </div>
         </div>
       </div>
     `;
@@ -1697,6 +2398,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     return html`
       ${this._renderMetadataWarning()}
       ${this._renderTopicDataWarning()}
+      ${this._renderCrossTabErrorBanner("content")}
       ${mismatchWarning
         ? html`
             <div class="inline-warning" role="alert">
@@ -1752,7 +2454,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
             "merchelloEmail_templateHint",
             "Built-in MJML templates are marked ★ when compatible with the selected topic. Override any template under /Views/Emails/.",
           )}
-          mandatory>
+          ?mandatory=${!this._formData.useCustomCopy}>
           <div slot="editor">
             ${this._renderTemplateOptions(!canWriteSettings)}
             ${this._fieldErrors.templatePath
@@ -2830,11 +3532,19 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         font-size: var(--uui-type-small-size);
       }
 
+      .content-customizer-container {
+        container-type: inline-size;
+      }
+
       .content-customizer-grid {
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
         gap: var(--uui-size-layout-1);
         align-items: start;
+      }
+
+      .content-editor-column {
+        min-width: 0;
       }
 
       .content-preview-column {
@@ -2890,9 +3600,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         gap: var(--uui-size-space-1);
       }
 
-      .body-textarea {
+      .body-textarea,
+      .footer-textarea {
         width: 100%;
-        min-height: 200px;
         padding: var(--uui-size-space-3);
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
@@ -2905,13 +3615,130 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         box-sizing: border-box;
       }
 
+      .body-textarea {
+        min-height: 200px;
+      }
+
+      .footer-textarea {
+        min-height: 76px;
+      }
+
+      .textarea-autocomplete-wrapper {
+        position: relative;
+      }
+
+      .textarea-autocomplete-dropdown {
+        position: absolute;
+        top: 100%;
+        inset-inline: 0;
+        max-height: 220px;
+        overflow-y: auto;
+        background: var(--uui-color-surface);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        box-shadow: var(--uui-shadow-depth-3);
+        z-index: 20;
+        margin-top: 2px;
+      }
+
+      .textarea-autocomplete-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-2) var(--uui-size-space-3);
+        cursor: pointer;
+        border-bottom: 1px solid var(--uui-color-border);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .textarea-autocomplete-item:last-child {
+        border-bottom: none;
+      }
+
+      .textarea-autocomplete-item:hover,
+      .textarea-autocomplete-item.selected {
+        background: var(--uui-color-surface-emphasis);
+      }
+
+      .link-popover {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-3);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+      }
+
+      .link-popover-fields {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: var(--uui-size-space-2);
+      }
+
+      .link-popover-fields uui-input {
+        width: 100%;
+      }
+
+      .link-popover-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--uui-size-space-2);
+      }
+
       .inline-token-picker {
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-2);
-        padding: var(--uui-size-space-2) var(--uui-size-space-3);
+        padding: var(--uui-size-space-3);
         border-radius: var(--uui-border-radius);
         background: var(--uui-color-surface-alt);
+      }
+
+      .inline-token-picker-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
+      }
+
+      .token-search-input {
+        min-width: 180px;
+        flex: 0 1 240px;
+      }
+
+      .token-group-section {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
+
+      .token-group-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-2);
+      }
+
+      .token-group-title {
+        font-size: var(--uui-type-small-size);
+        font-weight: 600;
+        color: var(--uui-color-text);
+      }
+
+      .token-empty-hint {
+        margin: 0;
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+        font-style: italic;
+      }
+
+      .footer-token-row {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
       }
 
       .inline-token-picker-label {
@@ -2920,7 +3747,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
       }
 
       .token-chips.compact {
-        max-height: 110px;
+        max-height: 140px;
         overflow-y: auto;
       }
 
@@ -2967,8 +3794,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         position: relative;
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
-        background: #f4f4f5;
-        overflow: hidden;
+        background: var(--uui-color-surface-alt);
+        overflow-x: auto;
+        overflow-y: hidden;
         min-height: 540px;
         display: flex;
         justify-content: center;
@@ -2976,8 +3804,9 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
       .live-preview-frame-shell.mobile .live-preview-iframe {
         width: 375px;
-        border-left: 1px solid var(--uui-color-border);
-        border-right: 1px solid var(--uui-color-border);
+        max-width: 100%;
+        border-inline-start: 1px solid var(--uui-color-border);
+        border-inline-end: 1px solid var(--uui-color-border);
         box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
       }
 
@@ -2994,7 +3823,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(255, 255, 255, 0.7);
+        background: color-mix(in srgb, var(--uui-color-surface) 75%, transparent);
         z-index: 2;
       }
 
@@ -3003,7 +3832,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
         margin: 0;
       }
 
-      @media (max-width: 1100px) {
+      @container (max-width: 1080px) {
         .content-customizer-grid {
           grid-template-columns: 1fr;
         }

@@ -22,8 +22,9 @@ public class UpdateEmailConfigurationParameters
 
     /// <summary>
     /// Relative path to the Razor template file.
+    /// Optional when <see cref="UseCustomCopy"/> is enabled.
     /// </summary>
-    public required string TemplatePath { get; set; }
+    public string TemplatePath { get; set; } = string.Empty;
 
     /// <summary>
     /// Expression for the To field. Supports {{token}} syntax.

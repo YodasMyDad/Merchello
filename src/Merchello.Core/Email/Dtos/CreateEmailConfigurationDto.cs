@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Merchello.Core.Email.Dtos;
 
 /// <summary>
@@ -7,7 +9,10 @@ public class CreateEmailConfigurationDto
 {
     public required string Name { get; set; }
     public required string Topic { get; set; }
-    public required string TemplatePath { get; set; }
+
+    [MaxLength(500)]
+    public string TemplatePath { get; set; } = string.Empty;
+
     public required string ToExpression { get; set; }
     public required string SubjectExpression { get; set; }
     public bool Enabled { get; set; } = true;

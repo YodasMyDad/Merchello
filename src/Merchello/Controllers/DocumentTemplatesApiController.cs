@@ -17,7 +17,8 @@ namespace Merchello.Controllers;
 public class DocumentTemplatesApiController(
     IDocumentTemplateService documentTemplateService,
     IOrderDocumentRenderer? orderDocumentRenderer = null,
-    DocumentTemplateFactory? documentTemplateFactory = null) : MerchelloApiControllerBase
+    DocumentTemplateFactory? documentTemplateFactory = null,
+    IOrderExportRenderer? orderExportRenderer = null) : MerchelloApiControllerBase
 {
     [HttpGet("document-templates")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
@@ -35,6 +36,12 @@ public class DocumentTemplatesApiController(
     [ProducesResponseType<List<DocumentTemplateTokenDto>>(StatusCodes.Status200OK)]
     public List<DocumentTemplateTokenDto> GetDocumentTemplateTokens() =>
         DocumentTemplateTokenCatalog.GetPrintTokens().ToList();
+
+    [HttpGet("document-templates/csv-columns")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    public List<string> GetDocumentTemplateCsvColumns() =>
+        DocumentTemplateTokenCatalog.StandardCsvColumns.ToList();
 
     [HttpGet("document-templates/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead)]
@@ -141,14 +148,17 @@ public class DocumentTemplatesApiController(
         [FromBody] PreviewDocumentTemplateDto dto,
         CancellationToken ct = default)
     {
-        if (orderDocumentRenderer == null)
+        var pdfSettings = MapFromDto(dto.PdfSettings);
+        var validationErrors = new List<string>();
+        if (!DocumentTemplateService.ValidateTemplateFields(
+                dto.TemplateType,
+                dto.OutputFormat,
+                dto.ViewPath,
+                dto.TemplateContent,
+                pdfSettings,
+                validationErrors.Add))
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
-        }
-
-        if (!DocumentTemplateService.IsSafeTemplatePath(dto.ViewPath))
-        {
-            return BadRequest("ViewPath must be a .cshtml file under ~/Views/Merchello/Print/ or ~/Views/Merchello/Export/.");
+            return BadRequest(validationErrors[0]);
         }
 
         var factory = documentTemplateFactory ?? new DocumentTemplateFactory();
@@ -161,16 +171,49 @@ public class DocumentTemplatesApiController(
             viewPath: string.IsNullOrWhiteSpace(dto.ViewPath) ? null : dto.ViewPath.Trim(),
             templateContent: string.IsNullOrWhiteSpace(dto.TemplateContent) ? null : dto.TemplateContent,
             isEnabled: true,
-            pdfSettings: MapFromDto(dto.PdfSettings));
+            pdfSettings: DocumentTemplateService.NormalizePdfSettings(pdfSettings));
         draft.Id = Guid.Empty;
 
-        var rendered = await orderDocumentRenderer.RenderSamplePreviewAsync(draft, dto.HidePrices, ct);
+        RenderedDocumentResult? rendered;
+        try
+        {
+            if (dto.TemplateType == DocumentTemplateType.Export)
+            {
+                if (dto.OutputFormat != DocumentOutputFormat.Csv || orderExportRenderer == null)
+                {
+                    return BadRequest("Live preview is only supported for Print and CSV Export templates.");
+                }
+
+                rendered = await orderExportRenderer.RenderSamplePreviewAsync(draft, ct);
+            }
+            else
+            {
+                if (orderDocumentRenderer == null)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order document renderer is not registered.");
+                }
+
+                rendered = await orderDocumentRenderer.RenderSamplePreviewAsync(draft, dto.HidePrices, ct);
+            }
+        }
+        catch (FileNotFoundException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+        catch (InvalidOperationException ex) when (!string.IsNullOrWhiteSpace(dto.ViewPath))
+        {
+            return BadRequest(ex.Message);
+        }
+
         if (rendered == null)
         {
             return BadRequest("Unable to render document preview.");
         }
 
-        Response.Headers.CacheControl = "private, no-store";
+        if (Response != null)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+        }
         return File(rendered.Content, rendered.ContentType, rendered.FileName);
     }
 

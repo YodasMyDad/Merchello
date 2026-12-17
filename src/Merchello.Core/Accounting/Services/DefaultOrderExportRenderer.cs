@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -22,6 +23,7 @@ public class DefaultOrderExportRenderer(
     IPaymentService paymentService,
     IDocumentRazorViewRenderer? razorViewRenderer = null) : IOrderExportRenderer
 {
+    private readonly SampleDocumentFactory _sampleDocumentFactory = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -52,6 +54,8 @@ public class DefaultOrderExportRenderer(
                         .ThenInclude(o => o.LineItems)
                     .Include(i => i.Orders)!
                         .ThenInclude(o => o.CustomOrderStatus)
+                    .Include(i => i.Orders)!
+                        .ThenInclude(o => o.Shipments)
                     .Include(i => i.Payments)
                     .AsSplitQuery()
                     .Where(i => ids.Contains(i.Id) && !i.IsDeleted)
@@ -88,6 +92,35 @@ public class DefaultOrderExportRenderer(
         };
     }
 
+    /// <inheritdoc />
+    public async Task<RenderedDocumentResult?> RenderSamplePreviewAsync(
+        DocumentTemplate template,
+        CancellationToken ct = default)
+    {
+        var (sampleInvoice, _, _) = _sampleDocumentFactory.CreateSampleInvoice("USD", "$");
+        var invoices = new List<Invoice> { sampleInvoice };
+
+        if (!string.IsNullOrWhiteSpace(template.ViewPath) && razorViewRenderer != null)
+        {
+            var rendered = await razorViewRenderer.RenderAsync(template.ViewPath, invoices, ct);
+            var (contentType, extension) = GetContentTypeAndExtension(template.OutputFormat);
+            return new RenderedDocumentResult
+            {
+                Content = Encoding.UTF8.GetBytes(rendered),
+                ContentType = contentType,
+                FileName = $"Preview-{template.Alias}.{extension}"
+            };
+        }
+
+        return template.OutputFormat switch
+        {
+            DocumentOutputFormat.Csv => RenderCsv(invoices, template.TemplateContent),
+            DocumentOutputFormat.Xml => RenderXml(invoices),
+            DocumentOutputFormat.Json => RenderJson(invoices),
+            _ => null
+        };
+    }
+
     private RenderedDocumentResult RenderCsv(List<Invoice> invoices, string? templateContent = null)
     {
         var selectedColumns = ResolveCsvColumns(templateContent);
@@ -112,6 +145,13 @@ public class DefaultOrderExportRenderer(
                 .SelectMany(o => o.LineItems ?? [])
                 .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
                 .Sum(li => li.Quantity);
+            var trackingNumbers = string.Join("; ", orders
+                .SelectMany(o => o.Shipments ?? [])
+                .OrderBy(s => s.DateCreated)
+                .ThenBy(s => s.TrackingNumber, StringComparer.OrdinalIgnoreCase)
+                .Select(s => s.TrackingNumber?.Trim())
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
 
             var columnValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -130,6 +170,7 @@ public class DefaultOrderExportRenderer(
                 ["OrderStatus"] = EscapeCsv(primaryOrder?.Status.ToString()),
                 ["CustomOrderStatus"] = EscapeCsv(primaryOrder?.CustomOrderStatus?.Name),
                 ["ItemCount"] = itemCount.ToString(CultureInfo.InvariantCulture),
+                ["TrackingNumbers"] = EscapeCsv(trackingNumbers),
                 ["BillingCountry"] = EscapeCsv(invoice.BillingAddress?.CountryCode),
                 ["ShippingCountry"] = EscapeCsv(invoice.ShippingAddress?.CountryCode)
             };

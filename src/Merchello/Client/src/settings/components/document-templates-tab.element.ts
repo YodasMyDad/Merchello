@@ -28,9 +28,11 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
 
   @state() private _templates: DocumentTemplateDto[] = [];
   @state() private _isLoading = true;
+  @state() private _errorMessage: string | null = null;
 
   #onStoreChanged = (): void => {
     void this._loadTemplates();
@@ -64,12 +66,21 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
   }
 
   private async _loadTemplates(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
+    this._errorMessage = null;
     const { data, error } = await MerchelloApi.getDocumentTemplates();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
     if (error) {
+      this._errorMessage =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloSettings_docTemplatesLoadError",
+          "Failed to load document templates.",
+        );
       this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: this._errorMessage },
       });
     } else if (data) {
       this._templates = data;
@@ -187,7 +198,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
       case DocumentOutputFormat.Pdf:
         return "PDF";
       case DocumentOutputFormat.Html:
-        return localizeTerm(this, "merchelloSettings_formatHtmlRazor", "HTML (Razor)");
+        return "HTML";
       case DocumentOutputFormat.Csv:
         return "CSV";
       case DocumentOutputFormat.Xml:
@@ -251,7 +262,35 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
 
         ${this._isLoading
           ? html`<div class="loading"><uui-loader></uui-loader></div>`
-          : html`
+          : this._errorMessage
+            ? html`
+                <div class="error-banner" role="alert">
+                  <div class="error-banner-text">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${this._errorMessage}</span>
+                  </div>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadTemplates()}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : this._templates.length === 0
+              ? html`
+                  <div class="empty-state">
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_docTemplatesEmpty",
+                        "No document templates are configured for this store yet.",
+                      )}
+                    </p>
+                  </div>
+                `
+              : html`
               <div class="table-container">
                 <uui-table>
                   <uui-table-head>
@@ -272,6 +311,10 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                       tpl.outputFormat === DocumentOutputFormat.Pdf
                         ? this._getPaperSizeLabel(tpl.pdfSettings?.paperSize)
                         : null;
+                    const supportsPreview =
+                      tpl.templateType === DocumentTemplateType.Print ||
+                      (tpl.templateType === DocumentTemplateType.Export &&
+                        tpl.outputFormat === DocumentOutputFormat.Csv);
                     return html`
                       <uui-table-row>
                         <uui-table-cell>
@@ -320,7 +363,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                         </uui-table-cell>
                         <uui-table-cell class="actions-col">
                           <div class="actions-cell">
-                            ${tpl.templateType === DocumentTemplateType.Print
+                            ${supportsPreview
                               ? html`
                                   <uui-button
                                     compact
@@ -351,6 +394,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                           label=${localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default")}
                                           @click=${() => void this._resetBuiltInTemplate(tpl)}>
                                           <uui-icon name="icon-undo"></uui-icon>
+                                          ${localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default")}
                                         </uui-button>
                                       `
                                     : !tpl.isBuiltIn
@@ -362,6 +406,7 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                             label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                                             @click=${() => void this._deleteTemplate(tpl)}>
                                             <uui-icon name="icon-trash"></uui-icon>
+                                            ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                                           </uui-button>
                                         `
                                       : nothing}
@@ -417,6 +462,34 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
         align-items: center;
         justify-content: flex-end;
         gap: var(--uui-size-space-1);
+        flex-wrap: wrap;
+      }
+      .error-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-danger);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-danger-surface, var(--uui-color-surface-alt));
+        color: var(--uui-color-danger);
+        font-size: var(--uui-type-small-size);
+      }
+      .error-banner-text {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+      .empty-state {
+        padding: var(--uui-size-space-5);
+        text-align: center;
+        color: var(--uui-color-text-alt);
+        border: 1px dashed var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+      }
+      .empty-state p {
+        margin: 0;
       }
     `,
   ];

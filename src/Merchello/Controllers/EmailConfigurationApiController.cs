@@ -92,7 +92,7 @@ public class EmailConfigurationApiController(
         {
             Name = dto.Name,
             Topic = dto.Topic,
-            TemplatePath = dto.TemplatePath,
+            TemplatePath = dto.TemplatePath ?? string.Empty,
             ToExpression = dto.ToExpression,
             SubjectExpression = dto.SubjectExpression,
             Enabled = dto.Enabled,
@@ -138,7 +138,7 @@ public class EmailConfigurationApiController(
             Id = id,
             Name = dto.Name,
             Topic = dto.Topic,
-            TemplatePath = dto.TemplatePath,
+            TemplatePath = dto.TemplatePath ?? string.Empty,
             ToExpression = dto.ToExpression,
             SubjectExpression = dto.SubjectExpression,
             Enabled = dto.Enabled,

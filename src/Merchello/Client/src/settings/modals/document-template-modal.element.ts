@@ -22,23 +22,32 @@ import type {
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
-const CSV_EXPORT_COLUMNS = [
+const DEFAULT_CSV_EXPORT_COLUMNS = [
   "InvoiceNumber",
-  "InvoiceDateUtc",
-  "OrderStatus",
+  "DateCreatedUtc",
   "CustomerName",
   "CustomerEmail",
-  "BillingCountry",
-  "ShippingCountry",
   "CurrencyCode",
   "SubTotal",
-  "DiscountTotal",
-  "ShippingCost",
-  "TaxTotal",
+  "Discount",
+  "Shipping",
+  "PaymentFee",
+  "Tax",
   "Total",
-  "LineItemCount",
+  "PaymentStatus",
+  "OrderStatus",
+  "CustomOrderStatus",
+  "ItemCount",
   "TrackingNumbers",
+  "BillingCountry",
+  "ShippingCountry",
 ];
+
+const CSV_PRESET_ACCOUNTING =
+  "InvoiceNumber, DateCreatedUtc, CustomerName, CurrencyCode, SubTotal, Discount, Shipping, PaymentFee, Tax, Total, PaymentStatus";
+
+const CSV_PRESET_FULFILMENT =
+  "InvoiceNumber, OrderStatus, CustomOrderStatus, CustomerName, ShippingCountry, ItemCount, TrackingNumbers";
 
 const PRINT_STARTER_PRESETS: Record<string, string> = {
   invoice: `<h2>Tax Invoice — {{invoice.invoiceNumber}}</h2>
@@ -111,12 +120,15 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
   @state() private _sortOrder = "50";
   @state() private _pdfSettings: DocumentTemplatePdfSettingsDto = createDefaultPdfSettings();
   @state() private _tokens: DocumentTemplateTokenDto[] = [];
+  @state() private _csvColumns: string[] = [...DEFAULT_CSV_EXPORT_COLUMNS];
+  @state() private _isDirty = false;
   @state() private _isSaving = false;
   @state() private _isResetting = false;
   @state() private _isLoadingPreview = false;
   @state() private _previewError: string | null = null;
   @state() private _previewObjectUrl: string | null = null;
   @state() private _previewHtml: string | null = null;
+  @state() private _previewCsv: string | null = null;
   @state() private _previewContentType: string | null = null;
   @state() private _previewFilename = "Document-Preview.pdf";
   @state() private _previewHidePrices = false;
@@ -154,10 +166,16 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
     this._previewHidePrices =
       (tpl?.alias ?? "").toLowerCase() === "packing-slip-pdf" ||
       (tpl?.alias ?? "").toLowerCase() === "pick-list-pdf";
-    this._activeTab = this.data?.initialTab ?? "settings";
+    this._isDirty = false;
+    const requestedTab = this.data?.initialTab ?? "settings";
+    this._activeTab =
+      (requestedTab === "content" && !this._supportsContentTab) ||
+      (requestedTab === "preview" && !this._supportsPreviewTab)
+        ? "settings"
+        : requestedTab;
 
     void this._loadTokens();
-    if (this._activeTab === "preview" && this._templateType === DocumentTemplateType.Print) {
+    if (this._activeTab === "preview" && this._supportsPreviewTab) {
       void this._loadPreview();
     }
   }
@@ -180,11 +198,50 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
     return Boolean(this.data?.template);
   }
 
+  private get _isPrint(): boolean {
+    return this._templateType === DocumentTemplateType.Print;
+  }
+
   private get _isPdfPrint(): boolean {
     return (
       this._templateType === DocumentTemplateType.Print &&
       this._outputFormat === DocumentOutputFormat.Pdf
     );
+  }
+
+  private get _isHtmlPrint(): boolean {
+    return (
+      this._templateType === DocumentTemplateType.Print &&
+      this._outputFormat === DocumentOutputFormat.Html
+    );
+  }
+
+  private get _isCsvExport(): boolean {
+    return (
+      this._templateType === DocumentTemplateType.Export &&
+      this._outputFormat === DocumentOutputFormat.Csv
+    );
+  }
+
+  private get _supportsContentTab(): boolean {
+    return this._isPrint || this._isCsvExport;
+  }
+
+  private get _supportsPreviewTab(): boolean {
+    return this._isPrint || this._isCsvExport;
+  }
+
+  private _getSafeColorInputValue(hex: string | null | undefined, fallback: string): string {
+    const trimmed = (hex ?? "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) {
+      return trimmed;
+    }
+    const shortMatch = /^#([0-9a-f]{3})$/i.exec(trimmed);
+    if (shortMatch) {
+      const [r, g, b] = shortMatch[1];
+      return `#${r}${r}${g}${g}${b}${b}`;
+    }
+    return fallback;
   }
 
   private _revokePreviewObjectUrl(): void {
@@ -194,14 +251,138 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
     }
   }
 
+  private _clearPreviewOutput(): void {
+    this._revokePreviewObjectUrl();
+    this._previewHtml = null;
+    this._previewCsv = null;
+  }
+
   private async _loadTokens(): Promise<void> {
-    const { data } = await MerchelloApi.getDocumentTemplateTokens();
-    if (!this.#isConnected || !data) return;
-    this._tokens = data;
+    const [tokensResult, csvColumnsResult] = await Promise.all([
+      MerchelloApi.getDocumentTemplateTokens(),
+      typeof MerchelloApi.getDocumentTemplateCsvColumns === "function"
+        ? MerchelloApi.getDocumentTemplateCsvColumns()
+        : Promise.resolve({ data: undefined }),
+    ]);
+    if (!this.#isConnected) return;
+    if (tokensResult.data) {
+      this._tokens = tokensResult.data;
+    }
+    if (csvColumnsResult.data && csvColumnsResult.data.length > 0) {
+      this._csvColumns = csvColumnsResult.data;
+    }
   }
 
   private _updatePdfSettings(patch: Partial<DocumentTemplatePdfSettingsDto>): void {
     this._pdfSettings = { ...this._pdfSettings, ...patch };
+    this._isDirty = true;
+  }
+
+  private async _confirmContentOverwrite(
+    headline: string,
+    content: string,
+    confirmLabel: string,
+  ): Promise<boolean> {
+    if (!this._templateContent.trim()) {
+      return true;
+    }
+
+    if (!this.#modalManager) {
+      return true;
+    }
+
+    const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline,
+        content,
+        confirmLabel,
+        color: "danger",
+      },
+    });
+
+    try {
+      await confirmModal.onSubmit();
+      return this.#isConnected;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _applyTemplatePreset(
+    value: string,
+    headline: string,
+    content: string,
+    confirmLabel: string,
+  ): Promise<void> {
+    if (this._isReadOnly) return;
+    const confirmed = await this._confirmContentOverwrite(headline, content, confirmLabel);
+    if (!confirmed) return;
+    this._templateContent = value;
+    this._isDirty = true;
+  }
+
+  private async _handleClose(): Promise<void> {
+    if (this._isDirty && !this._isReadOnly && this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_discardChangesHeadline",
+            "Discard Unsaved Changes",
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloSettings_discardDocTemplateChangesContent",
+            "Closing this editor will permanently discard your unsaved template changes.",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloSettings_discardChangesConfirm", "Discard Changes"),
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+    this.modalContext?.reject();
+  }
+
+  private _handleTemplateTypeChange(nextType: DocumentTemplateType): void {
+    this._templateType = nextType;
+    this._isDirty = true;
+
+    if (
+      nextType === DocumentTemplateType.Print &&
+      this._outputFormat !== DocumentOutputFormat.Pdf &&
+      this._outputFormat !== DocumentOutputFormat.Html
+    ) {
+      this._outputFormat = DocumentOutputFormat.Pdf;
+    } else if (
+      nextType === DocumentTemplateType.Export &&
+      this._outputFormat !== DocumentOutputFormat.Csv &&
+      this._outputFormat !== DocumentOutputFormat.Xml &&
+      this._outputFormat !== DocumentOutputFormat.Json
+    ) {
+      this._outputFormat = DocumentOutputFormat.Csv;
+    }
+
+    this._reconcileActiveTab();
+  }
+
+  private _handleOutputFormatChange(nextFormat: DocumentOutputFormat): void {
+    this._outputFormat = nextFormat;
+    this._isDirty = true;
+    this._reconcileActiveTab();
+  }
+
+  private _reconcileActiveTab(): void {
+    if (
+      (this._activeTab === "content" && !this._supportsContentTab) ||
+      (this._activeTab === "preview" && !this._supportsPreviewTab)
+    ) {
+      this._activeTab = "settings";
+    }
   }
 
   private async _handlePickLogo(): Promise<void> {
@@ -227,12 +408,14 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
     const current = this._templateContent;
     if (!textarea) {
       this._templateContent = `${current}${text}`;
+      this._isDirty = true;
       return;
     }
 
     const start = textarea.selectionStart ?? current.length;
     const end = textarea.selectionEnd ?? current.length;
     this._templateContent = `${current.slice(0, start)}${text}${current.slice(end)}`;
+    this._isDirty = true;
     const caret = start + text.length;
     requestAnimationFrame(() => {
       textarea.focus();
@@ -249,10 +432,11 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
       return;
     }
     this._templateContent = [...existing, column].join(", ");
+    this._isDirty = true;
   }
 
   private async _loadPreview(): Promise<void> {
-    if (this._templateType !== DocumentTemplateType.Print) return;
+    if (!this._supportsPreviewTab) return;
 
     const requestId = ++this.#previewRequestId;
     this._isLoadingPreview = true;
@@ -266,27 +450,32 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
       outputFormat: this._outputFormat,
       viewPath: this._viewPath.trim() || null,
       templateContent: this._templateContent.trim() ? this._templateContent : null,
-      pdfSettings: this._isPdfPrint ? this._pdfSettings : null,
-      hidePrices: this._previewHidePrices,
+      pdfSettings: this._isPrint ? this._pdfSettings : null,
+      hidePrices: this._isPrint ? this._previewHidePrices : false,
     });
 
     if (!this.#isConnected || requestId !== this.#previewRequestId) return;
     this._isLoadingPreview = false;
 
     if (error || !data) {
+      this._clearPreviewOutput();
       this._previewError =
         error?.message ??
         localizeTerm(this, "merchelloSettings_docPreviewFailed", "Unable to render document preview.");
       return;
     }
 
-    this._revokePreviewObjectUrl();
-    this._previewHtml = null;
-    this._previewContentType = data.blob.type || "application/pdf";
-    this._previewFilename = data.filename || "Document-Preview.pdf";
+    this._clearPreviewOutput();
+    const defaultMime = this._isCsvExport ? "text/csv; charset=utf-8" : "application/pdf";
+    const defaultFilename = this._isCsvExport ? "Export-Preview.csv" : "Document-Preview.pdf";
+    this._previewContentType = data.blob.type || defaultMime;
+    this._previewFilename = data.filename || defaultFilename;
 
-    if (this._previewContentType.toLowerCase().includes("text/html")) {
+    const normalizedType = this._previewContentType.toLowerCase();
+    if (normalizedType.includes("text/html")) {
       this._previewHtml = await data.blob.text();
+    } else if (normalizedType.includes("text/csv") || normalizedType.includes("text/plain")) {
+      this._previewCsv = await data.blob.text();
     } else {
       this._previewObjectUrl = URL.createObjectURL(data.blob);
     }
@@ -294,18 +483,23 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
 
   private _handleSwitchTab(tab: DocumentTemplateModalTab): void {
     this._activeTab = tab;
-    if (tab === "preview" && this._templateType === DocumentTemplateType.Print) {
+    if (tab === "preview" && this._supportsPreviewTab) {
       void this._loadPreview();
     }
   }
 
   private _handleDownloadPreview(): void {
-    if (!this._previewObjectUrl && !this._previewHtml) return;
+    if (!this._previewObjectUrl && !this._previewHtml && !this._previewCsv) return;
     let url = this._previewObjectUrl;
     let temporaryUrl: string | null = null;
     if (!url && this._previewHtml) {
       temporaryUrl = URL.createObjectURL(
         new Blob([this._previewHtml], { type: "text/html; charset=utf-8" }),
+      );
+      url = temporaryUrl;
+    } else if (!url && this._previewCsv !== null) {
+      temporaryUrl = URL.createObjectURL(
+        new Blob([this._previewCsv], { type: "text/csv; charset=utf-8" }),
       );
       url = temporaryUrl;
     }
@@ -349,8 +543,8 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
       entityType: this._entityType,
       outputFormat: this._outputFormat,
       viewPath: this._viewPath.trim() || null,
-      templateContent: this._templateContent.trim() ? this._templateContent : null,
-      pdfSettings: this._isPdfPrint ? this._pdfSettings : null,
+      templateContent: this._supportsContentTab && this._templateContent.trim() ? this._templateContent : null,
+      pdfSettings: this._isPrint ? this._pdfSettings : null,
       isDefault: this._isDefault,
       isEnabled: this._isEnabled,
       sortOrder: Number.parseInt(this._sortOrder, 10) || 0,
@@ -379,6 +573,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
           : localizeTerm(this, "merchelloSettings_docTemplateCreated", "Document template created."),
       },
     });
+    this._isDirty = false;
     this.value = { isSaved: true };
     this.modalContext?.submit();
   }
@@ -434,6 +629,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
         ),
       },
     });
+    this._isDirty = false;
     this.value = { isSaved: true };
     this.modalContext?.submit();
   }
@@ -473,22 +669,37 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
       },
     ];
 
-    const formatOptions = [
-      { name: "PDF", value: String(DocumentOutputFormat.Pdf), selected: this._outputFormat === DocumentOutputFormat.Pdf },
-      {
-        name: localizeTerm(this, "merchelloSettings_formatHtmlRazorView", "HTML (Razor View)"),
-        value: String(DocumentOutputFormat.Html),
-        selected: this._outputFormat === DocumentOutputFormat.Html,
-      },
-      { name: "CSV", value: String(DocumentOutputFormat.Csv), selected: this._outputFormat === DocumentOutputFormat.Csv },
-      { name: "XML", value: String(DocumentOutputFormat.Xml), selected: this._outputFormat === DocumentOutputFormat.Xml },
-      { name: "JSON", value: String(DocumentOutputFormat.Json), selected: this._outputFormat === DocumentOutputFormat.Json },
-    ];
+    const formatOptions = this._isPrint
+      ? [
+          { name: "PDF", value: String(DocumentOutputFormat.Pdf), selected: this._outputFormat === DocumentOutputFormat.Pdf },
+          {
+            name: localizeTerm(this, "merchelloSettings_formatHtmlDocument", "HTML Document"),
+            value: String(DocumentOutputFormat.Html),
+            selected: this._outputFormat === DocumentOutputFormat.Html,
+          },
+        ]
+      : [
+          { name: "CSV", value: String(DocumentOutputFormat.Csv), selected: this._outputFormat === DocumentOutputFormat.Csv },
+          { name: "XML", value: String(DocumentOutputFormat.Xml), selected: this._outputFormat === DocumentOutputFormat.Xml },
+          { name: "JSON", value: String(DocumentOutputFormat.Json), selected: this._outputFormat === DocumentOutputFormat.Json },
+        ];
 
     const paperSizeOptions = [
-      { name: "A4 (210 × 297 mm)", value: String(PdfPageSize.A4), selected: this._pdfSettings.paperSize === PdfPageSize.A4 },
-      { name: "US Letter (8.5 × 11 in)", value: String(PdfPageSize.Letter), selected: this._pdfSettings.paperSize === PdfPageSize.Letter },
-      { name: "US Legal (8.5 × 14 in)", value: String(PdfPageSize.Legal), selected: this._pdfSettings.paperSize === PdfPageSize.Legal },
+      {
+        name: localizeTerm(this, "merchelloSettings_paperSizeA4", "A4 (210 × 297 mm)"),
+        value: String(PdfPageSize.A4),
+        selected: this._pdfSettings.paperSize === PdfPageSize.A4,
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_paperSizeLetter", "US Letter (8.5 × 11 in)"),
+        value: String(PdfPageSize.Letter),
+        selected: this._pdfSettings.paperSize === PdfPageSize.Letter,
+      },
+      {
+        name: localizeTerm(this, "merchelloSettings_paperSizeLegal", "US Legal (8.5 × 14 in)"),
+        value: String(PdfPageSize.Legal),
+        selected: this._pdfSettings.paperSize === PdfPageSize.Legal,
+      },
     ];
 
     return html`
@@ -503,6 +714,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               placeholder=${localizeTerm(this, "merchelloSettings_templateNamePlaceholder", "ERP XML Export")}
               @input=${(e: Event) => {
                 this._name = (e.target as HTMLInputElement).value;
+                this._isDirty = true;
               }}></uui-input>
           </uui-form-layout-item>
 
@@ -515,6 +727,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               placeholder="gift-receipt-pdf"
               @input=${(e: Event) => {
                 this._alias = (e.target as HTMLInputElement).value;
+                this._isDirty = true;
               }}></uui-input>
           </uui-form-layout-item>
 
@@ -525,7 +738,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               ?disabled=${builtInLocked}
               .options=${typeOptions}
               @change=${(e: Event) => {
-                this._templateType = Number((e.target as HTMLSelectElement).value) as DocumentTemplateType;
+                this._handleTemplateTypeChange(Number((e.target as HTMLSelectElement).value) as DocumentTemplateType);
               }}></uui-select>
           </uui-form-layout-item>
 
@@ -537,6 +750,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               .options=${entityOptions}
               @change=${(e: Event) => {
                 this._entityType = Number((e.target as HTMLSelectElement).value) as DocumentEntityType;
+                this._isDirty = true;
               }}></uui-select>
           </uui-form-layout-item>
 
@@ -547,7 +761,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               ?disabled=${builtInLocked}
               .options=${formatOptions}
               @change=${(e: Event) => {
-                this._outputFormat = Number((e.target as HTMLSelectElement).value) as DocumentOutputFormat;
+                this._handleOutputFormatChange(Number((e.target as HTMLSelectElement).value) as DocumentOutputFormat);
               }}></uui-select>
           </uui-form-layout-item>
 
@@ -560,6 +774,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               placeholder="~/Views/Merchello/Print/CustomInvoice.cshtml"
               @input=${(e: Event) => {
                 this._viewPath = (e.target as HTMLInputElement).value;
+                this._isDirty = true;
               }}></uui-input>
           </uui-form-layout-item>
 
@@ -572,6 +787,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               placeholder=${localizeTerm(this, "merchelloSettings_optionalDescriptionPlaceholder", "Optional description")}
               @input=${(e: Event) => {
                 this._description = (e.target as HTMLInputElement).value;
+                this._isDirty = true;
               }}></uui-input>
           </uui-form-layout-item>
         </div>
@@ -583,6 +799,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
             .checked=${this._isEnabled}
             @change=${(e: Event) => {
               this._isEnabled = (e.target as HTMLInputElement).checked;
+              this._isDirty = true;
             }}></uui-toggle>
           <uui-toggle
             label=${localizeTerm(this, "merchelloCommon_default", "Default")}
@@ -590,6 +807,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
             .checked=${this._isDefault}
             @change=${(e: Event) => {
               this._isDefault = (e.target as HTMLInputElement).checked;
+              this._isDirty = true;
             }}></uui-toggle>
         </div>
       </uui-box>
@@ -630,7 +848,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
                       type="color"
                       class="color-swatch"
                       aria-label=${localizeTerm(this, "merchelloSettings_pdfAccentColorLabel", "Accent Colour")}
-                      .value=${this._pdfSettings.accentColorHex || "#1d4ed8"}
+                      .value=${this._getSafeColorInputValue(this._pdfSettings.accentColorHex, "#1d4ed8")}
                       ?disabled=${readOnly}
                       @input=${(e: Event) =>
                         this._updatePdfSettings({
@@ -775,7 +993,39 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               </div>
             </uui-box>
           `
-        : nothing}
+        : this._isHtmlPrint
+          ? html`
+              <uui-box headline=${localizeTerm(this, "merchelloSettings_htmlDocumentBlocksHeadline", "HTML Document Blocks & Details")}>
+                <div class="form-grid">
+                  <uui-form-layout-item class="full-span">
+                    <uui-label slot="label">${localizeTerm(this, "merchelloSettings_pdfBankDetailsLabel", "Bank / Payment Details")}</uui-label>
+                    <uui-textarea
+                      label=${localizeTerm(this, "merchelloSettings_pdfBankDetailsLabel", "Bank / Payment Details")}
+                      .value=${this._pdfSettings.bankDetails ?? ""}
+                      ?disabled=${readOnly}
+                      placeholder=${localizeTerm(this, "merchelloSettings_pdfBankDetailsPlaceholder", "Account Name, IBAN, Sort Code / Routing Number, SWIFT/BIC...")}
+                      @input=${(e: Event) =>
+                        this._updatePdfSettings({
+                          bankDetails: (e.target as HTMLTextAreaElement).value || null,
+                        })}></uui-textarea>
+                  </uui-form-layout-item>
+                </div>
+              </uui-box>
+
+              <uui-box headline=${localizeTerm(this, "merchelloSettings_pdfColumnsAndSectionsHeadline", "Columns & Sections")}>
+                <div class="checkbox-grid">
+                  ${this._renderPdfToggle("showAddresses", localizeTerm(this, "merchelloSettings_pdfShowAddresses", "Show Billing & Shipping Addresses"))}
+                  ${this._renderPdfToggle("showOrderMeta", localizeTerm(this, "merchelloSettings_pdfShowOrderMeta", "Show Order Metadata"))}
+                  ${this._renderPdfToggle("showTotals", localizeTerm(this, "merchelloSettings_pdfShowTotals", "Show Totals Summary"))}
+                  ${this._renderPdfToggle("showSkuColumn", localizeTerm(this, "merchelloSettings_pdfShowSkuCol", "SKU Column"))}
+                  ${this._renderPdfToggle("showQuantityColumn", localizeTerm(this, "merchelloSettings_pdfShowQtyCol", "Quantity Column"))}
+                  ${this._renderPdfToggle("showUnitPriceColumn", localizeTerm(this, "merchelloSettings_pdfShowUnitPriceCol", "Unit Price Column"))}
+                  ${this._renderPdfToggle("showTaxColumn", localizeTerm(this, "merchelloSettings_pdfShowTaxCol", "Tax % Column"))}
+                  ${this._renderPdfToggle("showLineTotalColumn", localizeTerm(this, "merchelloSettings_pdfShowLineTotalCol", "Line Total Column"))}
+                </div>
+              </uui-box>
+            `
+          : nothing}
     `;
   }
 
@@ -811,7 +1061,21 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
   private _renderContentTab(): unknown {
     const readOnly = this._isReadOnly;
 
-    if (this._templateType === DocumentTemplateType.Export && this._outputFormat === DocumentOutputFormat.Csv) {
+    if (!this._supportsContentTab) {
+      return html`
+        <uui-box headline=${localizeTerm(this, "merchelloSettings_docTabContent", "Template Content")}>
+          <p class="intro-note">
+            ${localizeTerm(
+              this,
+              "merchelloSettings_docStructuredExportNotice",
+              "XML and JSON export templates use structured serialization or an optional Razor View path configured under Settings & Layout.",
+            )}
+          </p>
+        </uui-box>
+      `;
+    }
+
+    if (this._isCsvExport) {
       return html`
         <uui-box headline=${localizeTerm(this, "merchelloSettings_csvColumnsHeadline", "Custom CSV Columns")}>
           <p class="intro-note">
@@ -828,32 +1092,61 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
                     compact
                     look="secondary"
                     label=${localizeTerm(this, "merchelloSettings_csvPresetAccounting", "Accounting Summary")}
-                    @click=${() => {
-                      this._templateContent = "InvoiceNumber, InvoiceDateUtc, CustomerName, CurrencyCode, SubTotal, DiscountTotal, ShippingCost, TaxTotal, Total";
-                    }}>
+                    @click=${() =>
+                      void this._applyTemplatePreset(
+                        CSV_PRESET_ACCOUNTING,
+                        localizeTerm(this, "merchelloSettings_replaceTemplateContentHeadline", "Replace Template Content"),
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_replaceCsvColumnsContent",
+                          "Applying this preset will replace your current CSV column list.",
+                        ),
+                        localizeTerm(this, "merchelloSettings_applyPresetConfirm", "Apply Preset"),
+                      )}>
                     ${localizeTerm(this, "merchelloSettings_csvPresetAccounting", "Accounting Summary")}
                   </uui-button>
                   <uui-button
                     compact
                     look="secondary"
                     label=${localizeTerm(this, "merchelloSettings_csvPresetFulfilment", "Fulfilment Dispatch")}
-                    @click=${() => {
-                      this._templateContent = "InvoiceNumber, OrderStatus, CustomerName, ShippingCountry, LineItemCount, TrackingNumbers";
-                    }}>
+                    @click=${() =>
+                      void this._applyTemplatePreset(
+                        CSV_PRESET_FULFILMENT,
+                        localizeTerm(this, "merchelloSettings_replaceTemplateContentHeadline", "Replace Template Content"),
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_replaceCsvColumnsContent",
+                          "Applying this preset will replace your current CSV column list.",
+                        ),
+                        localizeTerm(this, "merchelloSettings_applyPresetConfirm", "Apply Preset"),
+                      )}>
                     ${localizeTerm(this, "merchelloSettings_csvPresetFulfilment", "Fulfilment Dispatch")}
                   </uui-button>
-                  <uui-button
-                    compact
-                    look="secondary"
-                    label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
-                    @click=${() => {
-                      this._templateContent = "";
-                    }}>
-                    ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
-                  </uui-button>
+                  ${this._templateContent.trim()
+                    ? html`
+                        <uui-button
+                          compact
+                          look="secondary"
+                          color="danger"
+                          label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                          @click=${() =>
+                            void this._applyTemplatePreset(
+                              "",
+                              localizeTerm(this, "merchelloSettings_clearCsvColumnsHeadline", "Clear Custom CSV Columns"),
+                              localizeTerm(
+                                this,
+                                "merchelloSettings_clearCsvColumnsContent",
+                                "Clearing this field removes your custom column list and reverts to exporting all standard columns.",
+                              ),
+                              localizeTerm(this, "merchelloCommon_clear", "Clear"),
+                            )}>
+                          ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                        </uui-button>
+                      `
+                    : nothing}
                 </div>
                 <div class="token-chips">
-                  ${CSV_EXPORT_COLUMNS.map(
+                  ${this._csvColumns.map(
                     (col) => html`
                       <button
                         type="button"
@@ -870,11 +1163,13 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
             id="doc-template-content"
             class="template-textarea"
             rows="6"
+            aria-label=${localizeTerm(this, "merchelloSettings_csvColumnsTextareaAria", "Custom CSV columns")}
             ?disabled=${readOnly}
             .value=${this._templateContent}
-            placeholder="InvoiceNumber, InvoiceDateUtc, CustomerName, CurrencyCode, Total"
+            placeholder="InvoiceNumber, DateCreatedUtc, CustomerName, CurrencyCode, Total"
             @input=${(e: Event) => {
               this._templateContent = (e.target as HTMLTextAreaElement).value;
+              this._isDirty = true;
             }}></textarea>
         </uui-box>
       `;
@@ -882,16 +1177,24 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
 
     const blockTokens = this._tokens.filter((t) => t.isBlock);
     const scalarTokens = this._tokens.filter((t) => !t.isBlock);
+    const contentHeadline = this._isHtmlPrint
+      ? localizeTerm(this, "merchelloSettings_docTemplateContentHtmlHeadline", "Custom Template Content (HTML)")
+      : localizeTerm(this, "merchelloSettings_docTemplateContentHeadline", "Custom Template Content (HTML → PDF)");
+    const contentIntro = this._isHtmlPrint
+      ? localizeTerm(
+          this,
+          "merchelloSettings_docTemplateContentHtmlIntro",
+          "Add clean HTML with {{token}} and {{block:...}} placeholders to customize the printed HTML document layout, or leave empty to use the built-in layout or Razor view.",
+        )
+      : localizeTerm(
+          this,
+          "merchelloSettings_docTemplateContentIntro",
+          "Leave empty to render the native structured PDF layout using your Settings & Layout options. Add clean HTML with {{token}} and {{block:...}} placeholders to fully customize the document layout (rendered directly to PDF).",
+        );
 
     return html`
-      <uui-box headline=${localizeTerm(this, "merchelloSettings_docTemplateContentHeadline", "Custom Template Content (HTML → PDF)")}>
-        <p class="intro-note">
-          ${localizeTerm(
-            this,
-            "merchelloSettings_docTemplateContentIntro",
-            "Leave empty to render the native structured PDF layout using your Settings & Layout options. Add clean HTML with {{token}} and {{block:...}} placeholders to fully customize the document layout (rendered directly to PDF).",
-          )}
-        </p>
+      <uui-box headline=${contentHeadline}>
+        <p class="intro-note">${contentIntro}</p>
 
         ${!readOnly
           ? html`
@@ -900,27 +1203,51 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
                   compact
                   look="secondary"
                   label=${localizeTerm(this, "merchelloSettings_docPresetInvoice", "Starter: Invoice")}
-                  @click=${() => {
-                    this._templateContent = PRINT_STARTER_PRESETS.invoice;
-                  }}>
+                  @click=${() =>
+                    void this._applyTemplatePreset(
+                      PRINT_STARTER_PRESETS.invoice,
+                      localizeTerm(this, "merchelloSettings_replaceTemplateContentHeadline", "Replace Template Content"),
+                      localizeTerm(
+                        this,
+                        "merchelloSettings_replaceTemplateContentMessage",
+                        "Loading this starter layout will overwrite your current custom template HTML.",
+                      ),
+                      localizeTerm(this, "merchelloSettings_applyPresetConfirm", "Apply Preset"),
+                    )}>
                   ${localizeTerm(this, "merchelloSettings_docPresetInvoice", "Starter: Invoice")}
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
                   label=${localizeTerm(this, "merchelloSettings_docPresetPackingSlip", "Starter: Packing Slip")}
-                  @click=${() => {
-                    this._templateContent = PRINT_STARTER_PRESETS.packingSlip;
-                  }}>
+                  @click=${() =>
+                    void this._applyTemplatePreset(
+                      PRINT_STARTER_PRESETS.packingSlip,
+                      localizeTerm(this, "merchelloSettings_replaceTemplateContentHeadline", "Replace Template Content"),
+                      localizeTerm(
+                        this,
+                        "merchelloSettings_replaceTemplateContentMessage",
+                        "Loading this starter layout will overwrite your current custom template HTML.",
+                      ),
+                      localizeTerm(this, "merchelloSettings_applyPresetConfirm", "Apply Preset"),
+                    )}>
                   ${localizeTerm(this, "merchelloSettings_docPresetPackingSlip", "Starter: Packing Slip")}
                 </uui-button>
                 <uui-button
                   compact
                   look="secondary"
                   label=${localizeTerm(this, "merchelloSettings_docPresetGiftReceipt", "Starter: Gift Receipt")}
-                  @click=${() => {
-                    this._templateContent = PRINT_STARTER_PRESETS.giftReceipt;
-                  }}>
+                  @click=${() =>
+                    void this._applyTemplatePreset(
+                      PRINT_STARTER_PRESETS.giftReceipt,
+                      localizeTerm(this, "merchelloSettings_replaceTemplateContentHeadline", "Replace Template Content"),
+                      localizeTerm(
+                        this,
+                        "merchelloSettings_replaceTemplateContentMessage",
+                        "Loading this starter layout will overwrite your current custom template HTML.",
+                      ),
+                      localizeTerm(this, "merchelloSettings_applyPresetConfirm", "Apply Preset"),
+                    )}>
                   ${localizeTerm(this, "merchelloSettings_docPresetGiftReceipt", "Starter: Gift Receipt")}
                 </uui-button>
                 ${this._templateContent.trim()
@@ -928,10 +1255,19 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
                       <uui-button
                         compact
                         look="secondary"
+                        color="danger"
                         label=${localizeTerm(this, "merchelloSettings_useStructuredDefault", "Use Native Layout")}
-                        @click=${() => {
-                          this._templateContent = "";
-                        }}>
+                        @click=${() =>
+                          void this._applyTemplatePreset(
+                            "",
+                            localizeTerm(this, "merchelloSettings_useNativeLayoutHeadline", "Switch to Native Layout"),
+                            localizeTerm(
+                              this,
+                              "merchelloSettings_useNativeLayoutContent",
+                              "Switching to the native layout clears your custom template HTML.",
+                            ),
+                            localizeTerm(this, "merchelloSettings_useStructuredDefault", "Use Native Layout"),
+                          )}>
                         ${localizeTerm(this, "merchelloSettings_useStructuredDefault", "Use Native Layout")}
                       </uui-button>
                     `
@@ -944,6 +1280,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
           id="doc-template-content"
           class="template-textarea"
           rows="14"
+          aria-label=${localizeTerm(this, "merchelloSettings_docTemplateContentTextareaAria", "Custom template HTML content")}
           ?disabled=${readOnly}
           .value=${this._templateContent}
           placeholder=${localizeTerm(
@@ -953,6 +1290,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
           )}
           @input=${(e: Event) => {
             this._templateContent = (e.target as HTMLTextAreaElement).value;
+            this._isDirty = true;
           }}></textarea>
 
         ${blockTokens.length > 0
@@ -1006,15 +1344,19 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloSettings_docLivePreviewHeadline", "Live Sample Preview")}>
         <div class="preview-toolbar">
-          <uui-checkbox
-            label=${localizeTerm(this, "merchelloSettings_docPreviewHidePrices", "Hide Prices (Gift / Packing Slip)")}
-            .checked=${this._previewHidePrices}
-            @change=${(e: Event) => {
-              this._previewHidePrices = (e.target as HTMLInputElement).checked;
-              void this._loadPreview();
-            }}>
-            ${localizeTerm(this, "merchelloSettings_docPreviewHidePrices", "Hide Prices (Gift / Packing Slip)")}
-          </uui-checkbox>
+          ${this._isPrint
+            ? html`
+                <uui-checkbox
+                  label=${localizeTerm(this, "merchelloSettings_docPreviewHidePrices", "Hide Prices (Gift / Packing Slip)")}
+                  .checked=${this._previewHidePrices}
+                  @change=${(e: Event) => {
+                    this._previewHidePrices = (e.target as HTMLInputElement).checked;
+                    void this._loadPreview();
+                  }}>
+                  ${localizeTerm(this, "merchelloSettings_docPreviewHidePrices", "Hide Prices (Gift / Packing Slip)")}
+                </uui-checkbox>
+              `
+            : html`<span></span>`}
           <div class="preview-actions">
             <uui-button
               compact
@@ -1025,7 +1367,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               <uui-icon name="icon-refresh"></uui-icon>
               ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
             </uui-button>
-            ${this._previewObjectUrl || this._previewHtml
+            ${this._previewObjectUrl || this._previewHtml || this._previewCsv !== null
               ? html`
                   <uui-button
                     compact
@@ -1068,7 +1410,9 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
                     title=${localizeTerm(this, "merchelloSettings_docLivePreviewHeadline", "Live Sample Preview")}
                     .srcdoc=${this._previewHtml}></iframe>
                 `
-              : nothing}
+              : this._previewCsv !== null
+                ? html`<pre class="csv-preview-pre">${this._previewCsv}</pre>`
+                : nothing}
         </div>
       </uui-box>
     `;
@@ -1096,16 +1440,20 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
               @click=${() => this._handleSwitchTab("settings")}>
               ${localizeTerm(this, "merchelloSettings_docTabSettings", "Settings & Layout")}
             </uui-tab>
-            <uui-tab
-              label=${localizeTerm(this, "merchelloSettings_docTabContent", "Template Content")}
-              ?active=${this._activeTab === "content"}
-              @click=${() => this._handleSwitchTab("content")}>
-              ${localizeTerm(this, "merchelloSettings_docTabContent", "Template Content")}
-              ${this._templateContent.trim()
-                ? html`<uui-badge slot="extra" color="positive">✓</uui-badge>`
-                : nothing}
-            </uui-tab>
-            ${this._templateType === DocumentTemplateType.Print
+            ${this._supportsContentTab
+              ? html`
+                  <uui-tab
+                    label=${localizeTerm(this, "merchelloSettings_docTabContent", "Template Content")}
+                    ?active=${this._activeTab === "content"}
+                    @click=${() => this._handleSwitchTab("content")}>
+                    ${localizeTerm(this, "merchelloSettings_docTabContent", "Template Content")}
+                    ${this._templateContent.trim()
+                      ? html`<uui-badge slot="extra" color="positive">✓</uui-badge>`
+                      : nothing}
+                  </uui-tab>
+                `
+              : nothing}
+            ${this._supportsPreviewTab
               ? html`
                   <uui-tab
                     label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
@@ -1142,7 +1490,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             label=${localizeTerm(this, "merchelloCommon_close", "Close")}
-            @click=${() => this.modalContext?.reject()}>
+            @click=${() => void this._handleClose()}>
             ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
           ${!this._isReadOnly
@@ -1350,7 +1698,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
         min-height: 600px;
         border: 1px solid var(--uui-color-border);
         border-radius: var(--uui-border-radius);
-        background: #f4f4f5;
+        background: var(--uui-color-surface-alt);
         overflow: hidden;
       }
 
@@ -1360,7 +1708,7 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(255, 255, 255, 0.75);
+        background: color-mix(in srgb, var(--uui-color-surface) 75%, transparent);
         z-index: 2;
       }
 
@@ -1369,6 +1717,20 @@ export class MerchelloDocumentTemplateModalElement extends UmbModalBaseElement<
         height: 640px;
         border: none;
         background: #ffffff;
+      }
+
+      .csv-preview-pre {
+        margin: 0;
+        padding: var(--uui-size-space-4);
+        min-height: 240px;
+        max-height: 640px;
+        overflow: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.8125rem;
+        line-height: 1.5;
+        color: var(--uui-color-text);
+        background: var(--uui-color-surface);
+        white-space: pre;
       }
 
       .modal-footer-actions {

@@ -156,9 +156,22 @@ public class EmailConfigurationService(
             return result;
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.TemplatePath))
+        if (!parameters.UseCustomCopy && string.IsNullOrWhiteSpace(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Template path is required." });
+            return result;
+        }
+
+        if (parameters.UseCustomCopy &&
+            string.IsNullOrWhiteSpace(parameters.HeadingExpression) &&
+            string.IsNullOrWhiteSpace(parameters.BodyContent) &&
+            !parameters.IncludeOrderSummary)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Custom copy requires at least a heading, body content, or dynamic summary enabled."
+            });
             return result;
         }
 
@@ -259,7 +272,7 @@ public class EmailConfigurationService(
             Id = GuidExtensions.NewSequentialGuid,
             Name = parameters.Name,
             Topic = parameters.Topic,
-            TemplatePath = parameters.TemplatePath,
+            TemplatePath = (parameters.TemplatePath ?? string.Empty).Trim(),
             ToExpression = parameters.ToExpression,
             SubjectExpression = parameters.SubjectExpression,
             Enabled = parameters.Enabled,
@@ -316,9 +329,22 @@ public class EmailConfigurationService(
             return result;
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.TemplatePath))
+        if (!parameters.UseCustomCopy && string.IsNullOrWhiteSpace(parameters.TemplatePath))
         {
             result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = "Template path is required." });
+            return result;
+        }
+
+        if (parameters.UseCustomCopy &&
+            string.IsNullOrWhiteSpace(parameters.HeadingExpression) &&
+            string.IsNullOrWhiteSpace(parameters.BodyContent) &&
+            !parameters.IncludeOrderSummary)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                ResultMessageType = ResultMessageType.Error,
+                Message = "Custom copy requires at least a heading, body content, or dynamic summary enabled."
+            });
             return result;
         }
 
@@ -396,7 +422,7 @@ public class EmailConfigurationService(
 
             existing.Name = parameters.Name;
             existing.Topic = parameters.Topic;
-            existing.TemplatePath = parameters.TemplatePath;
+            existing.TemplatePath = (parameters.TemplatePath ?? string.Empty).Trim();
             existing.ToExpression = parameters.ToExpression;
             existing.SubjectExpression = parameters.SubjectExpression;
             existing.Enabled = parameters.Enabled;
@@ -638,6 +664,48 @@ public class EmailConfigurationService(
         }
     }
 
+    public static bool ValidateCustomCopyFieldLimits(
+        string? heading,
+        string? body,
+        string? ctaLabel,
+        string? ctaUrl,
+        string? footerCopy,
+        Action<string> addError)
+    {
+        var isValid = true;
+        if (heading != null && heading.Length > MaxHeadingLength)
+        {
+            addError($"Heading expression must be {MaxHeadingLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (body != null && body.Length > MaxBodyContentLength)
+        {
+            addError($"Body content must be {MaxBodyContentLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (ctaLabel != null && ctaLabel.Length > MaxCtaLabelLength)
+        {
+            addError($"CTA label must be {MaxCtaLabelLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (ctaUrl != null && ctaUrl.Length > MaxCtaUrlLength)
+        {
+            addError($"CTA URL must be {MaxCtaUrlLength} characters or fewer.");
+            isValid = false;
+        }
+
+        if (footerCopy != null && footerCopy.Length > MaxFooterCopyLength)
+        {
+            addError($"Footer copy must be {MaxFooterCopyLength} characters or fewer.");
+            isValid = false;
+        }
+
+        return isValid;
+    }
+
     private static bool ValidateCustomCopyFields(
         string? heading,
         string? body,
@@ -646,37 +714,13 @@ public class EmailConfigurationService(
         string? footerCopy,
         CrudResult<EmailConfiguration> result)
     {
-        if (heading != null && heading.Length > MaxHeadingLength)
-        {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Heading expression must be {MaxHeadingLength} characters or fewer." });
-            return false;
-        }
-
-        if (body != null && body.Length > MaxBodyContentLength)
-        {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Body content must be {MaxBodyContentLength} characters or fewer." });
-            return false;
-        }
-
-        if (ctaLabel != null && ctaLabel.Length > MaxCtaLabelLength)
-        {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"CTA label must be {MaxCtaLabelLength} characters or fewer." });
-            return false;
-        }
-
-        if (ctaUrl != null && ctaUrl.Length > MaxCtaUrlLength)
-        {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"CTA URL must be {MaxCtaUrlLength} characters or fewer." });
-            return false;
-        }
-
-        if (footerCopy != null && footerCopy.Length > MaxFooterCopyLength)
-        {
-            result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = $"Footer copy must be {MaxFooterCopyLength} characters or fewer." });
-            return false;
-        }
-
-        return true;
+        return ValidateCustomCopyFieldLimits(
+            heading,
+            body,
+            ctaLabel,
+            ctaUrl,
+            footerCopy,
+            msg => result.Messages.Add(new ResultMessage { ResultMessageType = ResultMessageType.Error, Message = msg }));
     }
 
     private static string? NormalizeNullable(string? value) =>

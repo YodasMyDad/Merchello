@@ -38,6 +38,7 @@ import type {
   StoreConfigurationReviewsDto,
 } from "@settings/types/store-configuration.types.js";
 import "@umbraco-cms/backoffice/tiptap";
+import "@umbraco-cms/backoffice/imaging";
 import "@settings/components/ucp-flow-tester.element.js";
 import "@settings/components/custom-order-statuses-tab.element.js";
 import "@settings/components/return-reasons-tab.element.js";
@@ -153,6 +154,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _isDirty = false;
 
+  @state()
+  private _emailLogoMaxWidthInput: string | null = null;
+
+  @state()
+  private _emailLogoMaxWidthError: string | null = null;
+
   @query("merchello-mcp-settings-tab")
   private _mcpSettingsTab?: MerchelloMcpSettingsTabElement;
 
@@ -194,6 +201,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   #onStoreChanged = (): void => {
     this._isDirty = false;
+    this._emailLogoMaxWidthInput = null;
+    this._emailLogoMaxWidthError = null;
     this._configuration = null;
     this._isSaving = false;
     void this._loadConfiguration();
@@ -356,6 +365,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (this._isAllStoresSelectedInMultiStore()) {
       this._configuration = null;
       this._isDirty = false;
+      this._emailLogoMaxWidthInput = null;
+      this._emailLogoMaxWidthError = null;
       this._errorMessage = null;
       this._isLoading = false;
       this.#dispatchSaveState();
@@ -406,6 +417,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = configurationResult.data;
     this._isDirty = false;
+    this._emailLogoMaxWidthInput = null;
+    this._emailLogoMaxWidthError = null;
 
     const dataTypeKey = editorSettingsResult.data?.dataTypeKey ?? null;
     if (dataTypeKey) {
@@ -488,6 +501,20 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       return;
     }
 
+    if (this._emailLogoMaxWidthInput !== null) {
+      this._handleEmailLogoMaxWidthBlur();
+    }
+    if (this._emailLogoMaxWidthError) {
+      this._activeTab = "email";
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
+          message: this._emailLogoMaxWidthError,
+        },
+      });
+      return;
+    }
+
     const saveLoadRequestId = this.#loadRequestId;
     const saveActiveStoreId = getActiveStoreId();
     const saveStoreKey = this._configuration.storeKey;
@@ -533,6 +560,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = data;
     this._isDirty = false;
+    this._emailLogoMaxWidthInput = null;
+    this._emailLogoMaxWidthError = null;
     this._errorMessage = null;
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
@@ -884,16 +913,61 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _handleEmailLogoMaxWidthChange(e: Event): void {
     if (!this._configuration) return;
-    const raw = (e.target as HTMLInputElement).value.trim();
-    if (!raw) return;
-    const parsed = Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) return;
+    const raw = (e.target as HTMLInputElement).value;
+    this._emailLogoMaxWidthInput = raw;
     this._isDirty = true;
+
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      this._emailLogoMaxWidthError = localizeTerm(
+        this,
+        "merchelloSettings_emailLogoMaxWidthRangeError",
+        "Enter a width between 40 and 400 pixels.",
+      );
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed < 40 || parsed > 400) {
+      this._emailLogoMaxWidthError = localizeTerm(
+        this,
+        "merchelloSettings_emailLogoMaxWidthRangeError",
+        "Enter a width between 40 and 400 pixels.",
+      );
+      return;
+    }
+
+    this._emailLogoMaxWidthError = null;
     this._configuration = {
       ...this._configuration,
       email: {
         ...this._configuration.email,
-        logoMaxWidth: Math.min(400, Math.max(40, parsed)),
+        logoMaxWidth: parsed,
+      },
+    };
+  }
+
+  private _handleEmailLogoMaxWidthBlur(): void {
+    if (!this._configuration || this._emailLogoMaxWidthInput === null) return;
+    const trimmed = this._emailLogoMaxWidthInput.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      this._emailLogoMaxWidthError = localizeTerm(
+        this,
+        "merchelloSettings_emailLogoMaxWidthRangeError",
+        "Enter a width between 40 and 400 pixels.",
+      );
+      return;
+    }
+
+    const parsed = Number.parseInt(trimmed, 10);
+    const clamped = Math.min(400, Math.max(40, parsed));
+    this._emailLogoMaxWidthInput = String(clamped);
+    this._emailLogoMaxWidthError = null;
+    this._configuration = {
+      ...this._configuration,
+      email: {
+        ...this._configuration.email,
+        logoMaxWidth: clamped,
       },
     };
   }
@@ -2979,6 +3053,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "merchelloSettings_yourStoreNamePlaceholder",
       "Your Store Name",
     );
+    const emailHeaderBg = configuration.email.headerBackgroundColor || theme.primaryColor;
+    const emailHeaderText = this._getContrastingTextColor(emailHeaderBg, "#FFFFFF");
+    const emailButtonText = this._getContrastingTextColor(theme.primaryColor, "#FFFFFF");
+    const previewLogoKey = configuration.email.headerLogoMediaKey || configuration.store.logoMediaKey;
+    const previewLogoMaxWidth = Math.min(240, Math.max(40, configuration.email.logoMaxWidth ?? 150));
 
     return html`
       ${this._smtpStatus
@@ -3147,7 +3226,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             localizeTerm(
               this,
               "merchelloSettings_emailHeaderBgColorDescription",
-              "Optional background colour behind the email header logo/title. Leave empty for transparent.",
+              "Optional background colour behind the email header logo/title. Leave empty to use the Primary Colour.",
             ),
             true,
             () => this._handleClearEmailHeaderBackgroundColor(),
@@ -3165,10 +3244,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 min="40"
                 max="400"
                 label=${localizeTerm(this, "merchelloSettings_emailLogoMaxWidthLabel", "Logo Max Width (px)")}
-                .value=${String(configuration.email.logoMaxWidth ?? 150)}
+                .value=${this._emailLogoMaxWidthInput ?? String(configuration.email.logoMaxWidth ?? 150)}
                 ?disabled=${!canWriteSettings}
-                @input=${this._handleEmailLogoMaxWidthChange}>
+                @input=${this._handleEmailLogoMaxWidthChange}
+                @blur=${this._handleEmailLogoMaxWidthBlur}>
               </uui-input>
+              ${this._emailLogoMaxWidthError
+                ? html`<div class="field-error" role="alert">${this._emailLogoMaxWidthError}</div>`
+                : nothing}
             </div>
           </umb-property-layout>
           <umb-property
@@ -3199,19 +3282,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     label=${localizeTerm(this, "merchelloSettings_socialPlatformLabel", "Platform")}
                     ?disabled=${!canWriteSettings}
                     .options=${[
-                      "Website",
-                      "Instagram",
-                      "Facebook",
-                      "X",
-                      "LinkedIn",
-                      "TikTok",
-                      "YouTube",
-                      "Pinterest",
-                      "Custom",
+                      {
+                        value: "Website",
+                        name: localizeTerm(this, "merchelloSettings_socialPlatformWebsite", "Website"),
+                      },
+                      { value: "Instagram", name: "Instagram" },
+                      { value: "Facebook", name: "Facebook" },
+                      { value: "X", name: "X" },
+                      { value: "LinkedIn", name: "LinkedIn" },
+                      { value: "TikTok", name: "TikTok" },
+                      { value: "YouTube", name: "YouTube" },
+                      { value: "Pinterest", name: "Pinterest" },
+                      {
+                        value: "Custom",
+                        name: localizeTerm(this, "merchelloSettings_socialPlatformCustom", "Custom"),
+                      },
                     ].map((platform) => ({
-                      name: platform,
-                      value: platform,
-                      selected: (link.platform || "Website").toLowerCase() === platform.toLowerCase(),
+                      name: platform.name,
+                      value: platform.value,
+                      selected: (link.platform || "Website").toLowerCase() === platform.value.toLowerCase(),
                     }))}
                     @change=${(e: Event) =>
                       this._handleUpdateEmailSocialLink(index, {
@@ -3252,6 +3341,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     ?disabled=${!canWriteSettings}
                     @click=${() => this._handleRemoveEmailSocialLink(index)}>
                     <uui-icon name="icon-trash"></uui-icon>
+                    ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
                   </uui-button>
                 </div>
               `,
@@ -3285,8 +3375,20 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           style=${`background:${theme.backgroundColor};font-family:${theme.fontFamily};`}>
           <div
             class="preview-header"
-            style=${`background:${configuration.email.headerBackgroundColor || theme.primaryColor};`}>
-            ${configuration.store.name || storeNameFallback}
+            style=${`background:${emailHeaderBg};color:${emailHeaderText};`}>
+            ${previewLogoKey
+              ? html`
+                  <div class="preview-header-logo-wrap" title=${configuration.store.name || storeNameFallback}>
+                    <umb-imaging-thumbnail
+                      class="preview-header-logo"
+                      .unique=${previewLogoKey}
+                      .width=${previewLogoMaxWidth}
+                      .height=${60}
+                      icon="icon-picture"
+                      style=${`max-width:${previewLogoMaxWidth}px;`}></umb-imaging-thumbnail>
+                  </div>
+                `
+              : configuration.store.name || storeNameFallback}
           </div>
           <div
             class="preview-body"
@@ -3303,7 +3405,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </p>
             <span
               class="preview-button"
-              style=${`background:${theme.primaryColor};`}>
+              style=${`background:${theme.primaryColor};color:${emailButtonText};`}>
               ${localizeTerm(this, "merchelloSettings_emailPreviewButton", "View Order")}
             </span>
           </div>
@@ -5352,6 +5454,26 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       font-weight: 700;
       text-align: center;
       border-radius: 4px 4px 0 0;
+    }
+
+    .preview-header-logo-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .preview-header-logo {
+      display: block;
+      width: auto;
+      height: auto;
+      max-height: 60px;
+      object-fit: contain;
+    }
+
+    .field-error {
+      margin-top: var(--uui-size-space-1);
+      color: var(--uui-color-danger);
+      font-size: var(--uui-type-small-size);
     }
 
     .preview-body {

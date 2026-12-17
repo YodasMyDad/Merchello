@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
@@ -9,6 +10,7 @@ using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Email.Models;
+using Merchello.Core.Email.Services;
 using Merchello.Core.Markets.Factories;
 using Merchello.Core.Markets.Models;
 using Merchello.Core.Payments.Models;
@@ -27,7 +29,7 @@ namespace Merchello.Core.ConfigSync.Services;
 /// Deterministic JSON export/import and dry-run diff engine for Merchello store configuration (P6.1).
 /// Strictly excludes customer PII, orders/invoices/payments, and encrypted provider secrets.
 /// </summary>
-public class StoreConfigSyncService(
+public partial class StoreConfigSyncService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IStoreContext? storeContext = null,
     ICacheService? cacheService = null,
@@ -38,6 +40,11 @@ public class StoreConfigSyncService(
     DocumentTemplateFactory? documentTemplateFactory = null,
     ReturnFactory? returnFactory = null) : IStoreConfigSyncService
 {
+    [GeneratedRegex(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled)]
+    private static partial Regex HexColorRegex();
+
+    [GeneratedRegex(@"^[a-zA-Z0-9\s,'-]+$", RegexOptions.Compiled)]
+    private static partial Regex SafeFontFamilyRegex();
     public async Task<StoreConfigSnapshotDto> ExportAsync(CancellationToken ct = default)
     {
         var activeStoreId = storeContext?.CurrentStoreId is { } sid && sid != Guid.Empty ? sid : (Guid?)null;
@@ -130,7 +137,8 @@ public class StoreConfigSyncService(
                     MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
                     HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false,
                     Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings(),
-                    Returns = store?.Returns ?? new MerchelloStoreReturnsSettings()
+                    Returns = store?.Returns ?? new MerchelloStoreReturnsSettings(),
+                    EmailBranding = BuildEmailBrandingSnapshot(store?.Email)
                 },
                 TaxGroups = taxGroups.Select(tg => new ConfigSyncTaxGroupDto
                 {
@@ -305,9 +313,26 @@ public class StoreConfigSyncService(
                     return crud;
                 }
 
-                if (!DocumentTemplateService.IsSafeTemplatePath(dDto.ViewPath))
+                if (!Enum.TryParse<DocumentTemplateType>(dDto.TemplateType, true, out var parsedType))
                 {
-                    crud.AddErrorMessage($"Unsafe DocumentTemplate ViewPath '{dDto.ViewPath}' for template '{dDto.Alias}'.");
+                    crud.AddErrorMessage($"Invalid DocumentTemplate TemplateType '{dDto.TemplateType}' for template '{dDto.Alias}'.");
+                    return crud;
+                }
+
+                if (!Enum.TryParse<DocumentOutputFormat>(dDto.OutputFormat, true, out var parsedFormat))
+                {
+                    crud.AddErrorMessage($"Invalid DocumentTemplate OutputFormat '{dDto.OutputFormat}' for template '{dDto.Alias}'.");
+                    return crud;
+                }
+
+                if (!DocumentTemplateService.ValidateTemplateFields(
+                        parsedType,
+                        parsedFormat,
+                        dDto.ViewPath,
+                        dDto.TemplateContent,
+                        dDto.PdfSettings,
+                        msg => crud.AddErrorMessage($"DocumentTemplate '{dDto.Alias}': {msg}")))
+                {
                     return crud;
                 }
             }
@@ -320,6 +345,17 @@ public class StoreConfigSyncService(
                 if (!IsSafeEmailTemplatePath(eDto.TemplatePath))
                 {
                     crud.AddErrorMessage($"Unsafe EmailTemplate TemplatePath '{eDto.TemplatePath}' for template '{eDto.Name}'.");
+                    return crud;
+                }
+
+                if (!EmailConfigurationService.ValidateCustomCopyFieldLimits(
+                        eDto.HeadingExpression,
+                        eDto.BodyContent,
+                        eDto.CtaLabelExpression,
+                        eDto.CtaUrlExpression,
+                        eDto.FooterCopyExpression,
+                        msg => crud.AddErrorMessage($"EmailTemplate '{eDto.Name}': {msg}")))
+                {
                     return crud;
                 }
             }
@@ -837,7 +873,7 @@ public class StoreConfigSyncService(
                                     isDefault: dDto.IsDefault,
                                     isEnabled: dDto.IsEnabled,
                                     sortOrder: dDto.SortOrder,
-                                    pdfSettings: dDto.PdfSettings);
+                                    pdfSettings: DocumentTemplateService.NormalizePdfSettings(dDto.PdfSettings));
                                 created.Id = templateId;
                                 created.StoreId = scopedStoreId;
                                 db.DocumentTemplates.Add(created);
@@ -883,7 +919,7 @@ public class StoreConfigSyncService(
                                 existing.OutputFormat = fmt;
                                 existing.ViewPath = dDto.ViewPath;
                                 existing.TemplateContent = dDto.TemplateContent;
-                                existing.PdfSettings = dDto.PdfSettings;
+                                existing.PdfSettings = DocumentTemplateService.NormalizePdfSettings(dDto.PdfSettings);
                                 existing.IsDefault = dDto.IsDefault;
                                 existing.IsEnabled = dDto.IsEnabled;
                                 existing.SortOrder = dDto.SortOrder;
@@ -1194,6 +1230,89 @@ public class StoreConfigSyncService(
             }
         }
 
+        if (dto.EmailBranding != null)
+        {
+            var branding = dto.EmailBranding;
+            if (!string.IsNullOrWhiteSpace(branding.HeaderBackgroundColor) &&
+                !HexColorRegex().IsMatch(branding.HeaderBackgroundColor.Trim()))
+            {
+                crud.AddErrorMessage("Email header background color must be a valid hex color (e.g., #1f2937).");
+                isValid = false;
+            }
+
+            if (branding.LogoMaxWidth != 0 && branding.LogoMaxWidth is < 40 or > 400)
+            {
+                crud.AddErrorMessage("Email logo max width must be between 40 and 400 pixels.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(branding.DefaultFooterText) && branding.DefaultFooterText.Trim().Length > 1000)
+            {
+                crud.AddErrorMessage("Email default footer text must be 1,000 characters or fewer.");
+                isValid = false;
+            }
+
+            if (branding.SocialLinks is { Count: > 10 })
+            {
+                crud.AddErrorMessage("Email social links cannot exceed 10 entries.");
+                isValid = false;
+            }
+            else if (branding.SocialLinks != null)
+            {
+                foreach (var link in branding.SocialLinks)
+                {
+                    if (!string.IsNullOrWhiteSpace(link.Label) && link.Label.Trim().Length > 60)
+                    {
+                        crud.AddErrorMessage("Email social link label must be 60 characters or fewer.");
+                        isValid = false;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(link.Url))
+                    {
+                        var trimmedUrl = link.Url.Trim();
+                        if (trimmedUrl.Length > 500 ||
+                            trimmedUrl.Contains('\r') ||
+                            trimmedUrl.Contains('\n') ||
+                            !Uri.TryCreate(trimmedUrl, UriKind.Absolute, out var uri) ||
+                            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                        {
+                            crud.AddErrorMessage($"Invalid email social link URL '{trimmedUrl}'. Only http:// and https:// URLs up to 500 characters are permitted.");
+                            isValid = false;
+                        }
+                    }
+                }
+            }
+
+            if (branding.Theme != null)
+            {
+                foreach (var (colorName, colorVal) in new[]
+                {
+                    ("PrimaryColor", branding.Theme.PrimaryColor),
+                    ("TextColor", branding.Theme.TextColor),
+                    ("BackgroundColor", branding.Theme.BackgroundColor),
+                    ("SecondaryTextColor", branding.Theme.SecondaryTextColor),
+                    ("ContentBackgroundColor", branding.Theme.ContentBackgroundColor)
+                })
+                {
+                    if (!string.IsNullOrWhiteSpace(colorVal) && !HexColorRegex().IsMatch(colorVal.Trim()))
+                    {
+                        crud.AddErrorMessage($"Email theme {colorName} must be a valid hex color.");
+                        isValid = false;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(branding.Theme.FontFamily))
+                {
+                    var font = branding.Theme.FontFamily.Trim();
+                    if (font.Length > 200 || !SafeFontFamilyRegex().IsMatch(font))
+                    {
+                        crud.AddErrorMessage("Email theme font family contains invalid characters or exceeds 200 characters.");
+                        isValid = false;
+                    }
+                }
+            }
+        }
+
         return isValid;
     }
 
@@ -1255,6 +1374,10 @@ public class StoreConfigSyncService(
                 (dto.Returns != null && !string.Equals(
                     System.Text.Json.JsonSerializer.Serialize(store.Returns ?? new MerchelloStoreReturnsSettings()),
                     System.Text.Json.JsonSerializer.Serialize(dto.Returns),
+                    StringComparison.Ordinal)) ||
+                (dto.EmailBranding != null && !string.Equals(
+                    JsonSerializer.Serialize(BuildEmailBrandingSnapshot(store.Email)),
+                    JsonSerializer.Serialize(NormalizeEmailBrandingSnapshot(dto.EmailBranding)),
                     StringComparison.Ordinal));
     }
 
@@ -1341,5 +1464,86 @@ public class StoreConfigSyncService(
                     : dto.Returns.ReturnAddressOverride.Trim()
             };
         }
+
+        if (dto.EmailBranding != null)
+        {
+            var normalized = NormalizeEmailBrandingSnapshot(dto.EmailBranding);
+            var existingEmail = store.Email ?? new MerchelloStoreEmailSettings();
+            store.Email = new MerchelloStoreEmailSettings
+            {
+                DefaultFromAddress = existingEmail.DefaultFromAddress,
+                DefaultFromName = existingEmail.DefaultFromName,
+                DefaultReplyToAddress = existingEmail.DefaultReplyToAddress,
+                HeaderLogoMediaKey = normalized.HeaderLogoMediaKey,
+                HeaderBackgroundColor = normalized.HeaderBackgroundColor,
+                LogoMaxWidth = normalized.LogoMaxWidth,
+                DefaultFooterText = normalized.DefaultFooterText,
+                SocialLinks = normalized.SocialLinks,
+                Theme = normalized.Theme
+            };
+        }
+    }
+
+    private static StoreConfigEmailBrandingSnapshotDto BuildEmailBrandingSnapshot(MerchelloStoreEmailSettings? email)
+    {
+        var source = email ?? new MerchelloStoreEmailSettings();
+        var theme = source.Theme ?? new MerchelloStoreEmailThemeSettings();
+        return new StoreConfigEmailBrandingSnapshotDto
+        {
+            HeaderLogoMediaKey = source.HeaderLogoMediaKey is { } key && key != Guid.Empty ? key : null,
+            HeaderBackgroundColor = string.IsNullOrWhiteSpace(source.HeaderBackgroundColor) ? null : source.HeaderBackgroundColor.Trim(),
+            LogoMaxWidth = source.LogoMaxWidth > 0 ? Math.Clamp(source.LogoMaxWidth, 40, 400) : 150,
+            DefaultFooterText = string.IsNullOrWhiteSpace(source.DefaultFooterText) ? null : source.DefaultFooterText.Trim(),
+            SocialLinks = (source.SocialLinks ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s.Url))
+                .Take(10)
+                .Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform?.Trim() ?? string.Empty,
+                    Label = string.IsNullOrWhiteSpace(s.Label) ? null : s.Label.Trim(),
+                    Url = s.Url.Trim()
+                })
+                .ToList(),
+            Theme = new MerchelloStoreEmailThemeSettings
+            {
+                PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#000000" : theme.PrimaryColor.Trim(),
+                TextColor = string.IsNullOrWhiteSpace(theme.TextColor) ? "#333333" : theme.TextColor.Trim(),
+                BackgroundColor = string.IsNullOrWhiteSpace(theme.BackgroundColor) ? "#f4f4f4" : theme.BackgroundColor.Trim(),
+                FontFamily = string.IsNullOrWhiteSpace(theme.FontFamily) ? "Arial, Helvetica, sans-serif" : theme.FontFamily.Trim(),
+                SecondaryTextColor = string.IsNullOrWhiteSpace(theme.SecondaryTextColor) ? "#666666" : theme.SecondaryTextColor.Trim(),
+                ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor.Trim()
+            }
+        };
+    }
+
+    private static StoreConfigEmailBrandingSnapshotDto NormalizeEmailBrandingSnapshot(StoreConfigEmailBrandingSnapshotDto branding)
+    {
+        var theme = branding.Theme ?? new MerchelloStoreEmailThemeSettings();
+        return new StoreConfigEmailBrandingSnapshotDto
+        {
+            HeaderLogoMediaKey = branding.HeaderLogoMediaKey is { } key && key != Guid.Empty ? key : null,
+            HeaderBackgroundColor = string.IsNullOrWhiteSpace(branding.HeaderBackgroundColor) ? null : branding.HeaderBackgroundColor.Trim(),
+            LogoMaxWidth = branding.LogoMaxWidth > 0 ? Math.Clamp(branding.LogoMaxWidth, 40, 400) : 150,
+            DefaultFooterText = string.IsNullOrWhiteSpace(branding.DefaultFooterText) ? null : branding.DefaultFooterText.Trim(),
+            SocialLinks = (branding.SocialLinks ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s.Url))
+                .Take(10)
+                .Select(s => new EmailSocialLink
+                {
+                    Platform = s.Platform?.Trim() ?? string.Empty,
+                    Label = string.IsNullOrWhiteSpace(s.Label) ? null : s.Label.Trim(),
+                    Url = s.Url.Trim()
+                })
+                .ToList(),
+            Theme = new MerchelloStoreEmailThemeSettings
+            {
+                PrimaryColor = string.IsNullOrWhiteSpace(theme.PrimaryColor) ? "#000000" : theme.PrimaryColor.Trim(),
+                TextColor = string.IsNullOrWhiteSpace(theme.TextColor) ? "#333333" : theme.TextColor.Trim(),
+                BackgroundColor = string.IsNullOrWhiteSpace(theme.BackgroundColor) ? "#f4f4f4" : theme.BackgroundColor.Trim(),
+                FontFamily = string.IsNullOrWhiteSpace(theme.FontFamily) ? "Arial, Helvetica, sans-serif" : theme.FontFamily.Trim(),
+                SecondaryTextColor = string.IsNullOrWhiteSpace(theme.SecondaryTextColor) ? "#666666" : theme.SecondaryTextColor.Trim(),
+                ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor.Trim()
+            }
+        };
     }
 }

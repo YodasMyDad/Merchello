@@ -4,6 +4,7 @@ using System.Text;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Email.Helpers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Locality.Models;
@@ -88,10 +89,10 @@ public class CustomEmailCopyRenderer(
             var rawCtaUrl = ResolveText(configuration.CtaUrlExpression, "CTA URL");
             if (!tokenResolver.HasUnresolvedTokens(rawCtaUrl))
             {
-                safeCtaUrl = contentSanitizer.ResolveSafeUrl(rawCtaUrl, store.WebsiteUrl, allowMailto: false);
+                safeCtaUrl = contentSanitizer.ResolveSafeUrl(rawCtaUrl, store.WebsiteUrl, allowMailto: true);
                 if (string.IsNullOrEmpty(safeCtaUrl))
                 {
-                    warnings.Add("CTA URL is not a valid HTTP/HTTPS link and will be omitted.");
+                    warnings.Add("CTA URL is not a valid HTTP/HTTPS/mailto link and will be omitted.");
                 }
             }
         }
@@ -130,9 +131,10 @@ public class CustomEmailCopyRenderer(
         // Optional CTA button
         if (!string.IsNullOrWhiteSpace(ctaLabel) && !string.IsNullOrWhiteSpace(safeCtaUrl))
         {
+            var buttonTextColor = EmailColorContrastHelper.GetContrastingTextColor(effectiveTheme.PrimaryColor);
             sb.AppendLine("<mj-section>");
             sb.AppendLine("  <mj-column>");
-            sb.AppendLine($"    <mj-button href=\"{HtmlEncode(safeCtaUrl)}\" background-color=\"{HtmlEncode(effectiveTheme.PrimaryColor)}\">{HtmlEncode(ctaLabel)}</mj-button>");
+            sb.AppendLine($"    <mj-button href=\"{HtmlEncode(safeCtaUrl)}\" background-color=\"{HtmlEncode(effectiveTheme.PrimaryColor)}\" color=\"{HtmlEncode(buttonTextColor)}\">{HtmlEncode(ctaLabel)}</mj-button>");
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
         }
@@ -180,7 +182,8 @@ public class CustomEmailCopyRenderer(
         sb.AppendLine($"      <mj-all font-family=\"{HtmlEncode(theme.FontFamily)}\" />");
         sb.AppendLine($"      <mj-text font-size=\"14px\" color=\"{HtmlEncode(theme.TextColor)}\" line-height=\"1.6\" />");
         sb.AppendLine($"      <mj-section background-color=\"{HtmlEncode(theme.ContentBackgroundColor)}\" padding=\"20px\" />");
-        sb.AppendLine($"      <mj-button background-color=\"{HtmlEncode(theme.PrimaryColor)}\" color=\"#ffffff\" border-radius=\"4px\" />");
+        var buttonTextColor = EmailColorContrastHelper.GetContrastingTextColor(theme.PrimaryColor);
+        sb.AppendLine($"      <mj-button background-color=\"{HtmlEncode(theme.PrimaryColor)}\" color=\"{HtmlEncode(buttonTextColor)}\" border-radius=\"4px\" />");
         sb.AppendLine("    </mj-attributes>");
         sb.AppendLine("    <mj-style>");
         sb.AppendLine($"      a {{ color: {HtmlEncode(theme.PrimaryColor)}; }}");
@@ -210,7 +213,8 @@ public class CustomEmailCopyRenderer(
         }
         else
         {
-            sb.AppendLine($"    <mj-text font-size=\"24px\" font-weight=\"bold\" color=\"#ffffff\" align=\"center\">{HtmlEncode(store.Name)}</mj-text>");
+            var headerTextColor = EmailColorContrastHelper.GetContrastingTextColor(headerBg);
+            sb.AppendLine($"    <mj-text font-size=\"24px\" font-weight=\"bold\" color=\"{HtmlEncode(headerTextColor)}\" align=\"center\">{HtmlEncode(store.Name)}</mj-text>");
         }
 
         sb.AppendLine("  </mj-column>");
@@ -308,6 +312,12 @@ public class CustomEmailCopyRenderer(
             case ShipmentStatusChangedNotification shipmentChanged:
                 AppendShipmentSummary(sb, shipmentChanged.Shipment, store);
                 break;
+            case ShipmentCreatedNotification shipmentCreated:
+                AppendShipmentSummary(sb, shipmentCreated.Shipment, store);
+                break;
+            case ShipmentSavedNotification shipmentSaved:
+                AppendShipmentSummary(sb, shipmentSaved.Shipment, store);
+                break;
             case CheckoutAbandonedNotificationBase abandoned:
                 AppendAbandonedCartSummary(sb, abandoned, store);
                 break;
@@ -364,14 +374,27 @@ public class CustomEmailCopyRenderer(
                 {
                     displayName = item.Name ?? item.Sku ?? "Item";
                 }
+                var options = item.GetSelectedOptions();
                 var backorderNote = item.GetBackorderOrPreOrderNote();
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
                 sb.AppendLine("        <td style=\"padding: 8px 0;\">");
-                sb.AppendLine($"          <div>{HtmlEncode(displayName)}</div>");
+                sb.AppendLine($"          <div style=\"font-weight: 500;\">{HtmlEncode(displayName)}</div>");
+                if (options.Count > 0)
+                {
+                    sb.AppendLine($"          <div style=\"font-size: 13px; color: #666;\">{HtmlEncode(options.FormatOptionsCommaSeparated())}</div>");
+                }
                 if (!string.IsNullOrWhiteSpace(backorderNote))
                 {
                     sb.AppendLine($"          <div style=\"font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 2px;\">{HtmlEncode(backorderNote)}</div>");
+                }
+                foreach (var addon in addons)
+                {
+                    var addonName = string.IsNullOrWhiteSpace(addon.Name) ? (addon.Sku ?? "Add-on") : addon.Name;
+                    var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
+                    var addonAmount = Math.Abs(addon.Amount);
+                    sb.AppendLine(
+                        $"          <div style=\"font-size: 12px; color: #666; margin-top: 2px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatMoney(addonAmount, currencyCode, symbol))})</div>");
                 }
                 sb.AppendLine("        </td>");
                 sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: center;\">{item.Quantity}</td>");
@@ -396,6 +419,10 @@ public class CustomEmailCopyRenderer(
         if (shippingTotal > 0m)
         {
             sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Shipping</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(shippingTotal, currencyCode, symbol))}</td></tr>");
+        }
+        if (invoice.PaymentFee is > 0m)
+        {
+            sb.AppendLine($"      <tr><td style=\"padding: 4px 0;\">Payment Fee</td><td style=\"padding: 4px 0; text-align: right;\">{HtmlEncode(FormatMoney(invoice.PaymentFee.Value, currencyCode, symbol))}</td></tr>");
         }
         if (invoice.Tax > 0m)
         {
@@ -462,8 +489,12 @@ public class CustomEmailCopyRenderer(
             return;
         }
 
-        var currencyCode = store.CurrencyCode ?? "USD";
-        var currencySymbol = ResolveCurrencySymbol(currencyCode, store.CurrencySymbol);
+        var currencyCode = !string.IsNullOrWhiteSpace(abandoned.CurrencyCode)
+            ? abandoned.CurrencyCode.Trim().ToUpperInvariant()
+            : (store.CurrencyCode ?? "USD");
+        var currencySymbol = !string.IsNullOrWhiteSpace(abandoned.CurrencySymbol)
+            ? abandoned.CurrencySymbol
+            : ResolveCurrencySymbol(currencyCode, store.CurrencySymbol);
 
         sb.AppendLine("<mj-section padding=\"10px 20px\">");
         sb.AppendLine("  <mj-column>");

@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Email;
+using Merchello.Core.Email.Helpers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
@@ -142,7 +143,8 @@ public class MjmlHelper : IMjmlHelper
         }
         else
         {
-            sb.AppendLine($"    <mj-text font-size=\"24px\" font-weight=\"bold\" color=\"#ffffff\" align=\"center\">{HtmlEncode(store.Name)}</mj-text>");
+            var headerTextColor = EmailColorContrastHelper.GetContrastingTextColor(headerBg);
+            sb.AppendLine($"    <mj-text font-size=\"24px\" font-weight=\"bold\" color=\"{HtmlEncode(headerTextColor)}\" align=\"center\">{HtmlEncode(store.Name)}</mj-text>");
         }
 
         sb.AppendLine("  </mj-column>");

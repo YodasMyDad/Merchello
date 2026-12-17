@@ -1,6 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.Accounting.Factories;
 
@@ -99,6 +100,18 @@ public class SampleDocumentFactory
                     LineItemType = LineItemType.Product,
                     IsTaxable = true,
                     TaxRate = 20m
+                }
+            ],
+            Shipments =
+            [
+                new Shipment
+                {
+                    OrderId = orderId,
+                    WarehouseId = warehouseId,
+                    Carrier = "UPS",
+                    TrackingNumber = "1Z999AA10123456784",
+                    Status = ShipmentStatus.Shipped,
+                    DateCreated = DateTime.UtcNow
                 }
             ]
         };

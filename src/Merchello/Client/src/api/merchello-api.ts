@@ -1825,6 +1825,8 @@ export const MerchelloApi = {
   },
   getDocumentTemplateTokens: () =>
     apiGet<DocumentTemplateTokenDto[]>('document-templates/tokens'),
+  getDocumentTemplateCsvColumns: () =>
+    apiGet<string[]>('document-templates/csv-columns'),
   createDocumentTemplate: (data: CreateDocumentTemplateDto) =>
     apiPost<DocumentTemplateDto>('document-templates', data),
   updateDocumentTemplate: (id: string, data: UpdateDocumentTemplateDto) =>

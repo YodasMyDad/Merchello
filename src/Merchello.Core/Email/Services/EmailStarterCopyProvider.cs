@@ -35,8 +35,8 @@ public static class EmailStarterCopyProvider
             Constants.EmailTopics.InvoicePaid => new EmailStarterCopyDto
             {
                 Topic = safeTopic,
-                HeadingExpression = "Invoice #{{invoice.invoiceNumber}} Paid",
-                BodyContent = "<p>Hi {{invoice.billingAddress.name | there}},</p><p>Thank you! Your invoice <strong>#{{invoice.invoiceNumber}}</strong> has been paid in full.</p>",
+                HeadingExpression = "Invoice #{{payment.invoice.invoiceNumber}} Paid",
+                BodyContent = "<p>Hi {{payment.invoice.billingAddress.name | there}},</p><p>Thank you! Your invoice <strong>#{{payment.invoice.invoiceNumber}}</strong> has been paid in full.</p>",
                 CtaLabelExpression = "View Receipt",
                 CtaUrlExpression = "{{store.websiteUrl}}/account",
                 FooterCopyExpression = "Please keep this confirmation for your records.",
@@ -52,11 +52,21 @@ public static class EmailStarterCopyProvider
                 FooterCopyExpression = "If you have already sent payment, please disregard this notice or contact {{store.email}}.",
                 IncludeOrderSummary = true
             },
-            Constants.EmailTopics.OrderStatusChanged or Constants.EmailTopics.OrderCustomStatusChanged => new EmailStarterCopyDto
+            Constants.EmailTopics.OrderStatusChanged => new EmailStarterCopyDto
             {
                 Topic = safeTopic,
                 HeadingExpression = "Update on Order #{{order.invoice.invoiceNumber}}",
                 BodyContent = "<p>Hi {{order.invoice.billingAddress.name | there}},</p><p>The status of your order has been updated to <strong>{{newStatus}}</strong>.</p>",
+                CtaLabelExpression = "View Order Details",
+                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                FooterCopyExpression = "Questions about your order? Contact us at {{store.email}}.",
+                IncludeOrderSummary = true
+            },
+            Constants.EmailTopics.OrderCustomStatusChanged => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "Update on Order #{{order.invoice.invoiceNumber}}",
+                BodyContent = "<p>Hi {{order.invoice.billingAddress.name | there}},</p><p>The stage of your order has been updated to <strong>{{newStatus.name | Updated}}</strong>.</p>",
                 CtaLabelExpression = "View Order Details",
                 CtaUrlExpression = "{{store.websiteUrl}}/account",
                 FooterCopyExpression = "Questions about your order? Contact us at {{store.email}}.",
@@ -80,7 +90,7 @@ public static class EmailStarterCopyProvider
                 FooterCopyExpression = "Please keep this receipt for your records.",
                 IncludeOrderSummary = true
             },
-            Constants.EmailTopics.PaymentRefunded => new EmailStarterCopyDto
+            Constants.EmailTopics.PaymentRefunded or Constants.EmailTopics.InvoiceRefunded => new EmailStarterCopyDto
             {
                 Topic = safeTopic,
                 HeadingExpression = "Refund Processed",
@@ -145,7 +155,8 @@ public static class EmailStarterCopyProvider
                 or Constants.EmailTopics.ReturnApproved
                 or Constants.EmailTopics.ReturnRejected
                 or Constants.EmailTopics.ReturnReceived
-                or Constants.EmailTopics.ReturnRefunded => new EmailStarterCopyDto
+                or Constants.EmailTopics.ReturnRefunded
+                or Constants.EmailTopics.ReturnStatusChanged => new EmailStarterCopyDto
                 {
                     Topic = safeTopic,
                     HeadingExpression = "Update on Return {{return.rmaNumber}}",

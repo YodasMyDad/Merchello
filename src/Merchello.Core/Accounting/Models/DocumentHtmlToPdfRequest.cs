@@ -21,8 +21,15 @@ public sealed class DocumentHtmlToPdfRequest
     public required string HtmlContent { get; init; }
 
     /// <summary>
-    /// Optional callback invoked when a structured native block placeholder (e.g., "addresses", "lineItems",
-    /// "totals", "bankDetails") is encountered. Returns the updated Y position.
+    /// Optional per-render cryptographic sentinel prefix used to identify template-authored native block markers
+    /// (preventing second-order <c>{{block:...}}</c> injection via shopper-controlled token values).
+    /// When null/empty, falls back to matching raw <c>{{block:...}}</c> placeholders.
+    /// </summary>
+    public string? BlockPlaceholderTokenPrefix { get; init; }
+
+    /// <summary>
+    /// Optional callback invoked when a structured native block placeholder (e.g., "orderMeta", "addresses",
+    /// "lineItems", "totals", "bankDetails") is encountered. Returns the updated page, graphics, and Y position.
     /// </summary>
     public Func<string, PdfDocument, PdfPage, XGraphics, double, (PdfPage Page, XGraphics Graphics, double NextY)>? RenderNativeBlock { get; init; }
 }

@@ -134,7 +134,7 @@ public class EmailService(
         {
             try
             {
-                body = await RenderTemplateRuntimeAsync(config, context, ct);
+                body = await RenderTemplateRuntimeAsync(config, context, ct, resolved.Subject);
             }
             catch (Exception ex)
             {
@@ -346,7 +346,7 @@ public class EmailService(
                 return false;
             }
 
-            var body = await RenderTemplateRuntimeAsync(config, context, ct);
+            var body = await RenderTemplateRuntimeAsync(config, context, ct, resolved.Subject);
 
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
             if (config.AttachmentAliases.Count > 0)
@@ -759,7 +759,7 @@ public class EmailService(
                 return result;
             }
 
-            var body = await RenderTemplateRuntimeAsync(config, context, ct);
+            var body = await RenderTemplateRuntimeAsync(config, context, ct, resolved.Subject);
 
             IEnumerable<EmailMessageAttachment>? emailAttachments = null;
             if (config.AttachmentAliases.Count > 0)
@@ -1134,8 +1134,25 @@ public class EmailService(
 
     public EmailStoreContext GetStoreContext()
     {
+        if (_storeSettingsService != null)
+        {
+            try
+            {
+                var runtime = _storeSettingsService.TryGetCachedRuntimeSettings();
+                if (runtime != null)
+                {
+                    return BuildStoreContext(runtime.Merchello, runtime.Returns?.ReturnAddressOverride, runtime.Email);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Failed to resolve cached DB-backed settings for synchronous email context, falling back to appsettings.");
+            }
+        }
+
         var merchello = GetEffectiveMerchelloSettingsSync();
-        return BuildStoreContext(merchello);
+        return BuildStoreContext(merchello, returnAddressOverride: null, emailConfig: _settings);
     }
 
     public EmailSmtpStatusDto GetSmtpStatus()
@@ -1655,7 +1672,8 @@ public class EmailService(
     private async Task<string> RenderTemplateRuntimeAsync(
         EmailConfiguration config,
         RuntimeEmailContext context,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? resolvedSubject = null)
     {
         var (inlineBody, effectiveTemplatePath, hasLocalizedTemplateOverride) =
             await ResolveLocalizedTemplateAsync(config, context, ct);
@@ -1666,7 +1684,7 @@ public class EmailService(
 
         if (config.UseCustomCopy && !hasLocalizedTemplateOverride)
         {
-            var (html, _) = await RenderCustomCopyAsync(config, context, resolvedSubject: null, ct);
+            var (html, _) = await RenderCustomCopyAsync(config, context, resolvedSubject, ct);
             return html;
         }
 
