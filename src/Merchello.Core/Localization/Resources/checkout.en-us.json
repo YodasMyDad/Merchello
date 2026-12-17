@@ -61,5 +61,7 @@
   "account.subscriptionCancelledImmediate": "Subscription canceled.",
   "checkout.recoveryUnsubscribePrompt": "Click the button below to stop receiving abandoned-cart reminder emails.",
   "checkout.recoveryUnsubscribedMessage": "You have been unsubscribed from cart reminder emails.",
-  "account.pendingOptInCancelled": "Pending marketing subscription canceled."
+  "account.pendingOptInCancelled": "Pending marketing subscription canceled.",
+  "account.reorderedItemsPartial": "Added {0} item(s) to your cart. {1} item(s) are no longer available.",
+  "account.postalCodeOptionalField": "ZIP / Postal code (optional)"
 }

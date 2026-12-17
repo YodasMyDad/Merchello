@@ -139,7 +139,10 @@ Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / m
 
 ## Saved Payment Methods (`/api/merchello/storefront/payment-methods`)
 
-All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods (`404` otherwise).
+All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods within the active store's provider scope (`404` otherwise).
+
+!!! note "CSRF protection on mutating calls"
+    Every `POST`/`DELETE` to `/api/merchello/storefront/payment-methods/*` (`/setup`, `/confirm`, `/{id}/set-default`, `DELETE /{id}`) enforces the same CSRF protection as `/api/merchello/account/*`: headless callers must send `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`), otherwise the endpoint returns `403`. The `<merchello-account-portal>` widget adds this header automatically.
 
 | Method | Route | Request | Response |
 | --- | --- | --- | --- |

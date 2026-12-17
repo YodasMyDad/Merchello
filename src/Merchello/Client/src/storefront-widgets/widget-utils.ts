@@ -212,7 +212,10 @@ export async function fetchWidgetLocalization(
   const task = (async (): Promise<WidgetLocalizationResult | null> => {
     try {
       const res = await fetch(url, buildRequestInit(storeKey, credentials));
-      if (!res.ok) return null;
+      if (!res.ok) {
+        localizationCache.delete(cacheKey);
+        return null;
+      }
       const data = (await res.json().catch(() => null)) as {
         culture?: unknown;
         direction?: unknown;
@@ -226,6 +229,7 @@ export async function fetchWidgetLocalization(
         typeof data.strings !== "object" ||
         Array.isArray(data.strings)
       ) {
+        localizationCache.delete(cacheKey);
         return null;
       }
       const resolvedCulture = typeof data.culture === "string" && data.culture.trim() ? data.culture.trim() : targetCulture;
@@ -243,6 +247,7 @@ export async function fetchWidgetLocalization(
         strings: data.strings as Record<string, string>,
       };
     } catch {
+      localizationCache.delete(cacheKey);
       return null;
     }
   })();
@@ -409,6 +414,53 @@ export function resolveSafeUrl(url: string | null | undefined, allowRelative = t
   return resolveSafeExternalUrl(trimmed);
 }
 
+export function resolveSafeSameOriginUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.includes("\\") || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return null;
+  }
+
+  const currentOrigin =
+    typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+      ? window.location.origin
+      : null;
+
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//")) return null;
+    const baseOrigin = currentOrigin ?? "https://merchello.local";
+    try {
+      const parsed = new URL(trimmed, baseOrigin);
+      if (parsed.origin !== baseOrigin || parsed.username || parsed.password) {
+        return null;
+      }
+      return trimmed;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!currentOrigin) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.origin === currentOrigin &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    // Invalid URL
+  }
+
+  return null;
+}
+
 export function resolveSafeImageUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
@@ -461,10 +513,14 @@ export function dispatchMerchelloEvent<T = Record<string, unknown>>(name: string
 
 const externalScriptPromises = new Map<string, Promise<void>>();
 
-export function loadExternalScript(src: string): Promise<void> {
+export function loadExternalScript(src: string, isReady?: () => boolean): Promise<void> {
   const safeSrc = resolveSafeExternalUrl(src);
   if (!safeSrc || !safeSrc.startsWith("https://")) {
     return Promise.reject(new Error("Only HTTPS script URLs are supported."));
+  }
+
+  if (isReady?.()) {
+    return Promise.resolve();
   }
 
   const cached = externalScriptPromises.get(safeSrc);
@@ -480,16 +536,62 @@ export function loadExternalScript(src: string): Promise<void> {
     (s) => s.src === safeSrc || s.getAttribute("src") === safeSrc,
   );
   if (existing) {
-    const resolved = Promise.resolve();
-    externalScriptPromises.set(safeSrc, resolved);
-    return resolved;
+    if (existing.dataset.merchelloLoaded === "true") {
+      return Promise.resolve();
+    }
+
+    const pendingExisting = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        existing.removeEventListener("load", onLoad);
+        existing.removeEventListener("error", onError);
+        if (timeoutId !== undefined) {
+          globalThis.clearTimeout(timeoutId);
+        }
+      };
+      const onLoad = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        existing.dataset.merchelloLoaded = "true";
+        delete existing.dataset.merchelloLoading;
+        resolve();
+      };
+      const onError = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        externalScriptPromises.delete(safeSrc);
+        delete existing.dataset.merchelloLoading;
+        reject(new Error(`Failed to load script: ${safeSrc}`));
+      };
+      const timeoutId = globalThis.setTimeout(() => {
+        if (settled) return;
+        if (isReady?.()) {
+          onLoad();
+          return;
+        }
+        onError();
+      }, 15_000);
+
+      existing.addEventListener("load", onLoad, { once: true });
+      existing.addEventListener("error", onError, { once: true });
+    });
+
+    externalScriptPromises.set(safeSrc, pendingExisting);
+    return pendingExisting;
   }
 
   const promise = new Promise<void>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = safeSrc;
     script.async = true;
-    script.onload = () => resolve();
+    script.dataset.merchelloLoading = "true";
+    script.onload = () => {
+      script.dataset.merchelloLoaded = "true";
+      delete script.dataset.merchelloLoading;
+      resolve();
+    };
     script.onerror = () => {
       externalScriptPromises.delete(safeSrc);
       script.remove();

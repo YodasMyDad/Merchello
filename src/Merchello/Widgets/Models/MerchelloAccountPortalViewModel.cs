@@ -11,6 +11,8 @@ public class MerchelloAccountPortalViewModel
     public string? LogoutRedirectUrl { get; init; }
     public string CheckoutUrl { get; init; } = "/checkout";
     public string? StoreKey { get; init; }
+    public int? OrdersPageSize { get; init; }
+    public string? Culture { get; init; }
     public bool IncludeScript { get; init; }
     public string? CssClass { get; init; }
 }

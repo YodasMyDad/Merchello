@@ -23,7 +23,9 @@ public class MerchelloAccountPortalViewComponent(
         string? cssClass = null,
         string? viewName = null,
         string? returnUrl = null,
-        string? logoutRedirectUrl = null)
+        string? logoutRedirectUrl = null,
+        int? ordersPageSize = null,
+        string? culture = null)
     {
         var prefix = ResolvePathPrefix();
         var model = new MerchelloAccountPortalViewModel
@@ -34,6 +36,8 @@ public class MerchelloAccountPortalViewComponent(
             LogoutRedirectUrl = logoutRedirectUrl,
             CheckoutUrl = ResolveCheckoutUrl(checkoutUrl, prefix),
             StoreKey = ResolveStoreKey(storeKey),
+            OrdersPageSize = ordersPageSize,
+            Culture = culture,
             IncludeScript = includeScript,
             CssClass = cssClass
         };

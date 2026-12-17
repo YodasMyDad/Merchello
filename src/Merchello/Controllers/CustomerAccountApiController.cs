@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Parameters;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -25,6 +26,7 @@ using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Api.Common.Attributes;
 using Umbraco.Cms.Core.Security;
@@ -55,7 +57,8 @@ public class CustomerAccountApiController(
     IOrderDocumentRenderer? orderDocumentRenderer = null,
     ICheckoutMemberService? checkoutMemberService = null,
     IReturnService? returnService = null,
-    ICurrencyService? currencyService = null) : ControllerBase
+    ICurrencyService? currencyService = null,
+    ILogger<CustomerAccountApiController>? logger = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -204,18 +207,51 @@ public class CustomerAccountApiController(
             return NotFound();
         }
 
-        var rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias: null, ct);
+        Core.Accounting.Models.RenderedDocumentResult? rendered;
+        try
+        {
+            rendered = await orderDocumentRenderer.RenderInvoicePdfAsync(invoiceId, templateAlias: null, ct);
+            if (rendered != null && !string.Equals(rendered.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                // Fall back to forced PDF rendering when the merchant's default invoice template is configured for HTML output.
+                rendered = await orderDocumentRenderer.RenderBatchPrintAsync(
+                    new RenderOrderDocumentParameters
+                    {
+                        InvoiceIds = [invoiceId],
+                        ForcePdf = true
+                    },
+                    ct);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogError(ex, "Failed to generate invoice PDF for invoice {InvoiceId}.", invoiceId);
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "Unable to generate invoice PDF." });
+        }
+
         if (rendered == null)
         {
             return NotFound();
         }
 
-        if (Response != null)
+        if (!string.Equals(rendered.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase))
         {
-            Response.Headers["Cache-Control"] = "private, no-store";
+            logger?.LogWarning(
+                "Rejected non-PDF output ({ContentType}) from invoice PDF renderer for invoice {InvoiceId}.",
+                rendered.ContentType,
+                invoiceId);
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "Unable to generate invoice PDF." });
         }
 
-        return File(rendered.Content, rendered.ContentType, rendered.FileName);
+        if (Response != null)
+        {
+            Response.Headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate, max-age=0";
+            Response.Headers["Pragma"] = "no-cache";
+            Response.Headers["Expires"] = "0";
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+        }
+
+        return File(rendered.Content, "application/pdf", rendered.FileName);
     }
 
     [HttpPost("orders/{id:guid}/reorder")]
@@ -743,7 +779,7 @@ public class CustomerAccountApiController(
                 QuantityAlreadyReturned = li.QuantityAlreadyReturned,
                 QuantityReturnable = li.QuantityReturnable,
                 EffectiveRefundableUnitAmount = li.EffectiveRefundableUnitAmount,
-                FormattedEffectiveRefundableUnitAmount = FormatCustomerMoney(li.EffectiveRefundableUnitAmount, symbol),
+                FormattedEffectiveRefundableUnitAmount = FormatCustomerMoney(li.EffectiveRefundableUnitAmount, symbol, eligibility.CurrencyCode),
                 IsEligible = li.IsEligible,
                 IneligibleReason = li.IneligibleReason
             }).ToList()
@@ -890,7 +926,7 @@ public class CustomerAccountApiController(
             Carrier = ret.Carrier,
             TrackingNumber = ret.TrackingNumber,
             RefundAmount = ret.RefundAmount,
-            FormattedRefundAmount = FormatCustomerMoney(ret.RefundAmount, symbol),
+            FormattedRefundAmount = FormatCustomerMoney(ret.RefundAmount, symbol, ret.CurrencyCode),
             RestockingFee = ret.RestockingFee,
             CurrencyCode = ret.CurrencyCode,
             CurrencySymbol = symbol,
@@ -912,19 +948,27 @@ public class CustomerAccountApiController(
                 QuantityRequested = li.QuantityRequested,
                 QuantityReceived = li.QuantityReceived,
                 UnitPrice = li.UnitPrice,
-                FormattedUnitPrice = FormatCustomerMoney(li.UnitPrice, symbol),
+                FormattedUnitPrice = FormatCustomerMoney(li.UnitPrice, symbol, ret.CurrencyCode),
                 RefundAmount = li.RefundAmount,
-                FormattedRefundAmount = FormatCustomerMoney(li.RefundAmount, symbol),
+                FormattedRefundAmount = FormatCustomerMoney(li.RefundAmount, symbol, ret.CurrencyCode),
                 ReturnReasonName = li.ReturnReason?.Name,
                 CustomerComments = li.CustomerComments
             }).ToList()
         };
     }
 
-    private string FormatCustomerMoney(decimal amount, string symbol) =>
-        currencyService != null
-            ? currencyService.FormatWithSymbol(amount, symbol)
-            : $"{symbol}{amount:N2}";
+    private string FormatCustomerMoney(decimal amount, string symbol, string? currencyCode = null)
+    {
+        if (currencyService == null)
+        {
+            return $"{symbol}{amount:N2}";
+        }
+
+        var decimals = !string.IsNullOrWhiteSpace(currencyCode)
+            ? currencyService.GetDecimalPlaces(currencyCode)
+            : 2;
+        return currencyService.FormatWithSymbol(amount, symbol, decimals);
+    }
 
     // =========================================================================
     // Customer Account Authentication Controls
@@ -937,8 +981,10 @@ public class CustomerAccountApiController(
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> SignOut(CancellationToken ct = default)
     {
-        var customer = await GetCurrentCustomerAsync(ct);
-        if (customer == null)
+        // Allow any authenticated Umbraco member to sign out even if their Customer record is missing or anonymized,
+        // so the member authentication cookie is always cleared cleanly.
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
         {
             return Unauthorized(new { error = "Sign in required." });
         }
@@ -948,7 +994,7 @@ public class CustomerAccountApiController(
             return csrfError;
         }
 
-        var rateLimited = CheckMutationRateLimit(customer.Id, "sign-out", 20, TimeSpan.FromMinutes(1));
+        var rateLimited = CheckMutationRateLimit(member.Key, "sign-out", 20, TimeSpan.FromMinutes(1));
         if (rateLimited != null)
         {
             return rateLimited;
@@ -1001,12 +1047,6 @@ public class CustomerAccountApiController(
             return csrfError;
         }
 
-        var rateLimited = CheckMutationRateLimit(customer.Id, "change-password", 5, TimeSpan.FromMinutes(15));
-        if (rateLimited != null)
-        {
-            return rateLimited;
-        }
-
         if (checkoutMemberService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Password change is currently unavailable." });
@@ -1033,6 +1073,12 @@ public class CustomerAccountApiController(
                 Success = false,
                 ErrorMessage = "New password and confirmation do not match."
             });
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "change-password", 5, TimeSpan.FromMinutes(15));
+        if (rateLimited != null)
+        {
+            return rateLimited;
         }
 
         var result = await checkoutMemberService.ChangePasswordAsync(
@@ -1086,137 +1132,8 @@ public class CustomerAccountApiController(
         return fallback;
     }
 
-    private async Task<IActionResult?> ValidateCsrfProtectionAsync(CancellationToken ct)
-    {
-        var hasCustomCsrfHeader =
-            !string.IsNullOrWhiteSpace(Request.Headers["X-Requested-With"].ToString()) ||
-            !string.IsNullOrWhiteSpace(Request.Headers["X-Merchello-Csrf"].ToString());
-        if (!hasCustomCsrfHeader)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-site request rejected." });
-        }
-
-        var originHeader = Request.Headers.Origin.ToString().Trim();
-        if (!string.IsNullOrEmpty(originHeader))
-        {
-            if (string.Equals(originHeader, "null", StringComparison.OrdinalIgnoreCase) ||
-                !await TryIsTrustedRequestOriginAsync(originHeader, ct))
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-origin request rejected." });
-            }
-        }
-        else
-        {
-            var refererHeader = Request.Headers.Referer.ToString().Trim();
-            if (!string.IsNullOrEmpty(refererHeader) && !await TryIsTrustedRequestOriginAsync(refererHeader, ct))
-            {
-                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-origin request rejected." });
-            }
-        }
-
-        // A present Origin has already been verified as trusted above. Browsers always send Origin on
-        // cross-site mutating requests, so a cross-site fetch without one cannot be attributed to a trusted origin.
-        var secFetchSite = Request.Headers["Sec-Fetch-Site"].ToString().Trim();
-        if (string.Equals(secFetchSite, "cross-site", StringComparison.OrdinalIgnoreCase) &&
-            string.IsNullOrEmpty(originHeader))
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Cross-site request rejected." });
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// An Origin/Referer is trusted when it is the request's own host (ports equal, or both the default port of
-    /// their scheme so TLS-terminating proxies work), the active store's Website URL origin, an origin the
-    /// resolvable CORS policy allows with credentials, or (last resort) an already-written CORS response header.
-    /// </summary>
-    private async Task<bool> TryIsTrustedRequestOriginAsync(string originOrUrl, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(originOrUrl, UriKind.Absolute, out var uri) ||
-            (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
-             !uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)) ||
-            !string.IsNullOrEmpty(uri.UserInfo))
-        {
-            return false;
-        }
-
-        if (IsSameHostAsRequest(uri) || await IsStoreWebsiteOriginAsync(uri, ct))
-        {
-            return true;
-        }
-
-        var normalizedOrigin = $"{uri.Scheme}://{uri.Authority}";
-        return await IsAllowedByCorsPolicyWithCredentialsAsync(normalizedOrigin) ||
-               IsCorsApprovedOrigin(normalizedOrigin);
-    }
-
-    private bool IsSameHostAsRequest(Uri uri)
-    {
-        if (!Request.Host.HasValue ||
-            !string.Equals(uri.Host, Request.Host.Host, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var requestDefaultPort = IsHttpsRequest() ? 443 : 80;
-        var requestPort = Request.Host.Port ?? requestDefaultPort;
-        return uri.Port == requestPort || (uri.IsDefaultPort && requestPort == requestDefaultPort);
-    }
-
-    private async Task<bool> IsStoreWebsiteOriginAsync(Uri uri, CancellationToken ct)
-    {
-        if (storeSettingsService == null)
-        {
-            return false;
-        }
-
-        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var websiteUrl = runtime?.Merchello?.Store?.WebsiteUrl;
-        return !string.IsNullOrWhiteSpace(websiteUrl) &&
-               Uri.TryCreate(websiteUrl.Trim(), UriKind.Absolute, out var websiteUri) &&
-               (websiteUri.Scheme == Uri.UriSchemeHttps || websiteUri.Scheme == Uri.UriSchemeHttp) &&
-               string.Equals(uri.Scheme, websiteUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
-               string.Equals(uri.Host, websiteUri.Host, StringComparison.OrdinalIgnoreCase) &&
-               uri.Port == websiteUri.Port;
-    }
-
-    /// <summary>
-    /// Resolves the CORS policy the way CorsMiddleware does (endpoint metadata first, then the default policy)
-    /// because the middleware only writes Access-Control-Allow-Origin when the response starts.
-    /// </summary>
-    private async Task<bool> IsAllowedByCorsPolicyWithCredentialsAsync(string origin)
-    {
-        if (corsPolicyProvider == null)
-        {
-            return false;
-        }
-
-        var corsMetadata = HttpContext.GetEndpoint()?.Metadata.GetMetadata<ICorsMetadata>();
-        if (corsMetadata is IDisableCorsAttribute)
-        {
-            return false;
-        }
-
-        var policy = (corsMetadata as ICorsPolicyMetadata)?.Policy ??
-                     await corsPolicyProvider.GetPolicyAsync(HttpContext, (corsMetadata as IEnableCorsAttribute)?.PolicyName);
-
-        return policy is { AllowAnyOrigin: false, SupportsCredentials: true } &&
-               policy.IsOriginAllowed(origin);
-    }
-
-    private bool IsCorsApprovedOrigin(string? origin)
-    {
-        if (string.IsNullOrWhiteSpace(origin))
-        {
-            return false;
-        }
-
-        var allowedOrigin = Response.Headers.AccessControlAllowOrigin.ToString().Trim();
-        return !string.IsNullOrEmpty(allowedOrigin) &&
-               !string.Equals(allowedOrigin, "*", StringComparison.Ordinal) &&
-               string.Equals(allowedOrigin, origin.Trim(), StringComparison.OrdinalIgnoreCase);
-    }
+    private Task<IActionResult?> ValidateCsrfProtectionAsync(CancellationToken ct)
+        => StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, ct);
 
     private bool IsHttpsRequest()
         => Request.IsHttps || string.Equals(Request.Scheme, "https", StringComparison.OrdinalIgnoreCase);

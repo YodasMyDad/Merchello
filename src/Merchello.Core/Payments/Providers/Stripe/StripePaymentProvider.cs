@@ -2950,6 +2950,7 @@ public class StripePaymentProvider(
                 SdkConfig = new Dictionary<string, object>
                 {
                     ["publishableKey"] = config.PublishableKey ?? string.Empty,
+                    ["jsSdkUrl"] = StripeJsSdkUrl,
                     ["returnUrl"] = request.ReturnUrl ?? string.Empty
                 }
             };

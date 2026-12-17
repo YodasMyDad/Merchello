@@ -4,7 +4,11 @@ import {
   resolveSignInUrl,
   type MerchelloAccountPortalElement,
 } from "./account-portal.element.js";
-import { MERCHELLO_EVENTS } from "./widget-utils.js";
+import {
+  MERCHELLO_EVENTS,
+  loadExternalScript,
+  resolveSafeSameOriginUrl,
+} from "./widget-utils.js";
 
 function makeProfile(overrides: Record<string, unknown> = {}) {
   return {
@@ -397,12 +401,13 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
 
     const mountSpy = vi.fn();
     const destroySpy = vi.fn();
+    const createElementSpy = vi.fn().mockReturnValue({ mount: mountSpy, destroy: destroySpy });
     const confirmCardSetupSpy = vi.fn().mockResolvedValue({
       setupIntent: { id: "seti_123", status: "succeeded" },
     });
     (window as unknown as Record<string, unknown>).Stripe = vi.fn().mockReturnValue({
       elements: () => ({
-        create: () => ({ mount: mountSpy, destroy: destroySpy }),
+        create: createElementSpy,
       }),
       confirmCardSetup: confirmCardSetupSpy,
     });
@@ -498,10 +503,8 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
       expect.objectContaining({ method: "DELETE" }),
     );
 
-    // 3. Add Payment Method -> POST /setup -> Stripe confirmCardSetup -> POST /confirm
+    // 3. Single inline provider (Stripe): + Add Payment Method starts setup directly -> mounts in Light DOM -> POST /confirm
     findBtn("+ Add Payment Method")!.click();
-    await el.updateComplete;
-    findBtn("Continue")!.click();
     await new Promise((r) => setTimeout(r, 0));
     await el.updateComplete;
 
@@ -510,6 +513,18 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
       expect.objectContaining({ method: "POST" }),
     );
     expect(mountSpy).toHaveBeenCalledTimes(1);
+    // P0-02: Mount container must be in Light DOM (slot="vault-mount"), NOT inside ShadowRoot
+    const mountedEl = mountSpy.mock.calls[0][0] as HTMLElement;
+    expect(mountedEl.getAttribute("slot")).toBe("vault-mount");
+    expect(mountedEl.parentElement).toBe(el);
+    expect(el.shadowRoot?.contains(mountedEl)).toBe(false);
+    // Theme style options passed to elements.create("card", ...)
+    expect(createElementSpy).toHaveBeenCalledWith("card", expect.objectContaining({ style: expect.any(Object) }));
+    // P1-04: Only one Cancel button should be rendered while form is open (no duplicate top Cancel)
+    const cancelBtns = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "Cancel",
+    );
+    expect(cancelBtns).toHaveLength(1);
 
     findBtn("Save Payment Method")!.click();
     await new Promise((r) => setTimeout(r, 0));
@@ -529,6 +544,8 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
       }),
     );
     expect(el.shadowRoot?.textContent).toContain("Amex ending in 0005");
+    // Light DOM mount node cleaned up after save
+    expect(el.querySelector('[data-merchello-vault-mount="true"]')).toBeNull();
   });
 
   it("auto-confirms redirect-based vault return query params and cleans URL", async () => {
@@ -1235,5 +1252,776 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     expect(lastProfilePutBody!.cancelPendingMarketingConfirmation).toBe(true);
     expect(lastProfilePutBody!.acceptsMarketing).toBe(false);
     expect(el.shadowRoot?.querySelector(".marketing-pending-banner")).toBeNull();
+  });
+
+  it("P0-02 + P1-01 + P1-04: Braintree mounts in Light DOM, SDK failure shows Retry without raw token input, and multi-provider/delete warnings work", async () => {
+    const requestPaymentMethodSpy = vi.fn().mockResolvedValue({ nonce: "bt_nonce_999" });
+    const teardownSpy = vi.fn().mockResolvedValue(undefined);
+    let failBraintreeOnce = true;
+    const dropinCreateSpy = vi.fn().mockImplementation(async (opts: { container: HTMLElement }) => {
+      if (failBraintreeOnce) {
+        failBraintreeOnce = false;
+        throw new Error("CDN temporarily blocked");
+      }
+      expect(opts.container.getAttribute("slot")).toBe("vault-mount");
+      return { requestPaymentMethod: requestPaymentMethodSpy, teardown: teardownSpy };
+    });
+    (window as unknown as Record<string, unknown>).braintree = {
+      dropin: { create: dropinCreateSpy },
+    };
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.endsWith("/account/payment-methods")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { id: "pm-bt-1", providerAlias: "braintree", displayLabel: "Visa 1111", isDefault: true, isExpired: false },
+              { id: "pm-bt-2", providerAlias: "braintree", displayLabel: "Visa 2222", isDefault: false, isExpired: false },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/subscriptions")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: "sub-1",
+                planName: "Monthly Box",
+                paymentProviderAlias: "braintree",
+                status: "Active",
+                billingInterval: "Monthly",
+                billingIntervalCount: 1,
+                amount: 25,
+                currencyCode: "USD",
+                quantity: 1,
+                cancelAtPeriodEnd: false,
+                isPaused: false,
+              },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/storefront/payment-methods/providers")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { alias: "braintree", displayName: "Braintree" },
+              { alias: "paypal", displayName: "PayPal" },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/storefront/payment-methods/setup") && method === "POST") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              setupSessionId: "bt_sess_1",
+              clientSecret: "bt_client_token_123",
+              sdkConfig: { clientToken: "bt_client_token_123" },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/storefront/payment-methods/confirm") && method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    const findBtn = (label: string): HTMLButtonElement | undefined =>
+      Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement | undefined;
+
+    findBtn("Saved Cards")!.click();
+    await el.updateComplete;
+
+    // Delete confirmation on default card with active Braintree subscription shows BOTH warnings
+    const deleteButtons = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter(
+      (b) => b.textContent?.trim() === "Delete",
+    ) as HTMLButtonElement[];
+    deleteButtons[0].click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.textContent).toContain("This is your default payment method.");
+    expect(el.shadowRoot?.textContent).toContain("You have active subscriptions with this provider.");
+    findBtn("Cancel")!.click();
+    await el.updateComplete;
+
+    // Multi-provider shows provider select + Continue + single Cancel
+    findBtn("+ Add Payment Method")!.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector('select[name="providerAlias"]')).not.toBeNull();
+    expect(
+      Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).filter((b) => b.textContent?.trim() === "Cancel"),
+    ).toHaveLength(1);
+
+    // First Braintree mount fails -> shows error card + Try again, ZERO raw paymentMethodToken textbox!
+    findBtn("Continue")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(el.shadowRoot?.querySelector('input[name="paymentMethodToken"]')).toBeNull();
+    expect(el.shadowRoot?.textContent).toContain("Unable to load payment form.");
+    const retryBtn = findBtn("Try again");
+    expect(retryBtn).toBeDefined();
+
+    // Retry mounts Braintree Drop-in into Light DOM and submits nonce
+    retryBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(dropinCreateSpy).toHaveBeenCalledTimes(2);
+    const lightDomMount = el.querySelector('[data-merchello-vault-mount="true"]');
+    expect(lightDomMount).not.toBeNull();
+    expect(el.shadowRoot?.contains(lightDomMount!)).toBe(false);
+
+    findBtn("Save Payment Method")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(requestPaymentMethodSpy).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/payment-methods/confirm",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          providerAlias: "braintree",
+          setupSessionId: "bt_sess_1",
+          paymentMethodToken: "bt_nonce_999",
+          setAsDefault: false,
+        }),
+      }),
+    );
+    expect(teardownSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("P1-01: loadExternalScript waits for an in-flight pre-existing script instead of resolving prematurely", async () => {
+    const testSrc = "https://cdn.example.test/inflight-sdk.js";
+    const existingScript = document.createElement("script");
+    existingScript.src = testSrc;
+    document.head.appendChild(existingScript);
+
+    let resolved = false;
+    const promise = loadExternalScript(testSrc).then(() => {
+      resolved = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(resolved).toBe(false);
+
+    existingScript.dispatchEvent(new Event("load"));
+    await promise;
+    expect(resolved).toBe(true);
+    expect(existingScript.dataset.merchelloLoaded).toBe("true");
+    existingScript.remove();
+  });
+
+  it("P1-04: handles PayPal cancel return, Stripe redirect_status=failed, and PayPal token fallback while cleaning URL", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.endsWith("/storefront/payment-methods/confirm") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. PayPal cancel return -> does not call /confirm, strips token/setupSessionId
+    window.history.replaceState(
+      null,
+      "",
+      "/account?tab=payment-methods&merchelloVaultAction=cancel&merchelloVaultProvider=paypal&token=PP-CANCEL&setupSessionId=S-1",
+    );
+    const el1 = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el1);
+    await el1.refresh();
+    await el1.updateComplete;
+
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/confirm"))).toBe(false);
+    expect(el1.shadowRoot?.querySelector(".banner.ok")?.textContent).toContain("cancelled");
+    expect(window.location.search).not.toContain("token=");
+    expect(window.location.search).not.toContain("setupSessionId=");
+    el1.remove();
+
+    // 2. Stripe redirect_status=failed -> shows failure error, does not call /confirm
+    window.history.replaceState(
+      null,
+      "",
+      "/account?tab=payment-methods&merchelloVaultAction=confirm&merchelloVaultProvider=stripe&setup_intent=seti_fail&redirect_status=failed",
+    );
+    const el2 = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el2);
+    await el2.refresh();
+    await el2.updateComplete;
+
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/confirm"))).toBe(false);
+    expect(el2.shadowRoot?.querySelector(".banner.error")?.textContent).toContain("verification failed");
+    el2.remove();
+
+    // 3. PayPal token fallback confirms when approval_token_id and sessionStorage are absent
+    window.sessionStorage.clear();
+    window.history.replaceState(
+      null,
+      "",
+      "/account?tab=payment-methods&merchelloVaultAction=confirm&merchelloVaultProvider=paypal&token=PP-TOKEN-77",
+    );
+    const el3 = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el3);
+    await el3.refresh();
+    await el3.updateComplete;
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/storefront/payment-methods/confirm",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          providerAlias: "paypal",
+          setupSessionId: "PP-TOKEN-77",
+          setAsDefault: false,
+        }),
+      }),
+    );
+    expect(window.location.search).not.toContain("token=");
+  });
+
+  it("P1-06: rejects external logout-redirect-url and clears pending vault sessionStorage on sign-out", async () => {
+    expect(resolveSafeSameOriginUrl("/goodbye")).toBe("/goodbye");
+    expect(resolveSafeSameOriginUrl(`${window.location.origin}/bye`)).toBe(`${window.location.origin}/bye`);
+    expect(resolveSafeSameOriginUrl("https://evil.example/phish")).toBeNull();
+    expect(resolveSafeSameOriginUrl("//evil.example/phish")).toBeNull();
+    expect(resolveSafeSameOriginUrl("javascript:alert(1)")).toBeNull();
+
+    window.sessionStorage.setItem(
+      "merchello:account-vault-setup",
+      JSON.stringify({ providerAlias: "paypal", setupSessionId: "STALE-1", setAsDefault: true }),
+    );
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.endsWith("/sign-out") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ success: true }), { status: 200 }));
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    el.setAttribute("logout-redirect-url", "https://evil.example/phish");
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    const signOutBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Sign Out",
+    ) as HTMLButtonElement;
+    signOutBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Vault storage was cleared on sign-out and external redirect was ignored (still on auth card)
+    expect(window.sessionStorage.getItem("merchello:account-vault-setup")).toBeNull();
+    expect(el.shadowRoot?.querySelector(".auth-card")).not.toBeNull();
+  });
+
+  it("P1-02 + P2-04 + P2-05: Address Book enforces WCAG labels/autocomplete/maxlength, clears stale regions on country switch, handles postal-optional countries, and confirms delete", async () => {
+    let resolveGbRegions: ((res: Response) => void) | null = null;
+    const addresses = [
+      {
+        id: "addr-us-1",
+        label: "Home",
+        addressType: 2,
+        isDefault: true,
+        name: "Ada Lovelace",
+        addressOne: "100 Congress Ave",
+        townCity: "Austin",
+        countyState: "Texas",
+        regionCode: "TX",
+        postalCode: "78701",
+        country: "United States",
+        countryCode: "US",
+      },
+    ];
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.endsWith("/addresses") && method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify(addresses), { status: 200 }));
+      }
+      if (url.endsWith("/addresses/addr-us-1") && method === "DELETE") {
+        addresses.splice(0, 1);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.endsWith("/addresses") && method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ id: "addr-ie-1" }), { status: 201 }));
+      }
+      if (url.endsWith("/billing/countries")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              { code: "US", name: "United States" },
+              { code: "GB", name: "United Kingdom" },
+              { code: "IE", name: "Ireland" },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/billing/regions/US")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([{ countryCode: "US", regionCode: "TX", name: "Texas" }]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/billing/regions/GB")) {
+        return new Promise<Response>((resolve) => {
+          resolveGbRegions = resolve;
+        });
+      }
+      if (url.endsWith("/billing/regions/IE")) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    const findBtn = (label: string): HTMLButtonElement | undefined =>
+      Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement | undefined;
+
+    findBtn("Addresses")!.click();
+    await el.updateComplete;
+
+    // AddressType badge displayed on card
+    expect(el.shadowRoot?.textContent).toContain("Shipping");
+
+    // Edit US address -> loads US regions, verify WCAG <label for> + autocomplete + maxlength on inputs
+    findBtn("Edit")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    const nameInput = el.shadowRoot?.querySelector<HTMLInputElement>('input[name="name"]');
+    expect(nameInput?.id).toBeTruthy();
+    expect(nameInput?.getAttribute("autocomplete")).toBe("name");
+    expect(nameInput?.getAttribute("maxlength")).toBe("200");
+    expect(el.shadowRoot?.querySelector(`label[for="${nameInput!.id}"]`)).not.toBeNull();
+    expect(el.shadowRoot?.querySelector<HTMLInputElement>('input[name="postalCode"]')?.getAttribute("maxlength")).toBe("20");
+
+    // Switch from US -> GB while GB regions fetch is still in-flight: must immediately clear stale US states!
+    const countrySelect = el.shadowRoot?.querySelector<HTMLSelectElement>('select[name="countryCode"]')!;
+    countrySelect.value = "GB";
+    countrySelect.dispatchEvent(new Event("change"));
+    await el.updateComplete;
+
+    const loadingRegionSelect = el.shadowRoot?.querySelector<HTMLSelectElement>('select[name="regionCode"]');
+    expect(loadingRegionSelect).not.toBeNull();
+    expect(loadingRegionSelect!.disabled).toBe(true);
+    expect(loadingRegionSelect!.textContent).toContain("Loading regions...");
+    expect(loadingRegionSelect!.textContent).not.toContain("Texas");
+
+    // Resolve GB empty regions -> transitions to countyState text input
+    resolveGbRegions!(new Response(JSON.stringify([]), { status: 200 }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector('input[name="countyState"]')).not.toBeNull();
+
+    // Switch to Ireland (postal-code-optional) -> postalCode is no longer required
+    countrySelect.value = "IE";
+    countrySelect.dispatchEvent(new Event("change"));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    const postalInput = el.shadowRoot?.querySelector<HTMLInputElement>('input[name="postalCode"]')!;
+    expect(postalInput.required).toBe(false);
+
+    // Inline delete confirmation protects against accidental single-click delete AND closes edit form on confirm
+    findBtn("Delete")!.click();
+    await el.updateComplete;
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+    expect(findBtn("Confirm delete")).toBeDefined();
+
+    findBtn("Confirm delete")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/merchello/account/addresses/addr-us-1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    // Orphaned edit form for deleted address was closed automatically
+    expect(el.shadowRoot?.querySelector("form.address-form")).toBeNull();
+
+    // Creating a new address with blank label omits hardcoded "Home"
+    findBtn("+ Add Address")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    el.shadowRoot?.querySelector<HTMLFormElement>("form.address-form")?.dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    const postCall = fetchMock.mock.calls.find(
+      ([u, init]) => String(u).endsWith("/addresses") && (init as RequestInit | undefined)?.method === "POST",
+    );
+    const postBody = JSON.parse(String((postCall![1] as RequestInit).body)) as Record<string, unknown>;
+    expect(postBody.label).toBe("");
+  });
+
+  it("P2-01 + P2-05: handles offset-shift pagination end, load-more 500 error, localized reorder message, and order badges/thumbnails", async () => {
+    let page2Fails = true;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/profile")) {
+        return Promise.resolve(new Response(JSON.stringify(makeProfile({ orderCount: 3, formattedTotalSpent: "$150.00" })), { status: 200 }));
+      }
+      if (url.includes("/orders?page=1")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-1",
+                  invoiceNumber: "INV-1",
+                  dateCreated: "2026-05-02T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 100,
+                  formattedTotal: "$100.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Shipped",
+                  itemCount: 2,
+                },
+                {
+                  id: "inv-2",
+                  invoiceNumber: "INV-2",
+                  dateCreated: "2026-05-01T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 50,
+                  formattedTotal: "$50.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Processing",
+                  itemCount: 1,
+                },
+              ],
+              totalOrders: 3,
+              page: 1,
+              pageSize: 2,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes("/orders?page=2")) {
+        if (page2Fails) {
+          page2Fails = false;
+          return Promise.resolve(new Response("Server error", { status: 500 }));
+        }
+        // Simulate offset shift returning 1 duplicate item (< pageSize=2) -> must clear _hasMoreOrders!
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              orders: [
+                {
+                  id: "inv-2",
+                  invoiceNumber: "INV-2",
+                  dateCreated: "2026-05-01T00:00:00Z",
+                  currencyCode: "USD",
+                  currencySymbol: "$",
+                  total: 50,
+                  formattedTotal: "$50.00",
+                  paymentStatus: "Paid",
+                  fulfillmentStatus: "Processing",
+                  itemCount: 1,
+                },
+              ],
+              totalOrders: 3,
+              page: 2,
+              pageSize: 2,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-1/reorder") && init?.method === "POST") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              addedItemCount: 2,
+              unavailableItems: ["Sold Out Hat"],
+              message: "Hardcoded English backend message that must not override localization",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/orders/inv-1")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "inv-1",
+              invoiceNumber: "INV-1",
+              dateCreated: "2026-05-02T00:00:00Z",
+              currencyCode: "USD",
+              currencySymbol: "$",
+              subTotal: 100,
+              discount: 0,
+              shipping: 0,
+              tax: 0,
+              total: 100,
+              formattedTotal: "$100.00",
+              paymentStatus: "Paid",
+              fulfillmentStatus: "Shipped",
+              itemCount: 2,
+              lineItems: [
+                {
+                  id: "li-1",
+                  name: "Merino Scarf",
+                  sku: "SCARF-1",
+                  quantity: 2,
+                  unitPrice: 50,
+                  formattedUnitPrice: "$50.00",
+                  formattedTotal: "$100.00",
+                  imageUrl: "/media/scarf.jpg",
+                },
+              ],
+              shipments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Preload window.merchelloStore.strings to also verify shared fetchWidgetLocalization avoids redundant /localization call
+    (window as unknown as { merchelloStore?: Record<string, unknown> }).merchelloStore = {
+      culture: "de-DE",
+      strings: {
+        "account.reorderedItemsPartial": "{0} Artikel hinzugefügt. {1} nicht verfügbar.",
+        "account.statusShipped": "Versandt",
+      },
+    };
+
+    try {
+      const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+      el.setAttribute("orders-page-size", "2");
+      document.body.appendChild(el);
+      await el.refresh();
+      await el.updateComplete;
+
+      // No redundant /localization fetch when window.merchelloStore.strings is preloaded
+      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/localization"))).toBe(false);
+      // Header displays customer full name and summary stats
+      expect(el.shadowRoot?.textContent).toContain("Ada Lovelace");
+      expect(el.shadowRoot?.textContent).toContain("$150.00");
+      // Localized fulfillment badge shown on order list card
+      expect(el.shadowRoot?.textContent).toContain("Versandt");
+
+      const findBtn = (label: string): HTMLButtonElement | undefined =>
+        Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+          (b) => b.textContent?.trim() === label,
+        ) as HTMLButtonElement | undefined;
+
+      // 1. Load More HTTP 500 surfaces visible error banner
+      findBtn("Load more orders")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".banner.error")?.textContent).toContain("Unable to load orders.");
+
+      // 2. Retry Load More returning < pageSize duplicate clears zombie button
+      findBtn("Load more orders")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+      expect(findBtn("Load more orders")).toBeUndefined();
+
+      // 3. Order detail renders thumbnail, unit price, RTL-flippable SVG back icon, and hides Go to Checkout until reorder
+      findBtn("View Details")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector<HTMLImageElement>("img.line-item-thumb")?.getAttribute("src")).toBe("/media/scarf.jpg");
+      expect(el.shadowRoot?.textContent).toContain("$50.00 each");
+      expect(el.shadowRoot?.querySelector("svg.icon-back")).not.toBeNull();
+      expect(el.shadowRoot?.textContent).not.toContain("Go to Checkout");
+
+      // 4. Reorder renders localized German string (not English data.message) and reveals Go to Checkout CTA
+      findBtn("Reorder Items")!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      await el.updateComplete;
+      expect(el.shadowRoot?.querySelector(".banner.ok")?.textContent).toContain("2 Artikel hinzugefügt. 1 nicht verfügbar.");
+      expect(el.shadowRoot?.textContent).toContain("Go to Checkout");
+    } finally {
+      delete (window as unknown as { merchelloStore?: unknown }).merchelloStore;
+    }
+  });
+
+  it("P1-03 + P2-03: enforces WAI-ARIA tablist keyboard nav, profile 500 retry, per-tab 500 retry, inline password feedback & visibility toggle", async () => {
+    let profileShouldFail = true;
+    let addressesShouldFail = true;
+
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/profile")) {
+        if (profileShouldFail) {
+          return Promise.resolve(new Response("Service Unavailable", { status: 500 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify(makeProfile()), { status: 200 }));
+      }
+      if (url.endsWith("/addresses")) {
+        if (addressesShouldFail) {
+          return Promise.resolve(new Response("DB error", { status: 500 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+      }
+      if (url.includes("/orders")) {
+        return Promise.resolve(new Response(JSON.stringify({ orders: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    // 1. Initial /profile 500 shows dedicated error card with Try again (NO fake empty tabs!)
+    expect(el.shadowRoot?.querySelector(".error-state-card")).not.toBeNull();
+    expect(el.shadowRoot?.querySelector('[role="tablist"]')).toBeNull();
+    profileShouldFail = false;
+    const tryAgainBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Try again",
+    ) as HTMLButtonElement;
+    expect(tryAgainBtn).toBeDefined();
+    tryAgainBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // 2. WAI-ARIA tablist/tab/tabpanel attributes + ArrowRight/End/Home keyboard navigation
+    const tablist = el.shadowRoot?.querySelector('[role="tablist"]');
+    expect(tablist).not.toBeNull();
+    const tabs = Array.from(el.shadowRoot?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+    expect(tabs.length).toBe(8);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[0].getAttribute("tabindex")).toBe("0");
+    expect(tabs[1].getAttribute("tabindex")).toBe("-1");
+    expect(el.shadowRoot?.querySelector('[role="tabpanel"]')?.getAttribute("aria-labelledby")).toBe(tabs[0].id);
+
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+
+    tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[7].getAttribute("aria-selected")).toBe("true");
+
+    tabs[7].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await el.updateComplete;
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+
+    // 3. Per-tab 500 on Addresses shows tab error card + Retry instead of fake empty state
+    const addressesTab = tabs.find((t) => t.textContent?.trim() === "Addresses")!;
+    addressesTab.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".tab-error-card")).not.toBeNull();
+    addressesShouldFail = false;
+    const retryTabBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Retry",
+    ) as HTMLButtonElement;
+    retryTabBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".tab-error-card")).toBeNull();
+    expect(el.shadowRoot?.textContent).toContain("No saved addresses yet.");
+
+    // 4. Profile tab: read-only email, show/hide password toggle, inline error inside password card, cleared on tab switch
+    const profileTab = tabs.find((t) => t.textContent?.trim() === "Profile")!;
+    profileTab.click();
+    await el.updateComplete;
+
+    const emailField = el.shadowRoot?.querySelector<HTMLInputElement>('input[name="email"]');
+    expect(emailField?.readOnly).toBe(true);
+    expect(emailField?.value).toBe("shopper@example.com");
+
+    const togglePwdBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find(
+      (b) => b.textContent?.trim() === "Show password",
+    ) as HTMLButtonElement;
+    expect(togglePwdBtn).toBeDefined();
+    togglePwdBtn.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector<HTMLInputElement>('input[name="newPassword"]')?.type).toBe("text");
+
+    const setPwd = (name: string, val: string) => {
+      const input = el.shadowRoot?.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+      input.value = val;
+      input.dispatchEvent(new Event("input"));
+    };
+    setPwd("currentPassword", "Old1!");
+    setPwd("newPassword", "NewPass1!");
+    setPwd("confirmNewPassword", "Different1!");
+    await el.updateComplete;
+    // Live mismatch hint shown immediately
+    expect(el.shadowRoot?.querySelector(".field-hint-error")?.textContent).toContain("do not match");
+
+    el.shadowRoot?.querySelector<HTMLFormElement>("form.password-form")?.dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await el.updateComplete;
+    // Error is rendered inline inside form.password-form
+    expect(el.shadowRoot?.querySelector("form.password-form .banner.error")?.textContent).toContain("do not match");
+
+    // Switching tabs clears stale password error
+    tabs[0].click();
+    await el.updateComplete;
+    profileTab.click();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector("form.password-form .banner.error")).toBeNull();
   });
 });

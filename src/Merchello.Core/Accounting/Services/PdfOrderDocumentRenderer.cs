@@ -282,7 +282,7 @@ public partial class PdfOrderDocumentRenderer(
         var effectiveAlias = template?.Alias ?? DocumentTemplateService.InvoicePdfAlias;
 
         // 1. Optional Razor HTML print view override (OutputFormat == Html keeps raw text/html for compatibility)
-        if (TryGetRazorHtmlViewPath(template) is { } batchViewPath)
+        if (!parameters.ForcePdf && TryGetRazorHtmlViewPath(template) is { } batchViewPath)
         {
             var viewGroups = orderedInvoices
                 .Select(invoice => (Invoice: invoice, Context: ContextFor(invoice)))
@@ -314,8 +314,8 @@ public partial class PdfOrderDocumentRenderer(
 
         var bundleLookup = await BuildBundleExplosionLookupAsync(orderedInvoices, ct);
 
-        // 2. Optional Razor print view rendered cleanly to PDF (OutputFormat == Pdf)
-        if (TryGetRazorPdfViewPath(template) is { } batchPdfViewPath)
+        // 2. Optional Razor print view rendered cleanly to PDF (OutputFormat == Pdf, or ForcePdf fallback)
+        if ((TryGetRazorPdfViewPath(template) ?? (parameters.ForcePdf ? TryGetRazorHtmlViewPath(template) : null)) is { } batchPdfViewPath)
         {
             var defaultPaperSize = template?.PdfSettings?.PaperSize ?? PdfPageSize.A4;
             using var razorPdfDoc = pdfService.CreateDocument(
@@ -327,7 +327,9 @@ public partial class PdfOrderDocumentRenderer(
             foreach (var invoice in orderedInvoices)
             {
                 var ctx = ContextFor(invoice);
-                var viewPath = TryGetRazorPdfViewPath(ctx.Template) ?? batchPdfViewPath;
+                var viewPath = TryGetRazorPdfViewPath(ctx.Template)
+                    ?? (parameters.ForcePdf ? TryGetRazorHtmlViewPath(ctx.Template) : null)
+                    ?? batchPdfViewPath;
                 var html = await RenderViewInStoreScopeAsync(ctx, viewPath, invoice, ct);
                 AppendCustomHtmlPdfPage(
                     razorPdfDoc,
@@ -357,16 +359,17 @@ public partial class PdfOrderDocumentRenderer(
         // 3. Editable TemplateContent layout (rendered to real PDF or sanitized HTML)
         if (HasEditableTemplateContent(template))
         {
-            if (template!.OutputFormat == DocumentOutputFormat.Html)
+            var editableTemplate = template!;
+            if (!parameters.ForcePdf && editableTemplate.OutputFormat == DocumentOutputFormat.Html)
             {
                 var parts = orderedInvoices.Select(inv =>
                 {
                     var ctx = ContextFor(inv);
-                    var content = ctx.Template?.TemplateContent ?? template.TemplateContent!;
+                    var content = ctx.Template?.TemplateContent ?? editableTemplate.TemplateContent!;
                     return BuildSanitizedHtmlFragment(content, inv, inv.Orders?.FirstOrDefault(), warehouseNames, ctx, parameters.HidePrices);
                 });
                 var combinedHtml = WrapPrintableHtmlDocument(
-                    template.Name,
+                    editableTemplate.Name,
                     string.Join(HtmlDocumentSeparator, parts));
                 var htmlName = orderedInvoices.Count == 1
                     ? $"{SanitizeFileName(effectiveAlias)}-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.html"
@@ -380,17 +383,17 @@ public partial class PdfOrderDocumentRenderer(
                 };
             }
 
-            var customPaperSize = template.PdfSettings?.PaperSize ?? PdfPageSize.A4;
+            var customPaperSize = editableTemplate.PdfSettings?.PaperSize ?? PdfPageSize.A4;
             using var customDoc = pdfService.CreateDocument(
                 orderedInvoices.Count == 1
-                    ? $"{template.Name} - {orderedInvoices[0].InvoiceNumber}"
-                    : $"{template.Name} ({orderedInvoices.Count})",
+                    ? $"{editableTemplate.Name} - {orderedInvoices[0].InvoiceNumber}"
+                    : $"{editableTemplate.Name} ({orderedInvoices.Count})",
                 customPaperSize);
 
             foreach (var invoice in orderedInvoices)
             {
                 var ctx = ContextFor(invoice);
-                var rawContent = ctx.Template?.TemplateContent ?? template.TemplateContent!;
+                var rawContent = ctx.Template?.TemplateContent ?? editableTemplate.TemplateContent!;
                 var primaryOrder = invoice.Orders?.FirstOrDefault();
                 var resolvedHtml = ResolveTemplateTokens(rawContent, invoice, primaryOrder, warehouseNames, ctx, htmlEncodeValues: true);
                 AppendCustomHtmlPdfPage(
@@ -401,8 +404,8 @@ public partial class PdfOrderDocumentRenderer(
                     warehouseNames,
                     ctx,
                     parameters.HidePrices,
-                    defaultTitle: ResolveDefaultDocumentTitle(ctx.Template ?? template),
-                    includeStatusStamp: (ctx.Template ?? template).EntityType == DocumentEntityType.Invoice,
+                    defaultTitle: ResolveDefaultDocumentTitle(ctx.Template ?? editableTemplate),
+                    includeStatusStamp: (ctx.Template ?? editableTemplate).EntityType == DocumentEntityType.Invoice,
                     bundleLookup);
             }
 

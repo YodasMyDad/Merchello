@@ -19,8 +19,8 @@ Vaulting is opt-in per provider (**Merchello → Providers → Payments → Conf
 | **Braintree** | Yes | Yes (creates Braintree Customer) |
 | **All other 14 providers** *(WorldPay, Amazon Pay, Mollie, Quickpay, Revolut, Shop Pay, Buckaroo, Nets Easy, Opayo, Kustom, Klarna, Gift Card, Zero-Value, Manual)* | **No** | N/A |
 
-!!! note "Member authentication required"
-    Only signed-in Umbraco members can save or reuse methods. Guest checkouts ignore `savePaymentMethod: true` and receive `401` from `/api/merchello/storefront/payment-methods/*`.
+!!! note "Member authentication & CSRF protection required"
+    Only signed-in Umbraco members can save or reuse methods. Guest checkouts ignore `savePaymentMethod: true` and receive `401` from `/api/merchello/storefront/payment-methods/*`. Every mutating request (`POST /setup`, `POST /confirm`, `POST /{id}/set-default`, `DELETE /{id}`) also requires `X-Requested-With: fetch` (or `XMLHttpRequest`) or `X-Merchello-Csrf: 1` from a trusted same-origin, Store Website URL, or credentialed CORS origin (`403` otherwise); `<merchello-account-portal>` sends this header automatically.
 
 ## Saving During Checkout vs. "My Account → Add Card"
 

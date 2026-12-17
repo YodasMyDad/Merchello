@@ -401,7 +401,9 @@ public class SavedPaymentMethodService(
     }
 
     /// <summary>
-    /// Internal method to save a payment method to the database.
+    /// Internal method to save a payment method to the database idempotently.
+    /// Updates an existing matching (CustomerId, StoreId, ProviderAlias, ProviderMethodId) record
+    /// instead of failing with a unique-index <see cref="DbUpdateException"/>.
     /// </summary>
     private async Task<CrudResult<SavedPaymentMethod>> SavePaymentMethodAsync(
         SavedPaymentMethod savedMethod,
@@ -410,53 +412,189 @@ public class SavedPaymentMethodService(
     {
         var result = new CrudResult<SavedPaymentMethod>();
 
-        // Publish creating notification
-        var creatingNotification = new SavedPaymentMethodCreatingNotification(savedMethod);
-        if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
+        // Pre-check outside the write transaction so we only publish Creating/Created for genuinely new records.
+        bool alreadyExists;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            result.AddErrorMessage(creatingNotification.CancelReason ?? "Operation cancelled.");
-            return result;
+            alreadyExists = await readScope.ExecuteWithContextAsync(async db =>
+                await db.SavedPaymentMethods
+                    .AsNoTracking()
+                    .AnyAsync(m =>
+                        m.CustomerId == savedMethod.CustomerId &&
+                        m.StoreId == savedMethod.StoreId &&
+                        m.ProviderAlias == savedMethod.ProviderAlias &&
+                        m.ProviderMethodId == savedMethod.ProviderMethodId,
+                        cancellationToken));
+            readScope.Complete();
         }
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        if (!alreadyExists)
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            var creatingNotification = new SavedPaymentMethodCreatingNotification(savedMethod);
+            if (await notificationPublisher.PublishCancelableAsync(creatingNotification, cancellationToken))
             {
-                // If setting as default, clear existing default within the same provider store scope
+                result.AddErrorMessage(creatingNotification.CancelReason ?? "Operation cancelled.");
+                return result;
+            }
+        }
+
+        SavedPaymentMethod persisted;
+        bool wasCreated;
+        try
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            (persisted, wasCreated) = await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var existing = await db.SavedPaymentMethods
+                    .FirstOrDefaultAsync(m =>
+                        m.CustomerId == savedMethod.CustomerId &&
+                        m.StoreId == savedMethod.StoreId &&
+                        m.ProviderAlias == savedMethod.ProviderAlias &&
+                        m.ProviderMethodId == savedMethod.ProviderMethodId,
+                        cancellationToken);
+
+                // If setting as default, clear existing defaults within the same provider store scope
                 if (setAsDefault)
                 {
                     var existingDefaults = await db.SavedPaymentMethods
                         .Where(m => m.CustomerId == savedMethod.CustomerId &&
                                     m.StoreId == savedMethod.StoreId &&
-                                    m.IsDefault)
+                                    m.IsDefault &&
+                                    (existing == null || m.Id != existing.Id))
                         .ToListAsync(cancellationToken);
 
-                    foreach (var existing in existingDefaults)
+                    foreach (var other in existingDefaults)
                     {
-                        existing.IsDefault = false;
-                        existing.DateUpdated = DateTime.UtcNow;
+                        other.IsDefault = false;
+                        other.DateUpdated = DateTime.UtcNow;
                     }
+                }
+
+                if (existing != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId))
+                    {
+                        existing.ProviderCustomerId = savedMethod.ProviderCustomerId;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.CardBrand))
+                    {
+                        existing.CardBrand = savedMethod.CardBrand;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.Last4))
+                    {
+                        existing.Last4 = savedMethod.Last4;
+                    }
+
+                    if (savedMethod.ExpiryMonth.HasValue)
+                    {
+                        existing.ExpiryMonth = savedMethod.ExpiryMonth;
+                    }
+
+                    if (savedMethod.ExpiryYear.HasValue)
+                    {
+                        existing.ExpiryYear = savedMethod.ExpiryYear;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.BillingName))
+                    {
+                        existing.BillingName = savedMethod.BillingName;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.BillingEmail))
+                    {
+                        existing.BillingEmail = savedMethod.BillingEmail;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.DisplayLabel))
+                    {
+                        existing.DisplayLabel = savedMethod.DisplayLabel;
+                    }
+
+                    if (setAsDefault)
+                    {
+                        existing.IsDefault = true;
+                    }
+
+                    if (savedMethod.ConsentDateUtc.HasValue)
+                    {
+                        existing.ConsentDateUtc = savedMethod.ConsentDateUtc;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(savedMethod.ConsentIpAddress))
+                    {
+                        existing.ConsentIpAddress = savedMethod.ConsentIpAddress;
+                    }
+
+                    existing.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(cancellationToken);
+                    return (existing, false);
                 }
 
                 db.SavedPaymentMethods.Add(savedMethod);
                 await db.SaveChangesAsync(cancellationToken);
-                return true;
+                return (savedMethod, true);
             });
             scope.Complete();
         }
+        catch (DbUpdateException ex)
+        {
+            // Concurrent confirmation race on the unique (CustomerId, StoreId, ProviderAlias, ProviderMethodId) index.
+            SavedPaymentMethod? raced;
+            using (var lookupScope = efCoreScopeProvider.CreateScope())
+            {
+                raced = await lookupScope.ExecuteWithContextAsync(async db =>
+                    await db.SavedPaymentMethods
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(m =>
+                            m.CustomerId == savedMethod.CustomerId &&
+                            m.StoreId == savedMethod.StoreId &&
+                            m.ProviderAlias == savedMethod.ProviderAlias &&
+                            m.ProviderMethodId == savedMethod.ProviderMethodId,
+                            cancellationToken));
+                lookupScope.Complete();
+            }
+
+            if (raced != null)
+            {
+                if (setAsDefault && !raced.IsDefault)
+                {
+                    var promoted = await SetDefaultAsync(raced.Id, cancellationToken);
+                    if (promoted.Success && promoted.ResultObject != null)
+                    {
+                        raced = promoted.ResultObject;
+                    }
+                }
+
+                result.ResultObject = raced;
+                return result;
+            }
+
+            logger.LogWarning(
+                ex,
+                "Failed to persist saved payment method for customer {CustomerId} and provider {ProviderAlias}.",
+                savedMethod.CustomerId,
+                savedMethod.ProviderAlias);
+            result.AddErrorMessage("Unable to save payment method. Please try again.");
+            return result;
+        }
 
         // Publish created notification with CancellationToken.None and fault isolation
-        try
+        if (wasCreated)
         {
-            await notificationPublisher.PublishAsync(
-                new SavedPaymentMethodCreatedNotification(savedMethod), CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error publishing SavedPaymentMethodCreatedNotification for {Id}.", savedMethod.Id);
+            try
+            {
+                await notificationPublisher.PublishAsync(
+                    new SavedPaymentMethodCreatedNotification(persisted), CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error publishing SavedPaymentMethodCreatedNotification for {Id}.", persisted.Id);
+            }
         }
 
-        result.ResultObject = savedMethod;
+        result.ResultObject = persisted;
         return result;
     }
 
@@ -605,7 +743,7 @@ public class SavedPaymentMethodService(
             }
         }
 
-        // Delete from database
+        // Delete from database and promote a remaining valid method if the default was deleted
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -615,8 +753,31 @@ public class SavedPaymentMethodService(
 
                 if (method != null)
                 {
+                    var wasDefault = method.IsDefault;
+                    var customerId = method.CustomerId;
+                    var storeId = method.StoreId;
+
                     db.SavedPaymentMethods.Remove(method);
                     await db.SaveChangesAsync(cancellationToken);
+
+                    if (wasDefault)
+                    {
+                        var remaining = await db.SavedPaymentMethods
+                            .Where(m => m.CustomerId == customerId && m.StoreId == storeId)
+                            .OrderByDescending(m => m.DateCreated)
+                            .ToListAsync(cancellationToken);
+
+                        var replacement = remaining.FirstOrDefault(m =>
+                                !SavedPaymentMethodExpiryHelper.IsExpired(m.ExpiryMonth, m.ExpiryYear))
+                            ?? remaining.FirstOrDefault();
+
+                        if (replacement != null && !replacement.IsDefault)
+                        {
+                            replacement.IsDefault = true;
+                            replacement.DateUpdated = DateTime.UtcNow;
+                            await db.SaveChangesAsync(cancellationToken);
+                        }
+                    }
                 }
                 return true;
             });

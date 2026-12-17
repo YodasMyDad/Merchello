@@ -7,6 +7,7 @@ using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Umbraco.Cms.Api.Common.Attributes;
@@ -28,7 +29,8 @@ public class StorefrontSavedPaymentMethodsController(
     IPaymentProviderManager paymentProviderManager,
     IMemberManager memberManager,
     IRateLimiter? rateLimiter = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     private const int MaxVaultMutationAttemptsPerMinute = 15;
     private static readonly TimeSpan VaultRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -68,6 +70,11 @@ public class StorefrontSavedPaymentMethodsController(
         if (customer == null)
         {
             return Unauthorized(new { error = "Please sign in to add a payment method." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
         }
 
         if (!TryAcquireVaultRateLimit("setup", customer.Id))
@@ -148,6 +155,11 @@ public class StorefrontSavedPaymentMethodsController(
             return Unauthorized(new { error = "Please sign in to save a payment method." });
         }
 
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquireVaultRateLimit("confirm", customer.Id))
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -196,6 +208,11 @@ public class StorefrontSavedPaymentMethodsController(
             return Unauthorized(new { error = "Please sign in to manage your payment methods." });
         }
 
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquireVaultRateLimit("set-default", customer.Id))
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -205,8 +222,9 @@ public class StorefrontSavedPaymentMethodsController(
             });
         }
 
-        // Verify the payment method belongs to this customer
-        var method = await savedPaymentMethodService.GetPaymentMethodAsync(id, ct);
+        // Verify the payment method belongs to this customer AND is visible in the active store's provider scope
+        var visibleMethods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(customer.Id, ct);
+        var method = visibleMethods.FirstOrDefault(m => m.Id == id);
         if (method == null || method.CustomerId != customer.Id)
         {
             return NotFound(new { error = "Payment method not found." });
@@ -235,6 +253,11 @@ public class StorefrontSavedPaymentMethodsController(
             return Unauthorized(new { error = "Please sign in to manage your payment methods." });
         }
 
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquireVaultRateLimit("delete", customer.Id))
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -244,8 +267,9 @@ public class StorefrontSavedPaymentMethodsController(
             });
         }
 
-        // Verify the payment method belongs to this customer
-        var method = await savedPaymentMethodService.GetPaymentMethodAsync(id, ct);
+        // Verify the payment method belongs to this customer AND is visible in the active store's provider scope
+        var visibleMethods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(customer.Id, ct);
+        var method = visibleMethods.FirstOrDefault(m => m.Id == id);
         if (method == null || method.CustomerId != customer.Id)
         {
             return NotFound(new { error = "Payment method not found." });
@@ -379,7 +403,7 @@ public class StorefrontSavedPaymentMethodsController(
 
         if (HttpContext?.Request.Host.HasValue != true)
         {
-            return true;
+            return false;
         }
 
         var scheme = string.IsNullOrWhiteSpace(HttpContext.Request.Scheme) ? Uri.UriSchemeHttps : HttpContext.Request.Scheme;
@@ -407,6 +431,9 @@ public class StorefrontSavedPaymentMethodsController(
 
         return false;
     }
+
+    private Task<IActionResult?> ValidateCsrfProtectionAsync(CancellationToken ct)
+        => StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, ct);
 
     private static string? FormatExpiry(int? month, int? year)
         => SavedPaymentMethodExpiryHelper.FormatExpiry(month, year);

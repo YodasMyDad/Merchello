@@ -6,6 +6,8 @@ using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
+using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -35,6 +37,7 @@ public class PostAuditAccountCsrfTests
     private static readonly string[] KnownMutatingActions =
     [
         nameof(CustomerAccountApiController.UpdateProfile),
+        nameof(CustomerAccountApiController.ResendMarketingConfirmation),
         nameof(CustomerAccountApiController.Reorder),
         nameof(CustomerAccountApiController.CreateAddress),
         nameof(CustomerAccountApiController.UpdateAddress),
@@ -44,14 +47,36 @@ public class PostAuditAccountCsrfTests
         nameof(CustomerAccountApiController.PauseSubscription),
         nameof(CustomerAccountApiController.ResumeSubscription),
         nameof(CustomerAccountApiController.CreateSubscriptionPortalSession),
+        nameof(CustomerAccountApiController.CreateReturnRequest),
+        nameof(CustomerAccountApiController.SubmitReturnTracking),
+        nameof(CustomerAccountApiController.CancelReturn),
         nameof(CustomerAccountApiController.SignOut),
         nameof(CustomerAccountApiController.ChangePassword)
+    ];
+
+    private static readonly string[] KnownVaultMutatingActions =
+    [
+        nameof(StorefrontSavedPaymentMethodsController.CreateSetupSession),
+        nameof(StorefrontSavedPaymentMethodsController.ConfirmSetup),
+        nameof(StorefrontSavedPaymentMethodsController.SetDefault),
+        nameof(StorefrontSavedPaymentMethodsController.Delete)
     ];
 
     public static TheoryData<string> MutatingActionNames()
     {
         var data = new TheoryData<string>();
-        foreach (var action in GetMutatingActions())
+        foreach (var action in GetMutatingActions(typeof(CustomerAccountApiController)))
+        {
+            data.Add(action.Name);
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string> VaultMutatingActionNames()
+    {
+        var data = new TheoryData<string>();
+        foreach (var action in GetMutatingActions(typeof(StorefrontSavedPaymentMethodsController)))
         {
             data.Add(action.Name);
         }
@@ -62,10 +87,14 @@ public class PostAuditAccountCsrfTests
     [Fact]
     public void C02_MutatingActionDiscovery_FindsEveryKnownMutatingAction()
     {
-        var discovered = GetMutatingActions().Select(m => m.Name).ToList();
+        var discovered = GetMutatingActions(typeof(CustomerAccountApiController)).Select(m => m.Name).ToList();
 
         discovered.Count.ShouldBe(discovered.Distinct(StringComparer.Ordinal).Count(), "mutating action names must be unique so the theory can address each one");
         KnownMutatingActions.ShouldBeSubsetOf(discovered);
+
+        var discoveredVault = GetMutatingActions(typeof(StorefrontSavedPaymentMethodsController)).Select(m => m.Name).ToList();
+        discoveredVault.Count.ShouldBe(discoveredVault.Distinct(StringComparer.Ordinal).Count(), "vault mutating action names must be unique so the theory can address each one");
+        KnownVaultMutatingActions.ShouldBeSubsetOf(discoveredVault);
     }
 
     [Theory]
@@ -76,14 +105,23 @@ public class PostAuditAccountCsrfTests
         var controller = harness.Create(withRateLimiter: true);
         SetHttpContext(controller, "https", "shop.example.com", origin: "https://shop.example.com", csrfHeader: null);
 
-        var method = GetMutatingActions().Single(m => m.Name == actionName);
+        var method = GetMutatingActions(typeof(CustomerAccountApiController)).Single(m => m.Name == actionName);
         var arguments = method.GetParameters().Select(BuildArgument).ToArray();
         var invocation = method.Invoke(controller, arguments).ShouldBeAssignableTo<Task<IActionResult>>();
         var result = await invocation!;
 
         result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden, $"{actionName} must reject a request without X-Requested-With / X-Merchello-Csrf");
-        harness.CustomerService.Verify(s => s.GetByMemberKeyAsync(harness.MemberKey, It.IsAny<CancellationToken>()), Times.Once);
-        harness.CustomerService.VerifyNoOtherCalls();
+        if (actionName == nameof(CustomerAccountApiController.SignOut))
+        {
+            // SignOut authorizes directly against IMemberManager so unlinked/anonymized members can always clear their cookie.
+            harness.CustomerService.VerifyNoOtherCalls();
+        }
+        else
+        {
+            harness.CustomerService.Verify(s => s.GetByMemberKeyAsync(harness.MemberKey, It.IsAny<CancellationToken>()), Times.Once);
+            harness.CustomerService.VerifyNoOtherCalls();
+        }
+
         harness.AccountService.VerifyNoOtherCalls();
         harness.AddressService.VerifyNoOtherCalls();
         harness.SubscriptionService.VerifyNoOtherCalls();
@@ -91,6 +129,53 @@ public class PostAuditAccountCsrfTests
         harness.DigitalProductService.VerifyNoOtherCalls();
         harness.CheckoutMemberService.VerifyNoOtherCalls();
         harness.RateLimiter.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [MemberData(nameof(VaultMutatingActionNames))]
+    public async Task P0_01_EveryVaultMutatingAction_WithoutCsrfHeader_Returns403_AndTouchesNoServiceOrRateLimiter(string actionName)
+    {
+        var harness = new VaultControllerHarness();
+        var controller = harness.Create(withRateLimiter: true);
+        SetHttpContext(controller, "https", "shop.example.com", origin: "https://shop.example.com", csrfHeader: null);
+
+        var method = GetMutatingActions(typeof(StorefrontSavedPaymentMethodsController)).Single(m => m.Name == actionName);
+        var arguments = method.GetParameters().Select(BuildArgument).ToArray();
+        var invocation = method.Invoke(controller, arguments).ShouldBeAssignableTo<Task<IActionResult>>();
+        var result = await invocation!;
+
+        result.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden, $"{actionName} must reject a request without X-Requested-With / X-Merchello-Csrf");
+        harness.CustomerService.Verify(s => s.GetByMemberKeyAsync(harness.MemberKey, It.IsAny<CancellationToken>()), Times.Once);
+        harness.CustomerService.VerifyNoOtherCalls();
+        harness.SavedPaymentMethodService.VerifyNoOtherCalls();
+        harness.PaymentProviderManager.VerifyNoOtherCalls();
+        harness.RateLimiter.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task P0_01_VaultMutatingAction_RejectsUntrustedOrigin_AndAllowsTrustedCorsOriginWithCredentials()
+    {
+        using var services = BuildCorsServices(o => o.AddDefaultPolicy(p => p.WithOrigins("https://spa.example").AllowCredentials()));
+        var corsProvider = services.GetRequiredService<ICorsPolicyProvider>();
+
+        var harness = new VaultControllerHarness();
+        var methodId = Guid.NewGuid();
+        harness.SavedPaymentMethodService
+            .Setup(s => s.GetCustomerPaymentMethodsAsync(harness.CustomerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new SavedPaymentMethod { Id = methodId, CustomerId = harness.CustomerId, ProviderAlias = "stripe", ProviderMethodId = "pm_1", DisplayLabel = "Visa 4242" }]);
+        harness.SavedPaymentMethodService
+            .Setup(s => s.SetDefaultAsync(methodId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CrudResult<SavedPaymentMethod> { ResultObject = new SavedPaymentMethod { Id = methodId, CustomerId = harness.CustomerId, IsDefault = true } });
+
+        var untrustedController = harness.Create(corsPolicyProvider: corsProvider);
+        SetHttpContext(untrustedController, "https", "api.example.com", origin: "https://evil.example", csrfHeader: "fetch", secFetchSite: "cross-site");
+        var rejected = await untrustedController.SetDefault(methodId, CancellationToken.None);
+        rejected.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+
+        var trustedController = harness.Create(corsPolicyProvider: corsProvider);
+        SetHttpContext(trustedController, "https", "api.example.com", origin: "https://spa.example", csrfHeader: "fetch", secFetchSite: "cross-site");
+        var allowed = await trustedController.SetDefault(methodId, CancellationToken.None);
+        allowed.ShouldBeOfType<OkObjectResult>();
     }
 
     [Fact]
@@ -253,8 +338,8 @@ public class PostAuditAccountCsrfTests
         }
     }
 
-    private static IEnumerable<MethodInfo> GetMutatingActions()
-        => typeof(CustomerAccountApiController)
+    private static IEnumerable<MethodInfo> GetMutatingActions(Type controllerType)
+        => controllerType
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes(inherit: true)
                 .OfType<IActionHttpMethodProvider>()
@@ -302,7 +387,7 @@ public class PostAuditAccountCsrfTests
     }
 
     private static void SetHttpContext(
-        CustomerAccountApiController controller,
+        ControllerBase controller,
         string scheme,
         string host,
         string? origin,
@@ -393,6 +478,45 @@ public class PostAuditAccountCsrfTests
                 storeSettingsService: storeSettingsService,
                 corsPolicyProvider: corsPolicyProvider,
                 checkoutMemberService: CheckoutMemberService.Object);
+        }
+    }
+
+    private sealed class VaultControllerHarness
+    {
+        public Guid MemberKey { get; } = Guid.NewGuid();
+        public Guid CustomerId { get; } = Guid.NewGuid();
+        public Mock<ICustomerService> CustomerService { get; } = new();
+        public Mock<ISavedPaymentMethodService> SavedPaymentMethodService { get; } = new();
+        public Mock<IPaymentProviderManager> PaymentProviderManager { get; } = new();
+        public Mock<IRateLimiter> RateLimiter { get; } = new();
+
+        public StorefrontSavedPaymentMethodsController Create(
+            IMerchelloStoreSettingsService? storeSettingsService = null,
+            ICorsPolicyProvider? corsPolicyProvider = null,
+            bool withRateLimiter = false)
+        {
+            var memberManager = new Mock<IMemberManager>();
+            memberManager
+                .Setup(m => m.GetCurrentMemberAsync())
+                .ReturnsAsync(new MemberIdentityUser(1)
+                {
+                    Key = MemberKey,
+                    Email = "buyer@example.com",
+                    UserName = "buyer@example.com"
+                });
+
+            CustomerService
+                .Setup(c => c.GetByMemberKeyAsync(MemberKey, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Customer { Id = CustomerId, MemberKey = MemberKey, Email = "buyer@example.com" });
+
+            return new StorefrontSavedPaymentMethodsController(
+                SavedPaymentMethodService.Object,
+                CustomerService.Object,
+                PaymentProviderManager.Object,
+                memberManager.Object,
+                rateLimiter: withRateLimiter ? RateLimiter.Object : null,
+                storeSettingsService: storeSettingsService,
+                corsPolicyProvider: corsPolicyProvider);
         }
     }
 }

@@ -70,6 +70,8 @@ public class CustomerAccountService(
                 .Sum(r => r.Total),
             storeCurrency);
 
+        var storeDecimals = currencyService.GetDecimalPlaces(storeCurrency);
+
         return new CustomerProfileDto
         {
             Id = customer.Id,
@@ -83,7 +85,7 @@ public class CustomerAccountService(
             DateCreated = customer.DateCreated,
             OrderCount = invoiceTotals.Count,
             TotalSpent = totalSpent,
-            FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol)
+            FormattedTotalSpent = currencyService.FormatWithSymbol(totalSpent, storeSymbol, storeDecimals)
         };
     }
 
@@ -183,13 +185,15 @@ public class CustomerAccountService(
                 .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.GiftCard)
                 .Sum(li => Math.Max(0, li.Quantity));
 
+            var decimals = currencyService.GetDecimalPlaces(inv.CurrencyCode);
+
             return new CustomerOrderListItemDto
             {
                 Id = inv.Id,
                 InvoiceNumber = inv.InvoiceNumber,
                 DateCreated = inv.DateCreated,
                 Total = inv.Total,
-                FormattedTotal = currencyService.FormatWithSymbol(inv.Total, inv.CurrencySymbol),
+                FormattedTotal = currencyService.FormatWithSymbol(inv.Total, inv.CurrencySymbol, decimals),
                 CurrencyCode = inv.CurrencyCode,
                 CurrencySymbol = inv.CurrencySymbol,
                 PaymentStatus = payStatus.StatusDisplay,
@@ -245,6 +249,7 @@ public class CustomerAccountService(
 
         var orders = invoice.Orders ?? [];
         var shippingTotal = orders.Sum(o => o.ShippingCost);
+        var decimals = currencyService.GetDecimalPlaces(invoice.CurrencyCode);
         var lineItems = orders
             .SelectMany(o => o.LineItems ?? [])
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon or LineItemType.GiftCard)
@@ -266,8 +271,8 @@ public class CustomerAccountService(
                     Quantity = li.Quantity,
                     UnitPrice = li.Amount,
                     Total = lineTotal,
-                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol),
-                    FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol),
+                    FormattedUnitPrice = currencyService.FormatWithSymbol(li.Amount, invoice.CurrencySymbol, decimals),
+                    FormattedTotal = currencyService.FormatWithSymbol(lineTotal, invoice.CurrencySymbol, decimals),
                     ImageUrl = imageUrl
                 };
             })
@@ -308,12 +313,12 @@ public class CustomerAccountService(
             Total = invoice.Total,
             CurrencyCode = invoice.CurrencyCode,
             CurrencySymbol = invoice.CurrencySymbol,
-            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol),
-            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol),
-            FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol),
-            FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol),
-            FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol),
-            FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol),
+            FormattedSubTotal = currencyService.FormatWithSymbol(invoice.SubTotal, invoice.CurrencySymbol, decimals),
+            FormattedDiscount = currencyService.FormatWithSymbol(invoice.Discount, invoice.CurrencySymbol, decimals),
+            FormattedShipping = currencyService.FormatWithSymbol(shippingTotal, invoice.CurrencySymbol, decimals),
+            FormattedPaymentFee = currencyService.FormatWithSymbol(paymentFee, invoice.CurrencySymbol, decimals),
+            FormattedTax = currencyService.FormatWithSymbol(invoice.Tax, invoice.CurrencySymbol, decimals),
+            FormattedTotal = currencyService.FormatWithSymbol(invoice.Total, invoice.CurrencySymbol, decimals),
             PaymentStatus = payStatus.StatusDisplay,
             FulfillmentStatus = ResolveFulfillmentSummary(orders),
             IsCancelled = invoice.IsCancelled,
