@@ -672,7 +672,9 @@
     "vatPreviewTax": "稅金 (%0%%)：",
     "websiteUrlDescription": "公開商店前台的基礎 URL。留空則自動使用目前請求的商店 URL。",
     "websiteUrlLabel": "網站 URL",
-    "yourStoreNamePlaceholder": "您的商店名稱"
+    "yourStoreNamePlaceholder": "您的商店名稱",
+    "doubleOptInEmailNoticePrefix": "雙重確認需要啟用「客戶行銷確認」電子郵件設定。請前往以下位置管理並啟用：",
+    "doubleOptInWebsiteUrlWarning": "商店網站 URL 目前為空白（一般分頁）。請設定完整的絕對商店 URL，以確保客戶郵件中的雙重確認連結正常運作。"
   },
   "merchelloEmail": {
     "addCustomEmail": "新增自訂電子郵件",

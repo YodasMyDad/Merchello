@@ -19,7 +19,7 @@ import type {
   ShipmentDto,
   CustomOrderStatusDto,
 } from "@orders/types/order.types.js";
-import { OrderStatus } from "@orders/types/order.types.js";
+import { InvoicePaymentStatus, OrderStatus } from "@orders/types/order.types.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import type { MerchelloOrdersWorkspaceContext } from "@orders/contexts/orders-workspace.context.js";
@@ -1989,6 +1989,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   currencySymbol=${order.currencySymbol}
                   .balanceDue=${order.balanceDue}
                   .isCancelled=${order.isCancelled}
+                  .isChargedBack=${order.paymentStatus === InvoicePaymentStatus.ChargedBack}
+                  .isRefunded=${order.paymentStatus === InvoicePaymentStatus.Refunded}
                   .refreshTrigger=${this._refreshTrigger}
                 ></merchello-payment-link-panel>
                 <merchello-payment-panel
@@ -2011,6 +2013,47 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 ${order.cancellationReason
                   ? ` ${localizeTerm(this, "merchelloOrders_reasonPrefix", "Reason: %0%", order.cancellationReason)}`
                   : ""}
+              </p>
+            </div>
+          </div>
+        ` : nothing}
+
+        ${order.paymentStatus === InvoicePaymentStatus.ChargedBack ? html`
+          <div class="status-banner status-banner--danger" role="alert">
+            <uui-icon name="icon-alert"></uui-icon>
+            <div class="status-banner-body">
+              <strong>${localizeTerm(this, "merchelloOrders_chargedBackBannerHeadline", "Payment Charged Back")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_chargedBackBannerDescription",
+                  "%0% was reversed due to a lost payment dispute. Further payment collection, payment links, and returns are disabled on this order.",
+                  formatCurrency(order.totalChargedBack ?? 0, order.currencyCode, order.currencySymbol),
+                )}
+                ${this._getTabHref("payments")
+                  ? html`<a class="status-banner-link" href=${this._getTabHref("payments")!}>
+                      ${localizeTerm(this, "merchelloOrders_viewPaymentsTab", "View payments")}
+                    </a>`
+                  : nothing}
+              </p>
+            </div>
+          </div>
+        ` : order.hasActiveDispute ? html`
+          <div class="status-banner status-banner--danger" role="alert">
+            <uui-icon name="icon-alert"></uui-icon>
+            <div class="status-banner-body">
+              <strong>${localizeTerm(this, "merchelloOrders_activeDisputeBannerHeadline", "Active Payment Dispute")}</strong>
+              <p>
+                ${localizeTerm(
+                  this,
+                  "merchelloOrders_activeDisputeBannerDescription",
+                  "A payment dispute is currently open on this order. Unshipped items have been placed on hold pending review.",
+                )}
+                ${this._getTabHref("payments")
+                  ? html`<a class="status-banner-link" href=${this._getTabHref("payments")!}>
+                      ${localizeTerm(this, "merchelloOrders_viewPaymentsTab", "View payments")}
+                    </a>`
+                  : nothing}
               </p>
             </div>
           </div>
@@ -2079,7 +2122,12 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   <h3>${localizeTerm(this, "merchelloOrders_paymentSummary", "Payment Summary")}</h3>
                 </div>
                 <div class="payment-card-actions">
-                  ${!order.isCancelled && order.balanceDue > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+                  ${!order.isCancelled &&
+                    order.balanceStatusCssClass === "underpaid" &&
+                    order.balanceDue > 0 &&
+                    order.paymentStatus !== InvoicePaymentStatus.ChargedBack &&
+                    order.paymentStatus !== InvoicePaymentStatus.Refunded &&
+                    this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
                     ? html`
                         <uui-button
                           look="primary"
@@ -2226,6 +2274,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     <span>-${formatCurrency(order.totalRefunded!, order.currencyCode, order.currencySymbol)}</span>
                   </div>
                 ` : nothing}
+                ${(order.totalChargedBack ?? 0) > 0 ? html`
+                  <div class="summary-row charged-back-row">
+                    <span>${localizeTerm(this, "merchelloOrders_totalChargedBack", "Total Charged Back")}</span>
+                    <span></span>
+                    <span>
+                      -${formatCurrency(order.totalChargedBack!, order.currencyCode, order.currencySymbol)}
+                      ${order.totalChargedBackInStoreCurrency != null && order.storeCurrencyCode && order.storeCurrencyCode !== order.currencyCode
+                        ? html`<small class="store-equiv-inline">(-${formatCurrency(order.totalChargedBackInStoreCurrency, order.storeCurrencyCode, order.storeCurrencySymbol)})</small>`
+                        : nothing}
+                    </span>
+                  </div>
+                ` : nothing}
                 ${order.amountPaidInStoreCurrency != null && order.storeCurrencyCode !== order.currencyCode ? html`
                   <div class="summary-row">
                     <span>${localizeTerm(this, "merchelloOrders_paidStore", "Paid (Store)")}</span>
@@ -2266,7 +2326,9 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <div class="card returns-card">
               <div class="card-header-with-action">
                 <h3>${localizeTerm(this, "merchelloReturns_orderReturnsHeadline", "Returns (RMA)")}</h3>
-                ${!order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+                ${!order.isCancelled &&
+                  order.paymentStatus !== InvoicePaymentStatus.ChargedBack &&
+                  this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
                   ? html`
                       <uui-button
                         look="secondary"
@@ -2285,7 +2347,13 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 : this._returns.length === 0
                   ? html`
                       <div class="muted">
-                        ${localizeTerm(this, "merchelloReturns_noOrderReturns", "No returns recorded for this order.")}
+                        ${order.paymentStatus === InvoicePaymentStatus.ChargedBack
+                          ? localizeTerm(
+                              this,
+                              "merchelloOrders_returnsUnavailableChargedBack",
+                              "Returns cannot be created for orders with a lost chargeback.",
+                            )
+                          : localizeTerm(this, "merchelloReturns_noOrderReturns", "No returns recorded for this order.")}
                       </div>
                     `
                   : html`
@@ -2878,6 +2946,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       --uui-icon-color: var(--uui-color-danger-contrast);
     }
 
+    .status-banner-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .status-banner-link {
+      color: inherit;
+      font-weight: 600;
+      text-decoration: underline;
+      margin-inline-start: var(--uui-size-space-2);
+    }
+
     .status-banner--info {
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-interactive);
@@ -2938,7 +3018,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-positive-contrast);
     }
 
-    .badge.unpaid {
+    .badge.unpaid,
+    .badge.charged-back {
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
     }
@@ -3541,6 +3622,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .summary-row.refunded-row {
       color: var(--uui-color-text-alt);
+    }
+
+    .summary-row.charged-back-row {
+      color: var(--uui-color-danger);
+      font-weight: 500;
     }
 
     .summary-row.balance {

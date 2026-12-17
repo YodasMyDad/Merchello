@@ -715,7 +715,8 @@ public class PaymentProvidersApiController(
                     TransactionId = request.TransactionId ?? $"test_{Guid.NewGuid():N}",
                     InvoiceId = request.InvoiceId ?? Guid.NewGuid(),
                     Amount = request.Amount,
-                    Currency = storeCurrency
+                    Currency = storeCurrency,
+                    DisputeOutcome = request.DisputeOutcome
                 };
 
                 (payload, headers) = await provider.Provider.GenerateTestWebhookPayloadAsync(parameters, cancellationToken);

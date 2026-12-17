@@ -1769,8 +1769,10 @@ public class PaymentService(
         }
 
         // Determine status (based on invoice currency, not store currency)
+        // Any lost chargeback surfaces ChargedBack consistently across status checks, filters,
+        // dunning reminders, and statements (never falling through to PartiallyPaid or PartiallyRefunded).
         InvoicePaymentStatus status;
-        if (totalChargedBack > 0 && netPayment <= 0)
+        if (totalChargedBack > 0)
         {
             status = InvoicePaymentStatus.ChargedBack;
         }
@@ -1952,6 +1954,36 @@ public class PaymentService(
                                 invoice.IsDeleted ? "deleted" : "cancelled",
                                 parameters.InvoiceId);
                             result.AddErrorMessage("Cannot record payment for a cancelled or deleted invoice.");
+                            return false;
+                        }
+
+                        var existingPayments = await db.Payments
+                            .AsNoTracking()
+                            .Where(p => p.InvoiceId == parameters.InvoiceId && p.PaymentSuccess)
+                            .ToListAsync(cancellationToken);
+
+                        var currentStatus = CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                        {
+                            Payments = existingPayments,
+                            InvoiceTotal = invoice.Total,
+                            CurrencyCode = invoice.CurrencyCode
+                        });
+
+                        if (currentStatus.Status == InvoicePaymentStatus.ChargedBack)
+                        {
+                            logger.LogWarning(
+                                "Refusing to record manual payment against charged-back invoice {InvoiceId}.",
+                                parameters.InvoiceId);
+                            result.AddErrorMessage("Cannot record payment for a charged-back invoice.");
+                            return false;
+                        }
+
+                        if (currentStatus.Status == InvoicePaymentStatus.Refunded)
+                        {
+                            logger.LogWarning(
+                                "Refusing to record manual payment against refunded invoice {InvoiceId}.",
+                                parameters.InvoiceId);
+                            result.AddErrorMessage("Cannot record payment for a refunded invoice.");
                             return false;
                         }
 
@@ -2494,6 +2526,11 @@ public class PaymentService(
             CurrencyCode = state.CurrencyCode
         });
 
+        if (details.Status == InvoicePaymentStatus.ChargedBack)
+        {
+            return "This invoice has a lost chargeback and cannot accept new payments.";
+        }
+
         if (details.Status == InvoicePaymentStatus.Refunded)
         {
             return "This invoice has been refunded and cannot accept new payments.";
@@ -2603,6 +2640,12 @@ public class PaymentService(
                             InvoiceTotal = invoice.Total,
                             CurrencyCode = invoice.CurrencyCode
                         });
+
+                        if (status.Status == InvoicePaymentStatus.ChargedBack)
+                        {
+                            result.AddWarningMessage($"Invoice {invoice.InvoiceNumber} has a lost chargeback and cannot be marked as paid.");
+                            continue;
+                        }
 
                         if (status.Status == InvoicePaymentStatus.Refunded || status.BalanceDue <= 0)
                         {
@@ -3373,17 +3416,26 @@ public class PaymentService(
                         : (invoice?.CurrencyCode ?? effectiveStoreCurrency);
                     var storeCurrency = invoice?.StoreCurrencyCode ?? effectiveStoreCurrency;
 
-                    var existingRefunds = _currencyService.Round(
-                        originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                    var existingRefundsOnly = _currencyService.Round(
+                        originalPayment.Refunds?
+                            .Where(r => r.PaymentSuccess &&
+                                        r.PaymentType is PaymentType.Refund or PaymentType.PartialRefund)
+                            .Sum(r => Math.Abs(r.Amount)) ?? 0m,
+                        paymentCurrency);
+                    var existingAllReversals = _currencyService.Round(
+                        originalPayment.Refunds?
+                            .Where(r => r.PaymentSuccess &&
+                                        r.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
+                            .Sum(r => Math.Abs(r.Amount)) ?? 0m,
                         paymentCurrency);
                     var refundableAmount = _currencyService.Round(
-                        Math.Max(0m, originalPayment.Amount - existingRefunds),
+                        Math.Max(0m, originalPayment.Amount - existingAllReversals),
                         paymentCurrency);
 
                     if (refundableAmount <= 0m)
                     {
                         logger.LogInformation(
-                            "Inbound refund webhook for payment {PaymentId} skipped because payment is already fully refunded.",
+                            "Inbound refund webhook for payment {PaymentId} skipped because payment is already fully reversed.",
                             originalPayment.Id);
                         result.AddWarningMessage("Payment is already fully refunded.");
                         return true;
@@ -3392,12 +3444,12 @@ public class PaymentService(
                     decimal refundAmount;
                     if (parameters.IsCumulativeAmount && parameters.Amount.HasValue)
                     {
-                        var delta = _currencyService.Round(parameters.Amount.Value - existingRefunds, paymentCurrency);
+                        var delta = _currencyService.Round(parameters.Amount.Value - existingRefundsOnly, paymentCurrency);
                         if (delta <= 0m)
                         {
                             logger.LogInformation(
                                 "Inbound cumulative refund webhook for payment {PaymentId} ({ReportedTotal}) already accounted for by existing refunds ({ExistingRefunds}).",
-                                originalPayment.Id, parameters.Amount.Value, existingRefunds);
+                                originalPayment.Id, parameters.Amount.Value, existingRefundsOnly);
                             result.AddWarningMessage("Refund amount already accounted for.");
                             return true;
                         }
@@ -3435,7 +3487,7 @@ public class PaymentService(
                         parameters.WebhookEventId,
                         cancellationToken);
 
-                    var isPartialRefund = refundAmount < originalPayment.Amount || existingRefunds > 0m;
+                    var isPartialRefund = refundAmount < originalPayment.Amount || existingAllReversals > 0m;
                     var reason = string.IsNullOrWhiteSpace(parameters.Reason)
                         ? $"External refund via {parameters.ProviderAlias} webhook"
                         : parameters.Reason.Trim();
@@ -3563,17 +3615,25 @@ public class PaymentService(
                     var disputeIdNormalized = string.IsNullOrWhiteSpace(parameters.DisputeId)
                         ? null
                         : parameters.DisputeId.Trim();
-                    var disputeEventKey = disputeIdNormalized != null
-                        ? $"{payment.Id:N}:{disputeIdNormalized}:{(parameters.IsResolved ? "resolved" : "opened")}"
+                    var outcome = parameters.IsResolved
+                        ? (string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim())
                         : null;
-                    var disputeResolvedKey = disputeIdNormalized != null
+                    var normalizedOutcome = outcome != null
+                        ? (outcome.Length > 100 ? outcome[..100] : outcome)
+                        : null;
+                    var normalizedOutcomeKey = normalizedOutcome?.ToLowerInvariant();
+                    var disputeEventKey = disputeIdNormalized != null
+                        ? (parameters.IsResolved
+                            ? $"{payment.Id:N}:{disputeIdNormalized}:resolved:{normalizedOutcomeKey}"
+                            : $"{payment.Id:N}:{disputeIdNormalized}:opened")
+                        : null;
+                    var disputeResolvedPrefix = disputeIdNormalized != null
                         ? $"{payment.Id:N}:{disputeIdNormalized}:resolved"
                         : null;
+                    Payment? pendingChargebackPayment = null;
 
                     if (parameters.IsResolved)
                     {
-                        var outcome = string.IsNullOrWhiteSpace(parameters.Outcome) ? "resolved" : parameters.Outcome.Trim();
-                        var normalizedOutcome = outcome.Length > 100 ? outcome[..100] : outcome;
                         var alreadyResolved = (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
                                               ((disputeEventKey == null || processedDisputeEvents.Count == 0) &&
                                                !payment.IsDisputed &&
@@ -3591,7 +3651,27 @@ public class PaymentService(
                         payment.DisputeStatus = normalizedOutcome;
                         payment.DateDisputedUtc ??= DateTime.UtcNow;
 
-                        if (IsLostDisputeOutcome(normalizedOutcome) &&
+                        if (string.Equals(normalizedOutcome, "resolved_unknown", StringComparison.OrdinalIgnoreCase))
+                        {
+                            logger.LogWarning(
+                                "Dispute {DisputeId} on payment {PaymentId} (InvoiceId={InvoiceId}, Provider={Provider}) resolved with an unrecognised outcome; skipping automatic chargeback debit and flagging for manual review.",
+                                parameters.DisputeId,
+                                payment.Id,
+                                payment.InvoiceId,
+                                parameters.ProviderAlias);
+
+                            if (owningInvoice != null)
+                            {
+                                owningInvoice.Notes.Add(new InvoiceNote
+                                {
+                                    DateCreated = DateTime.UtcNow,
+                                    Author = "System",
+                                    VisibleToCustomer = false,
+                                    Description = $"Payment dispute {disputeIdNormalized ?? payment.Id.ToString("N")} via {parameters.ProviderAlias} closed with an unrecognised outcome. No automatic chargeback debit was recorded; please review in the payment provider dashboard."
+                                });
+                            }
+                        }
+                        else if (IsLostDisputeOutcome(normalizedOutcome) &&
                             payment.PaymentSuccess &&
                             payment.PaymentType == PaymentType.Payment &&
                             payment.CaptureStatus == PaymentCaptureStatus.Captured)
@@ -3695,6 +3775,7 @@ public class PaymentService(
                                         idempotencyKey: chargebackIdempotencyKey);
 
                                     db.Payments.Add(chargebackPayment);
+                                    pendingChargebackPayment = chargebackPayment;
 
                                     logger.LogWarning(
                                         "Recorded lost chargeback ledger debit {ChargebackPaymentId} of {Amount} {Currency} for payment {PaymentId} (InvoiceId={InvoiceId}, DisputeId={DisputeId}).",
@@ -3710,11 +3791,16 @@ public class PaymentService(
                     }
                     else
                     {
+                        var hasPriorResolution = disputeResolvedPrefix != null &&
+                            processedDisputeEvents.Any(k =>
+                                string.Equals(k, disputeResolvedPrefix, StringComparison.OrdinalIgnoreCase) ||
+                                k.StartsWith(disputeResolvedPrefix + ":", StringComparison.OrdinalIgnoreCase));
+
                         // Never allow a replayed DisputeOpened webhook to re-open a dispute that is already open or already resolved.
                         if ((payment.IsDisputed &&
                              string.Equals(payment.DisputeStatus, "open", StringComparison.OrdinalIgnoreCase)) ||
                             (disputeEventKey != null && processedDisputeEvents.Contains(disputeEventKey)) ||
-                            (disputeResolvedKey != null && processedDisputeEvents.Contains(disputeResolvedKey)) ||
+                            hasPriorResolution ||
                             (disputeIdNormalized == null && !payment.IsDisputed && !string.IsNullOrWhiteSpace(payment.DisputeStatus)))
                         {
                             result.ResultObject = payment;
@@ -3740,7 +3826,34 @@ public class PaymentService(
                         payment.DisputeReason = trimmedReason.Length > 500 ? trimmedReason[..500] : trimmedReason;
                     }
 
-                    await db.SaveChangesAsync(cancellationToken);
+                    try
+                    {
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                    catch (DbUpdateException dbEx) when (pendingChargebackPayment != null &&
+                                                         !HostedServiceRuntimeGate.IsTransientSqliteLockException(dbEx))
+                    {
+                        var existingChargeback = await db.Payments
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(
+                                p => p.IdempotencyKey == pendingChargebackPayment.IdempotencyKey ||
+                                     p.TransactionId == pendingChargebackPayment.TransactionId,
+                                cancellationToken);
+                        if (existingChargeback == null)
+                        {
+                            throw;
+                        }
+
+                        // Another process inserted the same chargeback row concurrently; detach duplicate and save parent state
+                        db.Entry(pendingChargebackPayment).State = EntityState.Detached;
+                        await db.SaveChangesAsync(cancellationToken);
+                        logger.LogInformation(
+                            "Concurrent chargeback debit {ChargebackId} already persisted for payment {PaymentId} (DisputeId={DisputeId}); preserved idempotency.",
+                            existingChargeback.Id,
+                            payment.Id,
+                            parameters.DisputeId);
+                    }
+
                     updatedPayment = payment;
                     result.ResultObject = payment;
 

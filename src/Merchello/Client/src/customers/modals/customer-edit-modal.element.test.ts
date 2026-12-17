@@ -5,6 +5,7 @@ const createCustomerAddressMock = vi.fn();
 const updateCustomerAddressMock = vi.fn();
 const deleteCustomerAddressMock = vi.fn();
 const updateCustomerMock = vi.fn();
+const resendMarketingConfirmationMock = vi.fn();
 const getConfiguredLanguagesMock = vi.fn();
 const getLocalityCountriesMock = vi.fn();
 const getLocalityRegionsMock = vi.fn();
@@ -48,6 +49,7 @@ vi.mock("@api/merchello-api.js", () => ({
     updateCustomerAddress: (...args: unknown[]) => updateCustomerAddressMock(...args),
     deleteCustomerAddress: (...args: unknown[]) => deleteCustomerAddressMock(...args),
     updateCustomer: (...args: unknown[]) => updateCustomerMock(...args),
+    resendMarketingConfirmation: (...args: unknown[]) => resendMarketingConfirmationMock(...args),
     getConfiguredLanguages: (...args: unknown[]) => getConfiguredLanguagesMock(...args),
     getLocalityCountries: (...args: unknown[]) => getLocalityCountriesMock(...args),
     getLocalityRegions: (...args: unknown[]) => getLocalityRegionsMock(...args),
@@ -67,6 +69,10 @@ vi.mock("@permissions/services/permissions.store.js", () => ({
   hasAnyPermission: () => true,
   hasAllPermissions: () => true,
 }));
+
+if (typeof globalThis.SVGAElement === "undefined" && typeof SVGElement !== "undefined") {
+  (globalThis as unknown as Record<string, unknown>).SVGAElement = SVGElement;
+}
 
 // jsdom does not implement ElementInternals form-control methods used by @umbraco-ui/uui elements
 if (typeof HTMLElement !== "undefined") {
@@ -96,6 +102,7 @@ describe("customer edit modal", () => {
     updateCustomerAddressMock.mockReset();
     deleteCustomerAddressMock.mockReset();
     updateCustomerMock.mockReset();
+    resendMarketingConfirmationMock.mockReset();
     getConfiguredLanguagesMock.mockReset();
     getLocalityCountriesMock.mockReset();
     getLocalityRegionsMock.mockReset();
@@ -256,7 +263,8 @@ describe("customer edit modal", () => {
 
     const auditMeta = elWithAudit.shadowRoot?.querySelector(".marketing-audit-meta")?.textContent ?? "";
     expect(auditMeta).toContain("Confirmed opt-in");
-    expect(auditMeta).toContain("double_opt_in_confirmation");
+    expect(auditMeta).toContain("Double opt-in confirmation");
+    expect(auditMeta).not.toContain("double_opt_in_confirmation");
 
     const elLegacy = new MerchelloCustomerEditModalElement();
     elLegacy.data = {
@@ -455,5 +463,118 @@ describe("customer edit modal", () => {
     // Confirm modal is absent in test environment, so delete falls through directly
     await access._handleDeleteAddress(initialAddress);
     expect(deleteCustomerAddressMock).toHaveBeenCalledWith("cust-addr", "addr-1");
+  });
+
+  it("Phase 1 (P0-03 & P2-01): omits untouched acceptsMarketing during PendingConfirmation edit, shows pending badge, and wires Resend + Cancel pending", async () => {
+    getCustomerAddressesMock.mockResolvedValue({ data: [] });
+    updateCustomerMock.mockResolvedValue({
+      data: {
+        id: "cust-pending",
+        email: "pending@example.com",
+        firstName: "Updated",
+        lastName: "Shopper",
+        acceptsMarketing: false,
+        marketingOptInLevel: 30,
+      },
+    });
+    resendMarketingConfirmationMock.mockResolvedValue({
+      data: {
+        id: "cust-pending",
+        email: "pending@example.com",
+        acceptsMarketing: false,
+        marketingOptInLevel: 30,
+        marketingConsentSource: "checkout",
+        acceptsMarketingUpdatedAtUtc: "2026-06-16T12:00:00Z",
+      },
+    });
+
+    const el = new MerchelloCustomerEditModalElement();
+    el.modalContext = { submit: vi.fn(), reject: vi.fn() } as unknown as typeof el.modalContext;
+    el.data = {
+      customer: {
+        id: "cust-pending",
+        email: "pending@example.com",
+        firstName: "Pending",
+        lastName: "Shopper",
+        phone: null,
+        notes: null,
+        taxExempt: false,
+        taxExemptionNumber: null,
+        memberKey: null,
+        dateCreated: "2026-01-01T00:00:00Z",
+        orderCount: 0,
+        tags: [],
+        isFlagged: false,
+        acceptsMarketing: false,
+        acceptsMarketingUpdatedAtUtc: "2026-06-15T10:30:00Z",
+        marketingConsentSource: "checkout",
+        marketingOptInLevel: 30,
+        hasAccountTerms: false,
+        paymentTermsDays: null,
+        creditLimit: null,
+      },
+    };
+
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // 1. Renders semantic pending status pill and localized source (no raw snake_case)
+    const badge = el.shadowRoot?.querySelector(".marketing-status-badge--pending");
+    expect(badge).not.toBeNull();
+    expect(badge?.textContent?.trim()).toBe("Pending confirmation");
+
+    const auditMeta = el.shadowRoot?.querySelector(".marketing-audit-meta")?.textContent ?? "";
+    expect(auditMeta).toContain("Checkout");
+
+    // 2. Editing an unrelated field (firstName) without touching Accepts Marketing MUST omit acceptsMarketing
+    const access = el as unknown as {
+      _firstName: string;
+      _handleSave(): Promise<void>;
+    };
+    access._firstName = "Updated";
+    await access._handleSave();
+
+    expect(updateCustomerMock).toHaveBeenCalledTimes(1);
+    const firstPayload = updateCustomerMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(firstPayload.firstName).toBe("Updated");
+    expect(firstPayload.acceptsMarketing).toBeUndefined();
+
+    // 3. Resend confirmation email button calls resendMarketingConfirmation
+    const resendBtn = Array.from(el.shadowRoot?.querySelectorAll("uui-button") ?? []).find((btn) =>
+      btn.textContent?.includes("Resend confirmation email"),
+    ) as HTMLElement | undefined;
+    expect(resendBtn).toBeDefined();
+    resendBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(resendMarketingConfirmationMock).toHaveBeenCalledWith("cust-pending");
+
+    // 4. Cancel pending button sends cancelPendingMarketingConfirmation: true
+    updateCustomerMock.mockResolvedValueOnce({
+      data: {
+        id: "cust-pending",
+        email: "pending@example.com",
+        acceptsMarketing: false,
+        marketingOptInLevel: 0,
+        marketingConsentSource: "backoffice",
+      },
+    });
+    const cancelPendingBtn = Array.from(el.shadowRoot?.querySelectorAll("uui-button") ?? []).find((btn) =>
+      btn.textContent?.includes("Cancel pending"),
+    ) as HTMLElement | undefined;
+    expect(cancelPendingBtn).toBeDefined();
+    cancelPendingBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(updateCustomerMock).toHaveBeenLastCalledWith(
+      "cust-pending",
+      expect.objectContaining({
+        acceptsMarketing: false,
+        cancelPendingMarketingConfirmation: true,
+      }),
+    );
   });
 });

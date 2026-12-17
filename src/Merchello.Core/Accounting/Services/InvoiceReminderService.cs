@@ -92,9 +92,9 @@ public class InvoiceReminderService(
                     let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                     let netPaid = totalPaid - totalRefunded - totalChargedBack
                     where (double)i.Total > eps &&
-                          (totalPaid - totalChargedBack) < (double)i.Total - eps &&
-                          !(totalRefunded > eps && netPaid <= eps) &&
-                          !(totalChargedBack > eps && netPaid <= eps)
+                          totalChargedBack <= eps &&
+                          totalPaid < (double)i.Total - eps &&
+                          !(totalRefunded > eps && netPaid <= eps)
                     orderby i.DueDate, i.Id
                     select i.Id).ToListAsync(cancellationToken);
             });
@@ -159,8 +159,9 @@ public class InvoiceReminderService(
                     CurrencyCode = invoice.CurrencyCode
                 });
 
-                // Skip paid, refunded, charged-back, and settled partially-refunded invoices
+                // Skip paid, refunded, charged-back (full or partial), and settled partially-refunded invoices
                 if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
+                    paymentStatus.TotalChargedBack > 0m ||
                     (paymentStatus.Status == InvoicePaymentStatus.PartiallyRefunded && paymentStatus.TotalPaid >= invoice.Total) ||
                     paymentStatus.BalanceDue <= 0m)
                 {

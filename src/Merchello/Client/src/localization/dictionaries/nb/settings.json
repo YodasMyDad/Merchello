@@ -672,7 +672,9 @@
     "vatPreviewTax": "MVA (%0%%):",
     "websiteUrlDescription": "Offentlig basis-URL for nettbutikken. La stå tomt for å bruke den gjeldende butikk-URL-en fra den aktive forespørselen automatisk.",
     "websiteUrlLabel": "Nettsteds-URL",
-    "yourStoreNamePlaceholder": "Ditt butikknavn"
+    "yourStoreNamePlaceholder": "Ditt butikknavn",
+    "doubleOptInEmailNoticePrefix": "Dobbel opt-in krever en aktivert e-postkonfigurasjon for kundemarkedsføringsbekreftelse. Administrer og aktiver den i",
+    "doubleOptInWebsiteUrlWarning": "Butikkens nettadresse er tom (fanen Generelt). Konfigurer en absolutt URL slik at bekreftelseslenker fungerer i kunde-e-poster."
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

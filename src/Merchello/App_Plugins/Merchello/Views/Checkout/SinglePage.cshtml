@@ -38,6 +38,7 @@
         ShippingGroups = Model.ShippingGroups.ToList(),
         Email = Model.MemberEmail ?? Model.Session?.BillingAddress.Email ?? Model.Basket?.BillingAddress.Email ?? "",
         AcceptsMarketing = Model.Session?.AcceptsMarketing ?? false,
+        RequireMarketingDoubleOptIn = Model.Settings.RequireMarketingDoubleOptIn,
         ShippingSameAsBilling = Model.Session?.ShippingSameAsBilling ?? true,
         HasDigitalProducts = Model.HasDigitalProducts,
         RequiresShipping = !Model.IsDigitalOnly,

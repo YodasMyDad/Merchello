@@ -2344,6 +2344,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _renderCheckoutTab(): unknown {
     const configuration = this._configuration!;
     const checkout = configuration.checkout;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const hasWebsiteUrl = Boolean(configuration.store.websiteUrl?.trim());
     const isMultiStore = this.#storeController.isMultiStore && this.#storeController.stores.length > 1;
     const activeStore = this.#storeController.activeStore;
     const previewStoreKey = activeStore?.storeKey || configuration.storeKey || "default";
@@ -2417,6 +2419,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Background image displayed behind the checkout header area.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
           ${this._renderColorProperty(
@@ -2453,6 +2456,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Horizontal alignment of the store logo in the checkout header.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
             .config=${this._getLogoPositionConfig()}>
           </umb-property>
           <umb-property
@@ -2464,6 +2468,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Maximum width in pixels for the store logo image.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
           ${this._renderColorProperty(
@@ -2529,6 +2534,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Font used for headings, section titles, and the store name.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
@@ -2540,6 +2546,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Font used for body text, form labels, and all other checkout text.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
@@ -2554,7 +2561,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_billingPhoneRequiredDescription",
               "Require a phone number in the billing address form.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="requireMarketingDoubleOptIn"
@@ -2568,8 +2576,43 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_requireMarketingDoubleOptInDescription",
               "Optional. When enabled, customers who opt in to marketing receive a confirmation email link before their subscription is activated.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
+          ${configuration.checkout.requireMarketingDoubleOptIn
+            ? html`
+                <div class="box-hint double-optin-notice" role="note">
+                  <p class="double-optin-notice-line">
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_doubleOptInEmailNoticePrefix",
+                      "Double opt-in requires an enabled Customer Marketing Confirmation email configuration. Manage and enable it in",
+                    )}
+                    <a href=${getEmailsListHref()}>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_abandonedCheckoutEmailsLink",
+                        "Merchello > Emails",
+                      )}
+                    </a>.
+                  </p>
+                  ${!hasWebsiteUrl
+                    ? html`
+                        <div class="double-optin-warning" role="alert">
+                          <uui-icon name="icon-alert"></uui-icon>
+                          <span>
+                            ${localizeTerm(
+                              this,
+                              "merchelloSettings_doubleOptInWebsiteUrlWarning",
+                              "Store Website URL is currently blank (General tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails.",
+                            )}
+                          </span>
+                        </div>
+                      `
+                    : nothing}
+                </div>
+              `
+            : nothing}
           <umb-property
             alias="confirmationRedirectUrl"
             label=${localizeTerm(
@@ -2582,7 +2625,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_confirmationRedirectUrlDescription",
               "Redirect customers to this URL after order confirmation. Leave empty to use the built-in confirmation page.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="customScriptUrl"
@@ -2596,7 +2640,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_customScriptUrlDescription",
               "URL to a custom JavaScript file loaded on checkout pages. Useful for analytics or tracking scripts.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="orderTermsShowCheckbox"
@@ -2610,7 +2655,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_orderTermsShowCheckboxDescription",
               "Show a terms and conditions checkbox before payment.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           ${configuration.checkout.orderTerms.showCheckbox
             ? html`
@@ -2626,7 +2672,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     "merchelloSettings_orderTermsCheckboxTextDescription",
                     "Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links.",
                   )}
-                  property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+                  property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
+                  ?readonly=${!canWriteSettings}>
                 </umb-property>
                 <umb-property
                   alias="orderTermsCheckboxRequired"
@@ -2640,7 +2687,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     "merchelloSettings_orderTermsCheckboxRequiredDescription",
                     "Require customers to accept terms before completing payment.",
                   )}
-                  property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+                  ?readonly=${!canWriteSettings}>
                 </umb-property>
               `
             : nothing}
@@ -5246,6 +5294,36 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     .box-hint a {
       color: var(--uui-color-interactive);
       font-weight: 600;
+    }
+
+    .double-optin-notice {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      border: 1px solid var(--uui-color-border);
+      margin-top: var(--uui-size-space-2);
+    }
+
+    .double-optin-notice-line {
+      margin: 0;
+    }
+
+    .double-optin-warning {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      background: color-mix(in srgb, var(--uui-color-warning) 14%, var(--uui-color-surface));
+      color: var(--uui-color-text);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-radius: var(--uui-border-radius);
+    }
+
+    .double-optin-warning uui-icon {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      flex-shrink: 0;
+      margin-top: 2px;
     }
 
     .smtp-status-row {

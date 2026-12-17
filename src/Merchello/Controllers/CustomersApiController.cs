@@ -50,6 +50,7 @@ public class CustomersApiController(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 50,
         [FromQuery] bool includeAnonymized = false,
+        [FromQuery] string? marketingStatus = null,
         CancellationToken ct = default)
     {
         return await customerService.GetPagedAsync(new CustomerQueryParameters
@@ -57,7 +58,8 @@ public class CustomersApiController(
             Search = search,
             Page = page,
             PageSize = pageSize,
-            IncludeAnonymized = includeAnonymized
+            IncludeAnonymized = includeAnonymized,
+            MarketingStatus = marketingStatus
         }, ct);
     }
 
@@ -152,7 +154,10 @@ public class CustomersApiController(
             Tags = dto.Tags,
             IsFlagged = dto.IsFlagged,
             AcceptsMarketing = dto.AcceptsMarketing,
-            MarketingConsentSource = dto.AcceptsMarketing.HasValue ? Constants.MarketingConsentSources.Backoffice : null,
+            CancelPendingMarketingConfirmation = dto.CancelPendingMarketingConfirmation ?? false,
+            MarketingConsentSource = (dto.AcceptsMarketing.HasValue || dto.CancelPendingMarketingConfirmation == true)
+                ? Constants.MarketingConsentSources.Backoffice
+                : null,
             HasAccountTerms = dto.HasAccountTerms,
             PaymentTermsDays = dto.PaymentTermsDays,
             ClearPaymentTermsDays = dto.ClearPaymentTermsDays,
@@ -164,6 +169,30 @@ public class CustomersApiController(
         if (CrudError(result) is { } error) return error;
 
         // Fetch the DTO to get the correct order count
+        var customer = await customerService.GetDtoByIdAsync(id, ct);
+        return Ok(customer);
+    }
+
+    /// <summary>
+    /// Re-send a marketing double-opt-in confirmation email for a customer currently awaiting confirmation.
+    /// Supersedes previously issued confirmation links.
+    /// </summary>
+    [HttpPost("customers/{id:guid}/resend-marketing-confirmation")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<CustomerListItemDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResendMarketingConfirmation(Guid id, CancellationToken ct)
+    {
+        var result = await customerService.ResendMarketingConfirmationAsync(id, ct);
+        if (!result.Success || result.ResultObject == null)
+        {
+            var message = result.Messages.FirstOrDefault()?.Message ?? "Failed to resend marketing confirmation.";
+            return message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                ? NotFound(message)
+                : BadRequest(message);
+        }
+
         var customer = await customerService.GetDtoByIdAsync(id, ct);
         return Ok(customer);
     }

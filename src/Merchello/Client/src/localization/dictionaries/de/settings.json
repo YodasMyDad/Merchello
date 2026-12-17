@@ -672,7 +672,9 @@
     "vatPreviewTax": "MwSt. (%0%%):",
     "websiteUrlDescription": "Öffentliche Basis-URL des Shops. Leer lassen, um automatisch die aktuelle Shop-URL der aktiven Anfrage zu verwenden.",
     "websiteUrlLabel": "Website-URL",
-    "yourStoreNamePlaceholder": "Ihr Shopname"
+    "yourStoreNamePlaceholder": "Ihr Shopname",
+    "doubleOptInEmailNoticePrefix": "Double-Opt-In erfordert eine aktivierte E-Mail-Konfiguration für die Marketing-Bestätigung. Verwalten und aktivieren Sie sie unter",
+    "doubleOptInWebsiteUrlWarning": "Die Shop-Website-URL ist derzeit leer (Tab Allgemein). Konfigurieren Sie eine absolute Shop-URL, damit Double-Opt-In-Bestätigungslinks in Kunden-E-Mails funktionieren."
   },
   "merchelloEmail": {
     "addCustomEmail": "Benutzerdefinierte E-Mail hinzufügen",

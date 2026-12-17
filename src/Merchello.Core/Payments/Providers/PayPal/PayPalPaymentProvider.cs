@@ -2131,6 +2131,13 @@ public class PayPalPaymentProvider(
             await ExtractDisputeDetailsAsync(webhookEvent, cancellationToken);
 
         var disputeOutcome = MapPayPalDisputeOutcome(outcomeCode);
+        if (string.Equals(disputeOutcome, "resolved_unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger?.LogWarning(
+                "PayPal dispute {DisputeId} resolved with unrecognised or missing outcome_code '{OutcomeCode}'; failing closed without automatic chargeback debit.",
+                disputeId,
+                outcomeCode ?? "<null>");
+        }
 
         return WebhookProcessingResult.Successful(
             eventType: WebhookEventType.DisputeResolved,
@@ -2211,8 +2218,9 @@ public class PayPalPaymentProvider(
     private static string MapPayPalDisputeOutcome(string? outcomeCode) =>
         outcomeCode?.Trim().ToUpperInvariant() switch
         {
-            "RESOLVED_SELLER_FAVOUR" or "CANCELED_BY_BUYER" or "DENIED" => "won",
-            _ => "lost"
+            "RESOLVED_SELLER_FAVOUR" or "RESOLVED_WITH_PAYOUT" or "CANCELED_BY_BUYER" or "DENIED" => "won",
+            "RESOLVED_BUYER_FAVOUR" or "ACCEPTED" => "lost",
+            _ => "resolved_unknown"
         };
 
     private static (string? Currency, decimal? Amount, decimal? ExchangeRate) ExtractPayPalWebhookSettlement(
@@ -2473,7 +2481,7 @@ public class PayPalPaymentProvider(
             "INVOICING.INVOICE.PAID" => GenerateInvoicingInvoicePayload("INVOICING.INVOICE.PAID", "PAID", transactionId, invoiceId, amount, currency, timestamp),
             "INVOICING.INVOICE.CANCELLED" => GenerateInvoicingInvoicePayload("INVOICING.INVOICE.CANCELLED", "CANCELLED", transactionId, invoiceId, amount, currency, timestamp),
             "CUSTOMER.DISPUTE.CREATED" => GenerateDisputePayload("CUSTOMER.DISPUTE.CREATED", transactionId, invoiceId, amount, currency, timestamp, resolved: false),
-            "CUSTOMER.DISPUTE.RESOLVED" => GenerateDisputePayload("CUSTOMER.DISPUTE.RESOLVED", transactionId, invoiceId, amount, currency, timestamp, resolved: true),
+            "CUSTOMER.DISPUTE.RESOLVED" => GenerateDisputePayload("CUSTOMER.DISPUTE.RESOLVED", transactionId, invoiceId, amount, currency, timestamp, resolved: true, parameters.DisputeOutcome),
             "PAYMENT.SALE.COMPLETED" => GenerateSubscriptionSaleCompletedPayload(transactionId, amount, currency, timestamp),
             "BILLING.SUBSCRIPTION.PAYMENT.FAILED" or "BILLING.SUBSCRIPTION.CANCELLED" or "BILLING.SUBSCRIPTION.SUSPENDED" or "BILLING.SUBSCRIPTION.ACTIVATED" or "BILLING.SUBSCRIPTION.EXPIRED" =>
                 GenerateSubscriptionLifecyclePayload(parameters.EventType.ToUpperInvariant(), transactionId, timestamp),
@@ -2791,15 +2799,22 @@ public class PayPalPaymentProvider(
         string amount,
         string currency,
         string timestamp,
-        bool resolved)
+        bool resolved,
+        string? disputeOutcome = null)
     {
         var webhookId = $"WH-{Guid.NewGuid():N}".ToUpperInvariant()[..20];
         var disputeId = $"PP-D-{Guid.NewGuid():N}".ToUpperInvariant()[..18];
+        var outcomeCode = disputeOutcome?.Trim().ToLowerInvariant() switch
+        {
+            "won" => "RESOLVED_SELLER_FAVOUR",
+            "resolved_with_payout" or "payout" => "RESOLVED_WITH_PAYOUT",
+            _ => "RESOLVED_BUYER_FAVOUR"
+        };
         var outcomeSection = resolved
-            ? """
+            ? $$"""
                 ,
                     "dispute_outcome": {
-                        "outcome_code": "RESOLVED_SELLER_FAVOUR"
+                        "outcome_code": "{{outcomeCode}}"
                     }
               """
             : string.Empty;

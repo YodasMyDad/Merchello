@@ -177,6 +177,25 @@ else
                 </div>
             }
 
+            @if (confirmation.MarketingConfirmationPending && !confirmation.IsCancelled && !confirmation.IsRefunded)
+            {
+                <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6" role="status">
+                    <div class="flex items-start gap-3">
+                        <div class="flex-shrink-0">
+                            <div class="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
+                                <svg class="w-4 h-4 text-blue-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
+                                </svg>
+                            </div>
+                        </div>
+                        <div>
+                            <h2 class="text-sm font-medium text-blue-900">@T("checkout.marketingConfirmationPendingHeading", "Confirm your marketing subscription")</h2>
+                            <p class="text-sm text-blue-800 mt-1">@T("checkout.marketingConfirmationPendingNotice", "We've sent a confirmation link to your email address. Please click the link to finish subscribing to news and offers.")</p>
+                        </div>
+                    </div>
+                </div>
+            }
+
             @if (confirmation.Subscriptions.Count > 0 && !confirmation.IsCancelled && !confirmation.IsRefunded)
             {
                 var pendingApprovalSubs = confirmation.Subscriptions

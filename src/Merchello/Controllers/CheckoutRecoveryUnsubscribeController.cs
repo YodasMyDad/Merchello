@@ -8,8 +8,10 @@ using Merchello.Models;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Web;
 
 namespace Merchello.Controllers;
 
@@ -26,9 +28,16 @@ public class CheckoutRecoveryUnsubscribeController(
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<CheckoutRecoveryUnsubscribeController> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IRateLimiter? rateLimiter = null) : Controller
+    IRateLimiter? rateLimiter = null,
+    IStoreContext? storeContext = null,
+    IUmbracoContextAccessor? umbracoContextAccessor = null) : Controller
 {
     private const int MaxUnsubscribeAttemptsPerMinute = 20;
+
+    private string EffectiveStoreKeyForViews =>
+        !string.IsNullOrWhiteSpace(storeContext?.CurrentStoreKey)
+            ? storeContext.CurrentStoreKey
+            : Core.Constants.MultiStore.DefaultStoreKey;
 
     /// <summary>
     /// Renders a confirmation page so email link scanners/prefetchers do not accidentally unsubscribe shoppers on GET.
@@ -36,36 +45,44 @@ public class CheckoutRecoveryUnsubscribeController(
     [HttpGet("")]
     public async Task<IActionResult> Index([FromQuery] string? token, CancellationToken ct)
     {
+        ApplySensitiveTokenPageHeaders();
+
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
 
-        var storeHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext);
+        var storeHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor);
         var checkoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext);
+        var viewName = ResolveCheckoutViewName("Checkout/RecoveryUnsubscribe");
+        var layoutName = ResolveCheckoutLayoutName();
 
         if (string.IsNullOrWhiteSpace(token))
         {
-            return View("Checkout/RecoveryUnsubscribe", new CheckoutRecoveryUnsubscribeViewModel(
+            return View(viewName, new CheckoutRecoveryUnsubscribeViewModel(
                 effectiveCheckout,
                 effectiveStore,
                 token: null,
                 isProcessed: true,
                 isSuccess: false,
-                message: "This unsubscribe link is missing a valid token.")
+                message: "This unsubscribe link is missing a valid token.",
+                messageKey: "checkout.recoveryUnsubscribeMissingToken")
             {
                 StoreHomeUrl = storeHomeUrl,
-                CheckoutBaseUrl = checkoutBaseUrl
+                CheckoutBaseUrl = checkoutBaseUrl,
+                LayoutViewName = layoutName
             });
         }
 
-        return View("Checkout/RecoveryUnsubscribe", new CheckoutRecoveryUnsubscribeViewModel(
+        return View(viewName, new CheckoutRecoveryUnsubscribeViewModel(
             effectiveCheckout,
             effectiveStore,
             token: token,
             isProcessed: false,
             isSuccess: false,
-            message: "Click the button below to stop receiving abandoned-cart reminder emails.")
+            message: "Click the button below to stop receiving abandoned-cart reminder emails.",
+            messageKey: "checkout.recoveryUnsubscribePrompt")
         {
             StoreHomeUrl = storeHomeUrl,
-            CheckoutBaseUrl = checkoutBaseUrl
+            CheckoutBaseUrl = checkoutBaseUrl,
+            LayoutViewName = layoutName
         });
     }
 
@@ -77,6 +94,8 @@ public class CheckoutRecoveryUnsubscribeController(
     [IgnoreAntiforgeryToken]
     public async Task<IActionResult> Confirm([FromQuery] string? token, [FromForm(Name = "token")] string? formToken, CancellationToken ct)
     {
+        ApplySensitiveTokenPageHeaders();
+
         if (rateLimiter != null)
         {
             var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -105,18 +124,62 @@ public class CheckoutRecoveryUnsubscribeController(
         }
 
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
-        return View("Checkout/RecoveryUnsubscribe", new CheckoutRecoveryUnsubscribeViewModel(
+        var viewName = ResolveCheckoutViewName("Checkout/RecoveryUnsubscribe");
+        var layoutName = ResolveCheckoutLayoutName();
+        return View(viewName, new CheckoutRecoveryUnsubscribeViewModel(
             effectiveCheckout,
             effectiveStore,
             token: null,
             isProcessed: true,
             isSuccess: result.Success,
             message: result.Message,
-            maskedEmail: result.MaskedEmail)
+            maskedEmail: result.MaskedEmail,
+            messageKey: ResolveMessageKey(result.Status))
         {
-            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext),
-            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext)
+            StoreHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor),
+            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext),
+            LayoutViewName = layoutName
         });
+    }
+
+    private void ApplySensitiveTokenPageHeaders()
+    {
+        if (Response == null)
+        {
+            return;
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+
+    private static string ResolveMessageKey(AbandonedCheckoutUnsubscribeStatus status) => status switch
+    {
+        AbandonedCheckoutUnsubscribeStatus.MissingToken => "checkout.recoveryUnsubscribeMissingToken",
+        AbandonedCheckoutUnsubscribeStatus.Unsubscribed => "checkout.recoveryUnsubscribedMessage",
+        _ => "checkout.recoveryUnsubscribeInvalid"
+    };
+
+    private string ResolveCheckoutViewName(string logicalViewName)
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            logicalViewName,
+            EffectiveStoreKeyForViews,
+            isMainPage: true);
+    }
+
+    private string ResolveCheckoutLayoutName()
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            "Checkout/_Layout",
+            EffectiveStoreKeyForViews,
+            isMainPage: false);
     }
 
     private async Task<(CheckoutSettings Checkout, StoreSettings Store)> ResolveSettingsAsync(CancellationToken ct)

@@ -672,7 +672,9 @@
     "vatPreviewTax": "Taxă (%0%%):",
     "websiteUrlDescription": "URL-ul public de bază al magazinului. Lasă necompletat pentru a folosi automat URL-ul curent al magazinului din cererea activă.",
     "websiteUrlLabel": "URL site web",
-    "yourStoreNamePlaceholder": "Numele magazinului dvs."
+    "yourStoreNamePlaceholder": "Numele magazinului dvs.",
+    "doubleOptInEmailNoticePrefix": "Double opt-in necesită o configurație activată pentru e-mailul de confirmare marketing client. Gestionați și activați-o în",
+    "doubleOptInWebsiteUrlWarning": "URL-ul site-ului magazinului este gol (fila General). Configurați un URL absolut pentru ca linkurile de confirmare să funcționeze în e-mailurile clienților."
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Models;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
@@ -41,7 +43,8 @@ public class AbandonedCheckoutService(
     IExchangeRateCache? exchangeRateCache = null,
     IDataProtectionProvider? dataProtectionProvider = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IAbandonedCheckoutService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    AuditTrailEntryFactory? auditTrailEntryFactory = null) : IAbandonedCheckoutService
 {
     public const string LineItemsSnapshotExtendedDataKey = "LineItemsSnapshotJson";
     private const string UnsubscribeProtectorPurpose = "Merchello.AbandonedCheckout.Unsubscribe.v1";
@@ -1100,11 +1103,22 @@ public class AbandonedCheckoutService(
 
     public async Task<AbandonedCheckoutUnsubscribeResult> UnsubscribeAsync(string token, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(token) || dataProtectionProvider == null)
+        if (string.IsNullOrWhiteSpace(token))
         {
             return new AbandonedCheckoutUnsubscribeResult
             {
                 Success = false,
+                Status = AbandonedCheckoutUnsubscribeStatus.MissingToken,
+                Message = "This unsubscribe link is missing a valid token."
+            };
+        }
+
+        if (dataProtectionProvider == null)
+        {
+            return new AbandonedCheckoutUnsubscribeResult
+            {
+                Success = false,
+                Status = AbandonedCheckoutUnsubscribeStatus.Invalid,
                 Message = "Invalid or expired unsubscribe link."
             };
         }
@@ -1130,6 +1144,7 @@ public class AbandonedCheckoutService(
             return new AbandonedCheckoutUnsubscribeResult
             {
                 Success = false,
+                Status = AbandonedCheckoutUnsubscribeStatus.Invalid,
                 Message = "Invalid or expired unsubscribe link."
             };
         }
@@ -1139,6 +1154,7 @@ public class AbandonedCheckoutService(
             return new AbandonedCheckoutUnsubscribeResult
             {
                 Success = false,
+                Status = AbandonedCheckoutUnsubscribeStatus.Invalid,
                 Message = "Invalid or expired unsubscribe link."
             };
         }
@@ -1211,13 +1227,41 @@ public class AbandonedCheckoutService(
                     {
                         if (customer.AcceptsMarketing || customer.MarketingOptInLevel != MarketingOptInLevel.Unknown)
                         {
+                            var prevAccepts = customer.AcceptsMarketing;
+                            var prevLevel = customer.MarketingOptInLevel;
+                            var consentNow = customer.AcceptsMarketingUpdatedAtUtc.HasValue &&
+                                             now.Ticks <= customer.AcceptsMarketingUpdatedAtUtc.Value.Ticks
+                                ? new DateTime(customer.AcceptsMarketingUpdatedAtUtc.Value.Ticks + TimeSpan.TicksPerMillisecond, DateTimeKind.Utc)
+                                : now;
+
                             customer.AcceptsMarketing = false;
-                            customer.AcceptsMarketingUpdatedAtUtc = now;
+                            customer.AcceptsMarketingUpdatedAtUtc = consentNow;
                             customer.MarketingConsentSource = Constants.MarketingConsentSources.AbandonedCheckoutUnsubscribe;
                             customer.MarketingOptInLevel = MarketingOptInLevel.Unknown;
-                            customer.DateUpdated = now;
+                            customer.DateUpdated = consentNow;
                             optedOutCustomers.Add(customer);
                             hasChanges = true;
+
+                            if (auditTrailEntryFactory != null)
+                            {
+                                db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                                {
+                                    EntityType = "Customer",
+                                    EntityId = customer.Id,
+                                    EntityReference = customer.Email,
+                                    Action = AuditAction.Updated,
+                                    ActionDescription = $"Marketing consent withdrawn via abandoned-cart unsubscribe: {prevAccepts} ({prevLevel}) -> False (Unknown).",
+                                    Source = "MarketingConsent",
+                                    ExtendedData = new Dictionary<string, object>
+                                    {
+                                        ["previousAcceptsMarketing"] = prevAccepts,
+                                        ["newAcceptsMarketing"] = false,
+                                        ["previousOptInLevel"] = prevLevel.ToString(),
+                                        ["newOptInLevel"] = MarketingOptInLevel.Unknown.ToString(),
+                                        ["consentSource"] = Constants.MarketingConsentSources.AbandonedCheckoutUnsubscribe
+                                    }
+                                }));
+                            }
                         }
                     }
                 }
@@ -1250,6 +1294,7 @@ public class AbandonedCheckoutService(
         return new AbandonedCheckoutUnsubscribeResult
         {
             Success = true,
+            Status = AbandonedCheckoutUnsubscribeStatus.Unsubscribed,
             Email = email,
             MaskedEmail = MaskEmail(email),
             UpdatedCount = updatedCount,
@@ -1505,7 +1550,7 @@ public class AbandonedCheckoutService(
         var (storeCode, storeSymbol) = await ResolveStoreCurrencyAsync(ct);
 
         // Phase 1 (read scope): Load candidate abandoned checkouts, configured topics, opt-out emails, and recent orders
-        var (checkouts, configuredTopics, unsubscribedEmails, recentConfirmedOrders) =
+        var (checkouts, configuredTopics, unsubscribedEmails, recentConfirmedOrders, customerMarketingStates) =
             await Shared.Services.HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 using var readScope = efCoreScopeProvider.CreateScope();
@@ -1547,6 +1592,7 @@ public class AbandonedCheckoutService(
                         .ToListAsync(ct);
 
                     var recentOrders = new List<(Guid InvoiceId, Guid? CustomerId, string? Email, DateTime DateCreated)>();
+                    var customerStates = new List<(Guid Id, string Email, bool AcceptsMarketing, DateTime? AcceptsMarketingUpdatedAtUtc, bool IsAnonymized)>();
                     if (candidateCheckouts.Count > 0)
                     {
                         var earliestAbandon = candidateCheckouts
@@ -1562,6 +1608,31 @@ public class AbandonedCheckoutService(
                             .Select(c => c.Email!.Trim().ToLowerInvariant())
                             .Distinct()
                             .ToList();
+
+                        if (candidateCustomerIds.Count > 0 || candidateEmails.Count > 0)
+                        {
+                            var matchingCustomers = await db.Customers
+                                .AsNoTracking()
+                                .Where(c =>
+                                    (candidateCustomerIds.Count > 0 && candidateCustomerIds.Contains(c.Id)) ||
+                                    (candidateEmails.Count > 0 && candidateEmails.Contains(c.Email.ToLower())))
+                                .Select(c => new
+                                {
+                                    c.Id,
+                                    c.Email,
+                                    c.AcceptsMarketing,
+                                    c.AcceptsMarketingUpdatedAtUtc,
+                                    c.IsAnonymized
+                                })
+                                .ToListAsync(ct);
+
+                            customerStates.AddRange(matchingCustomers.Select(c => (
+                                c.Id,
+                                c.Email.Trim().ToLowerInvariant(),
+                                c.AcceptsMarketing,
+                                c.AcceptsMarketingUpdatedAtUtc,
+                                c.IsAnonymized)));
+                        }
 
                         var invoices = await db.Invoices
                             .AsNoTracking()
@@ -1596,11 +1667,16 @@ public class AbandonedCheckoutService(
                         }
                     }
 
-                    return (candidateCheckouts, topics, new HashSet<string>(optedOut, StringComparer.OrdinalIgnoreCase), recentOrders);
+                    return (candidateCheckouts, topics, new HashSet<string>(optedOut, StringComparer.OrdinalIgnoreCase), recentOrders, customerStates);
                 });
                 readScope.Complete();
                 return res;
             }, logger, "load scheduled recovery email candidates", ct);
+
+        var customerStateById = customerMarketingStates.ToDictionary(c => c.Id);
+        var customerStateByEmail = customerMarketingStates
+            .GroupBy(c => c.Email, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var dueNotifications = new List<(Guid CheckoutId, int NextEmailNumber, string StageTopic, CheckoutAbandonedNotificationBase Notification)>();
         var unconfiguredTopicCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1635,6 +1711,25 @@ public class AbandonedCheckoutService(
             if (abandonedSettings.RequireMarketingConsent && !checkout.AcceptsMarketing)
             {
                 continue;
+            }
+
+            // Respect live Customer marketing opt-outs (e.g., withdrawn via Account Portal or Backoffice)
+            var hasMatchedCustomer = (checkout.CustomerId.HasValue && customerStateById.TryGetValue(checkout.CustomerId.Value, out var matchedCustomer)) ||
+                                     customerStateByEmail.TryGetValue(normalizedEmail, out matchedCustomer);
+            if (hasMatchedCustomer)
+            {
+                if (matchedCustomer.IsAnonymized)
+                {
+                    continue;
+                }
+
+                if (!matchedCustomer.AcceptsMarketing &&
+                    (abandonedSettings.RequireMarketingConsent ||
+                     (matchedCustomer.AcceptsMarketingUpdatedAtUtc.HasValue &&
+                      matchedCustomer.AcceptsMarketingUpdatedAtUtc.Value >= checkout.DateCreated)))
+                {
+                    continue;
+                }
             }
 
             // Suppress if customer already completed an order after abandonment

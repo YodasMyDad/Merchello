@@ -672,7 +672,9 @@
     "vatPreviewTax": "Treth (%0%%):",
     "websiteUrlDescription": "URL sylfaenol y blaen siop gyhoeddus. Gadewch yn wag i ddefnyddio URL presennol y siop o'r cais gweithredol yn awtomatig.",
     "websiteUrlLabel": "URL y Wefan",
-    "yourStoreNamePlaceholder": "Enw Eich Siop"
+    "yourStoreNamePlaceholder": "Enw Eich Siop",
+    "doubleOptInEmailNoticePrefix": "Mae dewis dwbl yn gofyn am ffurfweddiad e-bost Cadarnhau Marchnata Cwsmer wedi'i alluogi. Rheolwch a galluogwch ef yn",
+    "doubleOptInWebsiteUrlWarning": "Mae URL Gwefan y Siop yn wag ar hyn o bryd (tab Cyffredinol). Ffurfweddwch URL absoliwt fel bod dolenni cadarnhau dewis dwbl yn gweithio mewn e-byst cwsmeriaid."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

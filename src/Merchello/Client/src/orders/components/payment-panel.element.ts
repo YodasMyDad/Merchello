@@ -8,7 +8,7 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import type { PaymentDto, PaymentStatusDto, PaymentRecordedDetail, RefundProcessedDetail } from "@orders/types/order.types.js";
-import { PaymentCaptureStatus, PaymentType } from "@orders/types/order.types.js";
+import { InvoicePaymentStatus, PaymentCaptureStatus, PaymentType } from "@orders/types/order.types.js";
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_REFUND_MODAL } from "@orders/modals/refund-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -19,6 +19,7 @@ import {
 } from "@permissions/services/permissions.store.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeBalanceStatusLabel } from "@orders/utils/order-localization.js";
+import { formatDisputeReason, formatDisputeStatus } from "@orders/utils/dispute-labels.utils.js";
 
 @customElement("merchello-payment-panel")
 export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
@@ -487,7 +488,12 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                 ? html`<span class="failed-badge">${localizeTerm(this, "merchelloOrders_disputed", "Disputed")}</span>`
                 : payment.disputeStatus
                   ? html`<span class="provider-badge">
-                      ${localizeTerm(this, "merchelloOrders_disputeLabel", "Dispute: %0%", payment.disputeStatus)}
+                      ${localizeTerm(
+                        this,
+                        "merchelloOrders_disputeLabel",
+                        "Dispute: %0%",
+                        formatDisputeStatus(this, payment.disputeStatus),
+                      )}
                     </span>`
                   : nothing}
             </div>
@@ -510,14 +516,14 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                         this,
                         "merchelloOrders_disputeDetailWithReason",
                         "Dispute (%0%): %1%",
-                        payment.disputeStatus ?? localizeTerm(this, "merchelloOrders_disputeStatusOpen", "open"),
-                        payment.disputeReason,
+                        formatDisputeStatus(this, payment.disputeStatus),
+                        formatDisputeReason(this, payment.disputeReason),
                       )
                     : localizeTerm(
                         this,
                         "merchelloOrders_disputeDetail",
                         "Dispute (%0%)",
-                        payment.disputeStatus ?? localizeTerm(this, "merchelloOrders_disputeStatusOpen", "open"),
+                        formatDisputeStatus(this, payment.disputeStatus),
                       )}
                 </div>`
               : nothing}
@@ -759,7 +765,11 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </span>`
                 : nothing}
             </div>
-            ${this._canWriteOrders && status?.balanceStatusCssClass === 'underpaid' && !status.isCancelled
+            ${this._canWriteOrders &&
+              status?.balanceStatusCssClass === 'underpaid' &&
+              !status.isCancelled &&
+              status.status !== InvoicePaymentStatus.ChargedBack &&
+              status.status !== InvoicePaymentStatus.Refunded
               ? html`
                 <uui-button
                   look="primary"
@@ -787,7 +797,21 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                   </span>
                 </div>
               `
-            : nothing}
+            : status != null && (status.totalChargedBack ?? 0) > 0
+              ? html`
+                  <div class="dispute-alert" role="alert">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>
+                      ${localizeTerm(
+                        this,
+                        "merchelloOrders_lostChargebackAlert",
+                        "%0% was clawed back following a lost dispute. Further payment collection, payment links, and returns are restricted on this invoice.",
+                        formatCurrency(status.totalChargedBack!, status.currencyCode, status.currencySymbol),
+                      )}
+                    </span>
+                  </div>
+                `
+              : nothing}
 
           ${status != null && status.creditDue > 0
             ? (() => {
@@ -916,23 +940,28 @@ export class MerchelloPaymentPanelElement extends UmbElementMixin(LitElement) {
                           </span>
                         </div>
                       `
-                    : html`
-                        <div class="status-row total">
-                          <span>
-                            ${status.balanceStatusLabel
-                              ? localizeBalanceStatusLabel(this, status.balanceStatusLabel)
-                              : localizeTerm(this, "merchelloOrders_statusBalanceDue", "Balance Due")}
-                          </span>
-                          <span class="status-amount-stack">
-                            <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
-                              ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                    : status.balanceStatusLabel ||
+                        (status.status !== InvoicePaymentStatus.ChargedBack &&
+                          status.status !== InvoicePaymentStatus.Refunded &&
+                          !status.isCancelled)
+                      ? html`
+                          <div class="status-row total">
+                            <span>
+                              ${status.balanceStatusLabel
+                                ? localizeBalanceStatusLabel(this, status.balanceStatusLabel)
+                                : localizeTerm(this, "merchelloOrders_statusBalanceDue", "Balance Due")}
                             </span>
-                            ${isMultiCurrency && status.balanceDueInStoreCurrency != null
-                              ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.balanceDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
-                              : nothing}
-                          </span>
-                        </div>
-                      `}
+                            <span class="status-amount-stack">
+                              <span class="${status.balanceStatusCssClass === 'underpaid' ? 'negative' : ''}">
+                                ${formatCurrency(status.balanceDue, status.currencyCode, status.currencySymbol)}
+                              </span>
+                              ${isMultiCurrency && status.balanceDueInStoreCurrency != null
+                                ? html`<small class="status-store-equivalent">≈ ${formatCurrency(status.balanceDueInStoreCurrency, status.storeCurrencyCode, status.storeCurrencySymbol)}</small>`
+                                : nothing}
+                            </span>
+                          </div>
+                        `
+                      : nothing}
                 </div>
               `;
               })()

@@ -238,7 +238,9 @@ public class StatementService(
                 else if (isChargeback)
                 {
                     var chargebackAbs = Math.Abs(paymentAmount);
+                    var netBefore = netPaidOnInvoice;
                     netPaidOnInvoice -= chargebackAbs;
+                    var netAfter = netPaidOnInvoice;
 
                     if (payment.DateCreated >= periodStart && payment.DateCreated <= periodEnd)
                     {
@@ -251,6 +253,24 @@ public class StatementService(
                             Debit: chargebackAbs,
                             Credit: null
                         ));
+
+                        // Offset the charged-back portion against A/R so customer statements do not bill the customer
+                        // for bank-reversed dispute losses (matches Aging & Outstanding Balances).
+                        var disputeAdjustmentAmount = Math.Max(
+                            0m,
+                            Math.Min(netBefore, invoiceAmount) - Math.Max(0m, Math.Min(netAfter, invoiceAmount)));
+                        if (disputeAdjustmentAmount > 0m)
+                        {
+                            transactions.Add((
+                                Date: payment.DateCreated,
+                                SortOrder: 2,
+                                Type: "Dispute Adjustment",
+                                Reference: invoice.InvoiceNumber,
+                                Description: $"Dispute write-off adjustment for {invoice.InvoiceNumber}",
+                                Debit: null,
+                                Credit: disputeAdjustmentAmount
+                            ));
+                        }
                     }
                 }
                 else
@@ -789,7 +809,8 @@ public class StatementService(
 
     private static bool IsInvoiceSettledOrRefunded(PaymentStatusDetails paymentStatus, decimal invoiceTotal)
     {
-        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack)
+        if (paymentStatus.Status is InvoicePaymentStatus.Paid or InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack ||
+            paymentStatus.TotalChargedBack > 0m)
         {
             return true;
         }
@@ -1105,9 +1126,9 @@ public class StatementService(
                 let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                 let netPaid = totalPaid - totalRefunded - totalChargedBack
                 where (double)i.Total > eps &&
-                      (totalPaid - totalChargedBack) < (double)i.Total - eps &&
-                      !(totalRefunded > eps && netPaid <= eps) &&
-                      !(totalChargedBack > eps && netPaid <= eps)
+                      totalChargedBack <= eps &&
+                      totalPaid < (double)i.Total - eps &&
+                      !(totalRefunded > eps && netPaid <= eps)
                 select i;
 
             // Overdue filter (every outstanding invoice already has BalanceDue > 0)
@@ -1218,7 +1239,11 @@ public class StatementService(
         => dueDate.HasValue ? (int)(dueDate.Value.Date - now.Date).TotalDays : null;
 
     private static bool IsOverdue(Invoice invoice, PaymentStatusDetails paymentStatus, DateTime now)
-        => invoice.DueDate.HasValue && invoice.DueDate.Value < now && paymentStatus.BalanceDue > 0;
+        => invoice.DueDate.HasValue &&
+           invoice.DueDate.Value < now &&
+           paymentStatus.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
+           paymentStatus.TotalChargedBack <= 0m &&
+           paymentStatus.BalanceDue > 0;
 
     private OrderListItemDto MapOutstandingInvoice(Invoice invoice, PaymentStatusDetails paymentStatus, DateTime now)
     {

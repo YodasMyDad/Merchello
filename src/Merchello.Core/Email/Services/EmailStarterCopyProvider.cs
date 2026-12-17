@@ -118,6 +118,16 @@ public static class EmailStarterCopyProvider
                 FooterCopyExpression = "We're glad to have you with us!",
                 IncludeOrderSummary = false
             },
+            Constants.EmailTopics.CustomerMarketingConfirmation => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "Confirm Your Subscription to {{store.name}}",
+                BodyContent = "<p>Hi {{customer.firstName | there}},</p><p>Please confirm that you would like to receive marketing emails and updates from <strong>{{store.name}}</strong>.</p><p>If you did not request this subscription, you can safely ignore this email.</p>",
+                CtaLabelExpression = "Confirm Subscription",
+                CtaUrlExpression = "{{confirmationUrl}}",
+                FooterCopyExpression = "This confirmation link expires in 7 days. Questions? Contact {{store.email}}.",
+                IncludeOrderSummary = false
+            },
             Constants.EmailTopics.CheckoutAbandonedFirst
                 or Constants.EmailTopics.CheckoutAbandonedReminder
                 or Constants.EmailTopics.CheckoutAbandonedFinal

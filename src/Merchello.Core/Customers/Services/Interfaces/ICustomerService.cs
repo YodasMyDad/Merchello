@@ -1,6 +1,7 @@
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 
 namespace Merchello.Core.Customers.Services.Interfaces;
@@ -80,8 +81,20 @@ public interface ICustomerService
         Task.FromResult(new MarketingConsentConfirmationResult
         {
             Success = false,
+            Status = MarketingConsentConfirmationStatus.Invalid,
             Message = "Marketing confirmation is not supported by this implementation."
         });
+
+    /// <summary>
+    /// Re-issues a signed double-opt-in confirmation email for a customer currently in
+    /// <see cref="MarketingOptInLevel.PendingConfirmation"/>, superseding any previous confirmation links.
+    /// </summary>
+    Task<CrudResult<Customer>> ResendMarketingConfirmationAsync(Guid customerId, CancellationToken ct = default)
+    {
+        var result = new CrudResult<Customer>();
+        result.AddErrorMessage("Resending marketing confirmation is not supported by this implementation.");
+        return Task.FromResult(result);
+    }
 
     // =====================================================
     // Search & Query

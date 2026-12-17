@@ -3972,8 +3972,9 @@ public class InvoiceService(
                         let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
                         let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                         let netPaid = totalPaid - totalRefunded - totalChargedBack
-                        where (totalRefunded > eps && netPaid > eps) ||
-                              (totalRefunded <= eps && netPaid >= (double)i.Total - eps && !(totalChargedBack > eps && netPaid <= eps))
+                        where totalChargedBack <= eps &&
+                              ((totalRefunded > eps && netPaid > eps) ||
+                               (totalRefunded <= eps && netPaid >= (double)i.Total - eps))
                         select i,
                     InvoicePaymentStatusFilter.Unpaid =>
                         from i in query
@@ -3983,8 +3984,8 @@ public class InvoiceService(
                         let totalRefunded = (double?)pt.TotalRefunded ?? 0.0
                         let totalChargedBack = (double?)pt.TotalChargedBack ?? 0.0
                         let netPaid = totalPaid - totalRefunded - totalChargedBack
-                        where totalRefunded <= eps &&
-                              !(totalChargedBack > eps && netPaid <= eps) &&
+                        where totalChargedBack <= eps &&
+                              totalRefunded <= eps &&
                               netPaid < (double)i.Total - eps
                         select i,
                     _ => query

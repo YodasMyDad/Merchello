@@ -1123,4 +1123,117 @@ describe("Customer Account Portal (Phase 2 completion)", () => {
     expect(el.shadowRoot?.textContent).toContain("Update Return Tracking");
     expect(el.shadowRoot?.textContent).toContain("Cancellation reason: Decided to keep item");
   });
+
+  it("Phase 1 (P0-03): omits untouched acceptsMarketing during PendingConfirmation profile edit, shows persistent banner, and wires Resend + Cancel pending", async () => {
+    let lastProfilePutBody: Record<string, unknown> | null = null;
+    let resendCalls = 0;
+
+    const fetchMock = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/profile") && method === "GET") {
+        return new Response(
+          JSON.stringify(
+            makeProfile({
+              acceptsMarketing: false,
+              marketingOptInLevel: "PendingConfirmation",
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+
+      if (url.endsWith("/profile") && method === "PUT") {
+        lastProfilePutBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify(
+            makeProfile({
+              firstName: lastProfilePutBody.firstName ?? "Ada",
+              acceptsMarketing: false,
+              marketingOptInLevel: lastProfilePutBody.cancelPendingMarketingConfirmation
+                ? "Unknown"
+                : "PendingConfirmation",
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+
+      if (url.endsWith("/profile/resend-marketing-confirmation") && method === "POST") {
+        resendCalls++;
+        return new Response(
+          JSON.stringify(
+            makeProfile({
+              acceptsMarketing: false,
+              marketingOptInLevel: "PendingConfirmation",
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+
+      if (url.includes("/orders?page=")) {
+        return new Response(JSON.stringify({ orders: [], totalOrders: 0, page: 1 }), { status: 200 });
+      }
+
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-account-portal") as MerchelloAccountPortalElement;
+    document.body.appendChild(el);
+    await el.refresh();
+    await el.updateComplete;
+
+    // Switch to Profile tab
+    const profileTab = Array.from(el.shadowRoot?.querySelectorAll("button.tab") ?? []).find(
+      (b) => b.textContent?.trim() === "Profile",
+    ) as HTMLButtonElement | undefined;
+    expect(profileTab).toBeDefined();
+    profileTab!.click();
+    await el.updateComplete;
+
+    // Persistent pending marketing banner is shown
+    const banner = el.shadowRoot?.querySelector(".marketing-pending-banner");
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain("Marketing subscription pending confirmation");
+
+    // Edit firstName without touching marketing checkbox -> PUT /profile MUST NOT send acceptsMarketing
+    const firstNameInput = el.shadowRoot?.querySelector<HTMLInputElement>('form.form input[name="firstName"]');
+    expect(firstNameInput).not.toBeNull();
+    firstNameInput!.value = "Grace";
+    firstNameInput!.dispatchEvent(new Event("input"));
+    const form = el.shadowRoot?.querySelector<HTMLFormElement>("form.form");
+    form!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(lastProfilePutBody).not.toBeNull();
+    expect(lastProfilePutBody!.firstName).toBe("Grace");
+    expect("acceptsMarketing" in lastProfilePutBody!).toBe(false);
+
+    // Click Resend confirmation email
+    const resendBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Resend confirmation email"),
+    ) as HTMLButtonElement | undefined;
+    expect(resendBtn).toBeDefined();
+    resendBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(resendCalls).toBe(1);
+
+    // Click Cancel pending opt-in
+    const cancelBtn = Array.from(el.shadowRoot?.querySelectorAll("button") ?? []).find((b) =>
+      b.textContent?.includes("Cancel pending opt-in"),
+    ) as HTMLButtonElement | undefined;
+    expect(cancelBtn).toBeDefined();
+    cancelBtn!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    expect(lastProfilePutBody!.cancelPendingMarketingConfirmation).toBe(true);
+    expect(lastProfilePutBody!.acceptsMarketing).toBe(false);
+    expect(el.shadowRoot?.querySelector(".marketing-pending-banner")).toBeNull();
+  });
 });

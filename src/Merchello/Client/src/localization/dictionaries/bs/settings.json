@@ -672,7 +672,9 @@
     "vatPreviewTax": "Porez (%0%%):",
     "websiteUrlDescription": "Osnovni javni URL prodajnog mjesta. Ostavite prazno da biste automatski koristili trenutni URL prodavnice iz aktivnog zahtjeva.",
     "websiteUrlLabel": "URL web stranice",
-    "yourStoreNamePlaceholder": "Naziv vaše prodavnice"
+    "yourStoreNamePlaceholder": "Naziv vaše prodavnice",
+    "doubleOptInEmailNoticePrefix": "Dvostruka prijava zahtijeva omogućenu e-mail konfiguraciju za potvrdu marketinga kupca. Upravljajte i omogućite je u",
+    "doubleOptInWebsiteUrlWarning": "URL web stranice prodavnice je trenutno prazan (kartica Općenito). Konfigurišite apsolutni URL kako bi linkovi potvrde radili u e-mailovima kupaca."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođeni e-mail",

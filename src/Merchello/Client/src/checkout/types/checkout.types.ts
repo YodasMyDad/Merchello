@@ -514,6 +514,7 @@ export interface CheckoutStateDto {
   shippingSameAsBilling: boolean;
   email: string;
   acceptsMarketing: boolean;
+  requireMarketingDoubleOptIn?: boolean;
   currentStep: string;
   hasDigitalProducts: boolean;
   requiresShipping: boolean;
@@ -594,6 +595,7 @@ export interface CheckoutEngineState {
   hasCalculatedShipping: boolean;
   email: string;
   acceptsMarketing: boolean;
+  requireMarketingDoubleOptIn: boolean;
   shippingAddress: AddressDto;
   billingAddress: AddressDto;
   billingSameAsShipping: boolean;

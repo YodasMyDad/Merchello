@@ -23,8 +23,10 @@ import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { getActiveStoreId, MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import { getMarketingStatusMeta } from "@customers/utils/marketing-consent.utils.js";
 
 @customElement("merchello-customers-list")
 export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
@@ -38,6 +40,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _searchTerm = "";
   @state() private _pendingSearchTerm = "";
   @state() private _includeAnonymized = false;
+  @state() private _marketingStatus = "";
   @state() private _canWriteCustomers = false;
   @state() private _canReadOrders = false;
   @state() private _selectedCustomers: Set<string> = new Set();
@@ -117,6 +120,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
     if (this._searchTerm.trim()) {
       params.search = this._searchTerm.trim();
+    }
+
+    if (this._marketingStatus) {
+      params.marketingStatus = this._marketingStatus;
     }
 
     const { data, error } = await MerchelloApi.getCustomers(params);
@@ -354,7 +361,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderEmptyState(): unknown {
-    if (this._searchTerm.trim()) {
+    if (this._searchTerm.trim() || this._marketingStatus) {
       return html`
         <merchello-empty-state
           icon="icon-search"
@@ -404,6 +411,42 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             </uui-input>
           </div>
           <div class="header-actions">
+            <uui-select
+              class="marketing-filter-select"
+              label=${localizeTerm(this, "merchelloCustomers_marketingStatusFilterLabel", "Filter by marketing status")}
+              .options=${[
+                {
+                  name: localizeTerm(this, "merchelloCustomers_marketingStatusAll", "All marketing statuses"),
+                  value: "",
+                  selected: this._marketingStatus === "",
+                },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_marketingOptInConfirmed", "Confirmed opt-in"),
+                  value: "confirmed",
+                  selected: this._marketingStatus === "confirmed",
+                },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_marketingOptInSingle", "Single opt-in"),
+                  value: "single",
+                  selected: this._marketingStatus === "single",
+                },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_marketingOptInPending", "Pending confirmation"),
+                  value: "pending",
+                  selected: this._marketingStatus === "pending",
+                },
+                {
+                  name: localizeTerm(this, "merchelloCustomers_marketingStatusNotSubscribed", "Not subscribed"),
+                  value: "unsubscribed",
+                  selected: this._marketingStatus === "unsubscribed",
+                },
+              ]}
+              @change=${(e: Event) => {
+                this._marketingStatus = (e.target as HTMLSelectElement).value ?? "";
+                this._page = 1;
+                this._loadCustomers();
+              }}>
+            </uui-select>
             <merchello-bulk-actions-slot
               target="customers"
               .selectedIds=${Array.from(this._selectedCustomers)}
@@ -518,6 +561,12 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
               : nothing}
           </div>
         </uui-table-cell>
+        <uui-table-cell>
+          ${(() => {
+            const marketingMeta = getMarketingStatusMeta(this, customer);
+            return html`<span class="marketing-badge marketing-badge--${marketingMeta.variant}">${marketingMeta.label}</span>`;
+          })()}
+        </uui-table-cell>
         <uui-table-cell
           class="center"
           title=${localizeTerm(
@@ -581,6 +630,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             </uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
+            <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_marketingColumn", "Marketing")}</uui-table-head-cell>
             <uui-table-head-cell
               class="center"
               title=${localizeTerm(
@@ -636,6 +686,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -712,6 +763,40 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         font-weight: 600;
         background: var(--merchello-color-warning-status-background, #8a6500);
         color: #fff;
+      }
+
+      .marketing-filter-select {
+        min-width: 190px;
+      }
+
+      .marketing-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 12px;
+        font-size: 0.75rem;
+        font-weight: 600;
+      }
+
+      .marketing-badge--confirmed {
+        background: var(--uui-color-positive-standalone);
+        color: var(--uui-color-positive-contrast);
+      }
+
+      .marketing-badge--single {
+        background: color-mix(in srgb, var(--uui-color-positive) 16%, var(--uui-color-surface));
+        color: var(--uui-color-positive-emphasis, var(--uui-color-positive));
+        border: 1px solid color-mix(in srgb, var(--uui-color-positive) 35%, transparent);
+      }
+
+      .marketing-badge--pending {
+        background: var(--merchello-color-warning-status-background, #8a6500);
+        color: #fff;
+      }
+
+      .marketing-badge--unsubscribed {
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-text-alt);
+        border: 1px solid var(--uui-color-border);
       }
 
       .customer-name-link {

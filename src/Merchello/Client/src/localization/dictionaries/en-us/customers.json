@@ -24,6 +24,7 @@
     "anonymising": "Anonymizing...",
     "addressRequiredFieldsError": "Name, street address, city, ZIP / postal code, and country are required.",
     "selectRegion": "Select state / province",
-    "postalCode": "ZIP / Postal code"
+    "postalCode": "ZIP / Postal code",
+    "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe"
   }
 }

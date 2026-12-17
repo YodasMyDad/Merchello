@@ -62,6 +62,11 @@ public class CheckoutStateDto
     public bool AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// Whether the store requires marketing double opt-in confirmation via email.
+    /// </summary>
+    public bool RequireMarketingDoubleOptIn { get; set; }
+
+    /// <summary>
     /// Current checkout step name (e.g., "Information", "Shipping", "Payment").
     /// </summary>
     public string CurrentStep { get; set; } = "Information";

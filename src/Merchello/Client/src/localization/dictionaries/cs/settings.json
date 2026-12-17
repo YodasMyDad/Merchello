@@ -672,7 +672,9 @@
     "vatPreviewTax": "Daň (%0%%):",
     "websiteUrlDescription": "Veřejná základní URL obchodu. Ponechte prázdné pro automatické použití aktuální URL obchodu z aktivního požadavku.",
     "websiteUrlLabel": "URL webu",
-    "yourStoreNamePlaceholder": "Název vašeho obchodu"
+    "yourStoreNamePlaceholder": "Název vašeho obchodu",
+    "doubleOptInEmailNoticePrefix": "Dvojité přihlášení vyžaduje povolenou konfiguraci e-mailu pro potvrzení marketingu zákazníka. Spravujte a povolte ji v",
+    "doubleOptInWebsiteUrlWarning": "URL webu obchodu je aktuálně prázdné (karta Obecné). Nastavte absolutní adresu URL obchodu, aby potvrzovací odkazy v e-mailech fungovaly."
   },
   "merchelloEmail": {
     "addCustomEmail": "Přidat vlastní e-mail",

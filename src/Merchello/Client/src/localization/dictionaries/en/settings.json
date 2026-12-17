@@ -672,7 +672,9 @@
     "vatPreviewTax": "Tax (%0%%):",
     "websiteUrlDescription": "Public storefront base URL. Leave blank to automatically use the current store URL from the active request.",
     "websiteUrlLabel": "Website URL",
-    "yourStoreNamePlaceholder": "Your Store Name"
+    "yourStoreNamePlaceholder": "Your Store Name",
+    "doubleOptInEmailNoticePrefix": "Double opt-in requires an enabled Customer Marketing Confirmation email configuration. Manage and enable it in",
+    "doubleOptInWebsiteUrlWarning": "Store Website URL is currently blank (General tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails."
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

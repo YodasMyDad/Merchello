@@ -672,7 +672,9 @@
     "vatPreviewTax": "Taxe (%0%%) :",
     "websiteUrlDescription": "URL de base publique de la vitrine. Laissez vide pour utiliser automatiquement l'URL actuelle de la boutique issue de la requête active.",
     "websiteUrlLabel": "URL du site web",
-    "yourStoreNamePlaceholder": "Nom de votre boutique"
+    "yourStoreNamePlaceholder": "Nom de votre boutique",
+    "doubleOptInEmailNoticePrefix": "Le double opt-in nécessite une configuration d'e-mail Confirmation marketing client activée. Gérez-la et activez-la dans",
+    "doubleOptInWebsiteUrlWarning": "L'URL du site de la boutique est actuellement vide (onglet Général). Configurez une URL absolue afin que les liens de confirmation fonctionnent dans les e-mails clients."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ajouter un e-mail personnalisé",

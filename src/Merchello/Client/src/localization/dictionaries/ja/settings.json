@@ -672,7 +672,9 @@
     "vatPreviewTax": "税（%0%%）:",
     "websiteUrlDescription": "公開ストアフロントのベース URL です。空欄にすると、アクティブなリクエストから現在のストア URL を自動的に使用します。",
     "websiteUrlLabel": "ウェブサイト URL",
-    "yourStoreNamePlaceholder": "ストア名"
+    "yourStoreNamePlaceholder": "ストア名",
+    "doubleOptInEmailNoticePrefix": "ダブルオプトインには「顧客マーケティング確認」メール設定の有効化が必要です。管理と有効化は次で行えます：",
+    "doubleOptInWebsiteUrlWarning": "ストアのウェブサイトURLが現在空白です（一般タブ）。確認リンクが顧客メールで正しく機能するよう絶対URLを設定してください。"
   },
   "merchelloEmail": {
     "addCustomEmail": "カスタムメールを追加",

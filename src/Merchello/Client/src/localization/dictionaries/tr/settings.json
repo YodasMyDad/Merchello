@@ -672,7 +672,9 @@
     "vatPreviewTax": "Vergi (%0%%):",
     "websiteUrlDescription": "Herkese açık mağaza vitrini temel URL'si. Etkin istekteki geçerli mağaza URL'sini otomatik kullanmak için boş bırakın.",
     "websiteUrlLabel": "Web Sitesi URL",
-    "yourStoreNamePlaceholder": "Mağazanızın Adı"
+    "yourStoreNamePlaceholder": "Mağazanızın Adı",
+    "doubleOptInEmailNoticePrefix": "Çift onay, etkinleştirilmiş bir Müşteri Pazarlama Onayı e-posta yapılandırması gerektirir. Şuradan yönetip etkinleştirin:",
+    "doubleOptInWebsiteUrlWarning": "Mağaza Web Sitesi URL'si şu anda boş (Genel sekmesi). Çift onay bağlantılarının müşteri e-postalarında çalışması için tam bir mağaza URL'si yapılandırın."
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

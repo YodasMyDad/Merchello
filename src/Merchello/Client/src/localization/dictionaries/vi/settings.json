@@ -672,7 +672,9 @@
     "vatPreviewTax": "Thuế (%0%%):",
     "websiteUrlDescription": "URL gốc công khai của trang bán hàng. Để trống để tự động sử dụng URL cửa hàng hiện tại từ yêu cầu đang hoạt động.",
     "websiteUrlLabel": "URL trang web",
-    "yourStoreNamePlaceholder": "Tên cửa hàng của bạn"
+    "yourStoreNamePlaceholder": "Tên cửa hàng của bạn",
+    "doubleOptInEmailNoticePrefix": "Xác nhận hai bước yêu cầu bật cấu hình email Xác nhận tiếp thị khách hàng. Quản lý và bật cấu hình này tại",
+    "doubleOptInWebsiteUrlWarning": "URL trang web cửa hàng hiện đang trống (tab Chung). Hãy cấu hình URL tuyệt đối để liên kết xác nhận hoạt động trong email gửi khách hàng."
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",

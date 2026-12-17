@@ -104,6 +104,40 @@ public class CustomerAccountApiController(
         return Ok(result.ResultObject);
     }
 
+    [HttpPost("profile/resend-marketing-confirmation")]
+    [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> ResendMarketingConfirmation(CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null)
+        {
+            return Unauthorized(new { error = "Sign in required." });
+        }
+
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
+        var rateLimited = CheckMutationRateLimit(customer.Id, "marketing-confirm-resend", 5, TimeSpan.FromMinutes(5));
+        if (rateLimited != null)
+        {
+            return rateLimited;
+        }
+
+        var result = await customerService.ResendMarketingConfirmationAsync(customer.Id, ct);
+        if (!result.Success)
+        {
+            return BadRequest(new { error = result.Messages.FirstOrDefault()?.Message ?? "Unable to resend confirmation email." });
+        }
+
+        var profile = await customerAccountService.GetProfileAsync(customer.Id, ct);
+        return profile == null ? NotFound() : Ok(profile);
+    }
+
     [HttpGet("orders")]
     [ProducesResponseType<CustomerOrderHistoryDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

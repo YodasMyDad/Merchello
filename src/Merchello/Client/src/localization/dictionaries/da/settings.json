@@ -672,7 +672,9 @@
     "vatPreviewTax": "Moms (%0%%):",
     "websiteUrlDescription": "Offentlig basis-URL til webshoppen. Lad feltet stå tomt for automatisk at bruge den aktuelle butiks-URL fra forespørgslen.",
     "websiteUrlLabel": "Website-URL",
-    "yourStoreNamePlaceholder": "Dit butiksnavn"
+    "yourStoreNamePlaceholder": "Dit butiksnavn",
+    "doubleOptInEmailNoticePrefix": "Dobbelt opt-in kræver en aktiveret e-mailkonfiguration for kundemarkedsføringsbekræftelse. Administrer og aktiver den under",
+    "doubleOptInWebsiteUrlWarning": "Butikkens webadresse er i øjeblikket tom (fanen Generelt). Konfigurer en absolut webadresse, så bekræftelseslinks fungerer i kunde-e-mails."
   },
   "merchelloEmail": {
     "addCustomEmail": "Tilføj brugerdefineret e-mail",

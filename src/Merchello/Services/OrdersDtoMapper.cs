@@ -106,6 +106,7 @@ public class OrdersDtoMapper(
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
                         paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
+                        paymentDetails.TotalChargedBack <= 0m &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             SourceType = invoice.Source?.Type,
@@ -216,6 +217,36 @@ public class OrdersDtoMapper(
             }
         }
 
+        var isSettledOrInactive = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack || invoice.IsCancelled;
+        var balanceStatus = isSettledOrInactive
+            ? (invoice.IsCancelled
+                ? "Cancelled"
+                : paymentDetails.Status == InvoicePaymentStatus.ChargedBack
+                    ? Constants.StatusLabels.Payment.ChargedBack
+                    : "Refunded")
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "Underpaid",
+                (_, > 0) => "Overpaid",
+                _ => "Balanced"
+            };
+        var balanceStatusCssClass = isSettledOrInactive
+            ? "balanced"
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "underpaid",
+                (_, > 0) => "overpaid",
+                _ => "balanced"
+            };
+        var balanceStatusLabel = isSettledOrInactive
+            ? ""
+            : (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
+            {
+                ( > 0, _) => "Balance Due",
+                (_, > 0) => "Credit Due",
+                _ => ""
+            };
+
         return new OrderDetailDto
         {
             Id = invoice.Id,
@@ -246,29 +277,17 @@ public class OrdersDtoMapper(
             TotalInStoreCurrency = invoice.TotalInStoreCurrency,
             AmountPaid = paymentDetails.NetPayment,
             TotalRefunded = paymentDetails.TotalRefunded,
+            TotalChargedBack = paymentDetails.TotalChargedBack,
+            TotalChargedBackInStoreCurrency = paymentDetails.TotalChargedBackInStoreCurrency,
+            HasActiveDispute = paymentDetails.HasActiveDispute,
             BalanceDue = paymentDetails.BalanceDue,
             AmountPaidInStoreCurrency = paymentDetails.NetPaymentInStoreCurrency,
             BalanceDueInStoreCurrency = paymentDetails.BalanceDueInStoreCurrency,
             CreditDue = paymentDetails.CreditDue,
             CreditDueInStoreCurrency = paymentDetails.CreditDueInStoreCurrency,
-            BalanceStatus = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Underpaid",
-                (_, > 0) => "Overpaid",
-                _ => "Balanced"
-            },
-            BalanceStatusCssClass = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "underpaid",
-                (_, > 0) => "overpaid",
-                _ => "balanced"
-            },
-            BalanceStatusLabel = (paymentDetails.BalanceDue, paymentDetails.CreditDue) switch
-            {
-                ( > 0, _) => "Balance Due",
-                (_, > 0) => "Credit Due",
-                _ => ""
-            },
+            BalanceStatus = balanceStatus,
+            BalanceStatusCssClass = balanceStatusCssClass,
+            BalanceStatusLabel = balanceStatusLabel,
             PaymentStatus = paymentDetails.Status,
             PaymentStatusDisplay = paymentDetails.StatusDisplay,
             PaymentStatusCssClass = paymentDetails.Status.GetPaymentStatusCssClass(),
@@ -299,6 +318,7 @@ public class OrdersDtoMapper(
                         invoice.DueDate.HasValue &&
                         invoice.DueDate.Value < DateTime.UtcNow &&
                         paymentDetails.Status is not (InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack) &&
+                        paymentDetails.TotalChargedBack <= 0m &&
                         paymentDetails.BalanceDue > 0,
             DaysUntilDue = invoice.DueDate.HasValue ? (int)(invoice.DueDate.Value.Date - DateTime.UtcNow.Date).TotalDays : null,
             Source = invoice.Source != null ? new InvoiceSourceDto

@@ -1564,22 +1564,49 @@ public class StripePaymentProvider(
             // Extract event ID, transaction/payment intent ID, invoiceId, and amount if present
             string? eventId = root.TryGetProperty("id", out var eventIdProp) ? eventIdProp.GetString() : null;
             string? transactionId = null;
+            string? disputeId = null;
+            string? originalTransactionId = null;
+            string? currencyCode = null;
+            string? disputeStatus = null;
+            string? disputeReason = null;
             Guid? invoiceId = null;
             decimal? amount = null;
 
             if (root.TryGetProperty("data", out var data) &&
                 data.TryGetProperty("object", out var obj))
             {
+                if (obj.TryGetProperty("id", out var rawIdProp) && rawIdProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    disputeId = rawIdProp.GetString();
+                }
+
                 if (obj.TryGetProperty("payment_intent", out var piProp) && piProp.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
                     transactionId = piProp.GetString();
+                    originalTransactionId = transactionId;
                 }
-                else if (obj.TryGetProperty("id", out var idProp))
+                else if (obj.TryGetProperty("charge", out var chargeProp) && chargeProp.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
-                    transactionId = idProp.GetString();
+                    originalTransactionId = chargeProp.GetString();
+                    transactionId = disputeId ?? originalTransactionId;
+                }
+                else if (disputeId != null)
+                {
+                    transactionId = disputeId;
                 }
 
                 string? currency = obj.TryGetProperty("currency", out var currProp) ? currProp.GetString() : "usd";
+                currencyCode = string.IsNullOrWhiteSpace(currency) ? null : currency.Trim().ToUpperInvariant();
+                if (obj.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    disputeStatus = statusProp.GetString();
+                }
+
+                if (obj.TryGetProperty("reason", out var reasonProp) && reasonProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    disputeReason = reasonProp.GetString();
+                }
+
                 if (obj.TryGetProperty("amount_total", out var amountTotalProp) && amountTotalProp.TryGetInt64(out var totalMinor))
                 {
                     amount = ConvertFromStripeAmount(totalMinor, currency);
@@ -1661,6 +1688,32 @@ public class StripePaymentProvider(
                         TrialEndsAtUtc = trialEndsAt
                     };
                 }
+            }
+
+            if (merchelloEventType is WebhookEventType.DisputeOpened or WebhookEventType.DisputeResolved)
+            {
+                string? disputeOutcome = null;
+                if (merchelloEventType == WebhookEventType.DisputeResolved)
+                {
+                    disputeOutcome = disputeStatus?.Trim().ToLowerInvariant() switch
+                    {
+                        "won" or "warning_closed" => "won",
+                        "lost" => "lost",
+                        null or "" => "lost",
+                        var other => other
+                    };
+                }
+
+                return WebhookProcessingResult.Successful(
+                    eventType: merchelloEventType,
+                    transactionId: disputeId ?? transactionId,
+                    invoiceId: invoiceId,
+                    amount: amount,
+                    eventId: eventId,
+                    currencyCode: currencyCode,
+                    originalTransactionId: originalTransactionId ?? transactionId,
+                    reason: disputeReason,
+                    disputeOutcome: disputeOutcome);
             }
 
             return WebhookProcessingResult.Successful(
@@ -2379,8 +2432,13 @@ public class StripePaymentProvider(
             "payment_intent.succeeded" => GeneratePaymentIntentPayload(transactionId, invoiceId, amount, currency, "succeeded"),
             "payment_intent.payment_failed" => GeneratePaymentIntentPayload(transactionId, invoiceId, amount, currency, "requires_payment_method"),
             "charge.refunded" => GenerateChargeRefundedPayload(transactionId, amount, currency),
-            "charge.dispute.created" => GenerateDisputePayload(transactionId, amount, currency, "needs_response"),
-            "charge.dispute.closed" => GenerateDisputePayload(transactionId, amount, currency, "won"),
+            "charge.dispute.created" => GenerateDisputePayload(transactionId, invoiceId, amount, currency, "needs_response"),
+            "charge.dispute.closed" => GenerateDisputePayload(
+                transactionId,
+                invoiceId,
+                amount,
+                currency,
+                string.IsNullOrWhiteSpace(parameters.DisputeOutcome) ? "lost" : parameters.DisputeOutcome.Trim().ToLowerInvariant()),
             _ => GeneratePaymentIntentPayload(transactionId, invoiceId, amount, currency, "succeeded")
         };
 
@@ -2492,7 +2550,7 @@ public class StripePaymentProvider(
             """;
     }
 
-    private static string GenerateDisputePayload(string transactionId, long amount, string currency, string status)
+    private static string GenerateDisputePayload(string transactionId, Guid invoiceId, long amount, string currency, string status)
     {
         var disputeId = $"dp_test_{Guid.NewGuid():N}";
         var chargeId = $"ch_test_{Guid.NewGuid():N}";
@@ -2503,6 +2561,10 @@ public class StripePaymentProvider(
                 "amount": {{amount}},
                 "charge": "{{chargeId}}",
                 "currency": "{{currency}}",
+                "metadata": {
+                    "invoiceId": "{{invoiceId}}",
+                    "source": "merchello"
+                },
                 "payment_intent": "{{transactionId}}",
                 "reason": "fraudulent",
                 "status": "{{status}}",

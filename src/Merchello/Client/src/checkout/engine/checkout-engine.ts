@@ -330,6 +330,7 @@ export class CheckoutEngine extends EventTarget {
       hasCalculatedShipping: (dto.shippingGroups ?? []).length > 0 || !requiresShipping,
       email: dto.memberEmail || dto.email || "",
       acceptsMarketing: dto.acceptsMarketing ?? false,
+      requireMarketingDoubleOptIn: Boolean(dto.requireMarketingDoubleOptIn),
       shippingAddress,
       billingAddress,
       billingSameAsShipping: !requiresShipping ? false : dto.shippingSameAsBilling !== false,
@@ -2974,6 +2975,8 @@ export class CheckoutEngine extends EventTarget {
         isDigitalOnly: dto.isDigitalOnly,
         hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
         isBillingPhoneRequired: dto.billingPhoneRequired,
+        requireMarketingDoubleOptIn:
+          dto.requireMarketingDoubleOptIn ?? this._state.requireMarketingDoubleOptIn,
         isSimpleMode: dto.isSimpleMode,
         currencyDecimalPlaces: dto.currencyDecimalPlaces,
         paymentMethods: standardMethods,

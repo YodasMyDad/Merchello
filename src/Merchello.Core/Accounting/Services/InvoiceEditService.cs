@@ -3313,17 +3313,19 @@ public class InvoiceEditService(
         var netPayment = currencyService.Round(totalPaid - totalRefunded - totalChargedBack, currencyCode);
         var balanceDue = Math.Max(0m, currencyService.Round(invoiceTotal - netPayment, currencyCode));
         var creditDue = Math.Max(0m, currencyService.Round(netPayment - invoiceTotal, currencyCode));
-        var status = totalChargedBack > 0m && netPayment <= 0m
+        var status = totalChargedBack > 0m
             ? InvoicePaymentStatus.ChargedBack
             : netPayment <= 0m && totalRefunded > 0m
                 ? InvoicePaymentStatus.Refunded
-                : netPayment >= invoiceTotal && invoiceTotal > 0m
-                    ? InvoicePaymentStatus.Paid
-                    : netPayment > 0m
-                        ? InvoicePaymentStatus.PartiallyPaid
-                        : totalAuthorized > 0m
-                            ? InvoicePaymentStatus.Authorized
-                            : InvoicePaymentStatus.Unpaid;
+                : totalRefunded > 0m && netPayment < totalPaid
+                    ? InvoicePaymentStatus.PartiallyRefunded
+                    : netPayment >= invoiceTotal && invoiceTotal > 0m
+                        ? InvoicePaymentStatus.Paid
+                        : netPayment > 0m
+                            ? InvoicePaymentStatus.PartiallyPaid
+                            : totalAuthorized > 0m
+                                ? InvoicePaymentStatus.Authorized
+                                : InvoicePaymentStatus.Unpaid;
 
         return new PaymentStatusDetails
         {

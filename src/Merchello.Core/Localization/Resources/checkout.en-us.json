@@ -58,5 +58,8 @@
   "account.returnCancelledByCustomer": "Canceled by customer",
   "account.returnStatusCancelled": "Canceled",
   "checkout.noSubscriptionPaymentMethodsAvailable": "No subscription-capable payment methods are currently available for your cart. Please contact support.",
-  "account.subscriptionCancelledImmediate": "Subscription canceled."
+  "account.subscriptionCancelledImmediate": "Subscription canceled.",
+  "checkout.recoveryUnsubscribePrompt": "Click the button below to stop receiving abandoned-cart reminder emails.",
+  "checkout.recoveryUnsubscribedMessage": "You have been unsubscribed from cart reminder emails.",
+  "account.pendingOptInCancelled": "Pending marketing subscription canceled."
 }

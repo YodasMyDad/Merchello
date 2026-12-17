@@ -105,6 +105,12 @@ public class UpdateCustomerParameters
     public bool HonorDoubleOptIn { get; set; }
 
     /// <summary>
+    /// When true, explicitly cancels a pending marketing double-opt-in confirmation and resets
+    /// <see cref="MarketingOptInLevel"/> to <see cref="MarketingOptInLevel.Unknown"/>.
+    /// </summary>
+    public bool CancelPendingMarketingConfirmation { get; set; }
+
+    /// <summary>
     /// Whether this customer can order on account with payment terms. Null = unchanged.
     /// </summary>
     public bool? HasAccountTerms { get; set; }

@@ -41,7 +41,10 @@
     "statementAgeingInfoWithCurrency": "The statement includes an aging summary showing current and overdue amounts denominated in %0% (or store currency for mixed-currency accounts).",
     "methodCheque": "Check",
     "referenceNumberPlaceholder": "Check number, bank transfer reference, etc.",
-    "catalogueMultiCurrencyPricingNote": "Catalog prices are shown in %0% and will be converted to %1% at the locked order rate."
+    "catalogueMultiCurrencyPricingNote": "Catalog prices are shown in %0% and will be converted to %1% at the locked order rate.",
+    "disputeReasonSubscriptionCancelled": "Subscription canceled",
+    "disputeReasonUnrecognised": "Unrecognized",
+    "disputeReasonUnauthorised": "Unauthorized"
   },
   "merchelloDraftOrders": {
     "draftCancelled": "Draft canceled",

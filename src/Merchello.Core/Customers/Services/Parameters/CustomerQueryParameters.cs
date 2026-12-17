@@ -29,4 +29,9 @@ public class CustomerQueryParameters
     /// Whether to include GDPR-anonymized customer stubs in results. Defaults to <see langword="false"/>.
     /// </summary>
     public bool IncludeAnonymized { get; set; }
+
+    /// <summary>
+    /// Optional marketing consent filter ("subscribed", "confirmed", "single", "pending", "unsubscribed").
+    /// </summary>
+    public string? MarketingStatus { get; set; }
 }

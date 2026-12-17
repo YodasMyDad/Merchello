@@ -672,7 +672,9 @@
     "vatPreviewTax": "Podatek (%0%%):",
     "websiteUrlDescription": "Publiczny bazowy URL witryny sklepu. Pozostaw puste, aby automatycznie używać bieżącego URL sklepu z aktywnego żądania.",
     "websiteUrlLabel": "URL witryny",
-    "yourStoreNamePlaceholder": "Nazwa Twojego sklepu"
+    "yourStoreNamePlaceholder": "Nazwa Twojego sklepu",
+    "doubleOptInEmailNoticePrefix": "Double opt-in wymaga włączonej konfiguracji e-maila potwierdzenia marketingu klienta. Zarządzaj nią i włącz ją w",
+    "doubleOptInWebsiteUrlWarning": "Adres URL strony sklepu jest obecnie pusty (zakładka Ogólne). Skonfiguruj pełny adres URL sklepu, aby linki potwierdzające działały w e-mailach klientów."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj własny e-mail",

@@ -122,58 +122,9 @@ public class MerchelloCheckoutController(
             return "/";
         }
 
-        // Only point back to "/{prefix}/" when an Umbraco content root actually exists at that prefix.
-        // Host-agnostic path-prefix stores (e.g. "/eu" without a dedicated Umbraco root) fall back to "/"
-        // so empty-basket redirects and "Return to Store" links never 404.
-        if (HasUmbracoRootForPrefix(prefix))
-        {
-            return $"{prefix}/";
-        }
-
-        return "/";
-    }
-
-    private bool HasUmbracoRootForPrefix(string normalizedPrefix)
-    {
-        var umbracoContext = UmbracoContext;
-        if (umbracoContext == null)
-        {
-            return false;
-        }
-
-        if (HttpContext?.Items.TryGetValue(StoreRoutingHelper.StashedRootKeyItemKey, out var rootObj) == true &&
-            rootObj is Guid rootKey &&
-            rootKey != Guid.Empty &&
-            umbracoContext.Content?.GetById(rootKey) != null)
-        {
-            return true;
-        }
-
-        var domains = umbracoContext.Domains?.GetAll(includeWildcards: false);
-        if (domains != null)
-        {
-            foreach (var domain in domains)
-            {
-                var domainPath = domain.Name;
-                if (Uri.TryCreate(domainPath, UriKind.Absolute, out var uri))
-                {
-                    domainPath = uri.AbsolutePath;
-                }
-                else if (domainPath.Contains('/'))
-                {
-                    var slashIndex = domainPath.IndexOf('/');
-                    domainPath = domainPath[slashIndex..];
-                }
-
-                var domainPrefix = StoreRoutingHelper.NormalizePathPrefix(domainPath);
-                if (string.Equals(domainPrefix, normalizedPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return StoreRoutingHelper.HasUmbracoRootForPrefix(HttpContext, UmbracoContext, prefix)
+            ? $"{prefix}/"
+            : "/";
     }
     private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
     private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);

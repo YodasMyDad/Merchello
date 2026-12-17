@@ -672,7 +672,9 @@
     "vatPreviewTax": "Moms (%0%%):",
     "websiteUrlDescription": "Publik bas-URL för skyltfönstret. Lämna tomt för att automatiskt använda den aktuella butikens URL från den aktiva begäran.",
     "websiteUrlLabel": "Webbplatsens URL",
-    "yourStoreNamePlaceholder": "Ditt butiksnamn"
+    "yourStoreNamePlaceholder": "Ditt butiksnamn",
+    "doubleOptInEmailNoticePrefix": "Dubbel opt-in kräver en aktiverad e-postkonfiguration för kundmarknadsföringsbekräftelse. Hantera och aktivera den under",
+    "doubleOptInWebsiteUrlWarning": "Butikens webbplats-URL är för närvarande tom (fliken Allmänt). Konfigurera en absolut URL så att bekräftelselänkar fungerar i kundmejl."
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

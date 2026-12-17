@@ -64,6 +64,11 @@ public class UpdateCustomerDto
     public bool? AcceptsMarketing { get; set; }
 
     /// <summary>
+    /// When true, explicitly cancels a pending marketing double-opt-in confirmation.
+    /// </summary>
+    public bool? CancelPendingMarketingConfirmation { get; set; }
+
+    /// <summary>
     /// Whether this customer can order on account with payment terms. Null = unchanged.
     /// </summary>
     public bool? HasAccountTerms { get; set; }

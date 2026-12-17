@@ -486,4 +486,37 @@ describe("Light-DOM Lit Checkout Components", () => {
     expect(leftColumn?.classList.contains("pb-32")).toBe(true);
     expect(leftColumn?.classList.contains("lg:pb-10")).toBe(true);
   });
+
+  it("Phase 1 (P2-04): merchello-contact-section renders accessible double opt-in hint when enabled and checked", async () => {
+    const engine = new CheckoutEngine(
+      makePayload({ requireMarketingDoubleOptIn: true, acceptsMarketing: false }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+    await import("./components/merchello-contact-section.js");
+    const el = document.createElement("merchello-contact-section") as HTMLElement & {
+      engine: CheckoutEngine;
+      updateComplete: Promise<boolean>;
+      requestUpdate?: () => void;
+    };
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    const checkbox = el.querySelector<HTMLInputElement>("#checkout-accepts-marketing");
+    expect(checkbox).not.toBeNull();
+    expect(el.querySelector("#checkout-marketing-double-optin-hint")).toBeNull();
+    expect(checkbox?.getAttribute("aria-describedby")).toBeNull();
+
+    // Check the marketing box
+    checkbox!.checked = true;
+    checkbox!.dispatchEvent(new Event("change"));
+    el.requestUpdate?.();
+    await el.updateComplete;
+
+    const hint = el.querySelector<HTMLElement>("#checkout-marketing-double-optin-hint");
+    expect(hint).not.toBeNull();
+    expect(hint?.textContent).toContain("confirmation link");
+    expect(checkbox?.getAttribute("aria-describedby")).toBe("checkout-marketing-double-optin-hint");
+  });
 });

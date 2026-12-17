@@ -62,8 +62,12 @@ export interface PaymentDto {
   riskLevel?: string | null;
   /** Child refund payments (if any) */
   refunds?: PaymentDto[];
-  /** Calculated refundable amount (original amount minus existing refunds) */
+  /** Calculated refundable amount (original amount minus existing refunds and lost chargebacks) */
   refundableAmount: number;
+  /** Total amount already refunded on this payment (excludes lost chargebacks) */
+  refundedAmount?: number;
+  /** Total amount reversed via lost chargebacks on this payment (excludes merchant refunds) */
+  chargedBackAmount?: number;
   /** Whether the payment can be refunded via the original provider */
   canRefundViaProvider: boolean;
   /** Reason why provider refund is not available (when canRefundViaProvider is false) */
@@ -363,6 +367,9 @@ export interface OrderDetailDto {
   totalInStoreCurrency?: number | null;
   amountPaid: number;
   totalRefunded?: number;
+  totalChargedBack?: number;
+  totalChargedBackInStoreCurrency?: number | null;
+  hasActiveDispute?: boolean;
   balanceDue: number;
   amountPaidInStoreCurrency?: number | null;
   balanceDueInStoreCurrency?: number | null;

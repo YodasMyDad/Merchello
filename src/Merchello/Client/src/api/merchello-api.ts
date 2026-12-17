@@ -2989,6 +2989,10 @@ export const MerchelloApi = {
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
 
+  /** Re-send marketing double-opt-in confirmation email for a pending customer */
+  resendMarketingConfirmation: (id: string) =>
+    apiPost<CustomerListItemDto>(`customers/${id}/resend-marketing-confirmation`, {}),
+
   /** Permanently delete a customer with zero financial or legal history */
   deleteCustomer: (id: string) => apiDelete(`customers/${id}`),
 

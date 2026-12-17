@@ -6,6 +6,8 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Models;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Dtos;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
@@ -38,7 +40,8 @@ public class OrderConfirmationService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IProductService? productService = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    ISubscriptionService? subscriptionService = null) : IOrderConfirmationService
+    ISubscriptionService? subscriptionService = null,
+    ICustomerService? customerService = null) : IOrderConfirmationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -302,6 +305,18 @@ public class OrderConfirmationService(
 
         var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveInvoiceShippingPricesIncludeTax(invoice, effectiveSettings);
 
+        var marketingConfirmationPending = false;
+        if (customerService != null && invoice.CustomerId != Guid.Empty)
+        {
+            var customer = await customerService.GetByIdAsync(invoice.CustomerId, cancellationToken);
+            marketingConfirmationPending = customer is
+            {
+                IsAnonymized: false,
+                AcceptsMarketing: false,
+                MarketingOptInLevel: MarketingOptInLevel.PendingConfirmation
+            };
+        }
+
         return new OrderConfirmationDto
         {
             InvoiceId = invoice.Id,
@@ -361,7 +376,8 @@ public class OrderConfirmationService(
             CancellationReason = invoice.CancellationReason,
             IsRefunded = isRefunded,
             AppliedDiscountCodes = appliedDiscountCodes,
-            Subscriptions = subscriptions
+            Subscriptions = subscriptions,
+            MarketingConfirmationPending = marketingConfirmationPending
         };
     }
 
@@ -419,7 +435,7 @@ public class OrderConfirmationService(
             .Sum(p => p.Amount) ?? 0m;
 
         var netPaid = totalPaid - totalRefunded - totalChargedBack;
-        if (totalChargedBack > 0m && netPaid <= 0m)
+        if (totalChargedBack > 0m)
         {
             return InvoicePaymentStatus.ChargedBack;
         }

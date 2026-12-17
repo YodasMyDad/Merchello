@@ -112,6 +112,7 @@ export interface CustomerListParams {
   page?: number;
   pageSize?: number;
   includeAnonymized?: boolean;
+  marketingStatus?: string;
 }
 
 // Create customer DTO
@@ -128,6 +129,8 @@ export interface CreateCustomerDto {
   tags?: string[];
   isFlagged?: boolean;
   acceptsMarketing?: boolean;
+  /** When true, explicitly cancels a pending double-opt-in marketing confirmation */
+  cancelPendingMarketingConfirmation?: boolean;
   hasAccountTerms?: boolean;
   paymentTermsDays?: number | null;
   creditLimit?: number | null;
@@ -150,6 +153,8 @@ export interface UpdateCustomerDto {
   tags?: string[];
   isFlagged?: boolean;
   acceptsMarketing?: boolean;
+  /** When true, explicitly cancels a pending double-opt-in marketing confirmation */
+  cancelPendingMarketingConfirmation?: boolean;
   /** Whether this customer can order on account with payment terms */
   hasAccountTerms?: boolean;
   /** Payment terms in days (e.g., 30 for Net 30) */

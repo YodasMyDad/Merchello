@@ -100,13 +100,15 @@ public class CustomerAccountService(
             return result;
         }
 
+        var hasMarketingChange = dto.AcceptsMarketing.HasValue || dto.CancelPendingMarketingConfirmation == true;
         var updateResult = await customerService.UpdateAsync(new UpdateCustomerParameters
         {
             Id = customerId,
             FirstName = dto.FirstName ?? existing.FirstName,
             LastName = dto.LastName ?? existing.LastName,
             AcceptsMarketing = dto.AcceptsMarketing,
-            MarketingConsentSource = dto.AcceptsMarketing.HasValue
+            CancelPendingMarketingConfirmation = dto.CancelPendingMarketingConfirmation ?? false,
+            MarketingConsentSource = hasMarketingChange
                 ? Constants.MarketingConsentSources.AccountPortal
                 : null,
             HonorDoubleOptIn = dto.AcceptsMarketing == true

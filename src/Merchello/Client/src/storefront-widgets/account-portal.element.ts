@@ -571,6 +571,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _firstName = "";
   @state() private _lastName = "";
   @state() private _acceptsMarketing = false;
+  @state() private _initialAcceptsMarketing = false;
 
   // Password change fields
   @state() private _currentPassword = "";
@@ -855,6 +856,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._firstName = profile.firstName ?? "";
       this._lastName = profile.lastName ?? "";
       this._acceptsMarketing = profile.acceptsMarketing;
+      this._initialAcceptsMarketing = profile.acceptsMarketing;
 
       await Promise.all([
         this._loadOrders(controller.signal, requestId, 1, false),
@@ -2064,6 +2066,93 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._statusMessage = "";
     this._errorMessage = "";
     try {
+      const payload: { firstName: string; lastName: string; acceptsMarketing?: boolean } = {
+        firstName: this._firstName.trim(),
+        lastName: this._lastName.trim(),
+      };
+      if (this._acceptsMarketing !== this._initialAcceptsMarketing) {
+        payload.acceptsMarketing = this._acceptsMarketing;
+      }
+      const res = await fetch(
+        this._url("/profile"),
+        this._buildRequestInit({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage = errData.error ?? errData.message ?? this._t("account.profileUpdateError", "Unable to update profile.");
+        return;
+      }
+      this._profile = (await res.json()) as PortalProfile;
+      this._acceptsMarketing = this._profile.acceptsMarketing;
+      this._initialAcceptsMarketing = this._profile.acceptsMarketing;
+      const isPendingMarketingConfirmation =
+        this._profile.marketingOptInLevel === 30 ||
+        this._profile.marketingOptInLevel === "PendingConfirmation";
+      this._statusMessage = isPendingMarketingConfirmation
+        ? this._t(
+            "account.marketingConfirmationPending",
+            "Profile updated. Please check your email to confirm your marketing subscription.",
+          )
+        : this._t("account.profileUpdated", "Profile updated.");
+    } catch {
+      this._errorMessage = this._t("account.profileUpdateNetworkError", "Network error updating profile.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _resendMarketingConfirmation(): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = "resend-marketing-confirmation";
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url("/profile/resend-marketing-confirmation"),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      );
+      if (this._handleUnauthorized(res)) {
+        return;
+      }
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ??
+          errData.message ??
+          this._t("account.confirmationEmailResendError", "Unable to resend confirmation email.");
+        return;
+      }
+      this._profile = (await res.json()) as PortalProfile;
+      this._acceptsMarketing = this._profile.acceptsMarketing;
+      this._initialAcceptsMarketing = this._profile.acceptsMarketing;
+      this._statusMessage = this._t(
+        "account.confirmationEmailResent",
+        "Confirmation email sent. Please check your inbox.",
+      );
+    } catch {
+      this._errorMessage = this._t("account.confirmationEmailResendError", "Unable to resend confirmation email.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _cancelPendingMarketingOptIn(): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = "cancel-pending-marketing";
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
       const res = await fetch(
         this._url("/profile"),
         this._buildRequestInit({
@@ -2072,7 +2161,8 @@ export class MerchelloAccountPortalElement extends LitElement {
           body: JSON.stringify({
             firstName: this._firstName.trim(),
             lastName: this._lastName.trim(),
-            acceptsMarketing: this._acceptsMarketing,
+            acceptsMarketing: false,
+            cancelPendingMarketingConfirmation: true,
           }),
         }),
       );
@@ -2086,15 +2176,11 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       this._profile = (await res.json()) as PortalProfile;
       this._acceptsMarketing = this._profile.acceptsMarketing;
-      const isPendingMarketingConfirmation =
-        this._profile.marketingOptInLevel === 30 ||
-        this._profile.marketingOptInLevel === "PendingConfirmation";
-      this._statusMessage = isPendingMarketingConfirmation
-        ? this._t(
-            "account.marketingConfirmationPending",
-            "Profile updated. Please check your email to confirm your marketing subscription.",
-          )
-        : this._t("account.profileUpdated", "Profile updated.");
+      this._initialAcceptsMarketing = this._profile.acceptsMarketing;
+      this._statusMessage = this._t(
+        "account.pendingOptInCancelled",
+        "Pending marketing subscription cancelled.",
+      );
     } catch {
       this._errorMessage = this._t("account.profileUpdateNetworkError", "Network error updating profile.");
     } finally {
@@ -3484,14 +3570,46 @@ export class MerchelloAccountPortalElement extends LitElement {
     return html`
       <div class="profile-sections">
         <form class="form" @submit=${(e: Event) => void this._saveProfile(e)}>
-          <label>${this._t("account.firstName", "First Name")} <input .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
-          <label>${this._t("account.lastName", "Last Name")} <input .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
+          <label>${this._t("account.firstName", "First Name")} <input name="firstName" autocomplete="given-name" .value=${this._firstName} @input=${(e: Event) => (this._firstName = (e.target as HTMLInputElement).value)} /></label>
+          <label>${this._t("account.lastName", "Last Name")} <input name="lastName" autocomplete="family-name" .value=${this._lastName} @input=${(e: Event) => (this._lastName = (e.target as HTMLInputElement).value)} /></label>
           <label class="checkbox-label">
             <input type="checkbox" .checked=${this._acceptsMarketing} @change=${(e: Event) => (this._acceptsMarketing = (e.target as HTMLInputElement).checked)} />
             ${this._t("account.receivePromotionalEmails", "Receive promotional emails")}
           </label>
           ${this._profile?.marketingOptInLevel === 30 || this._profile?.marketingOptInLevel === "PendingConfirmation"
-            ? html`<p class="muted">${this._t("account.marketingConfirmationPendingHint", "Confirmation pending — please check your email to confirm your subscription.")}</p>`
+            ? html`
+                <div class="marketing-pending-banner" role="status">
+                  <p class="marketing-pending-title">
+                    ${this._t("account.marketingPendingTitle", "Marketing subscription pending confirmation")}
+                  </p>
+                  <p class="muted">
+                    ${this._t(
+                      "account.marketingConfirmationPendingHint",
+                      "Confirmation pending — please check your email to confirm your subscription.",
+                    )}
+                  </p>
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn"
+                      ?disabled=${isBusy}
+                      @click=${() => void this._resendMarketingConfirmation()}
+                    >
+                      ${this._busyAction === "resend-marketing-confirmation"
+                        ? this._t("account.resendingConfirmationEmail", "Sending...")
+                        : this._t("account.resendConfirmationEmail", "Resend confirmation email")}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn danger"
+                      ?disabled=${isBusy}
+                      @click=${() => void this._cancelPendingMarketingOptIn()}
+                    >
+                      ${this._t("account.cancelPendingOptIn", "Cancel pending opt-in")}
+                    </button>
+                  </div>
+                </div>
+              `
             : nothing}
           <button type="submit" class="btn primary" ?disabled=${isBusy}>${this._t("account.saveProfile", "Save Profile")}</button>
         </form>
@@ -4041,6 +4159,22 @@ export class MerchelloAccountPortalElement extends LitElement {
       border: 1px solid var(--merchello-border, #e5e7eb);
       border-radius: 8px;
       background: var(--merchello-surface-alt, #f9fafb);
+      font-size: 0.92rem;
+    }
+    .marketing-pending-banner {
+      display: grid;
+      gap: 6px;
+      padding: 12px 14px;
+      margin: 6px 0 4px;
+      border-radius: 8px;
+      background: color-mix(in srgb, #b45309 10%, var(--merchello-bg, #ffffff));
+      border: 1px solid color-mix(in srgb, #b45309 45%, var(--merchello-border, #e5e7eb));
+      border-inline-start: 4px solid #b45309;
+      color: var(--merchello-ink, var(--merchello-text, #111827));
+    }
+    .marketing-pending-title {
+      margin: 0;
+      font-weight: 600;
       font-size: 0.92rem;
     }
     .cancel-return-box {

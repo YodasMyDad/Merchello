@@ -672,7 +672,9 @@
     "vatPreviewTax": "מס (%0%%):",
     "websiteUrlDescription": "כתובת ה-URL הבסיסית הציבורית של חנות הרשת. השאר ריק כדי להשתמש אוטומטית בכתובת ה-URL הנוכחית של החנות מתוך הבקשה הפעילה.",
     "websiteUrlLabel": "כתובת URL של האתר",
-    "yourStoreNamePlaceholder": "שם החנות שלך"
+    "yourStoreNamePlaceholder": "שם החנות שלך",
+    "doubleOptInEmailNoticePrefix": "הרשמה כפולה מחייבת תצורת דוא\"ל פעילה לאישור שיווק לקוחות. נהל והפעל אותה ב",
+    "doubleOptInWebsiteUrlWarning": "כתובת אתר החנות ריקה כעת (לשונית כללי). הגדר כתובת URL מלאה כדי שקישורי האישור יעבדו בהודעות ללקוחות."
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

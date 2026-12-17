@@ -340,19 +340,23 @@ public class PaymentLinkService(
             CurrencyCode = invoice.CurrencyCode
         });
 
-        var isPaid = paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m;
-        var isRefunded = paymentDetails.Status is InvoicePaymentStatus.Refunded or InvoicePaymentStatus.ChargedBack;
+        var isChargedBack = paymentDetails.Status == InvoicePaymentStatus.ChargedBack;
+        var isRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded;
+        var isPaid = !isChargedBack && !isRefunded &&
+                     (paymentDetails.Status == InvoicePaymentStatus.Paid || paymentDetails.BalanceDue <= 0m);
 
         // Check if there's a payment link stored
         var paymentUrl = GetExtendedDataString(invoice.ExtendedData, KeyPaymentLinkUrl);
-        if (string.IsNullOrEmpty(paymentUrl) || isRefunded)
+        if (string.IsNullOrEmpty(paymentUrl) || isRefunded || isChargedBack)
         {
-            if (isPaid || invoice.IsCancelled || isRefunded)
+            if (isPaid || invoice.IsCancelled || isRefunded || isChargedBack)
             {
                 return new PaymentLinkInfo
                 {
                     IsPaid = isPaid,
-                    IsCancelled = invoice.IsCancelled
+                    IsCancelled = invoice.IsCancelled,
+                    IsRefunded = isRefunded,
+                    IsChargedBack = isChargedBack
                 };
             }
 

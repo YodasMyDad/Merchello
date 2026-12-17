@@ -49,7 +49,7 @@ export function localizeBalanceStatusLabel(
     case "balanced":
       return localizeTerm(host, "merchelloOrders_statusBalanced", "Balanced");
     default:
-      return trimmed;
+      return localizeStatusLabel(host, trimmed);
   }
 }
 

@@ -54,6 +54,9 @@ public class OrderDetailDto
 
     public decimal AmountPaid { get; set; }
     public decimal TotalRefunded { get; set; }
+    public decimal TotalChargedBack { get; set; }
+    public decimal? TotalChargedBackInStoreCurrency { get; set; }
+    public bool HasActiveDispute { get; set; }
     public decimal BalanceDue { get; set; }
     public decimal? AmountPaidInStoreCurrency { get; set; }
     public decimal? BalanceDueInStoreCurrency { get; set; }

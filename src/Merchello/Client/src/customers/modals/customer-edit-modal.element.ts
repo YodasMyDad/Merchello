@@ -2,8 +2,15 @@ import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
+import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
+import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import type { CustomerAddressDto } from "@customers/types/customer.types.js";
 import { MarketingOptInLevel } from "@customers/types/customer.types.js";
+import {
+  formatMarketingConsentSource,
+  getMarketingStatusMeta,
+  isPendingMarketingConfirmation,
+} from "@customers/utils/marketing-consent.utils.js";
 import type { ConfiguredLanguageDto } from "@localization/types/localization.types.js";
 import type { CountryInfo, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type { SelectOption } from "@shared/types/index.js";
@@ -101,6 +108,12 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _allTags: string[] = [];
   @state() private _isFlagged = false;
   @state() private _acceptsMarketing = false;
+  @state() private _originalAcceptsMarketing = false;
+  @state() private _marketingOptInLevel: MarketingOptInLevel | number | string | undefined = undefined;
+  @state() private _marketingConsentSource: string | null = null;
+  @state() private _acceptsMarketingUpdatedAtUtc: string | null = null;
+  @state() private _isResendingConfirmation = false;
+  @state() private _isCancellingPendingMarketing = false;
   @state() private _hasAccountTerms = false;
   @state() private _paymentTermsDays = "";
   @state() private _originalPaymentTermsDays = "";
@@ -114,6 +127,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
   @state() private _canEraseCustomers = false;
 
   #modalManager?: UmbModalManagerContext;
+  #notificationContext?: UmbNotificationContext;
   #isConnected = false;
   #unsubscribePermissions?: () => void;
   #addressRegionsRequestId = 0;
@@ -123,6 +137,9 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
       this.#modalManager = context;
+    });
+    this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
+      this.#notificationContext = context;
     });
   }
 
@@ -173,6 +190,10 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       this._tags = this.data.customer.tags ?? [];
       this._isFlagged = this.data.customer.isFlagged ?? false;
       this._acceptsMarketing = this.data.customer.acceptsMarketing ?? false;
+      this._originalAcceptsMarketing = this._acceptsMarketing;
+      this._marketingOptInLevel = this.data.customer.marketingOptInLevel;
+      this._marketingConsentSource = this.data.customer.marketingConsentSource ?? null;
+      this._acceptsMarketingUpdatedAtUtc = this.data.customer.acceptsMarketingUpdatedAtUtc ?? null;
       this._hasAccountTerms = this.data.customer.hasAccountTerms ?? false;
       this._paymentTermsDays = this.data.customer.paymentTermsDays?.toString() ?? "";
       this._originalPaymentTermsDays = this._paymentTermsDays;
@@ -587,6 +608,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       ? trimmedPreferredCulture
       : undefined;
 
+    const acceptsMarketingChanged = this._acceptsMarketing !== this._originalAcceptsMarketing;
     const { data, error } = await MerchelloApi.updateCustomer(customerId, {
       email: this._email.trim(),
       firstName: this._firstName.trim() || null,
@@ -602,7 +624,7 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
       clearMemberKey,
       tags: this._tags,
       isFlagged: this._isFlagged,
-      acceptsMarketing: this._acceptsMarketing,
+      ...(acceptsMarketingChanged ? { acceptsMarketing: this._acceptsMarketing } : {}),
       hasAccountTerms: this._hasAccountTerms,
       paymentTermsDays,
       clearPaymentTermsDays,
@@ -735,40 +757,113 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     return addressTypeLabel || localizeTerm(this, "merchelloCommon_address", "Address");
   }
 
-  private _formatMarketingOptInLevel(level?: MarketingOptInLevel | number | string): string | null {
-    if (level === undefined || level === null) return null;
-    if (level === MarketingOptInLevel.SingleOptIn || level === "SingleOptIn") {
-      return localizeTerm(this, "merchelloCustomers_marketingOptInSingle", "Single opt-in");
+  private async _handleResendMarketingConfirmation(): Promise<void> {
+    const customerId = this.data?.customer?.id;
+    if (!customerId || this._isResendingConfirmation || this._isReadOnly) return;
+
+    this._isResendingConfirmation = true;
+    this._errors = {};
+
+    const { data, error } = await MerchelloApi.resendMarketingConfirmation(customerId);
+    if (!this.#isConnected) return;
+    this._isResendingConfirmation = false;
+
+    if (error) {
+      this._errors = {
+        general:
+          error.message ||
+          localizeTerm(
+            this,
+            "merchelloCustomers_marketingConfirmationResendFailed",
+            "Failed to resend marketing confirmation email.",
+          ),
+      };
+      return;
     }
-    if (level === MarketingOptInLevel.ConfirmedOptIn || level === "ConfirmedOptIn") {
-      return localizeTerm(this, "merchelloCustomers_marketingOptInConfirmed", "Confirmed opt-in");
+
+    if (data) {
+      this._acceptsMarketing = data.acceptsMarketing ?? false;
+      this._originalAcceptsMarketing = this._acceptsMarketing;
+      this._marketingOptInLevel = data.marketingOptInLevel;
+      this._marketingConsentSource = data.marketingConsentSource ?? null;
+      this._acceptsMarketingUpdatedAtUtc = data.acceptsMarketingUpdatedAtUtc ?? null;
     }
-    if (level === MarketingOptInLevel.PendingConfirmation || level === "PendingConfirmation") {
-      return localizeTerm(this, "merchelloCustomers_marketingOptInPending", "Pending confirmation");
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(
+          this,
+          "merchelloCustomers_marketingConfirmationResentHeadline",
+          "Confirmation email sent",
+        ),
+        message: localizeTerm(
+          this,
+          "merchelloCustomers_marketingConfirmationResentMessage",
+          "A new marketing confirmation email has been sent to %0%. Any previous confirmation links are now superseded.",
+          data?.email ?? this._email,
+        ),
+      },
+    });
+  }
+
+  private async _handleCancelPendingMarketing(): Promise<void> {
+    const customerId = this.data?.customer?.id;
+    if (!customerId || this._isCancellingPendingMarketing || this._isReadOnly) return;
+
+    this._isCancellingPendingMarketing = true;
+    this._errors = {};
+
+    const { data, error } = await MerchelloApi.updateCustomer(customerId, {
+      acceptsMarketing: false,
+      cancelPendingMarketingConfirmation: true,
+    });
+    if (!this.#isConnected) return;
+    this._isCancellingPendingMarketing = false;
+
+    if (error) {
+      this._errors = { general: error.message };
+      return;
     }
-    return null;
+
+    if (data) {
+      this._acceptsMarketing = data.acceptsMarketing ?? false;
+      this._originalAcceptsMarketing = this._acceptsMarketing;
+      this._marketingOptInLevel = data.marketingOptInLevel;
+      this._marketingConsentSource = data.marketingConsentSource ?? null;
+      this._acceptsMarketingUpdatedAtUtc = data.acceptsMarketingUpdatedAtUtc ?? null;
+    }
   }
 
   private _renderMarketingAuditMetadata(): unknown {
-    const customer = this.data?.customer;
-    if (!customer) return nothing;
+    if (!this.data?.customer) return nothing;
 
-    const levelLabel = this._formatMarketingOptInLevel(customer.marketingOptInLevel);
-    const source = customer.marketingConsentSource?.trim() || null;
-    const updatedAt = customer.acceptsMarketingUpdatedAtUtc
-      ? formatDateTime(customer.acceptsMarketingUpdatedAtUtc)
+    const level = this._marketingOptInLevel;
+    const sourceLabel = formatMarketingConsentSource(this, this._marketingConsentSource);
+    const updatedAt = this._acceptsMarketingUpdatedAtUtc
+      ? formatDateTime(this._acceptsMarketingUpdatedAtUtc)
       : null;
 
-    if (!levelLabel && !source && !updatedAt) {
+    const hasLevel =
+      level !== undefined &&
+      level !== null &&
+      level !== MarketingOptInLevel.Unknown &&
+      level !== "Unknown" &&
+      level !== 0;
+
+    if (!hasLevel && !sourceLabel && !updatedAt) {
       return nothing;
     }
 
     const parts: string[] = [];
-    if (levelLabel) {
-      parts.push(levelLabel);
+    if (hasLevel) {
+      const statusMeta = getMarketingStatusMeta(this, {
+        acceptsMarketing: this._acceptsMarketing,
+        marketingOptInLevel: level,
+      });
+      parts.push(statusMeta.label);
     }
-    if (source) {
-      parts.push(`${localizeTerm(this, "merchelloCustomers_marketingConsentSource", "Source")}: ${source}`);
+    if (sourceLabel) {
+      parts.push(`${localizeTerm(this, "merchelloCustomers_marketingConsentSource", "Source")}: ${sourceLabel}`);
     }
     if (updatedAt) {
       parts.push(`${localizeTerm(this, "merchelloCustomers_marketingConsentUpdated", "Updated")}: ${updatedAt}`);
@@ -1358,19 +1453,59 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
 
                 <uui-form-layout-item>
                   <uui-label slot="label" for="customer-marketing">${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}</uui-label>
-                  <uui-toggle
-                    id="customer-marketing"
-                    label=${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}
-                    ?disabled=${isReadOnly}
-                    .checked=${this._acceptsMarketing}
-                    @change=${(e: Event) => {
-                      this._acceptsMarketing = (e.target as HTMLInputElement).checked;
-                    }}>
-                    <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}</uui-visually-hidden>
-                  </uui-toggle>
+                  <div class="marketing-control-row">
+                    <uui-toggle
+                      id="customer-marketing"
+                      label=${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}
+                      ?disabled=${isReadOnly}
+                      .checked=${this._acceptsMarketing}
+                      @change=${(e: Event) => {
+                        this._acceptsMarketing = (e.target as HTMLInputElement).checked;
+                      }}>
+                      <uui-visually-hidden>${localizeTerm(this, "merchelloCustomers_acceptsMarketing", "Accepts marketing")}</uui-visually-hidden>
+                    </uui-toggle>
+                    ${this._isEditMode
+                      ? (() => {
+                          const statusMeta = getMarketingStatusMeta(this, {
+                            acceptsMarketing: this._acceptsMarketing,
+                            marketingOptInLevel: this._marketingOptInLevel,
+                          });
+                          return html`<span class="marketing-status-badge marketing-status-badge--${statusMeta.variant}">${statusMeta.label}</span>`;
+                        })()
+                      : nothing}
+                  </div>
                   <div slot="description" class="hint">
                     ${localizeTerm(this, "merchelloCustomers_acceptsMarketingDescription", "Customer opted in to marketing messages.")}
                     ${this._renderMarketingAuditMetadata()}
+                    ${this._isEditMode &&
+                    !isReadOnly &&
+                    !this._acceptsMarketing &&
+                    isPendingMarketingConfirmation(this._marketingOptInLevel)
+                      ? html`
+                          <div class="marketing-pending-actions">
+                            <uui-button
+                              type="button"
+                              look="secondary"
+                              compact
+                              ?disabled=${this._isResendingConfirmation || this._isCancellingPendingMarketing}
+                              label=${localizeTerm(this, "merchelloCustomers_resendMarketingConfirmation", "Resend confirmation email")}
+                              @click=${() => void this._handleResendMarketingConfirmation()}>
+                              ${this._isResendingConfirmation
+                                ? localizeTerm(this, "merchelloCustomers_resendingMarketingConfirmation", "Sending...")
+                                : localizeTerm(this, "merchelloCustomers_resendMarketingConfirmation", "Resend confirmation email")}
+                            </uui-button>
+                            <uui-button
+                              type="button"
+                              look="secondary"
+                              compact
+                              ?disabled=${this._isResendingConfirmation || this._isCancellingPendingMarketing}
+                              label=${localizeTerm(this, "merchelloCustomers_cancelPendingMarketing", "Cancel pending opt-in")}
+                              @click=${() => void this._handleCancelPendingMarketing()}>
+                              ${localizeTerm(this, "merchelloCustomers_cancelPendingMarketing", "Cancel pending opt-in")}
+                            </uui-button>
+                          </div>
+                        `
+                      : nothing}
                   </div>
                 </uui-form-layout-item>
               </uui-box>
@@ -1817,6 +1952,50 @@ export class MerchelloCustomerEditModalElement extends UmbModalBaseElement<
     .hint {
       color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
+    }
+
+    .marketing-control-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+    }
+
+    .marketing-status-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    .marketing-status-badge--confirmed {
+      background: var(--uui-color-positive-standalone);
+      color: var(--uui-color-positive-contrast);
+    }
+
+    .marketing-status-badge--single {
+      background: color-mix(in srgb, var(--uui-color-positive) 16%, var(--uui-color-surface));
+      color: var(--uui-color-positive-emphasis, var(--uui-color-positive));
+      border: 1px solid color-mix(in srgb, var(--uui-color-positive) 35%, transparent);
+    }
+
+    .marketing-status-badge--pending {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+    }
+
+    .marketing-status-badge--unsubscribed {
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text-alt);
+      border: 1px solid var(--uui-color-border);
+    }
+
+    .marketing-pending-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      margin-top: var(--uui-size-space-2);
     }
 
     .marketing-audit-meta {

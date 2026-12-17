@@ -672,7 +672,9 @@
     "vatPreviewTax": "الضريبة (%0%%):",
     "websiteUrlDescription": "عنوان URL الأساسي العام لواجهة المتجر. اتركه فارغاً لاستخدام عنوان URL الحالي للمتجر تلقائياً من الطلب النشط.",
     "websiteUrlLabel": "عنوان URL للموقع الإلكتروني",
-    "yourStoreNamePlaceholder": "اسم متجرك"
+    "yourStoreNamePlaceholder": "اسم متجرك",
+    "doubleOptInEmailNoticePrefix": "يتطلب الاشتراك المزدوج تفعيل إعداد بريد تأكيد التسويق للعملاء. قم بإدارته وتفعيله في",
+    "doubleOptInWebsiteUrlWarning": "عنوان موقع المتجر فارغ حالياً (علامة التبويب عام). قم بتكوين عنوان URL مطلق للمتجر حتى تعمل روابط تأكيد الاشتراك المزدوج في رسائل العملاء."
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

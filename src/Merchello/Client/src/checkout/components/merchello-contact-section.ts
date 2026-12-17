@@ -85,15 +85,29 @@ export class MerchelloContactSectionElement extends LightDomElement {
               ${!s.isSignInPanelOpen ? this._renderCreateAccountBox(passwordError) : nothing}
             `}
 
-        <label class="inline-flex items-center gap-2.5 mt-1 cursor-pointer select-none">
+        <label for="checkout-accepts-marketing" class="inline-flex items-center gap-2.5 mt-1 cursor-pointer select-none">
           <input
+            id="checkout-accepts-marketing"
             type="checkbox"
             .checked=${s.acceptsMarketing}
+            aria-describedby=${s.requireMarketingDoubleOptIn && s.acceptsMarketing
+              ? "checkout-marketing-double-optin-hint"
+              : nothing}
             @change=${(e: Event) => this.engine.setAcceptsMarketing((e.target as HTMLInputElement).checked)}
             class="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
           />
           <span class="text-sm text-gray-600">${this.engine.t("checkout.acceptsMarketing", "Email me with news and offers")}</span>
         </label>
+        ${s.requireMarketingDoubleOptIn && s.acceptsMarketing
+          ? html`
+              <p id="checkout-marketing-double-optin-hint" class="text-xs text-gray-500 mt-1 ms-6">
+                ${this.engine.t(
+                  "checkout.marketingDoubleOptInHint",
+                  "We'll email you a quick confirmation link before activating your marketing subscription.",
+                )}
+              </p>
+            `
+          : nothing}
       </section>
     `;
   }

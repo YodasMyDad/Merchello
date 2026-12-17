@@ -305,5 +305,10 @@ public class OrderConfirmationDto
     /// Recurring subscriptions provisioned from this order (including any pending provider approval URLs such as PayPal).
     /// </summary>
     public List<SubscriptionListItemDto> Subscriptions { get; set; } = [];
+
+    /// <summary>
+    /// Whether the customer's marketing opt-in is currently pending email double-opt-in confirmation.
+    /// </summary>
+    public bool MarketingConfirmationPending { get; set; }
 }
 

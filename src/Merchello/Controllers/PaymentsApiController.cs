@@ -563,6 +563,8 @@ public class PaymentsApiController(
     private async Task<PaymentDto> MapToPaymentDtoAsync(Payment payment, CancellationToken cancellationToken = default)
     {
         var refundableAmount = payment.GetRefundableAmount();
+        var refundedAmount = _currencyService.Round(payment.GetRefundedAmount(), payment.CurrencyCode);
+        var chargedBackAmount = _currencyService.Round(payment.GetChargedBackAmount(), payment.CurrencyCode);
 
         // Determine provider refund and capture capabilities
         var (canRefundViaProvider, reason, supportsPartialRefunds) =
@@ -613,6 +615,8 @@ public class PaymentsApiController(
             RiskScoreSource = payment.RiskScoreSource,
             RiskLevel = PaymentStatusDetails.GetRiskLevel(payment.RiskScore),
             RefundableAmount = Math.Max(0m, refundableAmount),
+            RefundedAmount = refundedAmount,
+            ChargedBackAmount = chargedBackAmount,
             CanRefundViaProvider = canRefundViaProvider,
             CannotRefundViaProviderReason = reason,
             SupportsPartialRefunds = supportsPartialRefunds,

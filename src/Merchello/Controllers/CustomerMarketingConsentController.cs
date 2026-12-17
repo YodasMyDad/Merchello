@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -8,8 +9,10 @@ using Merchello.Models;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Web;
 
 namespace Merchello.Controllers;
 
@@ -26,9 +29,16 @@ public class CustomerMarketingConsentController(
     IOptions<MerchelloSettings> merchelloSettings,
     ILogger<CustomerMarketingConsentController> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IRateLimiter? rateLimiter = null) : Controller
+    IRateLimiter? rateLimiter = null,
+    IStoreContext? storeContext = null,
+    IUmbracoContextAccessor? umbracoContextAccessor = null) : Controller
 {
     private const int MaxConfirmAttemptsPerMinute = 20;
+
+    private string EffectiveStoreKeyForViews =>
+        !string.IsNullOrWhiteSpace(storeContext?.CurrentStoreKey)
+            ? storeContext.CurrentStoreKey
+            : Core.Constants.MultiStore.DefaultStoreKey;
 
     /// <summary>
     /// Renders a confirmation page so email link scanners/prefetchers do not accidentally confirm consent on GET.
@@ -36,39 +46,47 @@ public class CustomerMarketingConsentController(
     [HttpGet("")]
     public async Task<IActionResult> Index([FromQuery] string? token, CancellationToken ct)
     {
+        ApplySensitiveTokenPageHeaders();
+
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
 
-        var storeHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext);
+        var storeHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor);
         var checkoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext);
         var confirmActionUrl = BuildConfirmActionUrl();
+        var viewName = ResolveCheckoutViewName("Checkout/MarketingConsentConfirm");
+        var layoutName = ResolveCheckoutLayoutName();
 
         if (string.IsNullOrWhiteSpace(token))
         {
-            return View("Checkout/MarketingConsentConfirm", new MarketingConsentConfirmViewModel(
+            return View(viewName, new MarketingConsentConfirmViewModel(
                 effectiveCheckout,
                 effectiveStore,
                 token: null,
                 isProcessed: true,
                 isSuccess: false,
                 message: "This confirmation link is missing a valid token.",
-                confirmActionUrl: confirmActionUrl)
+                confirmActionUrl: confirmActionUrl,
+                messageKey: "checkout.marketingConfirmMissingToken")
             {
                 StoreHomeUrl = storeHomeUrl,
-                CheckoutBaseUrl = checkoutBaseUrl
+                CheckoutBaseUrl = checkoutBaseUrl,
+                LayoutViewName = layoutName
             });
         }
 
-        return View("Checkout/MarketingConsentConfirm", new MarketingConsentConfirmViewModel(
+        return View(viewName, new MarketingConsentConfirmViewModel(
             effectiveCheckout,
             effectiveStore,
             token: token,
             isProcessed: false,
             isSuccess: false,
             message: "Click the button below to confirm that you would like to receive marketing emails from us.",
-            confirmActionUrl: confirmActionUrl)
+            confirmActionUrl: confirmActionUrl,
+            messageKey: "checkout.marketingConfirmPrompt")
         {
             StoreHomeUrl = storeHomeUrl,
-            CheckoutBaseUrl = checkoutBaseUrl
+            CheckoutBaseUrl = checkoutBaseUrl,
+            LayoutViewName = layoutName
         });
     }
 
@@ -76,9 +94,11 @@ public class CustomerMarketingConsentController(
     /// Confirms marketing double opt-in using the Data-Protection signed token.
     /// </summary>
     [HttpPost("")]
-    [IgnoreAntiforgeryToken]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Confirm([FromQuery] string? token, [FromForm(Name = "token")] string? formToken, CancellationToken ct)
     {
+        ApplySensitiveTokenPageHeaders();
+
         if (rateLimiter != null)
         {
             var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -93,7 +113,9 @@ public class CustomerMarketingConsentController(
         var result = await customerService.ConfirmMarketingOptInAsync(effectiveToken ?? string.Empty, ct);
 
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
-        return View("Checkout/MarketingConsentConfirm", new MarketingConsentConfirmViewModel(
+        var viewName = ResolveCheckoutViewName("Checkout/MarketingConsentConfirm");
+        var layoutName = ResolveCheckoutLayoutName();
+        return View(viewName, new MarketingConsentConfirmViewModel(
             effectiveCheckout,
             effectiveStore,
             token: null,
@@ -101,11 +123,56 @@ public class CustomerMarketingConsentController(
             isSuccess: result.Success,
             message: result.Message,
             confirmActionUrl: BuildConfirmActionUrl(),
-            maskedEmail: result.MaskedEmail)
+            maskedEmail: result.MaskedEmail,
+            messageKey: ResolveMessageKey(result.Status))
         {
-            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext),
-            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext)
+            StoreHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor),
+            CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext),
+            LayoutViewName = layoutName
         });
+    }
+
+    private void ApplySensitiveTokenPageHeaders()
+    {
+        if (Response == null)
+        {
+            return;
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+    }
+
+    private static string ResolveMessageKey(MarketingConsentConfirmationStatus status) => status switch
+    {
+        MarketingConsentConfirmationStatus.MissingToken => "checkout.marketingConfirmMissingToken",
+        MarketingConsentConfirmationStatus.Expired => "checkout.marketingConfirmExpired",
+        MarketingConsentConfirmationStatus.Superseded => "checkout.marketingConfirmSuperseded",
+        MarketingConsentConfirmationStatus.Confirmed => "checkout.marketingConfirmedMessage",
+        MarketingConsentConfirmationStatus.AlreadyConfirmed => "checkout.marketingAlreadyConfirmedMessage",
+        _ => "checkout.marketingConfirmInvalid"
+    };
+
+    private string ResolveCheckoutViewName(string logicalViewName)
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            logicalViewName,
+            EffectiveStoreKeyForViews,
+            isMainPage: true);
+    }
+
+    private string ResolveCheckoutLayoutName()
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            "Checkout/_Layout",
+            EffectiveStoreKeyForViews,
+            isMainPage: false);
     }
 
     private string BuildConfirmActionUrl()
