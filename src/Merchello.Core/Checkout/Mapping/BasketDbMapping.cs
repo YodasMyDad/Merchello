@@ -25,6 +25,10 @@ public class BasketDbMapping : IEntityTypeConfiguration<Basket>
         builder.Property(x => x.Culture).HasMaxLength(20);
         builder.Property(x => x.CustomPropertiesJson);
         builder.Property(x => x.ProtectedExtendedDataJson);
+        builder.Property(x => x.CustomerNote).HasMaxLength(2000);
+        builder.Property(x => x.DeliveryInstructions).HasMaxLength(1000);
+        builder.Property(x => x.IsGift).HasDefaultValue(false);
+        builder.Property(x => x.GiftMessage).HasMaxLength(1000);
         builder.Property(x => x.AdjustedSubTotal).HasPrecision(18, 4);
         builder.Property(x => x.Discount).HasPrecision(18, 4);
         builder.Property(x => x.SubTotal).HasPrecision(18, 4);

@@ -63,7 +63,8 @@ public class OrdersApiController(
     IOrderExportRenderer? orderExportRenderer = null,
     Merchello.Core.Checkout.Services.Interfaces.ICustomLineItemFileService? customLineItemFileService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IOrderOpsService? orderOpsService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -241,6 +242,11 @@ public class OrdersApiController(
                     detail.CreditLimitExceeded = balance.CreditLimitExceeded;
                 }
             }
+        }
+
+        if (orderOpsService != null)
+        {
+            detail.EmailDeliveries = await orderOpsService.GetInvoiceEmailDeliveriesAsync(id, ct);
         }
 
         return Ok(detail);
@@ -1486,6 +1492,443 @@ public class OrdersApiController(
 
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(file.Value.Content, file.Value.ContentType, file.Value.FileName);
+    }
+
+    /// <summary>
+    /// Get store-scoped dynamic filter options for the Orders List cockpit.
+    /// </summary>
+    [HttpGet("orders/filter-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<OrderFilterOptionsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetOrderFilterOptions(CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var options = await orderOpsService.GetOrderFilterOptionsAsync(ct);
+        return Ok(options);
+    }
+
+    /// <summary>
+    /// Get distinct order tags in the active store scope for autocomplete.
+    /// </summary>
+    [HttpGet("orders/tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetOrderTags(
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 50,
+        CancellationToken ct = default)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var tags = await orderOpsService.GetAllInvoiceTagsAsync(search, limit, ct);
+        return Ok(tags);
+    }
+
+    /// <summary>
+    /// Replace tags on a single order/invoice.
+    /// </summary>
+    [HttpPut("orders/{invoiceId:guid}/tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<List<string>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateOrderTags(
+        Guid invoiceId,
+        [FromBody] UpdateOrderTagsDto request,
+        CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var scopeFailure = await EnsureInvoiceInStoreScopeAsync(invoiceId, ct);
+        if (scopeFailure != null)
+        {
+            return scopeFailure;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.UpdateInvoiceTagsAsync(new UpdateInvoiceTagsParameters
+        {
+            InvoiceId = invoiceId,
+            Tags = request?.Tags ?? [],
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success)
+        {
+            return NotFound(result.Messages.FirstOrDefault()?.Message ?? "Invoice not found.");
+        }
+
+        return Ok(result.ResultObject ?? []);
+    }
+
+    /// <summary>
+    /// Archive or unarchive a single order/invoice.
+    /// </summary>
+    [HttpPut("orders/{invoiceId:guid}/archive")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ArchiveOrder(
+        Guid invoiceId,
+        [FromBody] ArchiveOrderDto request,
+        CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var scopeFailure = await EnsureInvoiceInStoreScopeAsync(invoiceId, ct);
+        if (scopeFailure != null)
+        {
+            return scopeFailure;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.SetInvoiceArchivedAsync(new SetInvoiceArchivedParameters
+        {
+            InvoiceId = invoiceId,
+            IsArchived = request?.IsArchived ?? true,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return NotFound(result.Messages.FirstOrDefault()?.Message ?? "Invoice not found.");
+        }
+
+        return Ok(new
+        {
+            isArchived = result.ResultObject.IsArchived,
+            archivedAtUtc = result.ResultObject.ArchivedAtUtc
+        });
+    }
+
+    /// <summary>
+    /// Get outbound email delivery logs associated with an order/invoice.
+    /// </summary>
+    [HttpGet("orders/{invoiceId:guid}/email-deliveries")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersRead)]
+    [ProducesResponseType<List<OrderEmailDeliveryDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetOrderEmailDeliveries(Guid invoiceId, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var scopeFailure = await EnsureInvoiceInStoreScopeAsync(invoiceId, ct);
+        if (scopeFailure != null)
+        {
+            return scopeFailure;
+        }
+
+        var deliveries = await orderOpsService.GetInvoiceEmailDeliveriesAsync(invoiceId, ct);
+        return Ok(deliveries);
+    }
+
+    /// <summary>
+    /// Resend a transactional order email (order confirmation, invoice, or shipping confirmation).
+    /// </summary>
+    [HttpPost("orders/{invoiceId:guid}/resend-email")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<ResendOrderEmailResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ResendOrderEmail(
+        Guid invoiceId,
+        [FromBody] ResendOrderEmailDto request,
+        CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var scopeFailure = await EnsureInvoiceInStoreScopeAsync(invoiceId, ct);
+        if (scopeFailure != null)
+        {
+            return scopeFailure;
+        }
+
+        var emailType = (request?.EmailType ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "orderconfirmation" or "order_confirmation" or "confirmation" => OrderEmailType.OrderConfirmation,
+            "invoice" or "receipt" or "payment" => OrderEmailType.Invoice,
+            "shippingconfirmation" or "shipping_confirmation" or "shipping" => OrderEmailType.ShippingConfirmation,
+            _ => (OrderEmailType?)null
+        };
+
+        if (!emailType.HasValue)
+        {
+            return BadRequest("Unsupported email type. Use 'orderConfirmation', 'invoice', or 'shippingConfirmation'.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.ResendOrderEmailAsync(new ResendOrderEmailParameters
+        {
+            InvoiceId = invoiceId,
+            EmailType = emailType.Value,
+            ShipmentId = request?.ShipmentId,
+            RecipientEmail = request?.RecipientEmail,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to resend email.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Duplicate an existing order/invoice into a new editable Draft Order.
+    /// </summary>
+    [HttpPost("orders/{invoiceId:guid}/duplicate")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<DuplicateOrderResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DuplicateOrder(Guid invoiceId, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var scopeFailure = await EnsureInvoiceInStoreScopeAsync(invoiceId, ct);
+        if (scopeFailure != null)
+        {
+            return scopeFailure;
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.DuplicateOrderToDraftAsync(new DuplicateOrderToDraftParameters
+        {
+            InvoiceId = invoiceId,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to duplicate order.");
+        }
+
+        var draft = result.ResultObject;
+        return Ok(new DuplicateOrderResultDto
+        {
+            DraftOrderId = draft.Id,
+            DraftNumber = draft.DraftNumber,
+            LineItemCount = draft.LineItems?.Count ?? 0,
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .ToList()
+        });
+    }
+
+    /// <summary>
+    /// Bulk add or remove tags on selected orders/invoices.
+    /// </summary>
+    [HttpPost("orders/bulk/tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkUpdateOrderTags([FromBody] BulkOrderTagsDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkUpdateTagsAsync(new BulkOrderTagsParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            AddTags = request?.AddTags ?? [],
+            RemoveTags = request?.RemoveTags ?? [],
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update tags.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk archive or unarchive selected orders/invoices.
+    /// </summary>
+    [HttpPost("orders/bulk/archive")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkArchiveOrders([FromBody] BulkOrderArchiveDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkSetArchivedAsync(new BulkOrderArchiveParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            IsArchived = request?.IsArchived ?? true,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to update archive status.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk fulfill remaining unshipped items across selected orders/invoices.
+    /// </summary>
+    [HttpPost("orders/bulk/fulfill")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersFulfil)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkFulfillOrders([FromBody] BulkOrderFulfillDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkFulfillAsync(new BulkOrderFulfillParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            Carrier = request?.Carrier,
+            MarkAsShipped = request?.MarkAsShipped ?? true,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to fulfill orders.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk capture authorized payments across selected orders/invoices.
+    /// </summary>
+    [HttpPost("orders/bulk/capture")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkCaptureOrders([FromBody] BulkOrderCaptureDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkCaptureAsync(new BulkOrderCaptureParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to capture payments.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk assign or clear a custom order sub-status across selected orders/invoices.
+    /// </summary>
+    [HttpPost("orders/bulk/custom-status")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkAssignOrderCustomStatus([FromBody] BulkOrderCustomStatusDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkAssignCustomStatusAsync(new BulkOrderCustomStatusParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            CustomOrderStatusId = request?.CustomOrderStatusId,
+            SyncMappedOrderStatus = request?.SyncMappedOrderStatus ?? true,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to assign custom status.");
+        }
+
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk cancel selected orders/invoices with a required reason.
+    /// </summary>
+    [HttpPost("orders/bulk/cancel")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<BulkOrderActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkCancelOrders([FromBody] BulkOrderCancelDto request, CancellationToken ct)
+    {
+        if (orderOpsService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order operations service is not configured.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+        var result = await orderOpsService.BulkCancelAsync(new BulkOrderCancelParameters
+        {
+            InvoiceIds = request?.InvoiceIds ?? [],
+            Reason = request?.Reason ?? string.Empty,
+            AuthorId = currentUser?.Key,
+            AuthorName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (!result.Success || result.ResultObject == null)
+        {
+            return BadRequest(result.Messages.FirstOrDefault()?.Message ?? "Failed to cancel orders.");
+        }
+
+        return Ok(result.ResultObject);
     }
 
     private bool IsStoreScoped =>

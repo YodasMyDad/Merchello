@@ -175,6 +175,26 @@ public class Basket
     public string? ProtectedExtendedDataJson { get; set; }
 
     /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
     /// Total quantity of items in the basket (sum of all line item quantities).
     /// </summary>
     public int ItemCount => LineItems.Sum(li => li.Quantity);

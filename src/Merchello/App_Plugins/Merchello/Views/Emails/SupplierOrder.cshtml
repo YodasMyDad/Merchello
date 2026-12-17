@@ -113,12 +113,34 @@
 </mj-section>
 }
 
-@if (!string.IsNullOrWhiteSpace(n.Order.InternalNotes))
+@if (!string.IsNullOrWhiteSpace(n.Order.InternalNotes) ||
+     !string.IsNullOrWhiteSpace(n.Order.CustomerNote) ||
+     !string.IsNullOrWhiteSpace(n.Order.DeliveryInstructions) ||
+     n.Order.IsGift)
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().Heading("Notes", level: 2)
-    <mj-text>@n.Order.InternalNotes</mj-text>
+    @Html.Mjml().Heading("Order Notes & Instructions", level: 2)
+    @if (n.Order.IsGift)
+    {
+      <mj-text><strong>Gift Order:</strong> Yes (do not include prices on packing slip)</mj-text>
+      @if (!string.IsNullOrWhiteSpace(n.Order.GiftMessage))
+      {
+        <mj-text><strong>Gift Message:</strong> @n.Order.GiftMessage</mj-text>
+      }
+    }
+    @if (!string.IsNullOrWhiteSpace(n.Order.DeliveryInstructions))
+    {
+      <mj-text><strong>Delivery Instructions:</strong> @n.Order.DeliveryInstructions</mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(n.Order.CustomerNote))
+    {
+      <mj-text><strong>Customer Note:</strong> @n.Order.CustomerNote</mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(n.Order.InternalNotes))
+    {
+      <mj-text><strong>Internal Notes:</strong> @n.Order.InternalNotes</mj-text>
+    }
   </mj-column>
 </mj-section>
 }

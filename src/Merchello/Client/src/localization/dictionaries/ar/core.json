@@ -345,7 +345,8 @@
     "workspaceComingSoon": "مساحة العمل هذه قيد الإنشاء.",
     "yes": "نعم",
     "yesterdayAt": "أمس الساعة %0%",
-    "discard": "تجاهل"
+    "discard": "تجاهل",
+    "errorOccurred": "حدث خطأ."
   },
   "merchelloStatus": {
     "paid": "مدفوع",

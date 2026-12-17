@@ -102,4 +102,16 @@ public interface ICheckoutSessionService
         string? orderId,
         string? providerAlias,
         CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists customer order note, delivery instructions, and gift options in the checkout session.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveOrderNotesAsync(
+        Guid basketId,
+        string? customerNote,
+        string? deliveryInstructions,
+        bool isGift,
+        string? giftMessage,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

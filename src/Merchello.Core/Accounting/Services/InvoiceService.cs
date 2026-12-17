@@ -960,6 +960,25 @@ public class InvoiceService(
                 paymentTermsDays: applyCustomerAccountTerms ? customer.PaymentTermsDays : null,
                 purchaseOrder: purchaseOrder);
 
+            // Copy promoted customer note, delivery instructions, and gift options from session/basket onto invoice
+            var effectiveCustomerNote = !string.IsNullOrWhiteSpace(checkoutSession.CustomerNote)
+                ? checkoutSession.CustomerNote.Trim()
+                : (!string.IsNullOrWhiteSpace(basket.CustomerNote) ? basket.CustomerNote.Trim() : null);
+            var effectiveDeliveryInstructions = !string.IsNullOrWhiteSpace(checkoutSession.DeliveryInstructions)
+                ? checkoutSession.DeliveryInstructions.Trim()
+                : (!string.IsNullOrWhiteSpace(basket.DeliveryInstructions) ? basket.DeliveryInstructions.Trim() : null);
+            var effectiveIsGift = checkoutSession.IsGift || basket.IsGift;
+            var effectiveGiftMessage = effectiveIsGift
+                ? (!string.IsNullOrWhiteSpace(checkoutSession.GiftMessage)
+                    ? checkoutSession.GiftMessage.Trim()
+                    : (!string.IsNullOrWhiteSpace(basket.GiftMessage) ? basket.GiftMessage.Trim() : null))
+                : null;
+
+            newInvoice.CustomerNote = effectiveCustomerNote;
+            newInvoice.DeliveryInstructions = effectiveDeliveryInstructions;
+            newInvoice.IsGift = effectiveIsGift;
+            newInvoice.GiftMessage = effectiveGiftMessage;
+
             if (applyCustomerTaxExemption)
             {
                 newInvoice.ExtendedData[Constants.ExtendedDataKeys.IsTaxExempt] = true;
@@ -3873,6 +3892,16 @@ public class InvoiceService(
                 query = query.Where(i => !i.IsDeleted);
             }
 
+            // Apply archive status filter (Active by default so archived orders stay out of the main queue)
+            if (parameters.ArchiveStatusFilter == InvoiceArchiveStatusFilter.Active)
+            {
+                query = query.Where(i => !i.IsArchived);
+            }
+            else if (parameters.ArchiveStatusFilter == InvoiceArchiveStatusFilter.Archived)
+            {
+                query = query.Where(i => i.IsArchived);
+            }
+
             // Apply cancellation status filter
             if (parameters.CancellationStatusFilter == InvoiceCancellationStatusFilter.Active)
             {
@@ -3912,6 +3941,7 @@ public class InvoiceService(
                 var search = parameters.Search.ToLower().Trim();
                 query = query.Where(i =>
                     i.InvoiceNumber.ToLower().Contains(search) ||
+                    (i.PurchaseOrder != null && i.PurchaseOrder.ToLower().Contains(search)) ||
                     (i.BillingAddress.Name != null && i.BillingAddress.Name.ToLower().Contains(search)) ||
                     (i.BillingAddress.PostalCode != null && i.BillingAddress.PostalCode.ToLower().Contains(search)) ||
                     (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(search)) ||
@@ -3929,13 +3959,37 @@ public class InvoiceService(
             // Apply channel filter
             if (!string.IsNullOrWhiteSpace(parameters.Channel))
             {
-                query = query.Where(i => i.Channel == parameters.Channel);
+                var channelLower = parameters.Channel.Trim().ToLower();
+                query = query.Where(i => i.Channel != null && i.Channel.ToLower() == channelLower);
             }
 
-            // Apply source type filter
-            if (!string.IsNullOrWhiteSpace(parameters.SourceType))
+            // Apply custom order status filter
+            if (parameters.CustomOrderStatusId.HasValue)
             {
-                query = query.Where(i => i.Source != null && i.Source.Type == parameters.SourceType);
+                var customStatusId = parameters.CustomOrderStatusId.Value;
+                query = query.Where(i => i.Orders!.Any(o => o.CustomOrderStatusId == customStatusId));
+            }
+
+            // Apply warehouse filter
+            if (parameters.WarehouseId.HasValue)
+            {
+                var warehouseId = parameters.WarehouseId.Value;
+                query = query.Where(i => i.Orders!.Any(o => o.WarehouseId == warehouseId));
+            }
+
+            // Apply payment provider filter
+            if (!string.IsNullOrWhiteSpace(parameters.PaymentProviderAlias))
+            {
+                var providerLower = parameters.PaymentProviderAlias.Trim().ToLower();
+                query = query.Where(i => i.Payments!.Any(p =>
+                    p.PaymentProviderAlias != null && p.PaymentProviderAlias.ToLower() == providerLower));
+            }
+
+            // Apply currency filter
+            if (!string.IsNullOrWhiteSpace(parameters.CurrencyCode))
+            {
+                var currencyCode = parameters.CurrencyCode.Trim().ToUpperInvariant();
+                query = query.Where(i => i.CurrencyCode == currencyCode);
             }
 
             // Apply date range filters
@@ -3946,6 +4000,57 @@ public class InvoiceService(
             if (parameters.DateTo.HasValue)
             {
                 query = query.Where(i => i.DateCreated <= parameters.DateTo.Value);
+            }
+
+            // Apply source type filter (Invoice.Source is JSON-converted, so evaluate minimal projection safely on SQLite + SQL Server)
+            if (!string.IsNullOrWhiteSpace(parameters.SourceType))
+            {
+                var targetSourceType = parameters.SourceType.Trim();
+                var sourceCandidates = await query
+                    .Where(i => i.Source != null)
+                    .Select(i => new { i.Id, i.Source })
+                    .ToListAsync(cancellationToken);
+
+                var matchedSourceIds = sourceCandidates
+                    .Where(x => string.Equals(x.Source?.Type, targetSourceType, StringComparison.OrdinalIgnoreCase))
+                    .Select(x => x.Id)
+                    .ToList();
+
+                if (matchedSourceIds.Count == 0)
+                {
+                    return new PaginatedList<Invoice>([], 0, parameters.CurrentPage, parameters.AmountPerPage);
+                }
+
+                query = query.Where(i => matchedSourceIds.Contains(i.Id));
+            }
+
+            // Apply exact case-insensitive tag filter (TagsJson is JSON-serialized; pre-filter in SQL then exact-match in memory)
+            if (!string.IsNullOrWhiteSpace(parameters.Tag))
+            {
+                var targetTag = parameters.Tag.Trim();
+                var tagQuery = query.Where(i => i.TagsJson != null && i.TagsJson != "");
+                var isAsciiSafe = !targetTag.Any(ch => ch < 32 || ch > 127 || ch is '"' or '\'' or '\\' or '<' or '>' or '&' or '+');
+                if (isAsciiSafe)
+                {
+                    var loweredTag = targetTag.ToLowerInvariant();
+                    tagQuery = tagQuery.Where(i => i.TagsJson!.ToLower().Contains(loweredTag));
+                }
+
+                var tagCandidates = await tagQuery
+                    .Select(i => new { i.Id, i.TagsJson })
+                    .ToListAsync(cancellationToken);
+
+                var matchedTagIds = tagCandidates
+                    .Where(x => InvoiceTagHelper.ContainsTag(x.TagsJson, targetTag))
+                    .Select(x => x.Id)
+                    .ToList();
+
+                if (matchedTagIds.Count == 0)
+                {
+                    return new PaginatedList<Invoice>([], 0, parameters.CurrentPage, parameters.AmountPerPage);
+                }
+
+                query = query.Where(i => matchedTagIds.Contains(i.Id));
             }
 
             // Apply payment status filter at the DB level using double aggregates (SQLite & SQL Server compatible)

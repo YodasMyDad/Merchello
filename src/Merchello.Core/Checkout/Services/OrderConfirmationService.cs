@@ -389,7 +389,11 @@ public class OrderConfirmationService(
             IsRefunded = isRefunded,
             AppliedDiscountCodes = appliedDiscountCodes,
             Subscriptions = subscriptions,
-            MarketingConfirmationPending = marketingConfirmationPending
+            MarketingConfirmationPending = marketingConfirmationPending,
+            CustomerNote = invoice.CustomerNote,
+            DeliveryInstructions = invoice.DeliveryInstructions,
+            IsGift = invoice.IsGift,
+            GiftMessage = invoice.GiftMessage
         };
     }
 

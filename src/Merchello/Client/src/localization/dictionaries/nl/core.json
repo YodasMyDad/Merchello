@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Deze werkruimte is in aanbouw.",
     "yes": "Ja",
     "yesterdayAt": "Gisteren om %0%",
-    "discard": "Verwerpen"
+    "discard": "Verwerpen",
+    "errorOccurred": "Er is een fout opgetreden."
   },
   "merchelloStatus": {
     "paid": "Betaald",

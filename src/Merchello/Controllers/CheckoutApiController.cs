@@ -1290,22 +1290,38 @@ public class CheckoutApiController(
         var normalizedKey = alphaOnly.ToLowerInvariant();
         string? missingPolicyMessage = null;
 
-        // DB-backed policy content is the primary source of truth for checkout terms/privacy;
-        // falls back to ~/Views/Checkout/Terms.cshtml or Privacy.cshtml when DB content is unconfigured.
-        if (normalizedKey is "terms" or "privacy")
+        // DB-backed policy content is the primary source of truth for checkout terms/privacy/refund/shipping policies;
+        // falls back to ~/Views/Checkout/{ViewName}.cshtml when DB content is unconfigured.
+        if (normalizedKey is "terms" or "privacy" or "refund" or "refundpolicy" or "returnpolicy" or "returns" or "shipping" or "shippingpolicy")
         {
-            missingPolicyMessage = normalizedKey == "terms"
-                ? "Terms content has not been configured."
-                : "Privacy content has not been configured.";
+            var policySlot = normalizedKey switch
+            {
+                "terms" => "terms",
+                "privacy" => "privacy",
+                "refund" or "refundpolicy" or "returnpolicy" or "returns" => "refund",
+                _ => "shipping"
+            };
+
+            missingPolicyMessage = policySlot switch
+            {
+                "terms" => "Terms content has not been configured.",
+                "privacy" => "Privacy content has not been configured.",
+                "refund" => "Refund policy content has not been configured.",
+                _ => "Shipping policy content has not been configured."
+            };
 
             if (_storeSettingsService != null)
             {
                 try
                 {
                     var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
-                    var richTextJson = normalizedKey == "terms"
-                        ? runtime.Policies.TermsContent
-                        : runtime.Policies.PrivacyContent;
+                    var richTextJson = policySlot switch
+                    {
+                        "terms" => runtime.Policies.TermsContent,
+                        "privacy" => runtime.Policies.PrivacyContent,
+                        "refund" => runtime.Policies.RefundPolicyContent,
+                        _ => runtime.Policies.ShippingPolicyContent
+                    };
 
                     if (!string.IsNullOrWhiteSpace(richTextJson))
                     {
@@ -1323,7 +1339,12 @@ public class CheckoutApiController(
 
         // Convert key to safe PascalCase view name (e.g. "returnPolicy" or "return-policy" -> "ReturnPolicy")
         var segments = trimmedKey.Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries);
-        var viewName = string.Concat(segments.Select(s => char.ToUpperInvariant(s[0]) + s[1..]));
+        var viewName = normalizedKey switch
+        {
+            "refund" or "refundpolicy" or "returnpolicy" or "returns" => "RefundPolicy",
+            "shipping" or "shippingpolicy" => "ShippingPolicy",
+            _ => string.Concat(segments.Select(s => char.ToUpperInvariant(s[0]) + s[1..]))
+        };
         if (string.IsNullOrEmpty(viewName) || DisallowedTermsViewNames.Contains(viewName))
         {
             return Ok(new { success = false, message = missingPolicyMessage ?? "No terms view found." });
@@ -1359,6 +1380,47 @@ public class CheckoutApiController(
             logger.LogError(ex, "Failed to render terms view: {ViewName}", viewName);
             return Ok(new { success = false, message = "Failed to load terms content." });
         }
+    }
+
+    /// <summary>
+    /// Saves customer order notes, delivery instructions, and gift options for the active checkout basket.
+    /// </summary>
+    [HttpPost("notes")]
+    public async Task<IActionResult> SaveOrderNotes(
+        [FromBody] SaveOrderNotesRequestDto request,
+        CancellationToken ct)
+    {
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return BadRequest(new { success = false, message = "Your basket is empty." });
+        }
+
+        var saveResult = await checkoutService.SaveOrderNotesAsync(new SaveOrderNotesParameters
+        {
+            Basket = basket,
+            CustomerNote = request.CustomerNote,
+            DeliveryInstructions = request.DeliveryInstructions,
+            IsGift = request.IsGift,
+            GiftMessage = request.GiftMessage
+        }, ct);
+
+        if (!saveResult.Success)
+        {
+            var errorMessage = saveResult.Messages
+                .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
+                ?? "Failed to save order notes.";
+            return BadRequest(new { success = false, message = errorMessage });
+        }
+
+        return Ok(new
+        {
+            success = true,
+            customerNote = basket.CustomerNote,
+            deliveryInstructions = basket.DeliveryInstructions,
+            isGift = basket.IsGift,
+            giftMessage = basket.GiftMessage
+        });
     }
 
     #region Member Account Endpoints

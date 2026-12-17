@@ -345,7 +345,8 @@
     "workspaceComingSoon": "סביבת עבודה זו נמצאת בבנייה.",
     "yes": "כן",
     "yesterdayAt": "אתמול בשעה %0%",
-    "discard": "השלך"
+    "discard": "השלך",
+    "errorOccurred": "אירעה שגיאה."
   },
   "merchelloStatus": {
     "paid": "שולם",

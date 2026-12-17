@@ -412,6 +412,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
             ShippingMethod = request.ShippingServiceCode,
             PurchaseDate = DateTime.UtcNow,
             FulfillmentCenterId = _settings?.DefaultFulfillmentCenterId,
+            GiftMessage = request.IsGift ? request.GiftMessage : null,
             Recipient = new ShipBobRecipient
             {
                 Name = request.ShippingAddress.Name ?? "Customer",
@@ -448,6 +449,21 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         if (!string.IsNullOrWhiteSpace(request.InternalNotes))
         {
             tags.Add(new ShipBobTag { Name = "internal_notes", Value = request.InternalNotes });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.CustomerNote))
+        {
+            tags.Add(new ShipBobTag { Name = "customer_note", Value = request.CustomerNote });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.DeliveryInstructions))
+        {
+            tags.Add(new ShipBobTag { Name = "delivery_instructions", Value = request.DeliveryInstructions });
+        }
+
+        if (request.IsGift)
+        {
+            tags.Add(new ShipBobTag { Name = "is_gift", Value = "true" });
         }
 
         if (request.RequestedDeliveryDate.HasValue)

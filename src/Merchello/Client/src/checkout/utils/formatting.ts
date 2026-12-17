@@ -200,7 +200,7 @@ export function parseOrderTermsTokens(
   t: CheckoutTranslator = defaultTranslate,
 ): TermsSegment[] {
   const source = text?.trim() || t("checkout.agreeToTermsDefault", "I agree to the terms and conditions");
-  const regex = /\{(\w+):([^}]+)\}/g;
+  const regex = /\{([\w-]+):([^}]+)\}/g;
   const segments: TermsSegment[] = [];
   let lastIndex = 0;
 

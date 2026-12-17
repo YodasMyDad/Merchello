@@ -17,5 +17,9 @@ public record FulfilmentOrderRequest
     public string? StoreCurrencyCode { get; init; }
     public DateTime? RequestedDeliveryDate { get; init; }
     public string? InternalNotes { get; init; }
+    public string? CustomerNote { get; init; }
+    public string? DeliveryInstructions { get; init; }
+    public bool IsGift { get; init; }
+    public string? GiftMessage { get; init; }
     public Dictionary<string, object> ExtendedData { get; init; } = [];
 }

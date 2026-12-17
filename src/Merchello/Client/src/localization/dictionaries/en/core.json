@@ -345,7 +345,8 @@
     "workspaceComingSoon": "This workspace is under construction.",
     "yes": "Yes",
     "yesterdayAt": "Yesterday at %0%",
-    "discard": "Discard"
+    "discard": "Discard",
+    "errorOccurred": "An error occurred."
   },
   "merchelloStatus": {
     "paid": "Paid",

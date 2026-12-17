@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Ovaj radni prostor je u izradi.",
     "yes": "Da",
     "yesterdayAt": "Jučer u %0%",
-    "discard": "Odbaci"
+    "discard": "Odbaci",
+    "errorOccurred": "Došlo je do pogreške."
   },
   "merchelloStatus": {
     "paid": "Plaćeno",

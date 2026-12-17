@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Acest spațiu de lucru este în curs de dezvoltare.",
     "yes": "Da",
     "yesterdayAt": "Ieri la %0%",
-    "discard": "Renunță"
+    "discard": "Renunță",
+    "errorOccurred": "A apărut o eroare."
   },
   "merchelloStatus": {
     "paid": "Plătit",

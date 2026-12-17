@@ -15,6 +15,14 @@ public class DsarInvoiceDto
 
     public string? PurchaseOrder { get; set; }
 
+    public string? CustomerNote { get; set; }
+
+    public string? DeliveryInstructions { get; set; }
+
+    public bool IsGift { get; set; }
+
+    public string? GiftMessage { get; set; }
+
     public string CurrencyCode { get; set; } = string.Empty;
 
     public decimal SubTotal { get; set; }

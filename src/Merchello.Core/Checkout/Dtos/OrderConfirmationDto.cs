@@ -310,5 +310,25 @@ public class OrderConfirmationDto
     /// Whether the customer's marketing opt-in is currently pending email double-opt-in confirmation.
     /// </summary>
     public bool MarketingConfirmationPending { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
 }
 

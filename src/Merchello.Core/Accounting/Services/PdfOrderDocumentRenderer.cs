@@ -146,6 +146,7 @@ public partial class PdfOrderDocumentRenderer(
             return null;
         }
 
+        var effectiveHidePrices = hidePrices || invoice.IsGift;
         var effectiveTemplateAlias = templateAlias ?? DocumentTemplateService.PackingSlipPdfAlias;
         var documentContext = await ResolveStoreDocumentContextAsync(
             invoice.StoreId,
@@ -177,7 +178,7 @@ public partial class PdfOrderDocumentRenderer(
                 order,
                 warehouseNames,
                 documentContext,
-                hidePrices,
+                effectiveHidePrices,
                 defaultTitle: "PACKING SLIP",
                 includeStatusStamp: false,
                 bundleLookup: bundleLookup,
@@ -201,7 +202,7 @@ public partial class PdfOrderDocumentRenderer(
                     order,
                     warehouseNames,
                     documentContext,
-                    hidePrices,
+                    effectiveHidePrices,
                     scopeLineItemsToOrder: true,
                     bundleLookup: bundleLookup);
                 return new RenderedDocumentResult
@@ -223,7 +224,7 @@ public partial class PdfOrderDocumentRenderer(
                 order,
                 warehouseNames,
                 documentContext,
-                hidePrices,
+                effectiveHidePrices,
                 defaultTitle: "PACKING SLIP",
                 includeStatusStamp: false,
                 bundleLookup: bundleLookup,
@@ -241,7 +242,7 @@ public partial class PdfOrderDocumentRenderer(
         var slipSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
         using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}", slipSettings.PaperSize);
         var renderedPages = new List<(PdfPage Page, string? FooterNotes)>();
-        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, hidePrices, renderedPages, bundleLookup);
+        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, effectiveHidePrices, renderedPages, bundleLookup);
         StampPageFooters(renderedPages, DateTime.UtcNow);
 
         return new RenderedDocumentResult
@@ -371,6 +372,7 @@ public partial class PdfOrderDocumentRenderer(
                     ?? (parameters.ForcePdf ? TryGetRazorHtmlViewPath(ctx.Template) : null)
                     ?? batchPdfViewPath;
                 var html = await RenderViewInStoreScopeAsync(ctx, viewPath, invoice, ct);
+                var isOrderScopedRazor = IsOrderScopedTemplate(ctx.Template);
                 AppendCustomHtmlPdfPage(
                     razorPdfDoc,
                     html,
@@ -378,11 +380,11 @@ public partial class PdfOrderDocumentRenderer(
                     invoice.Orders?.FirstOrDefault(),
                     warehouseNames,
                     ctx,
-                    parameters.HidePrices,
+                    parameters.HidePrices || (isOrderScopedRazor && invoice.IsGift),
                     defaultTitle: ResolveDefaultDocumentTitle(ctx.Template),
                     includeStatusStamp: ctx.Template?.EntityType == DocumentEntityType.Invoice,
                     bundleLookup: bundleLookup,
-                    scopeLineItemsToOrder: IsOrderScopedTemplate(ctx.Template),
+                    scopeLineItemsToOrder: isOrderScopedRazor,
                     enableNativeBlocks: false);
             }
 
@@ -423,7 +425,7 @@ public partial class PdfOrderDocumentRenderer(
                         target.Order,
                         warehouseNames,
                         ctx,
-                        parameters.HidePrices,
+                        parameters.HidePrices || (isOrderScoped && target.Invoice.IsGift),
                         scopeLineItemsToOrder: isOrderScoped,
                         bundleLookup: bundleLookup);
                 });
@@ -463,7 +465,7 @@ public partial class PdfOrderDocumentRenderer(
                     target.Order,
                     warehouseNames,
                     ctx,
-                    parameters.HidePrices,
+                    parameters.HidePrices || (isOrderScoped && target.Invoice.IsGift),
                     defaultTitle: ResolveDefaultDocumentTitle(effectiveTemplate),
                     includeStatusStamp: effectiveTemplate.EntityType == DocumentEntityType.Invoice,
                     bundleLookup: bundleLookup,
@@ -514,7 +516,7 @@ public partial class PdfOrderDocumentRenderer(
                     slipPairs[i].Order,
                     warehouseNames,
                     slipContext,
-                    hidePrices: parameters.HidePrices,
+                    hidePrices: parameters.HidePrices || slipPairs[i].Invoice.IsGift,
                     slipPages,
                     bundleLookup);
             }
@@ -1490,6 +1492,40 @@ public partial class PdfOrderDocumentRenderer(
                     ? comps.Sum(c => c.ComponentQuantityPerBundle * li.Quantity)
                     : li.Quantity);
             pdfService.DrawText(graphics, $"Total Units to Pack: {totalUnits}", leftX, y, pdfService.Fonts.BodyBold);
+            y += 18;
+
+            var slipNotes = new List<(string Heading, string Body)>();
+            if (invoice.IsGift)
+            {
+                slipNotes.Add((
+                    "GIFT ORDER",
+                    !string.IsNullOrWhiteSpace(invoice.GiftMessage)
+                        ? invoice.GiftMessage.Trim()
+                        : "This order is a gift (prices hidden)."));
+            }
+            if (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+            {
+                slipNotes.Add(("DELIVERY INSTRUCTIONS", invoice.DeliveryInstructions.Trim()));
+            }
+            if (!string.IsNullOrWhiteSpace(invoice.CustomerNote))
+            {
+                slipNotes.Add(("CUSTOMER NOTE", invoice.CustomerNote.Trim()));
+            }
+
+            foreach (var (noteHeading, noteBody) in slipNotes)
+            {
+                if (y + 36 > page.Height.Point - footerReservedHeight)
+                {
+                    graphics.Dispose();
+                    (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
+                    renderedPages.Add((page, footerNotes));
+                    y = DrawContinuationBanner(graphics, page, $"{title} — {invoice.InvoiceNumber} (continued)", documentContext.StoreName);
+                }
+
+                pdfService.DrawText(graphics, noteHeading, leftX, y, pdfService.Fonts.BodyBold);
+                y += 13;
+                y = DrawSimpleWrappedText(graphics, noteBody, leftX, y, printableWidth, pdfService.Fonts.Body, XBrushes.Black) + 12;
+            }
         }
         finally
         {
@@ -2021,6 +2057,10 @@ public partial class PdfOrderDocumentRenderer(
             ["invoice.dateCreated"] = invoice.DateCreated.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["invoice.dueDate"] = invoice.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty,
             ["invoice.purchaseOrder"] = invoice.PurchaseOrder ?? string.Empty,
+            ["invoice.customerNote"] = invoice.CustomerNote ?? string.Empty,
+            ["invoice.deliveryInstructions"] = invoice.DeliveryInstructions ?? string.Empty,
+            ["invoice.isGift"] = invoice.IsGift ? "Yes" : "No",
+            ["invoice.giftMessage"] = invoice.IsGift ? (invoice.GiftMessage ?? string.Empty) : string.Empty,
             ["invoice.currencyCode"] = currencyCode,
             ["invoice.subTotal"] = FormatMoney(effectiveSubTotal, symbol, currencyCode),
             ["invoice.discount"] = FormatMoney(effectiveDiscount, symbol, currencyCode),

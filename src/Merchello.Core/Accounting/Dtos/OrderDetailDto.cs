@@ -201,4 +201,49 @@ public class OrderDetailDto
     /// Server-only protected extended data keys rendered read-only in Backoffice (never exposed on storefront DTOs).
     /// </summary>
     public Dictionary<string, string> ProtectedExtendedData { get; set; } = [];
+
+    /// <summary>
+    /// Merchant tags assigned to this order/invoice.
+    /// </summary>
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>
+    /// Whether this order/invoice has been archived.
+    /// </summary>
+    public bool IsArchived { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when this order/invoice was archived.
+    /// </summary>
+    public DateTime? ArchivedAtUtc { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured at checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured at checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured at checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Whether this invoice currently has editable unfulfilled orders/line items (backend source of truth).
+    /// </summary>
+    public bool CanEdit { get; set; }
+
+    /// <summary>
+    /// Outbound email delivery log entries associated with this invoice, displayed inline in the timeline.
+    /// </summary>
+    public List<OrderEmailDeliveryDto> EmailDeliveries { get; set; } = [];
 }

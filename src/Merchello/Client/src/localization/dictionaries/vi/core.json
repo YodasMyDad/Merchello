@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Không gian làm việc này đang được xây dựng.",
     "yes": "Có",
     "yesterdayAt": "Hôm qua lúc %0%",
-    "discard": "Hủy bỏ"
+    "discard": "Hủy bỏ",
+    "errorOccurred": "Đã xảy ra lỗi."
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",

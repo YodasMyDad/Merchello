@@ -63,6 +63,22 @@ public class GiftCardService(
         return $"{prefix}****-{last4}";
     }
 
+    public async Task<bool> HasActiveGiftCardsAsync(CancellationToken cancellationToken = default)
+    {
+        var nowUtc = DateTime.UtcNow;
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasActive = await scope.ExecuteWithContextAsync(async db =>
+            await db.GiftCards
+                .ApplyStoreScope(storeContext, g => g.StoreId)
+                .AsNoTracking()
+                .AnyAsync(
+                    g => g.Status == GiftCardStatus.Active &&
+                         (g.ExpirationDate == null || g.ExpirationDate > nowUtc),
+                    cancellationToken));
+        scope.Complete();
+        return hasActive;
+    }
+
     public async Task<CrudResult<GiftCard>> CreateGiftCardAsync(
         CreateGiftCardParameters parameters,
         CancellationToken cancellationToken = default)

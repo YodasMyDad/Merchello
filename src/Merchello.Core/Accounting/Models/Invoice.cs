@@ -1,3 +1,6 @@
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Extensions;
@@ -227,4 +230,54 @@ public class Invoice
     /// Captures where and how the invoice was created (web checkout, UCP agent, API, POS, etc.).
     /// </summary>
     public InvoiceSource? Source { get; set; }
+
+    /// <summary>
+    /// JSON-serialized list of merchant tags assigned to this invoice/order.
+    /// </summary>
+    public string? TagsJson { get; set; }
+
+    /// <summary>
+    /// Parsed tags assigned to this invoice/order.
+    /// </summary>
+    [NotMapped]
+    public List<string> Tags => InvoiceTagHelper.ParseTags(TagsJson);
+
+    /// <summary>
+    /// Replaces the invoice's tags with a normalized, deduplicated list.
+    /// </summary>
+    public void SetTags(IEnumerable<string>? tags)
+    {
+        var normalized = InvoiceTagHelper.NormalizeTags(tags);
+        TagsJson = normalized.Count > 0 ? JsonSerializer.Serialize(normalized) : null;
+    }
+
+    /// <summary>
+    /// Whether this invoice/order has been archived out of the active fulfillment queue.
+    /// </summary>
+    public bool IsArchived { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when this invoice/order was archived (null if active).
+    /// </summary>
+    public DateTime? ArchivedAtUtc { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout (e.g., gate code, safe place).
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift (auto-hides prices on packing slips).
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message printed on packing slips and forwarded to fulfilment providers.
+    /// </summary>
+    public string? GiftMessage { get; set; }
 }

@@ -306,4 +306,13 @@ public interface ICheckoutService
     /// returning any customer-facing notices (such as updated prices or removed expired discounts).
     /// </summary>
     Task<List<string>> RefreshRecoveredBasketAsync(Basket basket, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Saves customer order notes, delivery instructions, and gift options onto the basket,
+    /// checkout session, and any still-unpaid checkout invoice.
+    /// </summary>
+    Task<CrudResult<Basket>> SaveOrderNotesAsync(
+        SaveOrderNotesParameters parameters,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CrudResult<Basket> { ResultObject = parameters.Basket });
 }

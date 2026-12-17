@@ -1745,11 +1745,16 @@ public class FulfilmentService(
             ShippingAddress = shippingAddress,
             BillingAddress = invoice?.BillingAddress != null ? MapToFulfilmentAddress(invoice.BillingAddress) : null,
             CustomerEmail = invoice?.BillingAddress?.Email,
+            CustomerPhone = invoice?.ShippingAddress?.Phone ?? invoice?.BillingAddress?.Phone,
             ShippingServiceCode = shippingServiceCode,
             CurrencyCode = invoice?.CurrencyCode,
             StoreCurrencyCode = invoice?.StoreCurrencyCode,
             RequestedDeliveryDate = order.RequestedDeliveryDate,
             InternalNotes = order.InternalNotes,
+            CustomerNote = invoice?.CustomerNote,
+            DeliveryInstructions = invoice?.DeliveryInstructions,
+            IsGift = invoice?.IsGift ?? false,
+            GiftMessage = invoice?.IsGift == true ? invoice.GiftMessage : null,
             ExtendedData = extendedData
         };
     }

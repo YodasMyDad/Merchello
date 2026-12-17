@@ -117,7 +117,14 @@ public class OrdersDtoMapper(
             CustomOrderStatusId = primaryCustomStatus?.Id,
             CustomOrderStatusAlias = primaryCustomStatus?.Alias,
             CustomOrderStatusName = primaryCustomStatus?.Name,
-            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex
+            CustomOrderStatusColorHex = primaryCustomStatus?.ColorHex,
+            Tags = invoice.Tags,
+            IsArchived = invoice.IsArchived,
+            ArchivedAtUtc = invoice.ArchivedAtUtc,
+            IsGift = invoice.IsGift,
+            HasCustomerNote = !string.IsNullOrWhiteSpace(invoice.CustomerNote) ||
+                              !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions) ||
+                              !string.IsNullOrWhiteSpace(invoice.GiftMessage)
         };
     }
 
@@ -331,8 +338,41 @@ public class OrdersDtoMapper(
                 SessionId = invoice.Source.SessionId
             } : null,
             ExtendedData = mergedExtendedData,
-            ProtectedExtendedData = mergedProtectedData
+            ProtectedExtendedData = mergedProtectedData,
+            Tags = invoice.Tags,
+            IsArchived = invoice.IsArchived,
+            ArchivedAtUtc = invoice.ArchivedAtUtc,
+            CustomerNote = invoice.CustomerNote,
+            DeliveryInstructions = invoice.DeliveryInstructions,
+            IsGift = invoice.IsGift,
+            GiftMessage = invoice.GiftMessage,
+            CanEdit = CanEditInvoiceForDetail(invoice, orders)
         };
+    }
+
+    private static bool CanEditInvoiceForDetail(Invoice invoice, List<Order> orders)
+    {
+        if (invoice.IsCancelled || orders.Any(o => o.Status == OrderStatus.Cancelled))
+        {
+            return false;
+        }
+
+        if (orders.Count == 0)
+        {
+            return true;
+        }
+
+        if (orders.All(o => o.Status is OrderStatus.Shipped or OrderStatus.Completed))
+        {
+            return false;
+        }
+
+        if (orders.Any(o => o.Shipments?.Any(s => s.Status == ShipmentStatus.Preparing) == true))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public AddressDto? MapAddress(Core.Locality.Models.Address? address)

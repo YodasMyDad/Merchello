@@ -452,6 +452,30 @@ public class CustomEmailCopyRenderer(
             }
             sb.AppendLine("</mj-section>");
         }
+
+        if (invoice.IsGift || !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions) || !string.IsNullOrWhiteSpace(invoice.CustomerNote))
+        {
+            sb.AppendLine("<mj-section padding=\"10px 20px\">");
+            sb.AppendLine("  <mj-column background-color=\"#f8f9fa\" border-radius=\"6px\" padding=\"16px\">");
+            if (invoice.IsGift)
+            {
+                sb.AppendLine("    <mj-text><strong>Gift Order</strong></mj-text>");
+                if (!string.IsNullOrWhiteSpace(invoice.GiftMessage))
+                {
+                    sb.AppendLine($"    <mj-text>Gift message: {HtmlEncode(invoice.GiftMessage)}</mj-text>");
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+            {
+                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(invoice.DeliveryInstructions)}</mj-text>");
+            }
+            if (!string.IsNullOrWhiteSpace(invoice.CustomerNote))
+            {
+                sb.AppendLine($"    <mj-text><strong>Order Note:</strong> {HtmlEncode(invoice.CustomerNote)}</mj-text>");
+            }
+            sb.AppendLine("  </mj-column>");
+            sb.AppendLine("</mj-section>");
+        }
     }
 
     private void AppendShipmentSummary(StringBuilder sb, Shipping.Models.Shipment shipment, EmailStoreContext store)
@@ -479,6 +503,27 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column>");
             AppendAddressBlock(sb, "Delivery Address", shipment.Address);
+            sb.AppendLine("  </mj-column>");
+            sb.AppendLine("</mj-section>");
+        }
+
+        var shipmentInvoice = shipment.Order?.Invoice;
+        if (shipmentInvoice != null && (shipmentInvoice.IsGift || !string.IsNullOrWhiteSpace(shipmentInvoice.DeliveryInstructions)))
+        {
+            sb.AppendLine("<mj-section padding=\"10px 20px\">");
+            sb.AppendLine("  <mj-column background-color=\"#f8f9fa\" border-radius=\"6px\" padding=\"16px\">");
+            if (shipmentInvoice.IsGift)
+            {
+                sb.AppendLine("    <mj-text><strong>Gift Order</strong></mj-text>");
+                if (!string.IsNullOrWhiteSpace(shipmentInvoice.GiftMessage))
+                {
+                    sb.AppendLine($"    <mj-text>Gift message: {HtmlEncode(shipmentInvoice.GiftMessage)}</mj-text>");
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(shipmentInvoice.DeliveryInstructions))
+            {
+                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(shipmentInvoice.DeliveryInstructions)}</mj-text>");
+            }
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
         }

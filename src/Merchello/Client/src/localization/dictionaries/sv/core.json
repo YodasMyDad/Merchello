@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Den här arbetsytan är under uppbyggnad.",
     "yes": "Ja",
     "yesterdayAt": "Igår kl. %0%",
-    "discard": "Ignorera"
+    "discard": "Ignorera",
+    "errorOccurred": "Ett fel uppstod."
   },
   "merchelloStatus": {
     "paid": "Betald",

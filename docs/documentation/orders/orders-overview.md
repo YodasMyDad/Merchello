@@ -50,6 +50,8 @@ flowchart LR
 | `CustomerId`, `BasketId` | Buyer ID and originating basket ID (`null` for manual orders) |
 | `BillingAddress`, `ShippingAddress` | Snapshot addresses on the invoice |
 | `Channel`, `PurchaseOrder`, `DueDate` | Sales channel (default `"Online Store"`), optional PO reference, and account due date (`null` = due immediately) |
+| `Tags`, `IsArchived`, `ArchivedAtUtc` | Free-form order tags (`TagsJson`, exact tag filtering + autocomplete) and archive state (`Active` / `Archived` / `All` on Orders List) |
+| `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | Optional checkout order note, delivery instructions, and gift-mode flags (flows to emails, packing slips with automatic price hiding when `IsGift == true`, and 3PL payloads; scrubbed on GDPR erasure) |
 | `SubTotal`, `Discount`, `AdjustedSubTotal`, `Tax`, `Total` | Monetary totals in presentment (`CurrencyCode`, `CurrencySymbol`) currency |
 | `StoreCurrencyCode`, `PricingExchangeRate`, `PricingExchangeRateSource`, `PricingExchangeRateTimestampUtc` | Store currency snapshot and locked **presentment-to-store** FX rate (e.g. `1.25` ⇒ `1 GBP = 1.25 USD`): invoicing divides (`storeAmount / PricingExchangeRate`); reporting multiplies (`presentmentAmount * PricingExchangeRate`) into `*InStoreCurrency` fields. Never refreshed on edit or payment |
 | `Source` | Origin metadata (`InvoiceSource`) |
@@ -100,7 +102,15 @@ var result = await invoiceService.QueryInvoices(new InvoiceQueryParameters
 }, ct);
 ```
 
-`InvoiceQueryParameters` also supports: `Channel`, `DateFrom`/`DateTo`, `Search` (invoice number, billing/shipping name, postcode, email), `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), and `NoTracking` (default `true`).
+`InvoiceQueryParameters` also supports: `Channel`, `DateFrom`/`DateTo`, `Search` (invoice number, billing/shipping name, postcode, email), `FulfillmentStatusFilter`, `CancellationStatusFilter` (default `All`), `ArchiveStatusFilter` (default `Active`: `Active`, `Archived`, `All`), `Tag`, `CustomOrderStatusId`, `WarehouseId`, `PaymentProviderAlias`, `CurrencyCode`, `IncludeDeleted` (default `false`), `OrderBy` (default `DateDesc`), and `NoTracking` (default `true`).
+
+### Order Ops Cockpit (`IOrderOpsService`)
+
+From the Backoffice **Orders** list and **Order Detail** workspace (or programmatically via `IOrderOpsService` / `OrdersApiController`), staff can:
+
+- **Filter & Tag:** Filter across date range, custom order status, channel, source, warehouse, payment provider, currency, exact tag match (via clickable tag chips or autocomplete), and archive status (`Active` / `Archived` / `All`).
+- **Bulk Actions (up to 200 orders/batch):** Bulk add/remove tags, archive/unarchive, fulfill remaining unshipped items, capture authorized payments, assign/clear custom order statuses, and cancel with reason — honoring granular RBAC policies and active store scope.
+- **Order Detail Ops:** View aggregated outbound email delivery logs (`Invoice`, `Order`, `Shipment`, `Payment`, `Return`) inline in the order timeline, manually **Resend Email** (Order Confirmation, Invoice/Receipt, or Shipping Confirmation with optional recipient override), and **Duplicate Order** into a pre-populated editable [Draft Order](draft-orders-and-quotes.md).
 
 - **Cancellation:** Call `IInvoiceService.CancelInvoiceAsync()` or `CancelOrderAsync()`—never mutate `IsCancelled` directly. Services release reserved stock, transition unfulfilled orders, log audit notes, and populate `IsCancelled`, `DateCancelled`, `CancellationReason`, and `CancelledBy`.
 - **Soft deletion:** Call `IInvoiceService.SoftDeleteInvoicesAsync()` (`IsDeleted = true`, `DateDeleted`). Excluded by default unless `IncludeDeleted = true`.

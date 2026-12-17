@@ -123,4 +123,29 @@ public class OrderListItemDto
     /// Display name of the store owning this invoice.
     /// </summary>
     public string? StoreName { get; set; }
+
+    /// <summary>
+    /// Merchant tags assigned to this order/invoice.
+    /// </summary>
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>
+    /// Whether this order/invoice has been archived.
+    /// </summary>
+    public bool IsArchived { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when this order/invoice was archived.
+    /// </summary>
+    public DateTime? ArchivedAtUtc { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Whether the customer attached an order note or delivery instructions.
+    /// </summary>
+    public bool HasCustomerNote { get; set; }
 }

@@ -550,6 +550,23 @@ export interface CheckoutStateDto {
   remainingBalanceDue?: number;
   formattedRemainingBalanceDue?: string;
   isFullyCoveredByGiftCards?: boolean;
+  customerNote?: string | null;
+  deliveryInstructions?: string | null;
+  isGift?: boolean;
+  giftMessage?: string | null;
+  guestCheckoutPolicy?: "AllowGuest" | "RequireAccount" | "GuestOnly" | string;
+  companyFieldMode?: "Hidden" | "Optional" | "Required" | string;
+  showAddressTwoField?: boolean;
+  showMarketingOptIn?: boolean;
+  defaultMarketingOptIn?: boolean;
+  showGiftCardInput?: boolean;
+  showOrderNotes?: boolean;
+  showDeliveryInstructions?: boolean;
+  showGiftOptions?: boolean;
+  refundPolicyUrl?: string | null;
+  shippingPolicyUrl?: string | null;
+  hasRefundPolicyContent?: boolean;
+  hasShippingPolicyContent?: boolean;
 }
 
 export interface CheckoutInitialPayload {
@@ -615,6 +632,21 @@ export interface CheckoutEngineState {
   isDigitalOnly: boolean;
   hasActiveCodeDiscounts: boolean;
   isBillingPhoneRequired: boolean;
+  guestCheckoutPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly";
+  companyFieldMode: "Hidden" | "Optional" | "Required";
+  showAddressTwoField: boolean;
+  showMarketingOptIn: boolean;
+  defaultMarketingOptIn: boolean;
+  showGiftCardInput: boolean;
+  showOrderNotes: boolean;
+  showDeliveryInstructions: boolean;
+  showGiftOptions: boolean;
+  customerNote: string;
+  deliveryInstructions: string;
+  isGift: boolean;
+  giftMessage: string;
+  isSavingOrderNotes: boolean;
+  orderNotesError: string;
   isSimpleMode: boolean;
   currencyDecimalPlaces: number;
   orderTerms: OrderTermsConfig;

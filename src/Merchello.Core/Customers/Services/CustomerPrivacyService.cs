@@ -538,6 +538,10 @@ public class CustomerPrivacyService(
                         InvoiceNumber = invoice.InvoiceNumber,
                         Channel = invoice.Channel,
                         PurchaseOrder = invoice.PurchaseOrder,
+                        CustomerNote = invoice.CustomerNote,
+                        DeliveryInstructions = invoice.DeliveryInstructions,
+                        IsGift = invoice.IsGift,
+                        GiftMessage = invoice.GiftMessage,
                         CurrencyCode = invoice.CurrencyCode,
                         SubTotal = invoice.SubTotal,
                         Discount = invoice.Discount,
@@ -1447,8 +1451,13 @@ public class CustomerPrivacyService(
                 // Scrub ShippingAddress IN-PLACE (OwnsOne) — preserve Country, CountryCode, CountyState
                 ScrubOwnedAddressInPlace(invoice.ShippingAddress, emailReplacement: null);
 
-                // Scrub Invoice.PurchaseOrder (may contain personal or company identifiers)
+                // Scrub Invoice.PurchaseOrder, merchant tags, and customer-authored note/delivery/gift fields (may contain PII)
                 invoice.PurchaseOrder = null;
+                invoice.TagsJson = null;
+                invoice.CustomerNote = null;
+                invoice.DeliveryInstructions = null;
+                invoice.IsGift = false;
+                invoice.GiftMessage = null;
 
                 // Scrub Invoice.Notes (JSON list — assign new List so EF tracks change)
                 if (parameters.ScrubInvoiceStaffNotes && invoice.Notes is { Count: > 0 })

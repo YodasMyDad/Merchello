@@ -712,13 +712,22 @@ public class CheckoutPaymentGuardService(
             }
         }
 
-        if (requireConsent && storeSettingsService != null)
+        if (storeSettingsService != null)
         {
             var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-            var orderTerms = runtime.Checkout.OrderTerms;
-            if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+            if (runtime.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.RequireAccount &&
+                !await IsAuthenticatedCustomerAsync(cancellationToken))
             {
-                return "You must agree to the terms and conditions to place your order.";
+                return "An account is required to place an order. Please sign in or create an account.";
+            }
+
+            if (requireConsent)
+            {
+                var orderTerms = runtime.Checkout.OrderTerms;
+                if (orderTerms is { ShowCheckbox: true, CheckboxRequired: true } && acceptedTerms != true)
+                {
+                    return "You must agree to the terms and conditions to place your order.";
+                }
             }
         }
 

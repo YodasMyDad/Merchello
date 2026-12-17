@@ -80,5 +80,36 @@ public class InvoiceQueryParameters
     /// Defaults to All (both cancelled and non-cancelled invoices).
     /// </summary>
     public InvoiceCancellationStatusFilter CancellationStatusFilter { get; set; } = InvoiceCancellationStatusFilter.All;
+
+    /// <summary>
+    /// Filter by archive status (Active, Archived, or All).
+    /// Defaults to Active (excludes archived orders from active queues).
+    /// </summary>
+    public InvoiceArchiveStatusFilter ArchiveStatusFilter { get; set; } = InvoiceArchiveStatusFilter.Active;
+
+    /// <summary>
+    /// Filter invoices containing at least one order assigned to this custom order status ID.
+    /// </summary>
+    public Guid? CustomOrderStatusId { get; set; }
+
+    /// <summary>
+    /// Filter invoices containing at least one order assigned to this warehouse ID.
+    /// </summary>
+    public Guid? WarehouseId { get; set; }
+
+    /// <summary>
+    /// Filter invoices having at least one payment recorded through this payment provider alias (e.g., "stripe").
+    /// </summary>
+    public string? PaymentProviderAlias { get; set; }
+
+    /// <summary>
+    /// Filter invoices by 3-letter ISO currency code (e.g., "USD", "GBP").
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
+    /// <summary>
+    /// Filter invoices carrying this exact tag (case-insensitive).
+    /// </summary>
+    public string? Tag { get; set; }
 }
 

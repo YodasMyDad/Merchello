@@ -48,6 +48,32 @@
 
 @Html.Mjml().OrderSummary(invoice)
 
+@if (invoice.IsGift || !string.IsNullOrWhiteSpace(invoice.CustomerNote) || !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+{
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    @if (invoice.IsGift)
+    {
+      @Html.Mjml().Text("Gift Order", bold: true)
+      @if (!string.IsNullOrWhiteSpace(invoice.GiftMessage))
+      {
+        @Html.Mjml().Text($"Gift message: {invoice.GiftMessage}")
+      }
+    }
+    @if (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+    {
+      @Html.Mjml().Text("Delivery Instructions", bold: true)
+      @Html.Mjml().Text(invoice.DeliveryInstructions)
+    }
+    @if (!string.IsNullOrWhiteSpace(invoice.CustomerNote))
+    {
+      @Html.Mjml().Text("Order Note", bold: true)
+      @Html.Mjml().Text(invoice.CustomerNote)
+    }
+  </mj-column>
+</mj-section>
+}
+
 @if (invoice.ShippingAddress != null || invoice.BillingAddress != null)
 {
 <mj-section>

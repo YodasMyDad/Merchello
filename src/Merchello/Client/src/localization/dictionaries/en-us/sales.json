@@ -44,7 +44,12 @@
     "catalogueMultiCurrencyPricingNote": "Catalog prices are shown in %0% and will be converted to %1% at the locked order rate.",
     "disputeReasonSubscriptionCancelled": "Subscription canceled",
     "disputeReasonUnrecognised": "Unrecognized",
-    "disputeReasonUnauthorised": "Unauthorized"
+    "disputeReasonUnauthorised": "Unauthorized",
+    "bulkCancelConfirm": "Cancel the %0% selected orders with reason \"%1%\"? Unfulfilled orders will be canceled and reserved stock released. Already fulfilled or canceled orders will be skipped.",
+    "bulkCaptureConfirm": "Capture all authorized payments on the %0% selected orders? Orders without capturable authorized payments will be skipped.",
+    "bulkFulfill": "Fulfill",
+    "bulkFulfillConfirm": "Create and mark shipments as shipped for all remaining unfulfilled items on the %0% selected orders? Canceled, already fulfilled, or preparing orders will be skipped.",
+    "bulkFulfillHeadline": "Fulfill %0% selected orders"
   },
   "merchelloDraftOrders": {
     "draftCancelled": "Draft canceled",

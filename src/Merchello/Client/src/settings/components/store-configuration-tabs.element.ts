@@ -773,6 +773,50 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     ];
   }
 
+  private _getGuestCheckoutPolicyConfig(): UmbPropertyEditorConfig {
+    return [
+      {
+        alias: "items",
+        value: [
+          {
+            name: localizeTerm(this, "merchelloSettings_guestPolicyAllowGuest", "Allow guest & account checkout"),
+            value: "AllowGuest",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_guestPolicyRequireAccount", "Require customer account"),
+            value: "RequireAccount",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_guestPolicyGuestOnly", "Guest checkout only"),
+            value: "GuestOnly",
+          },
+        ],
+      },
+    ];
+  }
+
+  private _getCompanyFieldModeConfig(): UmbPropertyEditorConfig {
+    return [
+      {
+        alias: "items",
+        value: [
+          {
+            name: localizeTerm(this, "merchelloSettings_fieldModeHidden", "Hidden"),
+            value: "Hidden",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_fieldModeOptional", "Optional"),
+            value: "Optional",
+          },
+          {
+            name: localizeTerm(this, "merchelloSettings_fieldModeRequired", "Required"),
+            value: "Required",
+          },
+        ],
+      },
+    ];
+  }
+
   private _getFontFamilyConfig(): UmbPropertyEditorConfig {
     return [
       {
@@ -1241,8 +1285,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     return [
       { alias: "termsUrl", value: configuration.policies.termsUrl ?? configuration.ucp.termsUrl ?? "" },
       { alias: "privacyUrl", value: configuration.policies.privacyUrl ?? configuration.ucp.privacyUrl ?? "" },
+      { alias: "refundPolicyUrl", value: configuration.policies.refundPolicyUrl ?? "" },
+      { alias: "shippingPolicyUrl", value: configuration.policies.shippingPolicyUrl ?? "" },
       { alias: "termsContent", value: this._deserializeRichTextPropertyValue(configuration.policies.termsContent) },
       { alias: "privacyContent", value: this._deserializeRichTextPropertyValue(configuration.policies.privacyContent) },
+      {
+        alias: "refundPolicyContent",
+        value: this._deserializeRichTextPropertyValue(configuration.policies.refundPolicyContent),
+      },
+      {
+        alias: "shippingPolicyContent",
+        value: this._deserializeRichTextPropertyValue(configuration.policies.shippingPolicyContent),
+      },
     ];
   }
 
@@ -1252,6 +1306,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const values = this._toPropertyValueMap(dataset.value ?? []);
     const termsUrl = this._getStringOrNullFromPropertyValue(values.termsUrl);
     const privacyUrl = this._getStringOrNullFromPropertyValue(values.privacyUrl);
+    const refundPolicyUrl = this._getStringOrNullFromPropertyValue(values.refundPolicyUrl);
+    const shippingPolicyUrl = this._getStringOrNullFromPropertyValue(values.shippingPolicyUrl);
 
     this._isDirty = true;
     this._configuration = {
@@ -1260,8 +1316,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...this._configuration.policies,
         termsUrl,
         privacyUrl,
+        refundPolicyUrl,
+        shippingPolicyUrl,
         termsContent: this._serializeRichTextPropertyValue(values.termsContent),
         privacyContent: this._serializeRichTextPropertyValue(values.privacyContent),
+        refundPolicyContent: this._serializeRichTextPropertyValue(values.refundPolicyContent),
+        shippingPolicyContent: this._serializeRichTextPropertyValue(values.shippingPolicyContent),
       },
       ucp: {
         ...this._configuration.ucp,
@@ -1284,8 +1344,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       { alias: "logoMaxWidth", value: configuration.checkout.logoMaxWidth },
       { alias: "headingFontFamily", value: [configuration.checkout.headingFontFamily] },
       { alias: "bodyFontFamily", value: [configuration.checkout.bodyFontFamily] },
+      { alias: "guestCheckoutPolicy", value: [configuration.checkout.guestCheckoutPolicy ?? "AllowGuest"] },
+      { alias: "companyFieldMode", value: [configuration.checkout.companyFieldMode ?? "Optional"] },
+      { alias: "showAddressTwoField", value: configuration.checkout.showAddressTwoField ?? true },
       { alias: "billingPhoneRequired", value: configuration.checkout.billingPhoneRequired },
+      { alias: "showMarketingOptIn", value: configuration.checkout.showMarketingOptIn ?? true },
+      { alias: "defaultMarketingOptIn", value: configuration.checkout.defaultMarketingOptIn ?? false },
       { alias: "requireMarketingDoubleOptIn", value: configuration.checkout.requireMarketingDoubleOptIn ?? false },
+      { alias: "hideGiftCardInputWhenUnused", value: configuration.checkout.hideGiftCardInputWhenUnused ?? false },
+      { alias: "showOrderNotes", value: configuration.checkout.showOrderNotes ?? false },
+      { alias: "showDeliveryInstructions", value: configuration.checkout.showDeliveryInstructions ?? false },
+      { alias: "showGiftOptions", value: configuration.checkout.showGiftOptions ?? false },
       { alias: "confirmationRedirectUrl", value: configuration.checkout.confirmationRedirectUrl ?? "" },
       { alias: "customScriptUrl", value: configuration.checkout.customScriptUrl ?? "" },
       { alias: "orderTermsShowCheckbox", value: configuration.checkout.orderTerms.showCheckbox },
@@ -1303,6 +1372,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this._getFirstDropdownValue(values.headingFontFamily) || this._configuration.checkout.headingFontFamily;
     const bodyFontFamily =
       this._getFirstDropdownValue(values.bodyFontFamily) || this._configuration.checkout.bodyFontFamily;
+    const guestCheckoutPolicy =
+      this._getFirstDropdownValue(values.guestCheckoutPolicy) ||
+      this._configuration.checkout.guestCheckoutPolicy ||
+      "AllowGuest";
+    const companyFieldMode =
+      this._getFirstDropdownValue(values.companyFieldMode) ||
+      this._configuration.checkout.companyFieldMode ||
+      "Optional";
 
     this._isDirty = true;
     this._configuration = {
@@ -1314,13 +1391,43 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMaxWidth: this._getNumberFromPropertyValue(values.logoMaxWidth, this._configuration.checkout.logoMaxWidth),
         headingFontFamily,
         bodyFontFamily,
+        guestCheckoutPolicy,
+        companyFieldMode,
+        showAddressTwoField: this._getBooleanFromPropertyValue(
+          values.showAddressTwoField,
+          this._configuration.checkout.showAddressTwoField ?? true,
+        ),
         billingPhoneRequired: this._getBooleanFromPropertyValue(
           values.billingPhoneRequired,
           this._configuration.checkout.billingPhoneRequired,
         ),
+        showMarketingOptIn: this._getBooleanFromPropertyValue(
+          values.showMarketingOptIn,
+          this._configuration.checkout.showMarketingOptIn ?? true,
+        ),
+        defaultMarketingOptIn: this._getBooleanFromPropertyValue(
+          values.defaultMarketingOptIn,
+          this._configuration.checkout.defaultMarketingOptIn ?? false,
+        ),
         requireMarketingDoubleOptIn: this._getBooleanFromPropertyValue(
           values.requireMarketingDoubleOptIn,
           this._configuration.checkout.requireMarketingDoubleOptIn ?? false,
+        ),
+        hideGiftCardInputWhenUnused: this._getBooleanFromPropertyValue(
+          values.hideGiftCardInputWhenUnused,
+          this._configuration.checkout.hideGiftCardInputWhenUnused ?? false,
+        ),
+        showOrderNotes: this._getBooleanFromPropertyValue(
+          values.showOrderNotes,
+          this._configuration.checkout.showOrderNotes ?? false,
+        ),
+        showDeliveryInstructions: this._getBooleanFromPropertyValue(
+          values.showDeliveryInstructions,
+          this._configuration.checkout.showDeliveryInstructions ?? false,
+        ),
+        showGiftOptions: this._getBooleanFromPropertyValue(
+          values.showGiftOptions,
+          this._configuration.checkout.showGiftOptions ?? false,
         ),
         confirmationRedirectUrl: this._getStringOrNullFromPropertyValue(values.confirmationRedirectUrl),
         customScriptUrl: this._getStringOrNullFromPropertyValue(values.customScriptUrl),
@@ -2109,6 +2216,34 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
           </umb-property>
           <umb-property
+            alias="refundPolicyUrl"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_refundPolicyUrlLabel",
+              "Refund Policy URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_refundPolicyUrlDescription",
+              "Optional public URL or path (e.g. /refund-policy) linked in the checkout footer. Leave blank to link to the built-in refund policy page when content is configured.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+          </umb-property>
+          <umb-property
+            alias="shippingPolicyUrl"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_shippingPolicyUrlLabel",
+              "Shipping Policy URL",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_shippingPolicyUrlDescription",
+              "Optional public URL or path (e.g. /shipping-policy) linked in the checkout footer. Leave blank to link to the built-in shipping policy page when content is configured.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+          </umb-property>
+          <umb-property
             alias="termsContent"
             label=${localizeTerm(this, "merchelloSettings_termsContentLabel", "Terms Content")}
             description=${localizeTerm(
@@ -2130,6 +2265,36 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_privacyContentDescription",
               "Rich content rendered in the checkout Privacy side-pane modal when using the {privacy:...} checkbox token.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
+            .config=${this._descriptionEditorConfig}>
+          </umb-property>
+          <umb-property
+            alias="refundPolicyContent"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_refundPolicyContentLabel",
+              "Refund Policy Content",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_refundPolicyContentDescription",
+              "Rich content rendered on the built-in refund policy page (/checkout/refund-policy) and in the checkout side-pane modal when using the {refund:...} checkbox token.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
+            .config=${this._descriptionEditorConfig}>
+          </umb-property>
+          <umb-property
+            alias="shippingPolicyContent"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_shippingPolicyContentLabel",
+              "Shipping Policy Content",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_shippingPolicyContentDescription",
+              "Rich content rendered on the built-in shipping policy page (/checkout/shipping-policy) and in the checkout side-pane modal when using the {shipping:...} checkbox token.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Tiptap"
             .config=${this._descriptionEditorConfig}>
@@ -2624,6 +2789,53 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             .config=${this._getFontFamilyConfig()}>
           </umb-property>
           <umb-property
+            alias="guestCheckoutPolicy"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_guestCheckoutPolicyLabel",
+              "Guest Checkout Policy",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_guestCheckoutPolicyDescription",
+              "Control whether shoppers can check out as guests, must sign in or create an account, or check out as guests only.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
+            .config=${this._getGuestCheckoutPolicyConfig()}>
+          </umb-property>
+          <umb-property
+            alias="companyFieldMode"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_companyFieldModeLabel",
+              "Company Field",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_companyFieldModeDescription",
+              "Choose whether the Company input on billing and shipping addresses is hidden, optional, or required.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Dropdown"
+            ?readonly=${!canWriteSettings}
+            .config=${this._getCompanyFieldModeConfig()}>
+          </umb-property>
+          <umb-property
+            alias="showAddressTwoField"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showAddressTwoFieldLabel",
+              "Show Address Line 2",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showAddressTwoFieldDescription",
+              "Show the optional apartment, suite, or building field in checkout address forms.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
             alias="billingPhoneRequired"
             label=${localizeTerm(
               this,
@@ -2639,6 +2851,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
+            alias="showMarketingOptIn"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showMarketingOptInLabel",
+              "Show Marketing Opt-In Checkbox",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showMarketingOptInDescription",
+              "Display the email marketing consent checkbox during checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          ${(configuration.checkout.showMarketingOptIn ?? true)
+            ? html`
+                <umb-property
+                  alias="defaultMarketingOptIn"
+                  label=${localizeTerm(
+                    this,
+                    "merchelloSettings_defaultMarketingOptInLabel",
+                    "Pre-Check Marketing Opt-In",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloSettings_defaultMarketingOptInDescription",
+                    "Pre-select the marketing opt-in checkbox for new checkout sessions. Leave off for GDPR/UK-GDPR explicit opt-in.",
+                  )}
+                  property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+                  ?readonly=${!canWriteSettings}>
+                </umb-property>
+              `
+            : nothing}
+          <umb-property
             alias="requireMarketingDoubleOptIn"
             label=${localizeTerm(
               this,
@@ -2649,6 +2895,66 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               this,
               "merchelloSettings_requireMarketingDoubleOptInDescription",
               "Optional. When enabled, customers who opt in to marketing receive a confirmation email link before their subscription is activated.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="hideGiftCardInputWhenUnused"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_hideGiftCardInputWhenUnusedLabel",
+              "Hide Gift Card Input When Unused",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_hideGiftCardInputWhenUnusedDescription",
+              "Hide the gift card redemption input on checkout when this store has no active gift cards with remaining balance.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="showOrderNotes"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showOrderNotesLabel",
+              "Enable Order Notes",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showOrderNotesDescription",
+              "Allow shoppers to attach a note to their order during checkout (printed on packing slips, emails, and 3PL payloads).",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="showDeliveryInstructions"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showDeliveryInstructionsLabel",
+              "Enable Delivery Instructions",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showDeliveryInstructionsDescription",
+              "Allow shoppers to enter delivery instructions (e.g., gate code or safe place) during checkout.",
+            )}
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
+          </umb-property>
+          <umb-property
+            alias="showGiftOptions"
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_showGiftOptionsLabel",
+              "Enable Gift Mode & Gift Message",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_showGiftOptionsDescription",
+              "Allow shoppers to mark an order as a gift with an optional message. Packing slips automatically hide prices on gift orders.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
             ?readonly=${!canWriteSettings}>
@@ -2744,7 +3050,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   description=${localizeTerm(
                     this,
                     "merchelloSettings_orderTermsCheckboxTextDescription",
-                    "Text next to the terms checkbox. Use {terms:Link Text} and {privacy:Link Text} to insert policy links.",
+                    "Text next to the terms checkbox. Use {terms:Link Text}, {privacy:Link Text}, {refund:Link Text}, and {shipping:Link Text} to insert policy links.",
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
                   ?readonly=${!canWriteSettings}>

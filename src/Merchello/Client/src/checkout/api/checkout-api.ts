@@ -616,6 +616,22 @@ export class CheckoutApiClient {
     );
   }
 
+  public async saveOrderNotes(
+    payload: {
+      customerNote?: string | null;
+      deliveryInstructions?: string | null;
+      isGift: boolean;
+      giftMessage?: string | null;
+    },
+    signal?: AbortSignal,
+  ): Promise<ApiResultBase> {
+    return fetchJson<ApiResultBase>(`${CHECKOUT_BASE_URL}/notes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
   public async getPaymentOptions(signal?: AbortSignal): Promise<CheckoutPaymentOptionsDto> {
     const result = await fetchJson<CheckoutPaymentOptionsDto & Partial<ApiResultBase>>(
       `${CHECKOUT_BASE_URL}/payment-options`,

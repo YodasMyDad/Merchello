@@ -229,6 +229,8 @@ export class CheckoutEngine extends EventTarget {
   private _passwordDebounceTimer: number | null = null;
   private _announceTimer: number | null = null;
   private _emailCaptureTimer: number | null = null;
+  private _orderNotesDebounceTimer: number | null = null;
+  private _orderNotesDirty = false;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
     billing: null,
@@ -348,6 +350,27 @@ export class CheckoutEngine extends EventTarget {
       isDigitalOnly: dto.isDigitalOnly,
       hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
       isBillingPhoneRequired: dto.billingPhoneRequired,
+      guestCheckoutPolicy:
+        dto.guestCheckoutPolicy === "RequireAccount" || dto.guestCheckoutPolicy === "GuestOnly"
+          ? dto.guestCheckoutPolicy
+          : "AllowGuest",
+      companyFieldMode:
+        dto.companyFieldMode === "Hidden" || dto.companyFieldMode === "Required"
+          ? dto.companyFieldMode
+          : "Optional",
+      showAddressTwoField: dto.showAddressTwoField ?? true,
+      showMarketingOptIn: dto.showMarketingOptIn ?? true,
+      defaultMarketingOptIn: Boolean(dto.defaultMarketingOptIn),
+      showGiftCardInput: dto.showGiftCardInput ?? true,
+      showOrderNotes: Boolean(dto.showOrderNotes),
+      showDeliveryInstructions: Boolean(dto.showDeliveryInstructions),
+      showGiftOptions: Boolean(dto.showGiftOptions),
+      customerNote: dto.customerNote ?? "",
+      deliveryInstructions: dto.deliveryInstructions ?? "",
+      isGift: Boolean(dto.isGift),
+      giftMessage: dto.giftMessage ?? "",
+      isSavingOrderNotes: false,
+      orderNotesError: "",
       isSimpleMode: dto.isSimpleMode,
       currencyDecimalPlaces: dto.currencyDecimalPlaces ?? 2,
       orderTerms: initial.orderTerms,
@@ -363,7 +386,10 @@ export class CheckoutEngine extends EventTarget {
       signInError: "",
       showForgotPasswordHint: false,
       createAccount:
-        (dto.hasDigitalProducts || dto.basket.lineItems.some((li) => Boolean(li.isSubscription))) && !dto.isLoggedIn,
+        (dto.hasDigitalProducts ||
+          dto.basket.lineItems.some((li) => Boolean(li.isSubscription)) ||
+          dto.guestCheckoutPolicy === "RequireAccount") &&
+        !dto.isLoggedIn,
       newAccountPassword: "",
       isValidatingPassword: false,
       isPasswordValid: false,
@@ -561,16 +587,29 @@ export class CheckoutEngine extends EventTarget {
     );
   }
 
+  public get isCompanyRequired(): boolean {
+    return this._state.companyFieldMode === "Required";
+  }
+
+  public get isAccountRequired(): boolean {
+    return (
+      this._state.hasDigitalProducts ||
+      this.hasSubscriptionItems ||
+      this._state.guestCheckoutPolicy === "RequireAccount"
+    );
+  }
+
   public get hasRequiredAddressForPayment(): boolean {
     const s = this._state;
+    const requireCompany = this.isCompanyRequired;
     if (!s.requiresShipping) {
-      return hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired);
+      return hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, requireCompany);
     }
     const needShippingPhone = s.billingSameAsShipping && s.isBillingPhoneRequired;
-    if (!hasCompleteAddress(s.shippingAddress, needShippingPhone)) {
+    if (!hasCompleteAddress(s.shippingAddress, needShippingPhone, requireCompany)) {
       return false;
     }
-    if (!s.billingSameAsShipping && !hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired)) {
+    if (!s.billingSameAsShipping && !hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, requireCompany)) {
       return false;
     }
     return true;
@@ -606,9 +645,9 @@ export class CheckoutEngine extends EventTarget {
     );
   }
 
-  /** Digital goods and subscriptions belong to an account: true while one is required and nobody is signed in. */
+  /** Digital goods, subscriptions, or RequireAccount store policy: true while an account is required and nobody is signed in. */
   public get needsAccountBeforePayment(): boolean {
-    return !this._state.isLoggedIn && (this._state.hasDigitalProducts || this.hasSubscriptionItems);
+    return !this._state.isLoggedIn && this.isAccountRequired;
   }
 
   /** True when the selected method shows its form in the page and that form cannot load without an account. */
@@ -646,7 +685,7 @@ export class CheckoutEngine extends EventTarget {
     if (!isValidEmail(s.email)) {
       return false;
     }
-    if ((s.hasDigitalProducts || this.hasSubscriptionItems) && !s.isLoggedIn) {
+    if (this.isAccountRequired && !s.isLoggedIn) {
       if (!s.newAccountPassword || !s.isPasswordValid) {
         return false;
       }
@@ -656,13 +695,14 @@ export class CheckoutEngine extends EventTarget {
         return false;
       }
       const needShippingPhone = s.billingSameAsShipping && s.isBillingPhoneRequired;
-      if (!hasCompleteAddress(s.shippingAddress, needShippingPhone)) {
+      const requireCompany = this.isCompanyRequired;
+      if (!hasCompleteAddress(s.shippingAddress, needShippingPhone, requireCompany)) {
         return false;
       }
-      if (!s.billingSameAsShipping && !hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired)) {
+      if (!s.billingSameAsShipping && !hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, requireCompany)) {
         return false;
       }
-    } else if (!hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired)) {
+    } else if (!hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, this.isCompanyRequired)) {
       return false;
     }
 
@@ -1145,6 +1185,95 @@ export class CheckoutEngine extends EventTarget {
    * On-blur validation for a single address field. Only fields the shopper has actually edited are checked,
    * so tabbing through an untouched form never produces errors; everything is validated on submit.
    */
+  public setCustomerNote(value: string): void {
+    this._orderNotesDirty = true;
+    this._patch({ customerNote: value, orderNotesError: "" });
+    this._scheduleOrderNotesSave();
+  }
+
+  public setDeliveryInstructions(value: string): void {
+    this._orderNotesDirty = true;
+    this._patch({ deliveryInstructions: value, orderNotesError: "" });
+    this._scheduleOrderNotesSave();
+  }
+
+  public setIsGift(isGift: boolean): void {
+    this._orderNotesDirty = true;
+    this._patch({
+      isGift,
+      giftMessage: isGift ? this._state.giftMessage : "",
+      orderNotesError: "",
+    });
+    void this.flushOrderNotes();
+  }
+
+  public setGiftMessage(value: string): void {
+    this._orderNotesDirty = true;
+    this._patch({ giftMessage: value, orderNotesError: "" });
+    this._scheduleOrderNotesSave();
+  }
+
+  private _scheduleOrderNotesSave(): void {
+    if (this._orderNotesDebounceTimer !== null) {
+      window.clearTimeout(this._orderNotesDebounceTimer);
+    }
+    this._orderNotesDebounceTimer = window.setTimeout(() => {
+      this._orderNotesDebounceTimer = null;
+      void this.flushOrderNotes();
+    }, 500);
+  }
+
+  public async flushOrderNotes(): Promise<boolean> {
+    if (this._orderNotesDebounceTimer !== null) {
+      window.clearTimeout(this._orderNotesDebounceTimer);
+      this._orderNotesDebounceTimer = null;
+    }
+    if (!this._orderNotesDirty) {
+      return true;
+    }
+
+    const s = this._state;
+    const snapshot = {
+      customerNote: s.customerNote.trim() || null,
+      deliveryInstructions: s.deliveryInstructions.trim() || null,
+      isGift: s.isGift,
+      giftMessage: s.isGift ? s.giftMessage.trim() || null : null,
+    };
+
+    this._patch({ isSavingOrderNotes: true, orderNotesError: "" });
+    try {
+      const result = await this._enqueueBasketWrite(() => this._api.saveOrderNotes(snapshot));
+      if (!result.success) {
+        this._patch({
+          isSavingOrderNotes: false,
+          orderNotesError: extractDetailedError(
+            result,
+            this.t("checkout.saveOrderNotesError", "Unable to save order notes."),
+          ),
+        });
+        return false;
+      }
+      // Only clear dirty flag if user didn't edit again while save was in flight
+      const latest = this._state;
+      if (
+        (latest.customerNote.trim() || null) === snapshot.customerNote &&
+        (latest.deliveryInstructions.trim() || null) === snapshot.deliveryInstructions &&
+        latest.isGift === snapshot.isGift &&
+        (latest.isGift ? latest.giftMessage.trim() || null : null) === snapshot.giftMessage
+      ) {
+        this._orderNotesDirty = false;
+      }
+      this._patch({ isSavingOrderNotes: false });
+      return true;
+    } catch {
+      this._patch({
+        isSavingOrderNotes: false,
+        orderNotesError: this.t("checkout.saveOrderNotesError", "Unable to save order notes."),
+      });
+      return false;
+    }
+  }
+
   public validateAddressFieldOnBlur(addressType: "shipping" | "billing", field: keyof AddressDto): void {
     if (!this._touchedAddressFields.has(`${addressType}.${field}`)) {
       return;
@@ -1157,6 +1286,7 @@ export class CheckoutEngine extends EventTarget {
     const message = validateSingleAddressField(addressType, field, address, {
       requirePhone,
       requireRegion,
+      requireCompany: this.isCompanyRequired,
       t: (k, fb, ...a) => this.t(k, fb, ...a),
     });
     // Blur only ever raises an error. Clearing happens on edit (updateAddressField), so a server-side
@@ -2683,14 +2813,16 @@ export class CheckoutEngine extends EventTarget {
       errors.email = this.t("checkout.invalidEmail", "Please enter a valid email address.");
     }
 
-    if ((s.hasDigitalProducts || this.hasSubscriptionItems) && !s.isLoggedIn) {
+    if (this.isAccountRequired && !s.isLoggedIn) {
       if (!s.newAccountPassword) {
         errors.password = this.hasSubscriptionItems
           ? this.t(
               "checkout.passwordRequiredSubscription",
               "An account password is required to manage recurring subscriptions.",
             )
-          : this.t("checkout.passwordRequiredDigital", "An account password is required for digital products.");
+          : s.hasDigitalProducts
+            ? this.t("checkout.passwordRequiredDigital", "An account password is required for digital products.")
+            : this.t("checkout.passwordRequiredAccount", "An account password is required to place an order.");
       } else if (!s.isPasswordValid) {
         errors.password =
           s.passwordErrors[0] ||
@@ -2702,12 +2834,14 @@ export class CheckoutEngine extends EventTarget {
         this.t("checkout.passwordRequirementsError", "Please enter a password that meets all requirements.");
     }
 
+    const requireCompany = this.isCompanyRequired;
     if (s.requiresShipping) {
       Object.assign(
         errors,
         validateAddressFields("shipping", s.shippingAddress, {
           requirePhone: s.billingSameAsShipping && s.isBillingPhoneRequired,
           requireRegion: s.shippingRegions.length > 0,
+          requireCompany,
           t: translate,
         }),
       );
@@ -2718,6 +2852,7 @@ export class CheckoutEngine extends EventTarget {
           validateAddressFields("billing", s.billingAddress, {
             requirePhone: s.isBillingPhoneRequired,
             requireRegion: s.billingRegions.length > 0,
+            requireCompany,
             t: translate,
           }),
         );
@@ -2728,6 +2863,7 @@ export class CheckoutEngine extends EventTarget {
         validateAddressFields("billing", s.billingAddress, {
           requirePhone: s.isBillingPhoneRequired,
           requireRegion: s.billingRegions.length > 0,
+          requireCompany,
           t: translate,
         }),
       );
@@ -2968,6 +3104,17 @@ export class CheckoutEngine extends EventTarget {
         if (!shippingResult.success) {
           throw new Error(
             extractDetailedError(shippingResult, this.t("checkout.saveShippingError", "Unable to save shipping selections.")),
+          );
+        }
+      }
+
+      // 2.25. Persist any pending order notes, delivery instructions, or gift message before payment
+      if (this._orderNotesDirty) {
+        const notesSaved = await this.flushOrderNotes();
+        if (!notesSaved) {
+          throw new Error(
+            this._state.orderNotesError ||
+              this.t("checkout.saveOrderNotesError", "Unable to save order notes."),
           );
         }
       }
@@ -3408,6 +3555,9 @@ export class CheckoutEngine extends EventTarget {
     this._patch({ announcement: "" });
     if (this._announceTimer !== null) {
       window.clearTimeout(this._announceTimer);
+    }
+    if (this._orderNotesDebounceTimer !== null) {
+      window.clearTimeout(this._orderNotesDebounceTimer);
     }
     this._announceTimer = window.setTimeout(() => {
       this._announceTimer = null;

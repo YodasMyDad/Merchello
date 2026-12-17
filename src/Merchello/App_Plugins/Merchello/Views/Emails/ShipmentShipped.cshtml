@@ -79,6 +79,27 @@
 </mj-section>
 }
 
+@if (invoice != null && (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions) || invoice.IsGift))
+{
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    @if (invoice.IsGift)
+    {
+      @Html.Mjml().Text("Gift Order", bold: true)
+      @if (!string.IsNullOrWhiteSpace(invoice.GiftMessage))
+      {
+        @Html.Mjml().Text($"Gift message: {invoice.GiftMessage}")
+      }
+    }
+    @if (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+    {
+      @Html.Mjml().Text("Delivery Instructions", bold: true)
+      @Html.Mjml().Text(invoice.DeliveryInstructions)
+    }
+  </mj-column>
+</mj-section>
+}
+
 @Html.Mjml().UpsellSuggestions(Model.Notification)
 
 <mj-section>

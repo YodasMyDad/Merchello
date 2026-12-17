@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Tento pracovní prostor se připravuje.",
     "yes": "Ano",
     "yesterdayAt": "Včera v %0%",
-    "discard": "Zahodit"
+    "discard": "Zahodit",
+    "errorOccurred": "Došlo k chybě."
   },
   "merchelloStatus": {
     "paid": "Zaplaceno",

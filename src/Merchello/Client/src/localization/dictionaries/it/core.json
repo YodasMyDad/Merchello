@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Questa area di lavoro è in costruzione.",
     "yes": "Sì",
     "yesterdayAt": "Ieri alle %0%",
-    "discard": "Scarta"
+    "discard": "Scarta",
+    "errorOccurred": "Si è verificato un errore."
   },
   "merchelloStatus": {
     "paid": "Pagato",

@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Mae'r man gwaith hwn wrthi'n cael ei adeiladu.",
     "yes": "Ie",
     "yesterdayAt": "Ddoe am %0%",
-    "discard": "Taflu"
+    "discard": "Taflu",
+    "errorOccurred": "Digwyddodd gwall."
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",

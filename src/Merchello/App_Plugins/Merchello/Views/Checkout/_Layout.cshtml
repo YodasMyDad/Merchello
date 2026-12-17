@@ -180,6 +180,23 @@
                     {
                         <a href="@store.PrivacyUrl" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
                     }
+                    @{
+                        var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
+                        var refundPolicyHref = string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+                            ? $"{checkoutBaseTrimmed}/refund-policy"
+                            : store.RefundPolicyUrl;
+                        var shippingPolicyHref = string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+                            ? $"{checkoutBaseTrimmed}/shipping-policy"
+                            : store.ShippingPolicyUrl;
+                    }
+                    @if (!string.IsNullOrEmpty(refundPolicyHref))
+                    {
+                        <a href="@refundPolicyHref" class="hover:underline">@T("checkout.refundPolicy", "Refund Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(shippingPolicyHref))
+                    {
+                        <a href="@shippingPolicyHref" class="hover:underline">@T("checkout.shippingPolicy", "Shipping Policy")</a>
+                    }
                 </div>
                 <div class="flex flex-wrap items-center gap-4">
                     @if (!string.IsNullOrEmpty(store.Email))

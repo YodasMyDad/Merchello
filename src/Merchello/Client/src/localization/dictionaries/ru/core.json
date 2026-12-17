@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Эта рабочая область находится в разработке.",
     "yes": "Да",
     "yesterdayAt": "Вчера в %0%",
-    "discard": "Сбросить"
+    "discard": "Сбросить",
+    "errorOccurred": "Произошла ошибка."
   },
   "merchelloStatus": {
     "paid": "Оплачен",

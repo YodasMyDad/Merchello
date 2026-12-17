@@ -118,7 +118,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       config.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
       this.engine.hasSubscriptionItems ||
-      (s.hasDigitalProducts && !s.isLoggedIn) ||
+      (this.engine.isAccountRequired && !s.isLoggedIn) ||
       requiresTermsAcceptance
     );
   }

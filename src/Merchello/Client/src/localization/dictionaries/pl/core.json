@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Ten obszar roboczy jest w trakcie budowy.",
     "yes": "Tak",
     "yesterdayAt": "Wczoraj o %0%",
-    "discard": "Odrzuć"
+    "discard": "Odrzuć",
+    "errorOccurred": "Wystąpił błąd."
   },
   "merchelloStatus": {
     "paid": "Opłacone",

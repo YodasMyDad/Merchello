@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Ця робоча область перебуває в розробці.",
     "yes": "Так",
     "yesterdayAt": "Учора о %0%",
-    "discard": "Відхилити"
+    "discard": "Відхилити",
+    "errorOccurred": "Сталася помилка."
   },
   "merchelloStatus": {
     "paid": "Оплачено",

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Mail;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.Accounting;
 using Merchello.Core.Caching.Services.Interfaces;
@@ -85,6 +86,7 @@ public class MerchelloStoreSettingsService(
     private const int MaxWebhookTimeoutSeconds = 300;
     private static readonly Regex HexColorRegex = new(@"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$", RegexOptions.Compiled);
     private static readonly Regex SafeFontFamilyRegex = new(@"^[a-zA-Z0-9\s,'-]+$", RegexOptions.Compiled);
+    private static readonly Regex HtmlTagRegex = new(@"<[^>]+>", RegexOptions.Compiled);
 
     public StoreConfigurationDto GetStoreConfiguration() =>
         GetStoreConfigurationAsync().GetAwaiter().GetResult();
@@ -137,6 +139,12 @@ public class MerchelloStoreSettingsService(
             policiesSection.PrivacyUrl,
             ucpSection.PrivacyUrl,
             existsInDb ? null : merchelloOptions.CurrentValue.Store?.PrivacyUrl);
+        var effectiveRefundPolicyUrl = NullIfWhiteSpace(policiesSection.RefundPolicyUrl)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.RefundPolicyUrl) : null)
+            ?? (HasPolicyContent(policiesSection.RefundPolicyContent) ? "/checkout/refund-policy" : null);
+        var effectiveShippingPolicyUrl = NullIfWhiteSpace(policiesSection.ShippingPolicyUrl)
+            ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.ShippingPolicyUrl) : null)
+            ?? (HasPolicyContent(policiesSection.ShippingPolicyContent) ? "/checkout/shipping-policy" : null);
 
         var merchello = CloneMerchelloSettings(merchelloOptions.CurrentValue);
         merchello.StoreCurrencyCode = ResolveCurrencyCode(store.StoreCurrencyCode);
@@ -171,6 +179,8 @@ public class MerchelloStoreSettingsService(
             ?? (!existsInDb ? NullIfWhiteSpace(merchello.Store.DocumentFooterNotes) : null);
         merchello.Store.TermsUrl = effectiveTermsUrl;
         merchello.Store.PrivacyUrl = effectivePrivacyUrl;
+        merchello.Store.RefundPolicyUrl = effectiveRefundPolicyUrl;
+        merchello.Store.ShippingPolicyUrl = effectiveShippingPolicyUrl;
 
         var checkout = CloneCheckoutSettings(checkoutOptions.CurrentValue);
         checkout.HeaderBackgroundImageUrl = mediaUrlResolver.ResolveMediaUrl(checkoutSection.HeaderBackgroundImageMediaKey)
@@ -187,6 +197,15 @@ public class MerchelloStoreSettingsService(
         checkout.BodyFontFamily = checkoutSection.BodyFontFamily;
         checkout.BillingPhoneRequired = checkoutSection.BillingPhoneRequired;
         checkout.RequireMarketingDoubleOptIn = checkoutSection.RequireMarketingDoubleOptIn;
+        checkout.GuestCheckoutPolicy = checkoutSection.GuestCheckoutPolicy;
+        checkout.CompanyFieldMode = checkoutSection.CompanyFieldMode;
+        checkout.ShowAddressTwoField = checkoutSection.ShowAddressTwoField;
+        checkout.ShowMarketingOptIn = checkoutSection.ShowMarketingOptIn;
+        checkout.DefaultMarketingOptIn = checkoutSection.DefaultMarketingOptIn;
+        checkout.HideGiftCardInputWhenUnused = checkoutSection.HideGiftCardInputWhenUnused;
+        checkout.ShowOrderNotes = checkoutSection.ShowOrderNotes;
+        checkout.ShowDeliveryInstructions = checkoutSection.ShowDeliveryInstructions;
+        checkout.ShowGiftOptions = checkoutSection.ShowGiftOptions;
         checkout.ConfirmationRedirectUrl = checkoutSection.ConfirmationRedirectUrl;
         checkout.CustomScriptUrl = checkoutSection.CustomScriptUrl;
         checkout.OrderTerms ??= new OrderTermsSettings();
@@ -243,6 +262,8 @@ public class MerchelloStoreSettingsService(
         var runtimePolicies = ClonePoliciesSettings(policiesSection);
         runtimePolicies.TermsUrl = effectiveTermsUrl;
         runtimePolicies.PrivacyUrl = effectivePrivacyUrl;
+        runtimePolicies.RefundPolicyUrl = effectiveRefundPolicyUrl;
+        runtimePolicies.ShippingPolicyUrl = effectiveShippingPolicyUrl;
 
         var runtimeUcp = CloneUcpSettings(ucpSection);
         runtimeUcp.TermsUrl = effectiveTermsUrl;
@@ -1132,7 +1153,13 @@ public class MerchelloStoreSettingsService(
                 TermsContent = policies.TermsContent,
                 PrivacyContent = policies.PrivacyContent,
                 TermsUrl = effectiveTermsUrl,
-                PrivacyUrl = effectivePrivacyUrl
+                PrivacyUrl = effectivePrivacyUrl,
+                RefundPolicyContent = policies.RefundPolicyContent,
+                ShippingPolicyContent = policies.ShippingPolicyContent,
+                RefundPolicyUrl = NullIfWhiteSpace(policies.RefundPolicyUrl)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.RefundPolicyUrl) : null),
+                ShippingPolicyUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl)
+                    ?? (!existsInDb ? NullIfWhiteSpace(merchelloOptions.CurrentValue.Store?.ShippingPolicyUrl) : null)
             },
             Checkout = new StoreConfigurationCheckoutDto
             {
@@ -1151,6 +1178,15 @@ public class MerchelloStoreSettingsService(
                 BodyFontFamily = checkout.BodyFontFamily,
                 BillingPhoneRequired = checkout.BillingPhoneRequired,
                 RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
+                GuestCheckoutPolicy = checkout.GuestCheckoutPolicy.ToString(),
+                CompanyFieldMode = checkout.CompanyFieldMode.ToString(),
+                ShowAddressTwoField = checkout.ShowAddressTwoField,
+                ShowMarketingOptIn = checkout.ShowMarketingOptIn,
+                DefaultMarketingOptIn = checkout.DefaultMarketingOptIn,
+                HideGiftCardInputWhenUnused = checkout.HideGiftCardInputWhenUnused,
+                ShowOrderNotes = checkout.ShowOrderNotes,
+                ShowDeliveryInstructions = checkout.ShowDeliveryInstructions,
+                ShowGiftOptions = checkout.ShowGiftOptions,
                 ConfirmationRedirectUrl = checkout.ConfirmationRedirectUrl,
                 CustomScriptUrl = checkout.CustomScriptUrl,
                 OrderTerms = new StoreConfigurationOrderTermsDto
@@ -1542,11 +1578,34 @@ public class MerchelloStoreSettingsService(
             {
                 result.AddErrorMessage("Privacy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
             }
+
+            var policyRefundUrl = NullIfWhiteSpace(policies.RefundPolicyUrl);
+            if (policyRefundUrl != null && !IsValidHttpOrRelativeUrl(policyRefundUrl))
+            {
+                result.AddErrorMessage("Refund Policy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
+
+            var policyShippingUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl);
+            if (policyShippingUrl != null && !IsValidHttpOrRelativeUrl(policyShippingUrl))
+            {
+                result.AddErrorMessage("Shipping Policy URL must be a valid HTTP/HTTPS URL or a relative path starting with '/'.");
+            }
         }
 
         var checkout = configuration.Checkout;
         if (checkout != null)
         {
+            if (!string.IsNullOrWhiteSpace(checkout.GuestCheckoutPolicy) &&
+                !Enum.TryParse<GuestCheckoutPolicy>(checkout.GuestCheckoutPolicy, true, out _))
+            {
+                result.AddErrorMessage("Invalid Guest Checkout Policy value.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(checkout.CompanyFieldMode) &&
+                !Enum.TryParse<CheckoutFieldRequirement>(checkout.CompanyFieldMode, true, out _))
+            {
+                result.AddErrorMessage("Invalid Company Field Mode value.");
+            }
             var confirmationRedirectUrl = NullIfWhiteSpace(checkout.ConfirmationRedirectUrl);
             if (confirmationRedirectUrl != null && !IsValidHttpOrRelativeUrl(confirmationRedirectUrl))
             {
@@ -1968,6 +2027,10 @@ public class MerchelloStoreSettingsService(
             PrivacyContent = policies.PrivacyContent,
             TermsUrl = resolvedTermsUrl,
             PrivacyUrl = resolvedPrivacyUrl,
+            RefundPolicyContent = policies.RefundPolicyContent,
+            ShippingPolicyContent = policies.ShippingPolicyContent,
+            RefundPolicyUrl = NullIfWhiteSpace(policies.RefundPolicyUrl),
+            ShippingPolicyUrl = NullIfWhiteSpace(policies.ShippingPolicyUrl),
             TaxRegistrationNumber = NullIfWhiteSpace(storePanel.TaxRegistrationNumber),
             DocumentFooterNotes = NullIfWhiteSpace(storePanel.DocumentFooterNotes)
         };
@@ -1987,6 +2050,15 @@ public class MerchelloStoreSettingsService(
             BodyFontFamily = string.IsNullOrWhiteSpace(checkout.BodyFontFamily) ? "system-ui" : checkout.BodyFontFamily,
             BillingPhoneRequired = checkout.BillingPhoneRequired,
             RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = ParseGuestCheckoutPolicy(checkout.GuestCheckoutPolicy),
+            CompanyFieldMode = ParseCheckoutFieldRequirement(checkout.CompanyFieldMode),
+            ShowAddressTwoField = checkout.ShowAddressTwoField,
+            ShowMarketingOptIn = checkout.ShowMarketingOptIn,
+            DefaultMarketingOptIn = checkout.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = checkout.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = checkout.ShowOrderNotes,
+            ShowDeliveryInstructions = checkout.ShowDeliveryInstructions,
+            ShowGiftOptions = checkout.ShowGiftOptions,
             ConfirmationRedirectUrl = NullIfWhiteSpace(checkout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(checkout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings
@@ -2104,6 +2176,20 @@ public class MerchelloStoreSettingsService(
             : LogoPosition.Left;
     }
 
+    private static GuestCheckoutPolicy ParseGuestCheckoutPolicy(string? value)
+    {
+        return Enum.TryParse<GuestCheckoutPolicy>(value, true, out var parsed)
+            ? parsed
+            : GuestCheckoutPolicy.AllowGuest;
+    }
+
+    private static CheckoutFieldRequirement ParseCheckoutFieldRequirement(string? value)
+    {
+        return Enum.TryParse<CheckoutFieldRequirement>(value, true, out var parsed)
+            ? parsed
+            : CheckoutFieldRequirement.Optional;
+    }
+
     private static MerchelloSettings CloneMerchelloSettings(MerchelloSettings? source)
     {
         if (source == null)
@@ -2137,7 +2223,9 @@ public class MerchelloStoreSettingsService(
                     TaxRegistrationNumber = source.Store.TaxRegistrationNumber,
                     DocumentFooterNotes = source.Store.DocumentFooterNotes,
                     TermsUrl = source.Store.TermsUrl,
-                    PrivacyUrl = source.Store.PrivacyUrl
+                    PrivacyUrl = source.Store.PrivacyUrl,
+                    RefundPolicyUrl = source.Store.RefundPolicyUrl,
+                    ShippingPolicyUrl = source.Store.ShippingPolicyUrl
                 },
             Cookies = source.Cookies == null
                 ? new StorefrontCookieSettings()
@@ -2195,6 +2283,15 @@ public class MerchelloStoreSettingsService(
             BodyFontFamily = source.BodyFontFamily,
             BillingPhoneRequired = source.BillingPhoneRequired,
             RequireMarketingDoubleOptIn = source.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = source.GuestCheckoutPolicy,
+            CompanyFieldMode = source.CompanyFieldMode,
+            ShowAddressTwoField = source.ShowAddressTwoField,
+            ShowMarketingOptIn = source.ShowMarketingOptIn,
+            DefaultMarketingOptIn = source.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = source.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = source.ShowOrderNotes,
+            ShowDeliveryInstructions = source.ShowDeliveryInstructions,
+            ShowGiftOptions = source.ShowGiftOptions,
             ConfirmationRedirectUrl = source.ConfirmationRedirectUrl,
             OrderTerms = source.OrderTerms == null
                 ? null
@@ -2311,6 +2408,10 @@ public class MerchelloStoreSettingsService(
             PrivacyContent = source.PrivacyContent,
             TermsUrl = source.TermsUrl,
             PrivacyUrl = source.PrivacyUrl,
+            RefundPolicyContent = source.RefundPolicyContent,
+            ShippingPolicyContent = source.ShippingPolicyContent,
+            RefundPolicyUrl = source.RefundPolicyUrl,
+            ShippingPolicyUrl = source.ShippingPolicyUrl,
             TaxRegistrationNumber = source.TaxRegistrationNumber,
             DocumentFooterNotes = source.DocumentFooterNotes
         };
@@ -2514,6 +2615,40 @@ public class MerchelloStoreSettingsService(
         ?? NullIfWhiteSpace(ucpUrl)
         ?? NullIfWhiteSpace(appsettingsFallbackUrl);
 
+    private static bool HasPolicyContent(string? richTextJson)
+    {
+        if (string.IsNullOrWhiteSpace(richTextJson))
+        {
+            return false;
+        }
+
+        var candidate = richTextJson.Trim();
+        if (candidate.StartsWith('{'))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(candidate);
+                if (doc.RootElement.TryGetProperty("markup", out var markupElement))
+                {
+                    candidate = markupElement.GetString() ?? string.Empty;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall back to plain markup handling
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return false;
+        }
+
+        var textOnly = HtmlTagRegex.Replace(candidate, string.Empty)
+            .Replace("&nbsp;", " ", StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrWhiteSpace(textOnly);
+    }
+
     private static string? ResolveUpdatedPolicyUrl(
         string? incomingPoliciesUrl,
         string? incomingUcpUrl,
@@ -2629,6 +2764,8 @@ public class MerchelloStoreSettingsService(
         {
             TermsUrl = initialTermsUrl,
             PrivacyUrl = initialPrivacyUrl,
+            RefundPolicyUrl = NullIfWhiteSpace(baseStore.RefundPolicyUrl),
+            ShippingPolicyUrl = NullIfWhiteSpace(baseStore.ShippingPolicyUrl),
             TaxRegistrationNumber = NullIfWhiteSpace(baseStore.TaxRegistrationNumber),
             DocumentFooterNotes = NullIfWhiteSpace(baseStore.DocumentFooterNotes)
         };
@@ -2651,6 +2788,15 @@ public class MerchelloStoreSettingsService(
             BodyFontFamily = string.IsNullOrWhiteSpace(baseCheckout.BodyFontFamily) ? "system-ui" : baseCheckout.BodyFontFamily,
             BillingPhoneRequired = baseCheckout.BillingPhoneRequired,
             RequireMarketingDoubleOptIn = baseCheckout.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = baseCheckout.GuestCheckoutPolicy,
+            CompanyFieldMode = baseCheckout.CompanyFieldMode,
+            ShowAddressTwoField = baseCheckout.ShowAddressTwoField,
+            ShowMarketingOptIn = baseCheckout.ShowMarketingOptIn,
+            DefaultMarketingOptIn = baseCheckout.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = baseCheckout.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = baseCheckout.ShowOrderNotes,
+            ShowDeliveryInstructions = baseCheckout.ShowDeliveryInstructions,
+            ShowGiftOptions = baseCheckout.ShowGiftOptions,
             ConfirmationRedirectUrl = NullIfWhiteSpace(baseCheckout.ConfirmationRedirectUrl),
             CustomScriptUrl = NullIfWhiteSpace(baseCheckout.CustomScriptUrl),
             OrderTerms = new OrderTermsSettings

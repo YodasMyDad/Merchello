@@ -451,6 +451,43 @@ else
                             <p class="text-sm text-gray-900">@T("checkout.standardShipping", "Standard Shipping")</p>
                         }
                     </div>
+                    @if (!string.IsNullOrWhiteSpace(confirmation.CustomerNote) ||
+                         !string.IsNullOrWhiteSpace(confirmation.DeliveryInstructions) ||
+                         confirmation.IsGift)
+                    {
+                        <div class="p-4 space-y-3">
+                            @if (confirmation.IsGift)
+                            {
+                                <div>
+                                    <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.giftOrder", "Gift order")</h4>
+                                    <p class="text-sm text-gray-900">
+                                        @if (!string.IsNullOrWhiteSpace(confirmation.GiftMessage))
+                                        {
+                                            @confirmation.GiftMessage
+                                        }
+                                        else
+                                        {
+                                            @T("checkout.giftPricesHiddenNotice", "Prices will be hidden on the packing slip.")
+                                        }
+                                    </p>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(confirmation.DeliveryInstructions))
+                            {
+                                <div>
+                                    <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.deliveryInstructions", "Delivery instructions")</h4>
+                                    <p class="text-sm text-gray-900 whitespace-pre-line">@confirmation.DeliveryInstructions</p>
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(confirmation.CustomerNote))
+                            {
+                                <div>
+                                    <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.orderNote", "Order note")</h4>
+                                    <p class="text-sm text-gray-900 whitespace-pre-line">@confirmation.CustomerNote</p>
+                                </div>
+                            }
+                        </div>
+                    }
                 </div>
             </div>
 

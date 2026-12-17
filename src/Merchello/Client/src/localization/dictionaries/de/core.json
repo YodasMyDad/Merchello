@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Dieser Arbeitsbereich befindet sich im Aufbau.",
     "yes": "Ja",
     "yesterdayAt": "Gestern um %0%",
-    "discard": "Verwerfen"
+    "discard": "Verwerfen",
+    "errorOccurred": "Ein Fehler ist aufgetreten."
   },
   "merchelloStatus": {
     "paid": "Bezahlt",

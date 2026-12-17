@@ -345,7 +345,8 @@
     "workspaceComingSoon": "此工作區正在建置中。",
     "yes": "是",
     "yesterdayAt": "昨天 %0%",
-    "discard": "捨棄"
+    "discard": "捨棄",
+    "errorOccurred": "發生錯誤。"
   },
   "merchelloStatus": {
     "paid": "已付款",

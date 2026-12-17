@@ -236,17 +236,22 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
   private _handleQuantityInput(lineItemId: string, rawValue: string): void {
     const parsed = parseInt(rawValue, 10);
+    let validChange = false;
     this._lineItems = this._lineItems.map((li) => {
       if (li.id === lineItemId) {
+        if (li.canEdit === false) return li;
+        const minQty = Math.max(1, li.minQuantity ?? 1);
+        const isValid = Number.isFinite(parsed) && parsed >= minQty;
+        if (isValid) validChange = true;
         return {
           ...li,
           quantityInput: rawValue,
-          newQuantity: Number.isFinite(parsed) && parsed >= 1 ? parsed : li.newQuantity,
+          newQuantity: isValid ? parsed : li.newQuantity,
         };
       }
       return li;
     });
-    if (Number.isFinite(parsed) && parsed >= 1) {
+    if (validChange) {
       this._refreshPreview();
     }
   }
@@ -255,8 +260,10 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     let changed = false;
     this._lineItems = this._lineItems.map((li) => {
       if (li.id === lineItemId) {
+        if (li.canEdit === false) return li;
+        const minQty = Math.max(1, li.minQuantity ?? 1);
         const parsed = parseInt(li.quantityInput, 10);
-        const clamped = Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+        const clamped = Number.isFinite(parsed) && parsed >= minQty ? parsed : minQty;
         if (clamped !== li.newQuantity || li.quantityInput !== clamped.toString()) {
           changed = true;
         }
@@ -276,6 +283,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   private _removeLineItem(lineItemId: string): void {
     this._lineItems = this._lineItems.map((li) => {
       if (li.id === lineItemId) {
+        if (li.canRemove === false) return li;
         return { ...li, isRemoved: true, returnToStock: true };
       }
       return li;
@@ -1088,11 +1096,14 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     const hasDiscount = lineItem.discount !== null;
 
-    // Get backend-provided validation flags from preview result
-    // These are the single source of truth - no local calculation needed
+    // Get backend-provided validation flags from preview result & line item DTO
     const previewLineItem = this._previewResult?.lineItems.find(li => li.id === lineItem.id);
     const hasInsufficientStock = previewLineItem?.hasInsufficientStock ?? false;
-    const canModifyDiscount = previewLineItem?.canAddDiscount ?? true;
+    const isLineEditable = lineItem.canEdit !== false;
+    const canRemoveLine = isLineEditable && lineItem.canRemove !== false;
+    const canModifyDiscount = isLineEditable && lineItem.canEditDiscount !== false && (previewLineItem?.canAddDiscount ?? true);
+    const shippedQty = lineItem.shippedQuantity ?? 0;
+    const minQty = Math.max(1, lineItem.minQuantity ?? 1);
 
     // Check if quantity was decreased (for return to stock option)
     const qtyDecreased = lineItem.newQuantity < lineItem.quantity;
@@ -1117,6 +1128,12 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             sku=${lineItem.sku || ""}
             size="medium">
           </merchello-line-item-identity>
+          ${shippedQty > 0 ? html`
+            <div class="shipped-qty-badge">
+              <uui-icon name="icon-truck"></uui-icon>
+              ${localizeTerm(this, "merchelloOrders_shippedQuantityBadge", "%0% shipped", shippedQty)}
+            </div>
+          ` : nothing}
           ${lineItem.isStockTracked && lineItem.availableStock !== null ? html`
             <div class="stock-info ${hasInsufficientStock ? 'error' : ''}">
               ${hasInsufficientStock
@@ -1167,13 +1184,17 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                     : this._formatInvoiceAmount(lineItem.discount!.value),
                 )}
               </span>
-              <button
-                type="button"
-                class="remove-discount-btn"
-                @click=${() => this._removeDiscount(lineItem.id)}
-                title=${removeDiscountLabel}
-                aria-label=${removeDiscountLabel}
-              >×</button>
+              ${canModifyDiscount
+                ? html`
+                    <button
+                      type="button"
+                      class="remove-discount-btn"
+                      @click=${() => this._removeDiscount(lineItem.id)}
+                      title=${removeDiscountLabel}
+                      aria-label=${removeDiscountLabel}
+                    >×</button>
+                  `
+                : nothing}
             </div>
           ` : nothing}
         </div>
@@ -1183,10 +1204,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             type="number"
             label=${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}
             .value=${lineItem.quantityInput}
+            ?disabled=${!isLineEditable}
             @input=${(e: Event) =>
               this._handleQuantityInput(lineItem.id, (e.target as HTMLInputElement).value)}
             @blur=${() => this._handleQuantityBlur(lineItem.id)}
-            min="1"
+            min=${String(minQty)}
           ></uui-input>
         </div>
 
@@ -1200,15 +1222,30 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
         </div>
 
         <div class="line-item-actions">
-          <uui-button
-            look="secondary"
-            compact
-            label=${removeItemLabel}
-            @click=${() => this._removeLineItem(lineItem.id)}
-            title=${removeItemLabel}
-          >
-            <uui-icon name="icon-delete"></uui-icon>
-          </uui-button>
+          ${canRemoveLine
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${removeItemLabel}
+                  @click=${() => this._removeLineItem(lineItem.id)}
+                  title=${removeItemLabel}
+                >
+                  <uui-icon name="icon-delete"></uui-icon>
+                </uui-button>
+              `
+            : html`
+                <span
+                  class="locked-item-icon"
+                  title=${localizeTerm(
+                    this,
+                    "merchelloOrders_shippedItemCannotBeRemovedTooltip",
+                    "Shipped units cannot be removed",
+                  )}
+                >
+                  <uui-icon name="icon-lock"></uui-icon>
+                </span>
+              `}
         </div>
       </div>
       ${qtyDecreased && lineItem.productId && lineItem.isStockTracked ? html`
@@ -1882,6 +1919,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             <!-- Shipping per order with edit/remove -->
             ${this._orders.map((order, index) => {
               const methodName = order.shippingMethodName ?? localizeTerm(this, "merchelloCommon_shipping", "Shipping");
+              const isOrderEditable = order.canEdit !== false;
               return html`
               <div class="payment-row shipping-row ${this._removedShippingOrders.has(order.id) ? 'removed' : ''}">
                 <span>
@@ -1890,7 +1928,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                     : methodName}
                 </span>
                 <div class="summary-edit-controls">
-                  ${this._removedShippingOrders.has(order.id) ? html`
+                  ${!isOrderEditable
+                    ? html`<span>${this._formatInvoiceAmount(order.shippingCost)} ${currencyCode}</span>`
+                    : this._removedShippingOrders.has(order.id) ? html`
                     <span class="removed-label">${localizeTerm(this, "merchelloOrders_removedLabel", "Removed")}</span>
                     <uui-button compact look="secondary" label=${undoLabel} @click=${() => this._restoreShipping(order.id)}>${undoLabel}</uui-button>
                   ` : html`
@@ -2020,9 +2060,10 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const orderLineItems = this._lineItems.filter(
       (li) => li.orderId === order.id && !li.isRemoved && !li.isAddon
     );
+    const isLocked = order.canEdit === false;
 
     return html`
-      <div class="items-section order-section">
+      <div class="items-section order-section ${isLocked ? "order-section--locked" : ""}">
         <div class="section-header">
           <h4>
             ${localizeTerm(
@@ -2032,6 +2073,24 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
               order.shippingMethodName ?? localizeTerm(this, "merchelloOrders_standard", "Standard"),
             )}
           </h4>
+          ${isLocked
+            ? html`
+                <span class="order-locked-pill">
+                  <uui-icon name="icon-lock"></uui-icon>
+                  ${order.cannotEditReason ?? localizeTerm(this, "merchelloOrders_orderLockedReadOnly", "Locked (already fulfilled)")}
+                </span>
+              `
+            : order.hasShipments
+              ? html`
+                  <span class="order-partial-hint">
+                    ${localizeTerm(
+                      this,
+                      "merchelloOrders_partiallyShippedEditHint",
+                      "Partially shipped: unfulfilled quantities remain editable",
+                    )}
+                  </span>
+                `
+              : nothing}
         </div>
 
         <div class="items-header">
@@ -2070,6 +2129,40 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       padding: var(--uui-size-layout-2);
       gap: var(--uui-size-space-3);
       color: var(--uui-color-text-alt);
+    }
+
+    .order-section--locked {
+      opacity: 0.85;
+    }
+
+    .order-locked-pill,
+    .order-partial-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .shipped-qty-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      font-size: 0.72rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .locked-item-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--uui-color-text-alt);
+      padding: 4px;
     }
 
     .error-state,

@@ -62,4 +62,14 @@ public class StoreSettings
     /// URL to the privacy policy page.
     /// </summary>
     public string? PrivacyUrl { get; set; }
+
+    /// <summary>
+    /// URL to the refund policy page.
+    /// </summary>
+    public string? RefundPolicyUrl { get; set; }
+
+    /// <summary>
+    /// URL to the shipping policy page.
+    /// </summary>
+    public string? ShippingPolicyUrl { get; set; }
 }

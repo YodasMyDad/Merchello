@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Bu çalışma alanı yapım aşamasındadır.",
     "yes": "Evet",
     "yesterdayAt": "Dün %0%",
-    "discard": "Vazgeç"
+    "discard": "Vazgeç",
+    "errorOccurred": "Bir hata oluştu."
   },
   "merchelloStatus": {
     "paid": "Ödendi",

@@ -316,6 +316,16 @@ export interface OrderListItemDto {
   customOrderStatusName?: string | null;
   /** Optional merchant-defined custom order sub-status color hex */
   customOrderStatusColorHex?: string | null;
+  /** Merchant tags assigned to this order/invoice */
+  tags?: string[];
+  /** Whether this order/invoice has been archived */
+  isArchived?: boolean;
+  /** UTC timestamp when this order/invoice was archived */
+  archivedAtUtc?: string | null;
+  /** Whether the customer marked this order as a gift */
+  isGift?: boolean;
+  /** Whether the customer attached an order note or delivery instructions */
+  hasCustomerNote?: boolean;
 }
 
 /** Invoice source tracking for analytics and auditing */
@@ -436,6 +446,24 @@ export interface OrderDetailDto {
   extendedData?: Record<string, unknown>;
   /** Server-only protected extended data keys rendered read-only in Backoffice */
   protectedExtendedData?: Record<string, string>;
+  /** Merchant tags assigned to this order/invoice */
+  tags?: string[];
+  /** Whether this order/invoice has been archived */
+  isArchived?: boolean;
+  /** UTC timestamp when this order/invoice was archived */
+  archivedAtUtc?: string | null;
+  /** Optional customer order note captured at checkout */
+  customerNote?: string | null;
+  /** Optional delivery instructions captured at checkout */
+  deliveryInstructions?: string | null;
+  /** Whether the customer marked this order as a gift */
+  isGift?: boolean;
+  /** Optional gift message captured at checkout */
+  giftMessage?: string | null;
+  /** Whether this invoice currently has editable unfulfilled orders/line items (backend source of truth) */
+  canEdit?: boolean;
+  /** Outbound email delivery log entries associated with this invoice */
+  emailDeliveries?: OrderEmailDeliveryDto[];
 }
 
 export interface FulfillmentOrderDto {
@@ -742,12 +770,134 @@ export interface OrderListParams {
   paymentStatus?: string;
   fulfillmentStatus?: string;
   cancellationStatus?: string;
+  archivedStatus?: "active" | "archived" | "all";
   dateFrom?: string;
   dateTo?: string;
+  customOrderStatusId?: string;
   channel?: string;
+  sourceType?: string;
+  warehouseId?: string;
+  paymentProvider?: string;
+  currency?: string;
+  tag?: string;
   search?: string;
   sortBy?: string;
   sortDir?: string;
+}
+
+// ============================================
+// Order Ops Cockpit Types (Tags, Archive, Bulk, Email, Duplicate)
+// ============================================
+
+export interface OrderEmailDeliveryDto {
+  id: string;
+  topic: string;
+  subject: string;
+  recipients: string;
+  status: string;
+  statusLabel: string;
+  statusCssClass: string;
+  errorMessage?: string | null;
+  dateCreated: string;
+  dateSent?: string | null;
+  attemptNumber: number;
+}
+
+export interface OrderFilterWarehouseOptionDto {
+  id: string;
+  name: string;
+}
+
+export interface OrderFilterCustomStatusOptionDto {
+  id: string;
+  alias: string;
+  name: string;
+  colorHex: string;
+}
+
+export interface OrderFilterProviderOptionDto {
+  alias: string;
+  displayName: string;
+}
+
+export interface OrderFilterOptionsDto {
+  channels: string[];
+  sourceTypes: string[];
+  currencies: string[];
+  tags: string[];
+  warehouses: OrderFilterWarehouseOptionDto[];
+  customOrderStatuses: OrderFilterCustomStatusOptionDto[];
+  paymentProviders: OrderFilterProviderOptionDto[];
+}
+
+export type ResendOrderEmailType = "orderConfirmation" | "invoice" | "shippingConfirmation";
+
+export interface ResendOrderEmailDto {
+  emailType: ResendOrderEmailType;
+  shipmentId?: string | null;
+  recipientEmail?: string | null;
+}
+
+export interface ResendOrderEmailResultDto {
+  topic: string;
+  queuedCount: number;
+  deliveredCount: number;
+  deliveries: OrderEmailDeliveryDto[];
+}
+
+export interface DuplicateOrderResultDto {
+  draftOrderId: string;
+  draftNumber: string;
+  lineItemCount: number;
+  warnings: string[];
+}
+
+export interface BulkOrderTagsDto {
+  invoiceIds: string[];
+  addTags: string[];
+  removeTags: string[];
+}
+
+export interface BulkOrderArchiveDto {
+  invoiceIds: string[];
+  isArchived: boolean;
+}
+
+export interface BulkOrderFulfillDto {
+  invoiceIds: string[];
+  carrier?: string | null;
+  markAsShipped?: boolean;
+}
+
+export interface BulkOrderCaptureDto {
+  invoiceIds: string[];
+}
+
+export interface BulkOrderCustomStatusDto {
+  invoiceIds: string[];
+  customOrderStatusId?: string | null;
+  syncMappedOrderStatus?: boolean;
+}
+
+export interface BulkOrderCancelDto {
+  invoiceIds: string[];
+  reason: string;
+}
+
+export interface BulkOrderActionItemResultDto {
+  invoiceId: string;
+  invoiceNumber?: string | null;
+  succeeded: boolean;
+  skipped: boolean;
+  message?: string | null;
+}
+
+export interface BulkOrderActionResultDto {
+  requestedCount: number;
+  succeededCount: number;
+  skippedCount: number;
+  failedCount: number;
+  items: BulkOrderActionItemResultDto[];
 }
 
 export enum OrderStatus {
@@ -1049,6 +1199,9 @@ export interface InvoiceForEditDto {
 export interface OrderForEditDto {
   id: string;
   status: string;
+  canEdit?: boolean;
+  hasShipments?: boolean;
+  cannotEditReason?: string | null;
   shippingCost: number;
   shippingMethodName: string | null;
   lineItems: LineItemForEditDto[];
@@ -1084,6 +1237,18 @@ export interface LineItemForEditDto {
   parentLineItemSku: string | null;
   /** Whether this line item represents an add-on (non-variant option value) */
   isAddon: boolean;
+  /** Number of units already shipped/delivered on non-cancelled shipments */
+  shippedQuantity?: number;
+  /** Number of unfulfilled units remaining on this line item */
+  unfulfilledQuantity?: number;
+  /** Minimum editable quantity (at least shippedQuantity when partially shipped, otherwise 1) */
+  minQuantity?: number;
+  /** Whether this line item can be edited */
+  canEdit?: boolean;
+  /** Whether this line item can be completely removed */
+  canRemove?: boolean;
+  /** Whether discounts can be added/removed on this line item */
+  canEditDiscount?: boolean;
 }
 
 /** Discount line item */

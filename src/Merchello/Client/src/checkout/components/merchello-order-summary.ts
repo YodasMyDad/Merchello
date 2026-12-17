@@ -122,53 +122,58 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
             <!-- Discount Code Input -->
             ${s.hasActiveCodeDiscounts
-              ? html`
-                  <div>
-                    <div class="flex gap-2">
-                      <div class="flex-1 min-w-0">
-                        <label for="checkout-discount-code" class="sr-only">${this.engine.t("checkout.discountCode", "Discount code")}</label>
-                        <input
-                          id="checkout-discount-code"
-                          type="text"
-                          .value=${s.discountCodeInput}
-                          @input=${(e: Event) =>
-                            this.engine.setDiscountCodeInput((e.target as HTMLInputElement).value)}
-                          @keydown=${(e: KeyboardEvent) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void this.engine.applyDiscountCode();
-                            }
-                          }}
-                          ?disabled=${s.isApplyingDiscount}
-                          placeholder=${this.engine.t("checkout.discountCode", "Discount code")}
-                          autocomplete="off"
-                          autocapitalize="characters"
-                          spellcheck="false"
-                          enterkeyhint="done"
-                          aria-invalid=${s.discountError ? "true" : "false"}
-                          aria-describedby=${s.discountError ? "checkout-discount-error" : nothing}
-                          class="checkout-input-compact"
-                        />
+              ? (() => {
+                  const discountCodeLabel = s.showGiftCardInput
+                    ? this.engine.t("checkout.discountCode", "Discount or gift card code")
+                    : this.engine.t("cart.discountCodePlaceholder", "Discount code");
+                  return html`
+                    <div>
+                      <div class="flex gap-2">
+                        <div class="flex-1 min-w-0">
+                          <label for="checkout-discount-code" class="sr-only">${discountCodeLabel}</label>
+                          <input
+                            id="checkout-discount-code"
+                            type="text"
+                            .value=${s.discountCodeInput}
+                            @input=${(e: Event) =>
+                              this.engine.setDiscountCodeInput((e.target as HTMLInputElement).value)}
+                            @keydown=${(e: KeyboardEvent) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void this.engine.applyDiscountCode();
+                              }
+                            }}
+                            ?disabled=${s.isApplyingDiscount}
+                            placeholder=${discountCodeLabel}
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            spellcheck="false"
+                            enterkeyhint="done"
+                            aria-invalid=${s.discountError ? "true" : "false"}
+                            aria-describedby=${s.discountError ? "checkout-discount-error" : nothing}
+                            class="checkout-input-compact"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          @click=${() => void this.engine.applyDiscountCode()}
+                          ?disabled=${!s.discountCodeInput.trim() || s.isApplyingDiscount}
+                          class="checkout-button-apply"
+                        >
+                          ${s.isApplyingDiscount
+                            ? this.engine.t("checkout.applying", "Applying...")
+                            : this.engine.t("checkout.apply", "Apply")}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        @click=${() => void this.engine.applyDiscountCode()}
-                        ?disabled=${!s.discountCodeInput.trim() || s.isApplyingDiscount}
-                        class="checkout-button-apply"
-                      >
-                        ${s.isApplyingDiscount
-                          ? this.engine.t("checkout.applying", "Applying...")
-                          : this.engine.t("checkout.apply", "Apply")}
-                      </button>
+                      ${s.discountError
+                        ? html`<p id="checkout-discount-error" role="alert" class="checkout-error">${s.discountError}</p>`
+                        : nothing}
+                      ${s.discountSuccess
+                        ? html`<p role="status" class="text-[0.8125rem] checkout-text-success mt-1.5">${s.discountSuccess}</p>`
+                        : nothing}
                     </div>
-                    ${s.discountError
-                      ? html`<p id="checkout-discount-error" role="alert" class="checkout-error">${s.discountError}</p>`
-                      : nothing}
-                    ${s.discountSuccess
-                      ? html`<p role="status" class="text-[0.8125rem] checkout-text-success mt-1.5">${s.discountSuccess}</p>`
-                      : nothing}
-                  </div>
-                `
+                  `;
+                })()
               : nothing}
 
             <!-- Discount Warnings Banner -->
@@ -232,71 +237,75 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               : nothing}
 
             <!-- Gift Card Input -->
-            <div>
-              <div class="flex gap-2">
-                <div class="flex-1 min-w-0">
-                  <label for="checkout-gift-card-code" class="sr-only">${this.engine.t("checkout.giftCardCode", "Gift card code")}</label>
-                  <input
-                    id="checkout-gift-card-code"
-                    type="text"
-                    .value=${s.giftCardCodeInput}
-                    @input=${(e: Event) => this.engine.setGiftCardCodeInput((e.target as HTMLInputElement).value)}
-                    @keydown=${(e: KeyboardEvent) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void this.engine.applyGiftCard();
-                      }
-                    }}
-                    ?disabled=${s.isApplyingGiftCard}
-                    placeholder=${this.engine.t("checkout.giftCardCode", "Gift card code")}
-                    autocomplete="off"
-                    autocapitalize="characters"
-                    spellcheck="false"
-                    enterkeyhint="done"
-                    aria-invalid=${s.giftCardError ? "true" : "false"}
-                    aria-describedby=${s.giftCardError ? "checkout-gift-card-error" : nothing}
-                    class="checkout-input-compact"
-                  />
-                </div>
-                <div class="w-20 flex-shrink-0">
-                  <label for="checkout-gift-card-pin" class="sr-only">${this.engine.t("checkout.pinOptional", "PIN (optional)")}</label>
-                  <input
-                    id="checkout-gift-card-pin"
-                    type="text"
-                    .value=${s.giftCardPinInput}
-                    @input=${(e: Event) => this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
-                    ?disabled=${s.isApplyingGiftCard}
-                    placeholder=${this.engine.t("checkout.pin", "PIN")}
-                    autocomplete="off"
-                    inputmode="numeric"
-                    enterkeyhint="done"
-                    @keydown=${(e: KeyboardEvent) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void this.engine.applyGiftCard();
-                      }
-                    }}
-                    class="checkout-input-compact"
-                  />
-                </div>
-                <button
-                  type="button"
-                  @click=${() => void this.engine.applyGiftCard()}
-                  ?disabled=${!s.giftCardCodeInput.trim() || s.isApplyingGiftCard}
-                  class="checkout-button-apply"
-                >
-                  ${s.isApplyingGiftCard
-                    ? this.engine.t("checkout.applying", "Applying...")
-                    : this.engine.t("checkout.apply", "Apply")}
-                </button>
-              </div>
-              ${s.giftCardError
-                ? html`<p id="checkout-gift-card-error" role="alert" class="checkout-error">${s.giftCardError}</p>`
-                : nothing}
-              ${s.giftCardSuccess
-                ? html`<p role="status" class="text-[0.8125rem] checkout-text-success mt-1.5">${s.giftCardSuccess}</p>`
-                : nothing}
-            </div>
+            ${s.showGiftCardInput
+              ? html`
+                  <div>
+                    <div class="flex gap-2">
+                      <div class="flex-1 min-w-0">
+                        <label for="checkout-gift-card-code" class="sr-only">${this.engine.t("checkout.giftCardCode", "Gift card code")}</label>
+                        <input
+                          id="checkout-gift-card-code"
+                          type="text"
+                          .value=${s.giftCardCodeInput}
+                          @input=${(e: Event) => this.engine.setGiftCardCodeInput((e.target as HTMLInputElement).value)}
+                          @keydown=${(e: KeyboardEvent) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void this.engine.applyGiftCard();
+                            }
+                          }}
+                          ?disabled=${s.isApplyingGiftCard}
+                          placeholder=${this.engine.t("checkout.giftCardCode", "Gift card code")}
+                          autocomplete="off"
+                          autocapitalize="characters"
+                          spellcheck="false"
+                          enterkeyhint="done"
+                          aria-invalid=${s.giftCardError ? "true" : "false"}
+                          aria-describedby=${s.giftCardError ? "checkout-gift-card-error" : nothing}
+                          class="checkout-input-compact"
+                        />
+                      </div>
+                      <div class="w-20 flex-shrink-0">
+                        <label for="checkout-gift-card-pin" class="sr-only">${this.engine.t("checkout.pinOptional", "PIN (optional)")}</label>
+                        <input
+                          id="checkout-gift-card-pin"
+                          type="text"
+                          .value=${s.giftCardPinInput}
+                          @input=${(e: Event) => this.engine.setGiftCardPinInput((e.target as HTMLInputElement).value)}
+                          ?disabled=${s.isApplyingGiftCard}
+                          placeholder=${this.engine.t("checkout.pin", "PIN")}
+                          autocomplete="off"
+                          inputmode="numeric"
+                          enterkeyhint="done"
+                          @keydown=${(e: KeyboardEvent) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void this.engine.applyGiftCard();
+                            }
+                          }}
+                          class="checkout-input-compact"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        @click=${() => void this.engine.applyGiftCard()}
+                        ?disabled=${!s.giftCardCodeInput.trim() || s.isApplyingGiftCard}
+                        class="checkout-button-apply"
+                      >
+                        ${s.isApplyingGiftCard
+                          ? this.engine.t("checkout.applying", "Applying...")
+                          : this.engine.t("checkout.apply", "Apply")}
+                      </button>
+                    </div>
+                    ${s.giftCardError
+                      ? html`<p id="checkout-gift-card-error" role="alert" class="checkout-error">${s.giftCardError}</p>`
+                      : nothing}
+                    ${s.giftCardSuccess
+                      ? html`<p role="status" class="text-[0.8125rem] checkout-text-success mt-1.5">${s.giftCardSuccess}</p>`
+                      : nothing}
+                  </div>
+                `
+              : nothing}
 
             ${s.appliedGiftCards.length > 0
               ? html`

@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Dette arbejdsområde er under opbygning.",
     "yes": "Ja",
     "yesterdayAt": "I går kl. %0%",
-    "discard": "Kassér"
+    "discard": "Kassér",
+    "errorOccurred": "Der opstod en fejl."
   },
   "merchelloStatus": {
     "paid": "Betalt",

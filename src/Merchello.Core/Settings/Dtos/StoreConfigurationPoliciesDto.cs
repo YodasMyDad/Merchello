@@ -21,4 +21,24 @@ public class StoreConfigurationPoliciesDto
     /// Public URL for the store Privacy Policy page (used in checkout footer and UCP sessions).
     /// </summary>
     public string? PrivacyUrl { get; set; }
+
+    /// <summary>
+    /// TipTap payload JSON (markup + blocks) for refund policy content.
+    /// </summary>
+    public string? RefundPolicyContent { get; set; }
+
+    /// <summary>
+    /// TipTap payload JSON (markup + blocks) for shipping policy content.
+    /// </summary>
+    public string? ShippingPolicyContent { get; set; }
+
+    /// <summary>
+    /// Public URL for the store Refund Policy page (used in checkout footer and feeds).
+    /// </summary>
+    public string? RefundPolicyUrl { get; set; }
+
+    /// <summary>
+    /// Public URL for the store Shipping Policy page (used in checkout footer).
+    /// </summary>
+    public string? ShippingPolicyUrl { get; set; }
 }

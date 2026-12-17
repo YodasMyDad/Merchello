@@ -345,7 +345,8 @@
     "workspaceComingSoon": "このワークスペースは現在準備中です。",
     "yes": "はい",
     "yesterdayAt": "昨日 %0%",
-    "discard": "破棄"
+    "discard": "破棄",
+    "errorOccurred": "エラーが発生しました。"
   },
   "merchelloStatus": {
     "paid": "支払い済み",

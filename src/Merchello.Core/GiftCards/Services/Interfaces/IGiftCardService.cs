@@ -47,4 +47,11 @@ public interface IGiftCardService
     string GeneratePin();
     string MaskCode(string code);
     Task<bool> ValidateCodeAsync(string code, string? pin = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns true if the active store has at least one active, non-expired gift card.
+    /// Used by checkout when HideGiftCardInputWhenUnused is enabled.
+    /// </summary>
+    Task<bool> HasActiveGiftCardsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
 }

@@ -40,49 +40,61 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   ${this.engine.t("checkout.signOut", "Sign out")}
                 </button>
               `
-            : html`
-                <button
-                  type="button"
-                  @click=${() => this.engine.toggleSignInPanel()}
-                  aria-expanded=${s.isSignInPanelOpen ? "true" : "false"}
-                  aria-controls="checkout-signin-panel"
-                  class="checkout-link text-sm py-2.5 -my-1.5"
-                >
-                  ${s.isSignInPanelOpen
-                    ? this.engine.t("checkout.continueAsGuest", "Continue as guest")
-                    : this.engine.t("checkout.haveAccountSignIn", "Have an account? Sign in")}
-                </button>
-              `}
+            : s.guestCheckoutPolicy === "GuestOnly" && !this.engine.isAccountRequired
+              ? nothing
+              : html`
+                  <button
+                    type="button"
+                    @click=${() => this.engine.toggleSignInPanel()}
+                    aria-expanded=${s.isSignInPanelOpen ? "true" : "false"}
+                    aria-controls="checkout-signin-panel"
+                    class="checkout-link text-sm py-2.5 -my-1.5"
+                  >
+                    ${s.isSignInPanelOpen
+                      ? this.engine.isAccountRequired
+                        ? this.engine.t("checkout.createAnAccount", "Create an account")
+                        : this.engine.t("checkout.continueAsGuest", "Continue as guest")
+                      : this.engine.t("checkout.haveAccountSignIn", "Have an account? Sign in")}
+                  </button>
+                `}
         </div>
 
         ${s.isLoggedIn ? this._renderSignedIn() : this._renderGuest()}
 
-        <div class="mt-3.5">
-          <label for="checkout-accepts-marketing" class="checkout-check">
-            <input
-              id="checkout-accepts-marketing"
-              type="checkbox"
-              .checked=${s.acceptsMarketing}
-              aria-describedby=${s.requireMarketingDoubleOptIn && s.acceptsMarketing
-                ? "checkout-marketing-double-optin-hint"
-                : nothing}
-              @change=${(e: Event) => this.engine.setAcceptsMarketing((e.target as HTMLInputElement).checked)}
-            />
-            <span>${this.engine.t("checkout.acceptsMarketing", "Email me with news and offers")}</span>
-          </label>
-          ${s.requireMarketingDoubleOptIn && s.acceptsMarketing
-            ? html`
-                <p id="checkout-marketing-double-optin-hint" class="checkout-field-hint ms-[1.875rem]">
-                  ${this.engine.t(
-                    "checkout.marketingDoubleOptInHint",
-                    "We'll email you a quick confirmation link before activating your marketing subscription.",
-                  )}
-                </p>
-              `
-            : nothing}
-        </div>
+        ${s.showMarketingOptIn
+          ? html`
+              <div class="mt-3.5">
+                <label for="checkout-accepts-marketing" class="checkout-check">
+                  <input
+                    id="checkout-accepts-marketing"
+                    type="checkbox"
+                    .checked=${s.acceptsMarketing}
+                    aria-describedby=${s.requireMarketingDoubleOptIn && s.acceptsMarketing
+                      ? "checkout-marketing-double-optin-hint"
+                      : nothing}
+                    @change=${(e: Event) => this.engine.setAcceptsMarketing((e.target as HTMLInputElement).checked)}
+                  />
+                  <span>${this.engine.t("checkout.acceptsMarketing", "Email me with news and offers")}</span>
+                </label>
+                ${s.requireMarketingDoubleOptIn && s.acceptsMarketing
+                  ? html`
+                      <p id="checkout-marketing-double-optin-hint" class="checkout-field-hint ms-[1.875rem]">
+                        ${this.engine.t(
+                          "checkout.marketingDoubleOptInHint",
+                          "We'll email you a quick confirmation link before activating your marketing subscription.",
+                        )}
+                      </p>
+                    `
+                  : nothing}
+              </div>
+            `
+          : nothing}
 
-        ${!s.isLoggedIn && !s.isSignInPanelOpen ? this._renderCreateAccount() : nothing}
+        ${!s.isLoggedIn &&
+        !s.isSignInPanelOpen &&
+        (s.guestCheckoutPolicy !== "GuestOnly" || this.engine.isAccountRequired)
+          ? this._renderCreateAccount()
+          : nothing}
       </section>
     `;
   }
@@ -206,7 +218,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
     const s = this.engine.state;
     const passwordError = s.errors.password;
     const isSubscriptionRequired = this.engine.hasSubscriptionItems;
-    const isAccountRequired = s.hasDigitalProducts || this.engine.hasSubscriptionItems;
+    const isAccountRequired = this.engine.isAccountRequired;
     const hasRequirementFeedback = s.passwordErrors.length > 0;
     const showRequirementsAsError = this._hasLeftNewPassword && hasRequirementFeedback;
     const isPasswordAccepted = !s.isValidatingPassword && s.isPasswordValid && Boolean(s.newAccountPassword);
@@ -227,7 +239,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   <strong class="font-semibold">
                     ${isSubscriptionRequired
                       ? this.engine.t("checkout.accountRequiredSubscriptions", "Account required for recurring subscriptions.")
-                      : this.engine.t("checkout.accountRequiredDigital", "Account required for digital downloads.")}
+                      : s.hasDigitalProducts
+                        ? this.engine.t("checkout.accountRequiredDigital", "Account required for digital downloads.")
+                        : this.engine.t("checkout.accountRequiredStorePolicy", "Account required to check out.")}
                   </strong>
                   ${this.engine.t("checkout.createPasswordOrPrefix", "Create a password below or")}
                   <button
@@ -242,7 +256,9 @@ export class MerchelloContactSectionElement extends LightDomElement {
                         "checkout.accountRequiredSubscriptionsSuffix",
                         "so you can manage or cancel your subscription anytime.",
                       )
-                    : this.engine.t("checkout.accountRequiredDigitalSuffix", "so you can access your files anytime.")}
+                    : s.hasDigitalProducts
+                      ? this.engine.t("checkout.accountRequiredDigitalSuffix", "so you can access your files anytime.")
+                      : this.engine.t("checkout.accountRequiredStorePolicySuffix", "to track your orders and complete checkout.")}
                 </p>
               </div>
             `

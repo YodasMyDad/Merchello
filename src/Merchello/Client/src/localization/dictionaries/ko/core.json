@@ -345,7 +345,8 @@
     "workspaceComingSoon": "이 작업 공간은 현재 준비 중입니다.",
     "yes": "예",
     "yesterdayAt": "어제 %0%",
-    "discard": "버리기"
+    "discard": "버리기",
+    "errorOccurred": "오류가 발생했습니다."
   },
   "merchelloStatus": {
     "paid": "결제 완료",

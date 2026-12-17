@@ -345,7 +345,8 @@
     "workspaceComingSoon": "Cet espace de travail est en cours de construction.",
     "yes": "Oui",
     "yesterdayAt": "Hier à %0%",
-    "discard": "Abandonner"
+    "discard": "Abandonner",
+    "errorOccurred": "Une erreur est survenue."
   },
   "merchelloStatus": {
     "paid": "Payé",

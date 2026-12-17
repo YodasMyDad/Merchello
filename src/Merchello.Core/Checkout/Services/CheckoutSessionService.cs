@@ -374,6 +374,10 @@ public class CheckoutSessionService(
                     ShippingSameAsBilling = state.ShippingSameAsBilling,
                     AcceptsMarketing = state.AcceptsMarketing,
                     HasExplicitMarketingPreference = state.HasExplicitMarketingPreference,
+                    CustomerNote = state.CustomerNote,
+                    DeliveryInstructions = state.DeliveryInstructions,
+                    IsGift = state.IsGift,
+                    GiftMessage = state.GiftMessage,
                     SelectedShippingOptions = new Dictionary<Guid, string>(state.SelectedShippingOptions),
                     SelectedDeliveryDates = new Dictionary<Guid, DateTime>(state.SelectedDeliveryDates),
                     QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(state.QuotedShippingCosts),
@@ -433,6 +437,10 @@ public class CheckoutSessionService(
         state.ShippingSameAsBilling = checkoutSession.ShippingSameAsBilling;
         state.AcceptsMarketing = checkoutSession.AcceptsMarketing;
         state.HasExplicitMarketingPreference = checkoutSession.HasExplicitMarketingPreference;
+        state.CustomerNote = checkoutSession.CustomerNote;
+        state.DeliveryInstructions = checkoutSession.DeliveryInstructions;
+        state.IsGift = checkoutSession.IsGift;
+        state.GiftMessage = checkoutSession.GiftMessage;
         state.SelectedShippingOptions = new Dictionary<Guid, string>(checkoutSession.SelectedShippingOptions);
         state.SelectedDeliveryDates = new Dictionary<Guid, DateTime>(checkoutSession.SelectedDeliveryDates);
         state.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(checkoutSession.QuotedShippingCosts);
@@ -510,6 +518,10 @@ public class CheckoutSessionService(
         SelectedPaymentMethodAlias = source.SelectedPaymentMethodAlias,
         ActiveExpressOrderId = source.ActiveExpressOrderId,
         ActiveExpressOrderProvider = source.ActiveExpressOrderProvider,
+        CustomerNote = source.CustomerNote,
+        DeliveryInstructions = source.DeliveryInstructions,
+        IsGift = source.IsGift,
+        GiftMessage = source.GiftMessage,
         AppliedGiftCards = source.AppliedGiftCards.Select(g => new AppliedGiftCardSessionItem
         {
             GiftCardId = g.GiftCardId,
@@ -557,6 +569,22 @@ public class CheckoutSessionService(
         session.ActiveExpressOrderProvider = normalizedOrderId == null || string.IsNullOrWhiteSpace(providerAlias)
             ? null
             : providerAlias.Trim().ToLowerInvariant();
+        await SaveSessionAsync(basketId, session, ct);
+    }
+
+    public async Task SaveOrderNotesAsync(
+        Guid basketId,
+        string? customerNote,
+        string? deliveryInstructions,
+        bool isGift,
+        string? giftMessage,
+        CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(basketId, ct);
+        session.CustomerNote = string.IsNullOrWhiteSpace(customerNote) ? null : customerNote.Trim();
+        session.DeliveryInstructions = string.IsNullOrWhiteSpace(deliveryInstructions) ? null : deliveryInstructions.Trim();
+        session.IsGift = isGift;
+        session.GiftMessage = isGift && !string.IsNullOrWhiteSpace(giftMessage) ? giftMessage.Trim() : null;
         await SaveSessionAsync(basketId, session, ct);
     }
 }

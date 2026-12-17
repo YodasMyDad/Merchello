@@ -204,6 +204,16 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     window.addEventListener("merchello:store-changed", this._onStoreChanged);
     void this._loadStoreDefaults();
     void this._loadDrafts();
+
+    const params = new URLSearchParams(window.location.search);
+    const initialDraftId = params.get("draftId")?.trim();
+    if (initialDraftId) {
+      void this._selectDraft(initialDraftId);
+      params.delete("draftId");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      history.replaceState(history.state, "", nextUrl);
+    }
   }
 
   override disconnectedCallback(): void {

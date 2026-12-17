@@ -10,6 +10,7 @@ import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
 import "./merchello-express-checkout.js";
 import "./merchello-forgot-password-modal.js";
+import "./merchello-order-notes-section.js";
 import "./merchello-order-summary.js";
 import "./merchello-billing-section.js";
 import "./merchello-payment-section.js";
@@ -113,7 +114,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
       this.requestUpdate();
       // Trigger child re-renders since children share engine reference
       this.querySelectorAll<LightDomElement>(
-        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-billing-section, merchello-payment-section, merchello-order-summary, merchello-terms-modal, merchello-forgot-password-modal",
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-order-notes-section, merchello-billing-section, merchello-payment-section, merchello-order-summary, merchello-terms-modal, merchello-forgot-password-modal",
       ).forEach((child) => child.requestUpdate());
     });
   }
@@ -131,7 +132,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     await this.updateComplete;
     const childUpdates = Array.from(
       this.querySelectorAll<LightDomElement>(
-        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-billing-section, merchello-payment-section",
+        "merchello-contact-section, merchello-address-form, merchello-shipping-section, merchello-order-notes-section, merchello-billing-section, merchello-payment-section",
       ),
     ).map((child) => child.updateComplete);
     await Promise.allSettled(childUpdates);
@@ -365,6 +366,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   ${s.requiresShipping
                     ? html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`
                     : nothing}
+
+                  <!-- 5.5. Optional Order Notes, Delivery Instructions & Gift Mode -->
+                  <merchello-order-notes-section .engine=${this.engine}></merchello-order-notes-section>
 
                   <!-- 6. Payment, Saved Methods, Order Bumps & Terms -->
                   <merchello-payment-section .engine=${this.engine}></merchello-payment-section>

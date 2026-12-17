@@ -82,6 +82,7 @@ When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Um
 | `/checkout/cancel` | `PaymentCancelled` | `Cancel.cshtml` |
 | `/checkout/recover/{token}` | Abandoned-cart restore | Redirects to `/checkout/information` |
 | `/checkout/reset-password` | Password reset (`CheckoutPasswordResetController`; `404` when `EnableCheckout: false`) | `ResetPassword.cshtml` |
+| `/checkout/refund-policy`, `/checkout/shipping-policy` | Store Refund & Shipping policies (`CheckoutPoliciesController`; renders DB rich text or view override; `404` when `EnableCheckout: false`) | `PolicyPage.cshtml` (`RefundPolicy.cshtml` / `ShippingPolicy.cshtml` fallback) |
 
 ## Payment Provider Integration Types
 
@@ -112,6 +113,7 @@ Sources: [CheckoutSession.cs](https://github.com/YodasMyDad/Merchello/blob/main/
 | `SelectedDeliveryDates` | `Dictionary<Guid, DateTime>` | Optional per-group requested delivery dates |
 | `CurrentStep` | `CheckoutStep` | Current progress (default `CheckoutStep.Information`) |
 | `AcceptsMarketing` | `bool` | Marketing opt-in flag |
+| `CustomerNote`, `DeliveryInstructions`, `IsGift`, `GiftMessage` | `string?` / `bool` | Optional order note, courier instructions, and gift mode (saved via `POST /api/merchello/checkout/order-notes` when enabled in Store Settings → Checkout) |
 | `CreatedAt`, `LastActivityAt` | `DateTime` | Sliding and absolute timeout timestamps (UTC) |
 | `InvoiceId` | `Guid?` | Active invoice ID used for payment ownership checks |
 | `UpsellImpressions`, `RemovedAutoAddUpsells` | `List<...>` | Upsell conversion attribution and auto-add suppression |

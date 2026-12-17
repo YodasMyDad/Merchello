@@ -205,4 +205,89 @@ public class CheckoutStateDto
     /// True when applied gift cards cover 100% of the basket total (remaining due == 0).
     /// </summary>
     public bool IsFullyCoveredByGiftCards { get; set; }
+
+    /// <summary>
+    /// Optional customer-provided order note captured during checkout.
+    /// </summary>
+    public string? CustomerNote { get; set; }
+
+    /// <summary>
+    /// Optional delivery instructions captured during checkout.
+    /// </summary>
+    public string? DeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether the customer marked this order as a gift.
+    /// </summary>
+    public bool IsGift { get; set; }
+
+    /// <summary>
+    /// Optional gift message captured during checkout.
+    /// </summary>
+    public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Store guest checkout policy ("AllowGuest", "RequireAccount", or "GuestOnly").
+    /// </summary>
+    public string GuestCheckoutPolicy { get; set; } = "AllowGuest";
+
+    /// <summary>
+    /// Store checkout company field mode ("Hidden", "Optional", or "Required").
+    /// </summary>
+    public string CompanyFieldMode { get; set; } = "Optional";
+
+    /// <summary>
+    /// Whether the Address Line 2 field is displayed on checkout addresses.
+    /// </summary>
+    public bool ShowAddressTwoField { get; set; } = true;
+
+    /// <summary>
+    /// Whether the marketing opt-in checkbox is displayed during checkout.
+    /// </summary>
+    public bool ShowMarketingOptIn { get; set; } = true;
+
+    /// <summary>
+    /// Whether the marketing opt-in checkbox defaults to checked for new guest sessions.
+    /// </summary>
+    public bool DefaultMarketingOptIn { get; set; }
+
+    /// <summary>
+    /// Whether the checkout gift card code input should be shown (respecting HideGiftCardInputWhenUnused).
+    /// </summary>
+    public bool ShowGiftCardInput { get; set; } = true;
+
+    /// <summary>
+    /// Whether the customer order notes textarea is shown during checkout.
+    /// </summary>
+    public bool ShowOrderNotes { get; set; }
+
+    /// <summary>
+    /// Whether the delivery instructions field is shown during checkout.
+    /// </summary>
+    public bool ShowDeliveryInstructions { get; set; }
+
+    /// <summary>
+    /// Whether gift options ("This is a gift" toggle and gift message) are shown during checkout.
+    /// </summary>
+    public bool ShowGiftOptions { get; set; }
+
+    /// <summary>
+    /// Optional store Refund Policy URL configured under Store Settings &gt; Policies.
+    /// </summary>
+    public string? RefundPolicyUrl { get; set; }
+
+    /// <summary>
+    /// Optional store Shipping Policy URL configured under Store Settings &gt; Policies.
+    /// </summary>
+    public string? ShippingPolicyUrl { get; set; }
+
+    /// <summary>
+    /// Whether DB-backed Refund Policy rich text content is configured (for modal rendering).
+    /// </summary>
+    public bool HasRefundPolicyContent { get; set; }
+
+    /// <summary>
+    /// Whether DB-backed Shipping Policy rich text content is configured (for modal rendering).
+    /// </summary>
+    public bool HasShippingPolicyContent { get; set; }
 }

@@ -91,7 +91,7 @@ export function mergeAddressDto(
 export function validateAddressFields(
   prefix: "shipping" | "billing",
   address: AddressDto,
-  options: { requirePhone: boolean; requireRegion: boolean; t?: CheckoutTranslator },
+  options: { requirePhone: boolean; requireRegion: boolean; requireCompany?: boolean; t?: CheckoutTranslator },
 ): Record<string, string> {
   const t = options.t ?? defaultTranslate;
   const errors: Record<string, string> = {};
@@ -101,6 +101,9 @@ export function validateAddressFields(
   }
   if (!address.name?.trim()) {
     errors[`${prefix}.name`] = t("checkout.fullNameRequired", "Full name is required.");
+  }
+  if (options.requireCompany && !address.company?.trim()) {
+    errors[`${prefix}.company`] = t("checkout.companyRequired", "Company is required.");
   }
   if (!address.addressOne?.trim()) {
     errors[`${prefix}.addressOne`] = t("checkout.streetAddressRequired", "Street address is required.");
@@ -141,7 +144,7 @@ export function validateSingleAddressField(
   prefix: "shipping" | "billing",
   field: keyof AddressDto,
   address: AddressDto,
-  options: { requirePhone: boolean; requireRegion: boolean; t?: CheckoutTranslator },
+  options: { requirePhone: boolean; requireRegion: boolean; requireCompany?: boolean; t?: CheckoutTranslator },
 ): string | undefined {
   const errorField = field === "countyState" ? "regionCode" : field;
   return validateAddressFields(prefix, address, options)[`${prefix}.${errorField}`];
@@ -150,11 +153,13 @@ export function validateSingleAddressField(
 export function hasCompleteAddress(
   address: AddressDto,
   requirePhone: boolean,
+  requireCompany = false,
 ): boolean {
   const postalOk = !isPostalCodeRequired(address.countryCode) || Boolean(address.postalCode?.trim());
   const baseComplete = Boolean(
     address.countryCode?.trim() &&
       address.name?.trim() &&
+      (!requireCompany || address.company?.trim()) &&
       address.addressOne?.trim() &&
       address.townCity?.trim() &&
       postalOk,

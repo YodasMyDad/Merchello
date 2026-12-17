@@ -426,6 +426,8 @@ public class InvoiceEditService(
                 var loadedInvoice = await db.Invoices
                     .Include(i => i.Orders)!
                     .ThenInclude(o => o.LineItems)
+                    .Include(i => i.Orders)!
+                    .ThenInclude(o => o.Shipments)
                     .Include(i => i.Payments)
                     .AsNoTracking()
                     .AsSplitQuery()
@@ -1697,6 +1699,12 @@ public class InvoiceEditService(
                         return cannotEditReason ?? "Invoice cannot be edited";
                     }
 
+                    var shipmentEditError = ValidatePartialShipmentEdits(loadedOrders, request, deduplicatedRemovedLineItems, planCurrencyCode, currencyService);
+                    if (shipmentEditError != null)
+                    {
+                        return shipmentEditError;
+                    }
+
                     planInvoice = loadedInvoice;
                     planOrders = loadedOrders;
                     planStateSignature = BuildInvoiceLineStateSignature(loadedInvoice, loadedOrders);
@@ -2413,7 +2421,7 @@ public class InvoiceEditService(
 
                 if (nonPhysicalItems.Any())
                 {
-                    var targetOrder = planOrders.FirstOrDefault();
+                    var targetOrder = planOrders.FirstOrDefault(CanEditOrder) ?? planOrders.FirstOrDefault();
 
                     if (targetOrder == null)
                     {
@@ -2469,7 +2477,7 @@ public class InvoiceEditService(
             // 2f. Add new order-level discounts
             if (request.OrderDiscounts.Any())
             {
-                var targetOrder = planOrders.FirstOrDefault();
+                var targetOrder = planOrders.FirstOrDefault(CanEditOrder) ?? planOrders.FirstOrDefault();
                 if (targetOrder == null)
                 {
                     return OperationResult<EditInvoiceResultDto>.Fail("No order found to attach discount to");
@@ -2897,6 +2905,34 @@ public class InvoiceEditService(
 
                             invoice.DateUpdated = DateTime.UtcNow;
 
+                            // Reconcile PartiallyShipped orders that now have all remaining shippable units fulfilled
+                            foreach (var trackedOrder in orders.Where(o => o.Status == OrderStatus.PartiallyShipped))
+                            {
+                                var shippedByLine = GetShippedQuantitiesByLineItem(trackedOrder);
+                                var shippableLines = (trackedOrder.LineItems ?? [])
+                                    .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom && !IsDigitalLineItem(li))
+                                    .ToList();
+
+                                if (shippableLines.Count > 0 &&
+                                    shippableLines.Any(li => shippedByLine.GetValueOrDefault(li.Id, 0) > 0) &&
+                                    shippableLines.All(li => shippedByLine.GetValueOrDefault(li.Id, 0) >= li.Quantity))
+                                {
+                                    var activeShipments = (trackedOrder.Shipments ?? [])
+                                        .Where(s => s.Status != ShipmentStatus.Cancelled)
+                                        .ToList();
+                                    var allDelivered = activeShipments.Count > 0 &&
+                                                       activeShipments.All(s => s.Status == ShipmentStatus.Delivered);
+                                    var nowUtc = DateTime.UtcNow;
+                                    trackedOrder.Status = allDelivered ? OrderStatus.Completed : OrderStatus.Shipped;
+                                    trackedOrder.ShippedDate ??= nowUtc;
+                                    if (allDelivered)
+                                    {
+                                        trackedOrder.CompletedDate ??= nowUtc;
+                                    }
+                                    trackedOrder.DateUpdated = nowUtc;
+                                }
+                            }
+
                             // 4d. Atomically remove deleted promotional discount usages AND decrement any linked bulk coupon redemptions
                             foreach (var removedDiscountId in removedDiscountUsageIds.Distinct())
                             {
@@ -3107,7 +3143,16 @@ public class InvoiceEditService(
                 var lineParts = (o.LineItems ?? [])
                     .OrderBy(li => li.Id)
                     .Select(li => FormattableString.Invariant($"{li.Id:N}:{li.LineItemType}:{li.Quantity}:{li.Amount:F4}:{li.TaxRate:F4}"));
-                return FormattableString.Invariant($"{o.Id:N}:{o.Status}:{o.ShippingCost:F4}:[{string.Join(",", lineParts)}]");
+                var shipmentParts = (o.Shipments ?? [])
+                    .OrderBy(s => s.Id)
+                    .Select(s =>
+                    {
+                        var shipLines = (s.LineItems ?? [])
+                            .OrderBy(li => li.Id)
+                            .Select(li => FormattableString.Invariant($"{li.Id:N}:{li.Quantity}"));
+                        return FormattableString.Invariant($"{s.Id:N}:{s.Status}:[{string.Join(",", shipLines)}]");
+                    });
+                return FormattableString.Invariant($"{o.Id:N}:{o.Status}:{o.ShippingCost:F4}:[{string.Join(",", lineParts)}]:S[{string.Join(",", shipmentParts)}]");
             });
 
         return FormattableString.Invariant($"{invoice.Total:F4}|{invoice.Tax:F4}|{string.Join("|", orderParts)}");
@@ -3116,6 +3161,112 @@ public class InvoiceEditService(
     // ============================================
     // Private Helpers
     // ============================================
+
+    private static bool CanEditOrder(Order order) =>
+        order.Status is not (OrderStatus.Shipped or OrderStatus.Completed or OrderStatus.Cancelled);
+
+    private static Dictionary<Guid, int> GetShippedQuantitiesByLineItem(Order order)
+    {
+        var result = new Dictionary<Guid, int>();
+        if (order.Status is OrderStatus.Shipped or OrderStatus.Completed)
+        {
+            foreach (var li in order.LineItems ?? [])
+            {
+                if (li.LineItemType is LineItemType.Product or LineItemType.Custom)
+                {
+                    result[li.Id] = li.Quantity;
+                }
+            }
+
+            return result;
+        }
+
+        foreach (var shipment in (order.Shipments ?? []).Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered))
+        {
+            foreach (var sli in shipment.LineItems ?? [])
+            {
+                result[sli.Id] = result.GetValueOrDefault(sli.Id, 0) + sli.Quantity;
+            }
+        }
+
+        return result;
+    }
+
+    private static string? ValidatePartialShipmentEdits(
+        List<Order> orders,
+        EditInvoiceDto request,
+        List<RemoveLineItemDto> removedLineItems,
+        string currencyCode,
+        ICurrencyService currencyService)
+    {
+        var orderByLineId = new Dictionary<Guid, (Order Order, LineItem LineItem, int ShippedQty)>();
+        foreach (var order in orders)
+        {
+            var shippedMap = GetShippedQuantitiesByLineItem(order);
+            foreach (var li in order.LineItems ?? [])
+            {
+                orderByLineId[li.Id] = (order, li, shippedMap.GetValueOrDefault(li.Id, 0));
+            }
+        }
+
+        foreach (var editItem in request.LineItems)
+        {
+            if (!orderByLineId.TryGetValue(editItem.Id, out var entry))
+            {
+                continue;
+            }
+
+            if (!CanEditOrder(entry.Order))
+            {
+                return $"Cannot edit '{entry.LineItem.Name}' because its order has already been {entry.Order.Status.ToString().ToLowerInvariant()}.";
+            }
+
+            if (editItem.Quantity.HasValue && editItem.Quantity.Value < entry.ShippedQty)
+            {
+                return $"Cannot reduce quantity of '{entry.LineItem.Name}' below shipped quantity ({entry.ShippedQty}).";
+            }
+
+            if (entry.ShippedQty > 0 && (editItem.Discount != null || editItem.ShouldRemoveDiscount))
+            {
+                return $"Cannot modify discounts on '{entry.LineItem.Name}' because {entry.ShippedQty} unit(s) have already shipped.";
+            }
+        }
+
+        foreach (var removal in removedLineItems)
+        {
+            if (!orderByLineId.TryGetValue(removal.Id, out var entry))
+            {
+                continue;
+            }
+
+            if (!CanEditOrder(entry.Order))
+            {
+                return $"Cannot remove '{entry.LineItem.Name}' because its order has already been {entry.Order.Status.ToString().ToLowerInvariant()}.";
+            }
+
+            if (entry.ShippedQty > 0)
+            {
+                return $"Cannot remove '{entry.LineItem.Name}' because {entry.ShippedQty} unit(s) have already shipped. Reduce quantity to {entry.ShippedQty} instead.";
+            }
+        }
+
+        foreach (var shippingUpdate in request.OrderShippingUpdates)
+        {
+            var order = orders.FirstOrDefault(o => o.Id == shippingUpdate.OrderId);
+            if (order == null)
+            {
+                continue;
+            }
+
+            var rounded = currencyService.Round(shippingUpdate.ShippingCost, currencyCode);
+            if (order.ShippingCost != rounded && !CanEditOrder(order))
+            {
+                return $"Cannot edit shipping cost on an order that has already been {order.Status.ToString().ToLowerInvariant()}.";
+            }
+        }
+
+        return null;
+    }
 
     private static (bool canEdit, string? reason) CanEditInvoice(
         Invoice invoice,
@@ -3150,19 +3301,8 @@ public class InvoiceEditService(
             return (false, "Cannot edit a fulfilled invoice. All orders have been shipped or completed.");
         }
 
-        var anyShippedOrCompleted = orders.Any(o =>
-            o.Status == OrderStatus.Shipped ||
-            o.Status == OrderStatus.PartiallyShipped ||
-            o.Status == OrderStatus.Completed);
-
-        if (anyShippedOrCompleted)
-        {
-            return (false, "Cannot edit an invoice with shipped or completed orders.");
-        }
-
         var anyActivePreparingShipments = orders.Any(o =>
-            o.Status == OrderStatus.Processing &&
-            o.Shipments?.Any(s => s.Status != ShipmentStatus.Cancelled) == true);
+            o.Shipments?.Any(s => s.Status == ShipmentStatus.Preparing) == true);
 
         if (anyActivePreparingShipments)
         {
@@ -4375,18 +4515,34 @@ public class InvoiceEditService(
         var productLineItems = lineItems.Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom).ToList();
         var discountLineItems = lineItems.Where(li => li.LineItemType == LineItemType.Discount).ToList();
         var addonLineItems = lineItems.Where(li => li.LineItemType == LineItemType.Addon).ToList();
+        var canEditOrder = CanEditOrder(order);
+        var hasShipments = order.Shipments?.Any(s => s.Status != ShipmentStatus.Cancelled) == true;
+        var shippedByLine = GetShippedQuantitiesByLineItem(order);
 
         return new OrderForEditDto
         {
             Id = order.Id,
             Status = order.Status.ToString(),
+            CanEdit = canEditOrder,
+            HasShipments = hasShipments,
+            CannotEditReason = canEditOrder
+                ? null
+                : $"Order is already {order.Status.ToString().ToLowerInvariant()} and cannot be edited.",
             ShippingCost = order.ShippingCost,
             ShippingMethodName = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
                 ? order.ShippingServiceName
                 : order.ShippingOptionId == Guid.Empty
                     ? "No Shipping"
                     : shippingOptionNames.GetValueOrDefault(order.ShippingOptionId),
-            LineItems = productLineItems.Select(li => MapLineItemForEdit(li, discountLineItems, addonLineItems, stockInfoMap, productImages)).ToList()
+            LineItems = productLineItems.Select(li =>
+                MapLineItemForEdit(
+                    li,
+                    discountLineItems,
+                    addonLineItems,
+                    stockInfoMap,
+                    productImages,
+                    canEditOrder,
+                    shippedByLine.GetValueOrDefault(li.Id, 0))).ToList()
         };
     }
 
@@ -4395,7 +4551,9 @@ public class InvoiceEditService(
         List<LineItem> allDiscounts,
         List<LineItem> allAddons,
         Dictionary<Guid, (bool IsTracked, int Available)> stockInfoMap,
-        Dictionary<Guid, string?> productImages)
+        Dictionary<Guid, string?> productImages,
+        bool canEditOrder,
+        int shippedQuantity)
     {
         var discounts = allDiscounts
             .Where(d => IsDiscountLinkedToLineItem(d, lineItem))
@@ -4491,7 +4649,13 @@ public class InvoiceEditService(
             Discounts = discounts,
             ChildLineItems = childAddons,
             ParentLineItemSku = null,
-            IsAddon = false
+            IsAddon = false,
+            ShippedQuantity = Math.Clamp(shippedQuantity, 0, lineItem.Quantity),
+            UnfulfilledQuantity = Math.Max(0, lineItem.Quantity - shippedQuantity),
+            MinQuantity = shippedQuantity > 0 ? Math.Min(shippedQuantity, lineItem.Quantity) : 1,
+            CanEdit = canEditOrder,
+            CanRemove = canEditOrder && shippedQuantity == 0,
+            CanEditDiscount = canEditOrder && shippedQuantity == 0
         };
     }
 
@@ -5371,6 +5535,11 @@ public class InvoiceEditService(
         string? providerKey,
         string? serviceCode)
     {
+        if (!CanEditOrder(order))
+        {
+            return false;
+        }
+
         if (order.WarehouseId != warehouseId)
         {
             return false;

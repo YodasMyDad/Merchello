@@ -65,6 +65,24 @@ export function navigateToOrdersList(): void {
   navigateToMerchelloWorkspace(ORDERS_ENTITY_TYPE, "edit/orders");
 }
 
+/** Entity type for draft orders workspace */
+export const DRAFT_ORDERS_ENTITY_TYPE = "merchello-draft-orders";
+
+/**
+ * Generate the URL to the draft orders workspace (optionally pre-selecting a draft by ID).
+ */
+export function getDraftOrdersListHref(draftId?: string): string {
+  const base = getMerchelloWorkspaceHref(DRAFT_ORDERS_ENTITY_TYPE, "edit/draft-orders");
+  return draftId ? `${base}?draftId=${encodeURIComponent(draftId)}` : base;
+}
+
+/**
+ * Navigate programmatically to the draft orders workspace, optionally opening a specific draft order.
+ */
+export function navigateToDraftOrder(draftId?: string): void {
+  history.pushState({}, "", getDraftOrdersListHref(draftId));
+}
+
 /** Entity type for returns workspace (list and detail share same type for tree selection) */
 export const RETURNS_ENTITY_TYPE = "merchello-returns";
 

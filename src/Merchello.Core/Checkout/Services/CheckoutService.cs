@@ -3060,13 +3060,17 @@ public class CheckoutService(
 
                 // Persist checkout session addresses BEFORE refreshing promotional discounts so
                 // BuildDiscountContextAsync evaluates shipping/country/warehouse rules against the new destination (H27).
+                var showMarketingOptIn = _storeSettingsService != null
+                    ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout.ShowMarketingOptIn
+                    : true;
                 await checkoutSessionService.SaveAddressesAsync(new SaveSessionAddressesParameters
                 {
                     BasketId = fullUpdatedBasket.Id,
                     Billing = appliedBillingAddress,
                     Shipping = appliedShippingAddress,
                     SameAsBilling = parameters.ShippingSameAsBilling,
-                    AcceptsMarketing = parameters.AcceptsMarketing
+                    AcceptsMarketing = showMarketingOptIn && parameters.AcceptsMarketing,
+                    PreserveExistingMarketingPreference = !showMarketingOptIn
                 }, cancellationToken);
 
                 // Refresh promotional discounts (automatic + code) after address changes (skip for draft-locked baskets).
@@ -4804,6 +4808,152 @@ public class CheckoutService(
         {
             // The addresses themselves are saved; a failed mirror must not block the shopper from paying.
             logger.LogError(ex, "Failed to sync checkout addresses to the unpaid invoice for basket {BasketId}", basketId);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<Basket>> SaveOrderNotesAsync(
+        SaveOrderNotesParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<Basket>();
+        var basket = parameters.Basket;
+
+        var customerNote = string.IsNullOrWhiteSpace(parameters.CustomerNote) ? null : parameters.CustomerNote.Trim();
+        var deliveryInstructions = string.IsNullOrWhiteSpace(parameters.DeliveryInstructions) ? null : parameters.DeliveryInstructions.Trim();
+        var isGift = parameters.IsGift;
+        var giftMessage = isGift && !string.IsNullOrWhiteSpace(parameters.GiftMessage) ? parameters.GiftMessage.Trim() : null;
+
+        if (customerNote is { Length: > 2000 })
+        {
+            result.AddErrorMessage("Order note must be 2,000 characters or fewer.");
+            return result;
+        }
+
+        if (deliveryInstructions is { Length: > 1000 })
+        {
+            result.AddErrorMessage("Delivery instructions must be 1,000 characters or fewer.");
+            return result;
+        }
+
+        if (giftMessage is { Length: > 1000 })
+        {
+            result.AddErrorMessage("Gift message must be 1,000 characters or fewer.");
+            return result;
+        }
+
+        var basketId = basket.Id;
+        Basket? updatedBasket = null;
+        const int maxRetries = 3;
+
+        for (var attempt = 0; attempt < maxRetries; attempt++)
+        {
+            try
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                updatedBasket = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var tracked = await db.Baskets.FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken);
+                    if (tracked == null)
+                    {
+                        return null;
+                    }
+
+                    tracked.CustomerNote = customerNote;
+                    tracked.DeliveryInstructions = deliveryInstructions;
+                    tracked.IsGift = isGift;
+                    tracked.GiftMessage = giftMessage;
+                    tracked.DateUpdated = DateTime.UtcNow;
+                    tracked.ConcurrencyStamp = Guid.NewGuid().ToString();
+                    await db.SaveChangesAsync(cancellationToken);
+                    return tracked;
+                }, cancellationToken);
+                scope.Complete();
+                break;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < maxRetries - 1)
+            {
+                continue;
+            }
+        }
+
+        if (updatedBasket == null)
+        {
+            result.AddErrorMessage("Basket not found.");
+            return result;
+        }
+
+        basket.CustomerNote = customerNote;
+        basket.DeliveryInstructions = deliveryInstructions;
+        basket.IsGift = isGift;
+        basket.GiftMessage = giftMessage;
+        basket.ConcurrencyStamp = updatedBasket.ConcurrencyStamp;
+        basket.DateUpdated = updatedBasket.DateUpdated;
+
+        await checkoutSessionService.SaveOrderNotesAsync(
+            basketId,
+            customerNote,
+            deliveryInstructions,
+            isGift,
+            giftMessage,
+            cancellationToken);
+
+        await SyncUnpaidCheckoutInvoiceNotesAsync(
+            basketId,
+            customerNote,
+            deliveryInstructions,
+            isGift,
+            giftMessage,
+            cancellationToken);
+
+        result.ResultObject = basket;
+        return result;
+    }
+
+    private async Task SyncUnpaidCheckoutInvoiceNotesAsync(
+        Guid basketId,
+        string? customerNote,
+        string? deliveryInstructions,
+        bool isGift,
+        string? giftMessage,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var session = await checkoutSessionService.GetSessionAsync(basketId, cancellationToken);
+            if (session.InvoiceId is not { } invoiceId || invoiceId == Guid.Empty)
+            {
+                return;
+            }
+
+            using var scope = efCoreScopeProvider.CreateScope();
+            await scope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var invoice = await db.Invoices
+                    .Include(i => i.Payments)
+                    .FirstOrDefaultAsync(i => i.Id == invoiceId && !i.IsDeleted, cancellationToken);
+
+                if (invoice == null ||
+                    invoice.BasketId != basketId ||
+                    invoice.IsCancelled ||
+                    invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true)
+                {
+                    return false;
+                }
+
+                invoice.CustomerNote = customerNote;
+                invoice.DeliveryInstructions = deliveryInstructions;
+                invoice.IsGift = isGift;
+                invoice.GiftMessage = giftMessage;
+                invoice.DateUpdated = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+                return true;
+            }, cancellationToken);
+            scope.Complete();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Failed to sync checkout order notes to the unpaid invoice for basket {BasketId}", basketId);
         }
     }
 

@@ -333,34 +333,91 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
           </uui-table-cell>
         `;
 
-      case "invoiceNumber":
+      case "invoiceNumber": {
+        const visibleTags = (order.tags ?? []).slice(0, 3);
+        const overflowTagCount = Math.max(0, (order.tags?.length ?? 0) - visibleTags.length);
         return html`
-          <uui-table-cell class="order-number ${order.isCancelled ? 'cancelled' : ''}">
-            <a
-              href=${getOrderDetailHref(order.id)}
-              @click=${(e: MouseEvent) => this._handleOrderLinkClick(e, order)}
-            >
-              ${order.invoiceNumber || order.id.substring(0, 8)}
-            </a>
-            ${order.isCancelled
-              ? html`<span class="badge cancelled">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</span>`
-              : nothing}
-            ${order.riskLevel === 'high' || order.riskLevel === 'medium'
-              ? html`<span class="badge ${order.riskLevel === 'high' ? 'danger' : 'warning'}">
-                  <uui-icon name="icon-alert"></uui-icon>
-                  ${order.riskLevel === 'high'
-                    ? localizeTerm(this, "merchelloOrders_fraudRisk", "Fraud Risk")
-                    : localizeTerm(this, "merchelloOrders_risk", "Risk")}
-                </span>`
-              : nothing}
-            ${order.creditLimitExceeded
-              ? html`<span class="badge warning">
-                  <uui-icon name="icon-alert"></uui-icon>
-                  ${localizeTerm(this, "merchelloOrders_creditLimit", "Credit Limit")}
-                </span>`
+          <uui-table-cell class="order-number-cell">
+            <div class="order-number ${order.isCancelled ? 'cancelled' : ''}">
+              <a
+                href=${getOrderDetailHref(order.id)}
+                @click=${(e: MouseEvent) => this._handleOrderLinkClick(e, order)}
+              >
+                ${order.invoiceNumber || order.id.substring(0, 8)}
+              </a>
+              ${order.isCancelled
+                ? html`<span class="badge cancelled">${localizeTerm(this, "merchelloStatus_cancelled", "Cancelled")}</span>`
+                : nothing}
+              ${order.isArchived
+                ? html`<span class="badge archived">${localizeTerm(this, "merchelloOrders_archivedBadge", "Archived")}</span>`
+                : nothing}
+              ${order.isGift
+                ? html`<span
+                    class="badge gift"
+                    title=${localizeTerm(this, "merchelloOrders_giftOrderTooltip", "Gift order (prices hidden on packing slip)")}
+                  >
+                    <uui-icon name="icon-gift"></uui-icon>
+                    ${localizeTerm(this, "merchelloOrders_giftBadge", "Gift")}
+                  </span>`
+                : nothing}
+              ${order.hasCustomerNote
+                ? html`<span
+                    class="order-note-indicator"
+                    title=${localizeTerm(this, "merchelloOrders_hasCustomerNoteTooltip", "Has customer note or delivery instructions")}
+                    aria-label=${localizeTerm(this, "merchelloOrders_hasCustomerNoteTooltip", "Has customer note or delivery instructions")}
+                  >
+                    <uui-icon name="icon-notepad"></uui-icon>
+                  </span>`
+                : nothing}
+              ${order.riskLevel === 'high' || order.riskLevel === 'medium'
+                ? html`<span class="badge ${order.riskLevel === 'high' ? 'danger' : 'warning'}">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    ${order.riskLevel === 'high'
+                      ? localizeTerm(this, "merchelloOrders_fraudRisk", "Fraud Risk")
+                      : localizeTerm(this, "merchelloOrders_risk", "Risk")}
+                  </span>`
+                : nothing}
+              ${order.creditLimitExceeded
+                ? html`<span class="badge warning">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    ${localizeTerm(this, "merchelloOrders_creditLimit", "Credit Limit")}
+                  </span>`
+                : nothing}
+            </div>
+            ${visibleTags.length > 0
+              ? html`
+                  <div class="order-tags-inline">
+                    ${visibleTags.map(
+                      (tag) => html`
+                        <button
+                          type="button"
+                          class="order-tag-chip"
+                          title=${localizeTerm(this, "merchelloOrders_filterByTagTooltip", "Filter by tag: %0%", tag)}
+                          @click=${(e: Event) => {
+                            e.stopPropagation();
+                            this.dispatchEvent(
+                              new CustomEvent("tag-click", {
+                                detail: { tag },
+                                bubbles: true,
+                                composed: true,
+                              }),
+                            );
+                          }}
+                        >
+                          <uui-icon name="icon-tag"></uui-icon>
+                          <span>${tag}</span>
+                        </button>
+                      `,
+                    )}
+                    ${overflowTagCount > 0
+                      ? html`<span class="order-tag-overflow">+${overflowTagCount}</span>`
+                      : nothing}
+                  </div>
+                `
               : nothing}
           </uui-table-cell>
         `;
+      }
 
       case "store":
         return html`
@@ -562,11 +619,76 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         transform: rotate(180deg);
       }
 
+      .order-number-cell {
+        white-space: normal;
+      }
+
       .order-number {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: var(--uui-size-space-1) var(--uui-size-space-2);
+      }
+
+      .badge.archived {
+        background: var(--uui-color-surface-emphasis);
+        color: var(--uui-color-text-alt);
+        border: 1px solid var(--uui-color-border);
+      }
+
+      .badge.gift {
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-interactive);
+        border: 1px solid var(--uui-color-border);
+      }
+
+      .order-note-indicator {
+        display: inline-flex;
+        align-items: center;
+        color: var(--uui-color-text-alt);
+        font-size: 0.875rem;
+      }
+
+      .order-tags-inline {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-top: 4px;
+      }
+
+      .order-tag-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 1px 7px;
+        border: 1px solid var(--uui-color-border);
+        border-radius: 999px;
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-text-alt);
+        font: inherit;
+        font-size: 0.7rem;
+        line-height: 1.4;
+        cursor: pointer;
+      }
+
+      .order-tag-chip:hover {
+        border-color: var(--uui-color-interactive);
+        color: var(--uui-color-interactive);
+      }
+
+      .order-tag-chip:focus-visible {
+        outline: 2px solid var(--uui-color-interactive);
+        outline-offset: 1px;
+      }
+
+      .order-tag-chip uui-icon {
+        font-size: 0.65rem;
+      }
+
+      .order-tag-overflow {
+        font-size: 0.7rem;
+        color: var(--uui-color-text-alt);
       }
 
       .order-number a {

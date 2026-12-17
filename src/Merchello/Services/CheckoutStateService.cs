@@ -4,6 +4,7 @@ using System.Text;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.GiftCards.Dtos;
+using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
@@ -56,7 +57,8 @@ public class CheckoutStateService(
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
     IRichTextRenderer? richTextRenderer = null,
     IMediaUrlResolver? mediaUrlResolver = null,
-    ICustomerService? customerService = null) : ICheckoutStateService
+    ICustomerService? customerService = null,
+    IGiftCardService? giftCardService = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -77,6 +79,8 @@ public class CheckoutStateService(
         var isLoggedIn = currentMember != null;
         var hasActiveCodeDiscounts = parameters.PrecomputedHasActiveCodeDiscounts
             ?? await discountService.HasActiveCodeDiscountsAsync(ct);
+        var hasActiveGiftCards = !effectiveCheckoutSettings.HideGiftCardInputWhenUnused ||
+            (giftCardService != null && await giftCardService.HasActiveGiftCardsAsync(ct));
         var addressLookupConfig = parameters.PrecomputedAddressLookupConfig
             ?? await addressLookupService.GetClientConfigAsync(null, ct);
 
@@ -107,6 +111,19 @@ public class CheckoutStateService(
                 RequireMarketingDoubleOptIn = effectiveCheckoutSettings.RequireMarketingDoubleOptIn,
                 HasActiveCodeDiscounts = hasActiveCodeDiscounts,
                 BillingPhoneRequired = effectiveCheckoutSettings.BillingPhoneRequired,
+                GuestCheckoutPolicy = effectiveCheckoutSettings.GuestCheckoutPolicy.ToString(),
+                CompanyFieldMode = effectiveCheckoutSettings.CompanyFieldMode.ToString(),
+                ShowAddressTwoField = effectiveCheckoutSettings.ShowAddressTwoField,
+                ShowMarketingOptIn = effectiveCheckoutSettings.ShowMarketingOptIn,
+                DefaultMarketingOptIn = effectiveCheckoutSettings.DefaultMarketingOptIn,
+                ShowGiftCardInput = hasActiveGiftCards,
+                ShowOrderNotes = effectiveCheckoutSettings.ShowOrderNotes,
+                ShowDeliveryInstructions = effectiveCheckoutSettings.ShowDeliveryInstructions,
+                ShowGiftOptions = effectiveCheckoutSettings.ShowGiftOptions,
+                RefundPolicyUrl = runtimeSettings.Policies.RefundPolicyUrl,
+                ShippingPolicyUrl = runtimeSettings.Policies.ShippingPolicyUrl,
+                HasRefundPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.RefundPolicyContent),
+                HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent),
                 IsSimpleMode = runtimeSettings.IsSimpleMode,
                 DefaultCountryCode = emptyCountry,
                 DefaultRegionCode = parameters.RegionCode ?? storefrontLocation.RegionCode,
@@ -297,17 +314,40 @@ public class CheckoutStateService(
         var isFullyCoveredByGiftCards = appliedGiftCards.Count > 0 && displayRemainingDue <= 0m;
 
         var resolvedAcceptsMarketing = session.AcceptsMarketing;
-        if (!session.HasExplicitMarketingPreference.HasValue &&
-            !session.AcceptsMarketing &&
-            currentMember != null &&
-            customerService != null)
+        if (!session.HasExplicitMarketingPreference.HasValue && !session.AcceptsMarketing)
         {
-            var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
-            if (signedInCustomer is { IsAnonymized: false })
+            if (currentMember != null && customerService != null)
             {
-                resolvedAcceptsMarketing = signedInCustomer.AcceptsMarketing;
+                var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
+                if (signedInCustomer is { IsAnonymized: false })
+                {
+                    resolvedAcceptsMarketing = signedInCustomer.AcceptsMarketing;
+                }
+            }
+            else if (effectiveCheckoutSettings.ShowMarketingOptIn && effectiveCheckoutSettings.DefaultMarketingOptIn)
+            {
+                resolvedAcceptsMarketing = true;
             }
         }
+
+        if (!effectiveCheckoutSettings.ShowMarketingOptIn && !session.HasExplicitMarketingPreference.HasValue && currentMember == null)
+        {
+            resolvedAcceptsMarketing = false;
+        }
+
+        var resolvedCustomerNote = !string.IsNullOrWhiteSpace(session.CustomerNote)
+            ? session.CustomerNote
+            : basket.CustomerNote;
+        var resolvedDeliveryInstructions = !string.IsNullOrWhiteSpace(session.DeliveryInstructions)
+            ? session.DeliveryInstructions
+            : basket.DeliveryInstructions;
+        var resolvedIsGift = session.IsGift || basket.IsGift;
+        var resolvedGiftMessage = resolvedIsGift
+            ? (!string.IsNullOrWhiteSpace(session.GiftMessage) ? session.GiftMessage : basket.GiftMessage)
+            : null;
+        var showGiftCardInput = !effectiveCheckoutSettings.HideGiftCardInputWhenUnused ||
+                                hasActiveGiftCards ||
+                                appliedGiftCards.Count > 0;
 
         return new CheckoutStateDto
         {
@@ -347,7 +387,24 @@ public class CheckoutStateService(
             FormattedGiftCardTotal = currencyService.FormatWithSymbol(displayGiftCardTotal, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
             RemainingBalanceDue = displayRemainingDue,
             FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemainingDue, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
-            IsFullyCoveredByGiftCards = isFullyCoveredByGiftCards
+            IsFullyCoveredByGiftCards = isFullyCoveredByGiftCards,
+            CustomerNote = resolvedCustomerNote,
+            DeliveryInstructions = resolvedDeliveryInstructions,
+            IsGift = resolvedIsGift,
+            GiftMessage = resolvedGiftMessage,
+            GuestCheckoutPolicy = effectiveCheckoutSettings.GuestCheckoutPolicy.ToString(),
+            CompanyFieldMode = effectiveCheckoutSettings.CompanyFieldMode.ToString(),
+            ShowAddressTwoField = effectiveCheckoutSettings.ShowAddressTwoField,
+            ShowMarketingOptIn = effectiveCheckoutSettings.ShowMarketingOptIn,
+            DefaultMarketingOptIn = effectiveCheckoutSettings.DefaultMarketingOptIn,
+            ShowGiftCardInput = showGiftCardInput,
+            ShowOrderNotes = effectiveCheckoutSettings.ShowOrderNotes,
+            ShowDeliveryInstructions = effectiveCheckoutSettings.ShowDeliveryInstructions,
+            ShowGiftOptions = effectiveCheckoutSettings.ShowGiftOptions,
+            RefundPolicyUrl = runtimeSettings.Policies.RefundPolicyUrl,
+            ShippingPolicyUrl = runtimeSettings.Policies.ShippingPolicyUrl,
+            HasRefundPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.RefundPolicyContent),
+            HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent)
         };
     }
 
@@ -762,6 +819,12 @@ public class CheckoutStateService(
         {
             sb.Append(gc.GiftCardId.ToString("N")).Append('=').Append(gc.AppliedAmount.ToString(CultureInfo.InvariantCulture)).Append(';');
         }
+
+        sb.Append('|')
+            .Append(session.CustomerNote ?? basket.CustomerNote ?? string.Empty).Append('|')
+            .Append(session.DeliveryInstructions ?? basket.DeliveryInstructions ?? string.Empty).Append('|')
+            .Append((session.IsGift || basket.IsGift) ? '1' : '0').Append('|')
+            .Append(session.GiftMessage ?? basket.GiftMessage ?? string.Empty);
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash)[..16].ToLowerInvariant();

@@ -532,6 +532,18 @@ import type {
   DocumentTemplateTokenDto,
   BatchPrintOrdersDto,
   BatchExportOrdersDto,
+  OrderEmailDeliveryDto,
+  OrderFilterOptionsDto,
+  ResendOrderEmailDto,
+  ResendOrderEmailResultDto,
+  DuplicateOrderResultDto,
+  BulkOrderTagsDto,
+  BulkOrderArchiveDto,
+  BulkOrderFulfillDto,
+  BulkOrderCaptureDto,
+  BulkOrderCustomStatusDto,
+  BulkOrderCancelDto,
+  BulkOrderActionResultDto,
 } from '@orders/types/order.types.js';
 import type { OutstandingBalanceDto } from '@outstanding/types/outstanding.types.js';
 
@@ -1156,8 +1168,12 @@ export interface StoreConfigurationInvoiceRemindersDto {
 export interface StoreConfigurationPoliciesDto {
   termsContent?: string | null;
   privacyContent?: string | null;
+  refundPolicyContent?: string | null;
+  shippingPolicyContent?: string | null;
   termsUrl?: string | null;
   privacyUrl?: string | null;
+  refundPolicyUrl?: string | null;
+  shippingPolicyUrl?: string | null;
 }
 
 export interface StoreConfigurationOrderTermsDto {
@@ -1180,6 +1196,15 @@ export interface StoreConfigurationCheckoutDto {
   headingFontFamily: string;
   bodyFontFamily: string;
   billingPhoneRequired: boolean;
+  guestCheckoutPolicy?: string;
+  companyFieldMode?: string;
+  showAddressTwoField?: boolean;
+  showMarketingOptIn?: boolean;
+  defaultMarketingOptIn?: boolean;
+  hideGiftCardInputWhenUnused?: boolean;
+  showOrderNotes?: boolean;
+  showDeliveryInstructions?: boolean;
+  showGiftOptions?: boolean;
   requireMarketingDoubleOptIn?: boolean;
   confirmationRedirectUrl?: string | null;
   customScriptUrl?: string | null;
@@ -1847,6 +1872,38 @@ export const MerchelloApi = {
       `orders/${invoiceId}/cancel`,
       { reason }
     ),
+
+  // Order Ops Cockpit API
+  getOrderFilterOptions: () => apiGet<OrderFilterOptionsDto>('orders/filter-options'),
+  getOrderTags: (search?: string, limit: number = 50) => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (limit > 0) params.set('limit', String(limit));
+    const qs = params.toString();
+    return apiGet<string[]>(`orders/tags${qs ? `?${qs}` : ''}`);
+  },
+  updateOrderTags: (invoiceId: string, tags: string[]) =>
+    apiPut<string[]>(`orders/${invoiceId}/tags`, { tags }),
+  archiveOrder: (invoiceId: string, isArchived: boolean) =>
+    apiPut<{ isArchived: boolean; archivedAtUtc?: string | null }>(`orders/${invoiceId}/archive`, { isArchived }),
+  getOrderEmailDeliveries: (invoiceId: string) =>
+    apiGet<OrderEmailDeliveryDto[]>(`orders/${invoiceId}/email-deliveries`),
+  resendOrderEmail: (invoiceId: string, request: ResendOrderEmailDto) =>
+    apiPost<ResendOrderEmailResultDto>(`orders/${invoiceId}/resend-email`, request),
+  duplicateOrder: (invoiceId: string) =>
+    apiPost<DuplicateOrderResultDto>(`orders/${invoiceId}/duplicate`, {}),
+  bulkUpdateOrderTags: (request: BulkOrderTagsDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/tags', request),
+  bulkArchiveOrders: (request: BulkOrderArchiveDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/archive', request),
+  bulkFulfillOrders: (request: BulkOrderFulfillDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/fulfill', request),
+  bulkCaptureOrders: (request: BulkOrderCaptureDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/capture', request),
+  bulkAssignOrderCustomStatus: (request: BulkOrderCustomStatusDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/custom-status', request),
+  bulkCancelOrders: (request: BulkOrderCancelDto) =>
+    apiPost<BulkOrderActionResultDto>('orders/bulk/cancel', request),
 
   // Invoice Editing API
   /** Get invoice data prepared for editing */

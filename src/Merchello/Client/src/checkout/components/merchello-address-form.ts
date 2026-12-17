@@ -118,18 +118,22 @@ export class MerchelloAddressFormElement extends LightDomElement {
           onBlur: () => this._onFieldBlur("name"),
         })}
 
-        ${renderTextField({
-          id: `${prefix}-company`,
-          name: `${prefix}Company`,
-          label: this.engine.t("checkout.company", "Company"),
-          optionalText: optional,
-          value: addr.company,
-          autocomplete: `${section} organization`,
-          autocapitalize: "words",
-          enterkeyhint: "next",
-          onInput: (e: Event) => this._onFieldInput("company", e),
-          onBlur: () => this._onFieldBlur("company"),
-        })}
+        ${s.companyFieldMode !== "Hidden"
+          ? renderTextField({
+              id: `${prefix}-company`,
+              name: `${prefix}Company`,
+              label: this.engine.t("checkout.company", "Company"),
+              optionalText: s.companyFieldMode === "Required" ? undefined : optional,
+              isRequired: s.companyFieldMode === "Required",
+              value: addr.company,
+              autocomplete: `${section} organization`,
+              autocapitalize: "words",
+              enterkeyhint: "next",
+              error: err("company"),
+              onInput: (e: Event) => this._onFieldInput("company", e),
+              onBlur: () => this._onFieldBlur("company"),
+            })
+          : nothing}
 
         ${showLookup ? this._renderLookup() : nothing}
 
@@ -148,19 +152,21 @@ export class MerchelloAddressFormElement extends LightDomElement {
           onBlur: () => this._onFieldBlur("addressOne"),
         })}
 
-        ${renderTextField({
-          id: `${prefix}-address-two`,
-          name: `${prefix}AddressTwo`,
-          label: this.engine.t("checkout.addressLine2", "Apartment, suite, etc."),
-          optionalText: optional,
-          value: addr.addressTwo,
-          autocomplete: `${section} address-line2`,
-          autocapitalize: "words",
-          spellcheck: false,
-          enterkeyhint: "next",
-          onInput: (e: Event) => this._onFieldInput("addressTwo", e),
-          onBlur: () => this._onFieldBlur("addressTwo"),
-        })}
+        ${s.showAddressTwoField
+          ? renderTextField({
+              id: `${prefix}-address-two`,
+              name: `${prefix}AddressTwo`,
+              label: this.engine.t("checkout.addressLine2", "Apartment, suite, etc."),
+              optionalText: optional,
+              value: addr.addressTwo,
+              autocomplete: `${section} address-line2`,
+              autocapitalize: "words",
+              spellcheck: false,
+              enterkeyhint: "next",
+              onInput: (e: Event) => this._onFieldInput("addressTwo", e),
+              onBlur: () => this._onFieldBlur("addressTwo"),
+            })
+          : nothing}
 
         <!-- City takes the full row on phones; region + postal code share the next row -->
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
