@@ -3225,6 +3225,105 @@ public class CheckoutPaymentsOrchestrationService(
     }
 
     /// <summary>
+    /// Applies the shopper's "save payment method" choice to the payment session that is already on screen, when the
+    /// provider can do that without a new session. The invoice comes from the server-side checkout session (never
+    /// from the client) and the provider verifies its session belongs to that invoice.
+    /// </summary>
+    public async Task<CheckoutApiResult> UpdatePaymentSessionVaultAsync(
+        UpdatePaymentSessionVaultDto request,
+        CancellationToken cancellationToken = default)
+    {
+        static CheckoutApiResult Rejected(string message) =>
+            CheckoutApiResult.BadRequest(new UpdatePaymentSessionVaultResultDto { Success = false, ErrorMessage = message });
+
+        if (string.IsNullOrWhiteSpace(request.ProviderAlias) || string.IsNullOrWhiteSpace(request.SessionId))
+        {
+            return Rejected("ProviderAlias and SessionId are required.");
+        }
+
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return Rejected("No items in basket.");
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        if (session.InvoiceId is not { } invoiceId || invoiceId == Guid.Empty)
+        {
+            return Rejected("There is no payment session to update.");
+        }
+
+        var provider = await providerManager.GetProviderAsync(request.ProviderAlias, requireEnabled: true, cancellationToken);
+        if (provider == null)
+        {
+            return Rejected($"Payment provider '{request.ProviderAlias}' is not available.");
+        }
+
+        var (methodDefinition, methodAuthError) = guardService.ResolveAuthorizedStorefrontMethod(provider, request.MethodAlias);
+        if (methodDefinition == null)
+        {
+            return Rejected(methodAuthError ?? "Selected payment method is not available in checkout.");
+        }
+
+        if (provider.Provider is not IPaymentSessionVaultUpdateProvider vaultUpdateProvider)
+        {
+            return Rejected("This payment provider cannot update a payment session in place.");
+        }
+
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null ||
+            invoice.BasketId != basket.Id ||
+            invoice.IsCancelled ||
+            invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true)
+        {
+            return Rejected("There is no payment session to update.");
+        }
+
+        // Same eligibility rules as creating the session: vaulting enabled for the provider and a signed-in member.
+        var shouldSavePaymentMethod = (request.SavePaymentMethod || guardService.BasketHasSubscriptionProducts(basket))
+            && provider.Metadata.SupportsVaultedPayments
+            && provider.Setting?.IsVaultingEnabled == true;
+        if (shouldSavePaymentMethod && await memberManager.GetCurrentMemberAsync() == null)
+        {
+            shouldSavePaymentMethod = false;
+        }
+
+        PaymentSessionVaultUpdateResult result;
+        try
+        {
+            result = await vaultUpdateProvider.UpdatePaymentSessionVaultAsync(
+                new PaymentSessionVaultUpdateRequest
+                {
+                    InvoiceId = invoice.Id,
+                    SessionId = request.SessionId.Trim(),
+                    MethodAlias = methodDefinition.Alias,
+                    SavePaymentMethod = shouldSavePaymentMethod,
+                    CustomerId = invoice.CustomerId,
+                    CustomerEmail = string.IsNullOrWhiteSpace(session.BillingAddress.Email)
+                        ? invoice.BillingAddress?.Email
+                        : session.BillingAddress.Email,
+                    CustomerName = string.IsNullOrWhiteSpace(session.BillingAddress.Name)
+                        ? invoice.BillingAddress?.Name
+                        : session.BillingAddress.Name
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(
+                ex,
+                "Failed to update save-payment-method on the payment session for invoice {InvoiceId} via {Provider}",
+                invoice.Id,
+                request.ProviderAlias);
+            return Rejected("Unable to update the payment session.");
+        }
+
+        return result.Success
+            ? CheckoutApiResult.Ok(new UpdatePaymentSessionVaultResultDto { Success = true, SavePaymentMethod = shouldSavePaymentMethod })
+            : Rejected(result.ErrorMessage ?? "Unable to update the payment session.");
+    }
+
+    /// <summary>
     /// Saves the selected payment method in the checkout session and recalculates basket totals
     /// including any configured payment method fee.
     /// </summary>

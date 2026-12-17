@@ -37,7 +37,7 @@ Merchello ships **17 built-in payment providers** discovered automatically by `E
 
 ## 17-Provider Capability Matrix
 
-Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailablePaymentMethods()`, and companion `ISubscriptionPaymentProvider`:
+Capabilities declared by each provider's `PaymentProviderMetadata`, `GetAvailablePaymentMethods()`, and companion `ISubscriptionPaymentProvider`. A provider that can change "save payment method" on a session that is already on screen (Stripe: `setup_future_usage` on the PaymentIntent) also implements the optional companion `IPaymentSessionVaultUpdateProvider`; without it the checkout creates a new session, which reloads the card form:
 
 | Provider (`Alias`) | Best For / Regions | Integration | Refunds (Full/Partial) | Auth &amp; Capture | Webhooks | Payment Links | Vaulting &amp; Subscriptions |
 |--------------------|--------------------|-------------|------------------------|--------------------|----------|---------------|------------------------------|

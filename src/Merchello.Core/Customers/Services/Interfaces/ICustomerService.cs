@@ -47,6 +47,18 @@ public interface ICustomerService
         Task.FromResult(true);
 
     /// <summary>
+    /// Same check as <see cref="HasCustomerHistoryAsync"/>, for a shopper creating an account inside the checkout
+    /// of <paramref name="checkoutBasketId"/>: the unpaid invoice that checkout itself created (an embedded card
+    /// form creates it as soon as it loads) is not prior history. Invoices of any other basket, and any invoice
+    /// that has a payment record, still count.
+    /// </summary>
+    /// <remarks>
+    /// Defaults to the stricter <see cref="HasCustomerHistoryAsync"/> for implementations that do not override it.
+    /// </remarks>
+    Task<bool> HasCustomerHistoryOutsideCheckoutAsync(Guid customerId, Guid checkoutBasketId, CancellationToken ct = default) =>
+        HasCustomerHistoryAsync(customerId, ct);
+
+    /// <summary>
     /// Creates a new customer
     /// </summary>
     Task<CrudResult<Customer>> CreateAsync(CreateCustomerParameters parameters, CancellationToken ct = default);

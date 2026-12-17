@@ -520,6 +520,64 @@ describe("Payment & Express Adapters", () => {
     delete window.MerchelloPayment;
   });
 
+  it("Stripe Payment Element re-reads a changed PaymentIntent in place and reports when it cannot", async () => {
+    const fetchUpdatesMock = vi.fn().mockResolvedValue({});
+    const createMock = vi.fn(() => {
+      const handlers: Record<string, (evt: Record<string, unknown>) => void> = {};
+      return {
+        on: (event: string, fn: (evt: Record<string, unknown>) => void) => {
+          handlers[event] = fn;
+        },
+        mount: () => {
+          queueMicrotask(() => handlers["ready"]?.({}));
+        },
+        destroy: vi.fn(),
+      };
+    });
+    vi.stubGlobal(
+      "Stripe",
+      vi.fn(() => ({
+        elements: vi.fn(() => ({ create: createMock, fetchUpdates: fetchUpdatesMock })),
+        confirmPayment: vi.fn(),
+      })),
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 300,
+      height: 100,
+      top: 0,
+      left: 0,
+      bottom: 100,
+      right: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Nothing mounted: there is no session to refresh, so the engine must fall back to a new one.
+    await expect(stripePaymentAdapter.refreshSession?.()).rejects.toThrow();
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await stripePaymentAdapter.render(container, {
+      success: true,
+      providerAlias: "stripe",
+      methodAlias: "cards-elements",
+      integrationType: IntegrationType.HostedFields,
+      clientSecret: "pi_secret_refresh",
+      sdkConfiguration: { publishableKey: "pk_test_refresh" },
+    });
+
+    await stripePaymentAdapter.refreshSession?.();
+    expect(fetchUpdatesMock).toHaveBeenCalledTimes(1);
+    // The mounted element is kept: no second create, so typed card details survive.
+    expect(createMock).toHaveBeenCalledTimes(1);
+
+    fetchUpdatesMock.mockResolvedValueOnce({ error: { message: "Could not load the PaymentIntent." } });
+    await expect(stripePaymentAdapter.refreshSession?.()).rejects.toThrow("Could not load the PaymentIntent.");
+
+    stripePaymentAdapter.teardown?.();
+  });
+
   it("FE-02: hosted-field adapters and DirectForm forward idempotencyKey (including WorldPay 3DS suffix)", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     const okJsonResponse = (body: Record<string, unknown>) => ({

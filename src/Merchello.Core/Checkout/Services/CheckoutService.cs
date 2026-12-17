@@ -3131,9 +3131,11 @@ public class CheckoutService(
                     try
                     {
                         var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, cancellationToken);
+                        // The unpaid invoice of this very checkout (created when an embedded card form loaded) is
+                        // not prior history; every other invoice and any payment record still blocks.
                         if (existingCustomer != null &&
                             !existingCustomer.MemberKey.HasValue &&
-                            await customerService.HasCustomerHistoryAsync(existingCustomer.Id, cancellationToken))
+                            await customerService.HasCustomerHistoryOutsideCheckoutAsync(existingCustomer.Id, fullUpdatedBasket.Id, cancellationToken))
                         {
                             logger.LogWarning(
                                 "Blocked unverified checkout account creation/linking for email {Email} because an unlinked guest customer record ({CustomerId}) has existing history.",
@@ -3147,7 +3149,8 @@ public class CheckoutService(
                                 {
                                     Email = parameters.Email,
                                     Password = parameters.Password,
-                                    Name = appliedBillingAddress.Name ?? parameters.Email
+                                    Name = appliedBillingAddress.Name ?? parameters.Email,
+                                    CheckoutBasketId = fullUpdatedBasket.Id
                                 }, cancellationToken);
 
                             if (memberKey.HasValue)
@@ -3160,7 +3163,7 @@ public class CheckoutService(
 
                                 if (customer != null && !customer.MemberKey.HasValue)
                                 {
-                                    if (await customerService.HasCustomerHistoryAsync(customer.Id, cancellationToken))
+                                    if (await customerService.HasCustomerHistoryOutsideCheckoutAsync(customer.Id, fullUpdatedBasket.Id, cancellationToken))
                                     {
                                         logger.LogWarning(
                                             "Blocked linking member {MemberKey} to unlinked guest customer {CustomerId} for email {Email} because the customer record has existing history.",

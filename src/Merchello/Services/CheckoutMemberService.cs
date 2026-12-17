@@ -129,7 +129,9 @@ public class CheckoutMemberService(
         var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, ct);
         if (existingCustomer != null &&
             !existingCustomer.MemberKey.HasValue &&
-            await customerService.HasCustomerHistoryAsync(existingCustomer.Id, ct))
+            await (parameters.CheckoutBasketId is { } checkoutBasketId
+                ? customerService.HasCustomerHistoryOutsideCheckoutAsync(existingCustomer.Id, checkoutBasketId, ct)
+                : customerService.HasCustomerHistoryAsync(existingCustomer.Id, ct)))
         {
             logger.LogWarning(
                 "Blocked unverified member creation for email {Email} because unlinked guest customer record ({CustomerId}) has existing history.",

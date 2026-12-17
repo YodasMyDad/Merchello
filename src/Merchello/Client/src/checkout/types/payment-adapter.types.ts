@@ -98,6 +98,12 @@ export interface IMerchelloPaymentAdapter {
   submit(invoiceId: string, options?: PaymentSubmitOptions): Promise<ProcessPaymentResultDto>;
   tokenize?(): Promise<PaymentTokenizeResult>;
   tokenizeWithVerification?(options?: PaymentSubmitOptions): Promise<PaymentTokenizeResult>;
+  /**
+   * Re-reads the payment session from the provider after the server changed it (e.g. "save payment method"),
+   * keeping whatever the shopper has typed. Adapters without it get a freshly created session instead.
+   * Must reject when the mounted form could not pick the change up.
+   */
+  refreshSession?(): Promise<void>;
   teardown?(methodAlias?: string): Promise<void> | void;
 }
 

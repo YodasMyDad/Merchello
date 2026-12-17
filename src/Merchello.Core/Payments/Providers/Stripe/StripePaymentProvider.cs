@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
@@ -33,7 +34,7 @@ namespace Merchello.Core.Payments.Providers.Stripe;
 public class StripePaymentProvider(
     ICurrencyService currencyService,
     ILogger<StripePaymentProvider> logger,
-    IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, ISubscriptionPaymentProvider
+    IHttpClientFactory? httpClientFactory = null) : PaymentProviderBase, ISubscriptionPaymentProvider, IPaymentSessionVaultUpdateProvider
 {
     private const string HttpClientName = "Stripe";
     private const string CaptureModeAutomatic = "automatic";
@@ -2889,6 +2890,89 @@ public class StripePaymentProvider(
     // =====================================================
     // Vaulted Payments
     // =====================================================
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Stripe only accepts <c>setup_future_usage</c> when a PaymentIntent is created or updated server-side (the
+    /// browser's confirm call rejects it), so the checkout calls this when the shopper ticks or unticks "save payment
+    /// method" after the card form has loaded. The Payment Element then picks the change up with
+    /// <c>elements.fetchUpdates()</c> and keeps whatever has been typed.
+    /// </remarks>
+    public async Task<PaymentSessionVaultUpdateResult> UpdatePaymentSessionVaultAsync(
+        PaymentSessionVaultUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        // Only PaymentIntent-backed sessions (Payment Element / Card Elements) can be updated in place.
+        if (string.IsNullOrWhiteSpace(request.SessionId) ||
+            !request.SessionId.StartsWith("pi_", StringComparison.Ordinal))
+        {
+            return PaymentSessionVaultUpdateResult.Failed("This payment session cannot be updated in place.");
+        }
+
+        if (request.InvoiceId == Guid.Empty)
+        {
+            return PaymentSessionVaultUpdateResult.Failed("InvoiceId is required.");
+        }
+
+        var config = _config;
+        if (config is null)
+        {
+            return PaymentSessionVaultUpdateResult.Failed("Stripe is not configured. Please add your API keys.");
+        }
+
+        try
+        {
+            var client = CreateStripeClient(config);
+            var paymentIntentService = new PaymentIntentService(client);
+            var paymentIntent = await paymentIntentService.GetAsync(request.SessionId, cancellationToken: cancellationToken);
+
+            // Never touch a PaymentIntent that was created for a different invoice.
+            var belongsToInvoice =
+                paymentIntent.Metadata != null &&
+                paymentIntent.Metadata.TryGetValue("invoiceId", out var intentInvoiceId) &&
+                Guid.TryParse(intentInvoiceId, out var parsedInvoiceId) &&
+                parsedInvoiceId == request.InvoiceId;
+            if (!belongsToInvoice)
+            {
+                return PaymentSessionVaultUpdateResult.Failed("PaymentIntent belongs to a different invoice.");
+            }
+
+            if (paymentIntent.Status is not ("requires_payment_method" or "requires_confirmation"))
+            {
+                return PaymentSessionVaultUpdateResult.Failed("This payment can no longer be changed.");
+            }
+
+            var options = new PaymentIntentUpdateOptions();
+            if (request.SavePaymentMethod)
+            {
+                options.SetupFutureUsage = "off_session";
+                if (request.CustomerId is { } customerId &&
+                    customerId != Guid.Empty &&
+                    !string.IsNullOrWhiteSpace(request.CustomerEmail))
+                {
+                    options.Customer = await GetOrCreateStripeCustomerAsync(
+                        client,
+                        customerId,
+                        request.CustomerEmail,
+                        request.CustomerName,
+                        cancellationToken);
+                }
+            }
+            else
+            {
+                // An empty value clears setup_future_usage, so the card is not stored against the shopper's wishes.
+                options.SetupFutureUsage = string.Empty;
+            }
+
+            await paymentIntentService.UpdateAsync(paymentIntent.Id, options, cancellationToken: cancellationToken);
+            return PaymentSessionVaultUpdateResult.Succeeded();
+        }
+        catch (StripeException ex)
+        {
+            logger.LogWarning(ex, "Failed to update save-payment-method on Stripe PaymentIntent {PaymentIntentId}", request.SessionId);
+            return PaymentSessionVaultUpdateResult.Failed(SanitizeStripeError(ex, "Unable to update the payment session."));
+        }
+    }
 
     /// <inheritdoc />
     /// <remarks>

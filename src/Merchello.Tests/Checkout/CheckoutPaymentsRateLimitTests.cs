@@ -118,6 +118,36 @@ public class CheckoutPaymentsRateLimitTests
             Times.Exactly(30));
     }
 
+    [Fact]
+    public async Task UpdatePaymentSessionVault_RateLimitsAboveThresholdWithoutInvokingOrchestration()
+    {
+        var orchestrationMock = new Mock<ICheckoutPaymentsOrchestrationService>();
+        orchestrationMock
+            .Setup(s => s.UpdatePaymentSessionVaultAsync(It.IsAny<UpdatePaymentSessionVaultDto>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CheckoutApiResult.Ok(new UpdatePaymentSessionVaultResultDto { Success = true, SavePaymentMethod = true }));
+
+        var controller = CreateController(orchestrationMock.Object, new AtomicRateLimiter(), "198.51.100.31");
+        var dto = new UpdatePaymentSessionVaultDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "cards-elements",
+            SessionId = "pi_rate_limit",
+            SavePaymentMethod = true
+        };
+
+        for (var i = 0; i < 30; i++)
+        {
+            var res = await controller.UpdatePaymentSessionVault(dto);
+            res.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status200OK);
+        }
+
+        var throttled = await controller.UpdatePaymentSessionVault(dto);
+        throttled.ShouldBeOfType<ObjectResult>().StatusCode.ShouldBe(StatusCodes.Status429TooManyRequests);
+        orchestrationMock.Verify(
+            s => s.UpdatePaymentSessionVaultAsync(It.IsAny<UpdatePaymentSessionVaultDto>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(30));
+    }
+
     private static CheckoutPaymentsApiController CreateController(
         ICheckoutPaymentsOrchestrationService orchestrationService,
         AtomicRateLimiter rateLimiter,

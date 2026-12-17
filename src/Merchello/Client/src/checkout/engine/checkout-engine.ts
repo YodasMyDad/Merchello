@@ -28,6 +28,7 @@ import type {
   ExpressCustomerData,
   ExpressHostApi,
   ExpressProcessResult,
+  IMerchelloPaymentAdapter,
   PaymentAddressContext,
   PaymentCustomerContext,
   VaultSettings,
@@ -2156,15 +2157,88 @@ export class CheckoutEngine extends EventTarget {
       ...(save ? {} : { setAsDefaultMethod: false }),
     });
 
-    // Re-init HostedFields session so Stripe / Braintree apply setup_future_usage. Providers only accept the
-    // choice when the session is created (Stripe rejects it at confirm time), which is why the payment section
-    // asks for it above the card fields: made first, it costs the shopper nothing.
     const active = this.selectedPaymentMethod;
-    if (active && active.integrationType === IntegrationType.HostedFields && this._state.paymentSession) {
-      this._invalidatePaymentSessionAndScheduleReinit();
-      this.announce(
-        this.t("checkout.paymentFormReloading", "Updating the payment form. Enter your card details once it has reloaded."),
-      );
+    const session = this._state.paymentSession;
+    if (!active || active.integrationType !== IntegrationType.HostedFields || !session) {
+      return;
+    }
+
+    // Providers only take this choice server-side (Stripe rejects setup_future_usage at confirm time). Where the
+    // adapter can re-read its session, the server updates the existing one and the form keeps the typed card.
+    const adapter = this._paymentHost.currentAdapter;
+    if (
+      adapter &&
+      session.sessionId &&
+      session.providerAlias &&
+      typeof adapter.refreshSession === "function" &&
+      typeof this._api.updatePaymentSessionVault === "function"
+    ) {
+      void this._applyVaultChoiceInPlace(session, adapter);
+      return;
+    }
+
+    this._reloadPaymentFormForVaultChoice();
+  }
+
+  /** Fallback for providers that cannot change an existing session: a fresh session, so the form reloads. */
+  private _reloadPaymentFormForVaultChoice(): void {
+    this._invalidatePaymentSessionAndScheduleReinit();
+    this.announce(
+      this.t("checkout.paymentFormReloading", "Updating the payment form. Enter your card details once it has reloaded."),
+    );
+  }
+
+  private async _applyVaultChoiceInPlace(
+    session: PaymentSessionResultDto,
+    adapter: IMerchelloPaymentAdapter,
+  ): Promise<void> {
+    const isStillCurrent = (): boolean =>
+      this._state.paymentSession === session && this._paymentHost.currentAdapter === adapter && !this._isDisposed;
+
+    try {
+      // Queued with the other checkout writes, so a Pay press right after ticking the box waits until the
+      // session and the form both carry the choice. The value is read when the request runs, so after a quick
+      // tick / untick the last request always carries the final choice.
+      await this._enqueueBasketWrite(async () => {
+        // A newer session (created meanwhile) was already built with the current choice.
+        if (!isStillCurrent()) {
+          return;
+        }
+        const result = await this._api.updatePaymentSessionVault({
+          providerAlias: session.providerAlias ?? "",
+          methodAlias: session.methodAlias ?? null,
+          sessionId: session.sessionId ?? "",
+          savePaymentMethod: this._state.savePaymentMethod,
+        });
+        if (!isStillCurrent()) {
+          return;
+        }
+        if (!result.success) {
+          throw new Error(result.errorMessage || "Payment session could not be updated.");
+        }
+        await this._refreshPaymentFormWithinTimeout(adapter);
+      });
+    } catch {
+      // Could not be changed in place (provider refused, network, form could not refresh): fall back to a
+      // fresh session, which always carries the choice but reloads the form. Never under a submission.
+      if (isStillCurrent() && !this._isSubmittingOrRedirecting()) {
+        this._reloadPaymentFormForVaultChoice();
+      }
+    }
+  }
+
+  /** The provider SDK call holds the write queue (and so a Pay press), which makes an unbounded wait unsafe. */
+  private async _refreshPaymentFormWithinTimeout(adapter: IMerchelloPaymentAdapter, timeoutMs = 10000): Promise<void> {
+    let timer = 0;
+    try {
+      await Promise.race([
+        Promise.resolve(adapter.refreshSession?.()),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error("Payment form refresh timed out.")), timeoutMs);
+        }),
+      ]);
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 

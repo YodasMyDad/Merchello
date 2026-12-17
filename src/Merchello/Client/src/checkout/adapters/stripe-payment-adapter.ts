@@ -257,6 +257,18 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
     }
   },
 
+  async refreshSession(): Promise<void> {
+    // The server changed the PaymentIntent (e.g. setup_future_usage for "save payment method"). The Payment
+    // Element re-reads it in place, so the card the shopper has typed stays where it is.
+    if (!elementsInstance?.fetchUpdates) {
+      throw new Error("Stripe Elements cannot refresh this payment session.");
+    }
+    const { error } = await elementsInstance.fetchUpdates();
+    if (error) {
+      throw new Error(error.message || "Stripe could not refresh the payment session.");
+    }
+  },
+
   async tokenize(): Promise<PaymentTokenizeResult> {
     if (!stripeInstance?.confirmPayment || !elementsInstance) {
       const msg = "Stripe not initialized.";

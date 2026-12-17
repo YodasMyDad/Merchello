@@ -40,6 +40,7 @@ export interface StripeSdkElements {
   create(type: string, options?: Record<string, unknown>): StripeSdkElement;
   submit?(): Promise<{ error?: { message?: string } }>;
   update?(options: Record<string, unknown>): void;
+  fetchUpdates?(): Promise<{ error?: { message?: string } }>;
 }
 
 export interface StripePaymentIntentLike {

@@ -433,6 +433,105 @@ describe("CheckoutEngine", () => {
     expect(reinitSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("changes 'save payment method' on the live session when the adapter can refresh it, and only reloads the form as a fallback", async () => {
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 12; i++) {
+        await Promise.resolve();
+      }
+    };
+    const host = new PaymentHost();
+    const engine = createEngine(createPayload({ savedPaymentMethods: [] }), api, host);
+    const card = engine.state.paymentMethods.find((m) => m.integrationType === IntegrationType.HostedFields);
+    expect(card).toBeDefined();
+    vi.spyOn(engine, "initializeSelectedPaymentForm").mockResolvedValue(null);
+    await engine.selectPaymentMethod(card!);
+
+    const internals = engine as unknown as {
+      _patch(patch: Record<string, unknown>): void;
+      _invalidatePaymentSessionAndScheduleReinit(forceReinit?: boolean): void;
+    };
+    const reinitSpy = vi.spyOn(internals, "_invalidatePaymentSessionAndScheduleReinit").mockImplementation(() => undefined);
+    const announceSpy = vi.spyOn(engine, "announce");
+    const refreshSession = vi.fn().mockResolvedValue(undefined);
+    host.currentAdapter = { render: vi.fn(), submit: vi.fn(), refreshSession };
+    const session = {
+      success: true,
+      sessionId: "pi_live_1",
+      providerAlias: card!.providerAlias,
+      methodAlias: card!.methodAlias,
+      integrationType: IntegrationType.HostedFields,
+    };
+    internals._patch({ paymentSession: session });
+
+    const updateSpy = vi.spyOn(api, "updatePaymentSessionVault").mockResolvedValue({ success: true, savePaymentMethod: true });
+
+    // Ticked after the card was typed: the session is updated where it is and the form is only refreshed.
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenLastCalledWith({
+      providerAlias: card!.providerAlias,
+      methodAlias: card!.methodAlias,
+      sessionId: "pi_live_1",
+      savePaymentMethod: true,
+    });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(reinitSpy).not.toHaveBeenCalled();
+    expect(announceSpy).not.toHaveBeenCalled();
+    expect(engine.state.paymentSession).toBe(session);
+
+    // A quick tick / untick: each request carries the choice as it stands when it runs.
+    engine.setSavePaymentMethod(false);
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).toHaveBeenCalledTimes(3);
+    expect(updateSpy.mock.calls[1][0].savePaymentMethod).toBe(true);
+    expect(updateSpy.mock.calls[2][0].savePaymentMethod).toBe(true);
+    expect(reinitSpy).not.toHaveBeenCalled();
+
+    // The provider refuses (e.g. the session can no longer be changed): a fresh session, as before.
+    updateSpy.mockResolvedValueOnce({ success: false, errorMessage: "Payment session can no longer be changed." });
+    engine.setSavePaymentMethod(false);
+    await flush();
+    expect(reinitSpy).toHaveBeenCalledTimes(1);
+    expect(announceSpy).toHaveBeenCalledTimes(1);
+
+    // The form itself could not pick the change up: same fallback.
+    refreshSession.mockRejectedValueOnce(new Error("fetchUpdates failed"));
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(reinitSpy).toHaveBeenCalledTimes(2);
+
+    // A provider SDK that never answers must not hold the write queue (and a Pay press) forever.
+    vi.useFakeTimers();
+    try {
+      refreshSession.mockReturnValueOnce(new Promise<void>(() => undefined));
+      engine.setSavePaymentMethod(false);
+      await flush();
+      expect(reinitSpy).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(10000);
+      await flush();
+      expect(reinitSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // A session replaced while the request waited in the queue is left alone: it was built with the choice.
+    updateSpy.mockClear();
+    engine.setSavePaymentMethod(false);
+    internals._patch({ paymentSession: { ...session, sessionId: "pi_live_2" } });
+    await flush();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(reinitSpy).toHaveBeenCalledTimes(3);
+
+    // Adapters that cannot refresh keep the reload path and never call the endpoint.
+    host.currentAdapter = { render: vi.fn(), submit: vi.fn() };
+    engine.setSavePaymentMethod(true);
+    await flush();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(reinitSpy).toHaveBeenCalledTimes(4);
+  });
+
   it("sends basket writes one at a time and collapses a burst of address blurs into one save", async () => {
     const flush = async (): Promise<void> => {
       for (let i = 0; i < 8; i++) {

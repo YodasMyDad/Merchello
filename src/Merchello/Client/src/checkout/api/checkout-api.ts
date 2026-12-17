@@ -12,6 +12,7 @@ import type {
   GiftCardCheckoutResultDto,
   PaymentSessionResultDto,
   ProcessPaymentResultDto,
+  UpdatePaymentSessionVaultResultDto,
   RegionDto,
   SavedCustomerAddressDto,
   ShippingGroupDto,
@@ -635,6 +636,25 @@ export class CheckoutApiClient {
       body: JSON.stringify(payload),
       signal,
     });
+  }
+
+  /**
+   * Changes "save payment method" on the payment session that is already on screen (no new session).
+   * Short timeout: the request sits in the checkout's write queue, ahead of a Pay press.
+   */
+  public async updatePaymentSessionVault(
+    payload: { providerAlias: string; methodAlias?: string | null; sessionId: string; savePaymentMethod: boolean },
+    signal?: AbortSignal,
+  ): Promise<UpdatePaymentSessionVaultResultDto> {
+    return fetchJson<UpdatePaymentSessionVaultResultDto>(
+      `${CHECKOUT_BASE_URL}/payment-session/vault`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+        signal,
+      },
+      10000,
+    );
   }
 
   public async completeFreeOrder(

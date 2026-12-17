@@ -305,6 +305,12 @@ export interface PaymentSessionResultDto {
   formFields?: PaymentFormFieldDto[] | null;
 }
 
+export interface UpdatePaymentSessionVaultResultDto {
+  success: boolean;
+  errorMessage?: string | null;
+  savePaymentMethod?: boolean;
+}
+
 export interface ProcessPaymentResultDto {
   success: boolean;
   status?: string | null;

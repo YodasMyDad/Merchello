@@ -268,9 +268,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                                 `
                               : nothing}
 
-                            <!-- Asked before the card fields: providers only accept this choice when the payment
-                                 session is created, so changing it reloads the form below. Made first, it costs
-                                 the shopper nothing; made after typing, the card would have to be entered again. -->
+                            <!-- Asked before the card fields. Stripe's Payment Element applies a change to the
+                                 session already on screen (typed card kept); providers that cannot do that get a
+                                 new session, which reloads the form below, so the choice is best made first. -->
                             ${showVaultCheckboxes
                               ? html`
                                   <div class="mb-4 pb-4 border-b border-gray-200 space-y-3" data-payment-vault-options>

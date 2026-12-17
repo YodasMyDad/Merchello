@@ -395,6 +395,156 @@ public class StripePaymentProviderTests
     }
 
     [Fact]
+    public async Task UpdatePaymentSessionVaultAsync_Save_SetsOffSessionUsageAndCustomerOnTheExistingPaymentIntent()
+    {
+        var customerId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/customers/search")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "object": "search_result",
+                  "has_more": false,
+                  "data": [{ "id": "cus_existing", "object": "customer", "metadata": { "merchelloCustomerId": "{{customerId}}" } }]
+                }
+                """));
+            }
+
+            if (path == "/v1/payment_intents/pi_vault_1")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_1",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "requires_payment_method",
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = "pi_vault_1",
+            SavePaymentMethod = true,
+            CustomerId = customerId,
+            CustomerEmail = "buyer@example.com",
+            CustomerName = "Buyer Example"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+
+        var updateReq = harness.Handler.Requests.Single(r =>
+            r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/v1/payment_intents/pi_vault_1");
+        var form = ParseFormBody(updateReq.Body);
+        form["setup_future_usage"].ShouldBe("off_session");
+        form["customer"].ShouldBe("cus_existing");
+    }
+
+    [Fact]
+    public async Task UpdatePaymentSessionVaultAsync_DoNotSave_ClearsSetupFutureUsageWithoutTouchingTheCustomer()
+    {
+        var invoiceId = Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_vault_2")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_2",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "requires_payment_method",
+                  "setup_future_usage": "off_session",
+                  "metadata": { "invoiceId": "{{invoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = "pi_vault_2",
+            SavePaymentMethod = false,
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com"
+        });
+
+        result.Success.ShouldBeTrue(result.ErrorMessage);
+
+        var updateReq = harness.Handler.Requests.Single(r =>
+            r.Method == HttpMethod.Post && r.Uri.AbsolutePath == "/v1/payment_intents/pi_vault_2");
+        var form = ParseFormBody(updateReq.Body);
+        // Stripe clears a value when the key is sent empty; leaving it out would keep the card being saved.
+        form.ShouldContainKey("setup_future_usage");
+        form["setup_future_usage"].ShouldBeEmpty();
+        form.ShouldNotContainKey("customer");
+    }
+
+    [Theory]
+    [InlineData("cs_test_hosted_session", "requires_payment_method", true)]
+    [InlineData("pi_vault_3", "requires_payment_method", false)]
+    [InlineData("pi_vault_3", "succeeded", true)]
+    [InlineData("pi_vault_3", "processing", true)]
+    public async Task UpdatePaymentSessionVaultAsync_NeverChangesAForeignOrFinishedPaymentIntent(
+        string sessionId,
+        string status,
+        bool isSameInvoice)
+    {
+        var invoiceId = Guid.NewGuid();
+        var intentInvoiceId = isSameInvoice ? invoiceId : Guid.NewGuid();
+        using var harness = CreateHarness((req, _, _) =>
+        {
+            if (req.Method == HttpMethod.Get && req.RequestUri!.AbsolutePath == "/v1/payment_intents/pi_vault_3")
+            {
+                return Task.FromResult(JsonResponse(HttpStatusCode.OK, $$"""
+                {
+                  "id": "pi_vault_3",
+                  "object": "payment_intent",
+                  "amount": 4500,
+                  "currency": "usd",
+                  "status": "{{status}}",
+                  "metadata": { "invoiceId": "{{intentInvoiceId}}" }
+                }
+                """));
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {req.Method} {req.RequestUri}");
+        });
+
+        await harness.Provider.ConfigureAsync(CreateConfig());
+
+        var result = await harness.Provider.UpdatePaymentSessionVaultAsync(new PaymentSessionVaultUpdateRequest
+        {
+            InvoiceId = invoiceId,
+            SessionId = sessionId,
+            SavePaymentMethod = true,
+            CustomerId = Guid.NewGuid(),
+            CustomerEmail = "buyer@example.com"
+        });
+
+        result.Success.ShouldBeFalse();
+        result.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        harness.Handler.Requests.ShouldNotContain(r => r.Method == HttpMethod.Post);
+    }
+
+    [Fact]
     public async Task CreatePaymentLinkAsync_ValidatesPositiveAmountAndSetsSingleUseRestrictionAndPaymentIntentMetadata()
     {
         var invoiceId = Guid.NewGuid();

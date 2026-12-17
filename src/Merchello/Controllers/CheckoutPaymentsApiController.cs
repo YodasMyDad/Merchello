@@ -467,6 +467,27 @@ public class CheckoutPaymentsApiController(
             cancellationToken));
     }
 
+    /// <summary>
+    /// Changes the "save payment method" choice on the current payment session without creating a new one.
+    /// </summary>
+    [HttpPost("payment-session/vault")]
+    [ProducesResponseType<UpdatePaymentSessionVaultResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> UpdatePaymentSessionVault(
+        [FromBody] UpdatePaymentSessionVaultDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryAcquirePaymentRateLimit("payment-session-vault"))
+        {
+            return TooManyPaymentRequests();
+        }
+
+        return ToActionResult(await checkoutPaymentsOrchestrationService.UpdatePaymentSessionVaultAsync(
+            request,
+            cancellationToken));
+    }
+
     private bool TryAcquirePaymentRateLimit(string bucket)
     {
         if (rateLimiter == null)

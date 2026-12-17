@@ -123,7 +123,14 @@ public class CustomerService(
     }
 
     /// <inheritdoc />
-    public async Task<bool> HasCustomerHistoryAsync(Guid customerId, CancellationToken ct = default)
+    public Task<bool> HasCustomerHistoryAsync(Guid customerId, CancellationToken ct = default) =>
+        HasCustomerHistoryCoreAsync(customerId, checkoutBasketId: null, ct);
+
+    /// <inheritdoc />
+    public Task<bool> HasCustomerHistoryOutsideCheckoutAsync(Guid customerId, Guid checkoutBasketId, CancellationToken ct = default) =>
+        HasCustomerHistoryCoreAsync(customerId, checkoutBasketId == Guid.Empty ? null : checkoutBasketId, ct);
+
+    private async Task<bool> HasCustomerHistoryCoreAsync(Guid customerId, Guid? checkoutBasketId, CancellationToken ct)
     {
         if (customerId == Guid.Empty)
         {
@@ -168,7 +175,15 @@ public class CustomerService(
                 return true;
             }
 
-            if (await db.Invoices.AsNoTracking().AnyAsync(i => i.CustomerId == customerId, ct))
+            var invoices = db.Invoices.AsNoTracking().Where(i => i.CustomerId == customerId);
+            if (checkoutBasketId is { } basketId)
+            {
+                // The checkout in progress creates its own unpaid invoice as soon as an embedded card form loads.
+                // That invoice is this shopper's basket, not earlier history; anything paid or attempted still counts.
+                invoices = invoices.Where(i => i.BasketId == null || i.BasketId != basketId || i.Payments!.Any());
+            }
+
+            if (await invoices.AnyAsync(ct))
             {
                 return true;
             }
