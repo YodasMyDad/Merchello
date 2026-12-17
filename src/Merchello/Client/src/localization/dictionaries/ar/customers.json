@@ -404,6 +404,17 @@
     "marketingSourceUcp": "بروتوكول UCP",
     "marketingSourceMerge": "دمج العملاء",
     "marketingSourceGdprErasure": "محو GDPR",
-    "marketingSourceApi": "واجهة API"
+    "marketingSourceApi": "واجهة API",
+    "failedToLoadAddresses": "فشل تحميل العناوين المحفوظة.",
+    "addressSavedHeadline": "تم حفظ العنوان",
+    "addressAddedMessage": "تمت إضافة العنوان المحفوظ.",
+    "addressUpdatedMessage": "تم تحديث العنوان المحفوظ.",
+    "addressDefaultUpdatedMessage": "تم تحديث العنوان الافتراضي.",
+    "addressDeletedHeadline": "تم حذف العنوان",
+    "addressDeletedMessage": "تمت إزالة العنوان المحفوظ.",
+    "unsavedAddressConfirmHeadline": "تغييرات عنوان غير محفوظة",
+    "unsavedAddressConfirmMessage": "لديك تعديلات غير محفوظة في نموذج العنوان المضمن. هل تريد تجاهلها والمتابعة؟",
+    "unsavedAddressDiscardContinue": "تجاهل العنوان والمتابعة",
+    "addressRequiredFieldsNoPostalError": "الاسم وعنوان الشارع والمدينة والبلد حقول مطلوبة."
   }
 }

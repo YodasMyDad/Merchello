@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP-protokoll",
     "marketingSourceMerge": "Kundsammanslagning",
     "marketingSourceGdprErasure": "GDPR-radering",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Det gick inte att läsa in sparade adresser.",
+    "addressSavedHeadline": "Adress sparad",
+    "addressAddedMessage": "Sparad adress tillagd.",
+    "addressUpdatedMessage": "Sparad adress uppdaterad.",
+    "addressDefaultUpdatedMessage": "Standardadress uppdaterad.",
+    "addressDeletedHeadline": "Adress borttagen",
+    "addressDeletedMessage": "Sparad adress borttagen.",
+    "unsavedAddressConfirmHeadline": "Osparade adressändringar",
+    "unsavedAddressConfirmMessage": "Du har osparade ändringar i adressformuläret. Ignorera dem och fortsätt?",
+    "unsavedAddressDiscardContinue": "Ignorera adress och fortsätt",
+    "addressRequiredFieldsNoPostalError": "Namn, gatuadress, ort och land krävs."
   }
 }

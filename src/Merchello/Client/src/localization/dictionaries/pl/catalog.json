@@ -669,7 +669,9 @@
     "tagsDescription": "Dodaj wyszukiwalne tagi, aby uporządkować produkty i usprawnić filtrowanie.",
     "vendor": "Dostawca",
     "vendorDescription": "Producent, marka lub dostawca wykorzystywany do filtrowania i raportowania.",
-    "vendorPlaceholder": "np. Acme Goods"
+    "vendorPlaceholder": "np. Acme Goods",
+    "mixedFilterCycleTooltip": "Mieszane (%0%/%1% wariantów): kliknij, aby zastosować do wszystkich, usunąć ze wszystkich lub pozostawić mieszane.",
+    "failedToLoadFilters": "Nie udało się załadować przypisanych filtrów."
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekcję",

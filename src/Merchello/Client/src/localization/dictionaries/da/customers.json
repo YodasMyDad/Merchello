@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP-protokol",
     "marketingSourceMerge": "Kundesammenlægning",
     "marketingSourceGdprErasure": "GDPR-sletning",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Kunne ikke indlæse gemte adresser.",
+    "addressSavedHeadline": "Adresse gemt",
+    "addressAddedMessage": "Gemt adresse tilføjet.",
+    "addressUpdatedMessage": "Gemt adresse opdateret.",
+    "addressDefaultUpdatedMessage": "Standardadresse opdateret.",
+    "addressDeletedHeadline": "Adresse slettet",
+    "addressDeletedMessage": "Gemt adresse fjernet.",
+    "unsavedAddressConfirmHeadline": "Ugemte adresseændringer",
+    "unsavedAddressConfirmMessage": "Du har ugemte rettelser i adresseformularen. Kassér dem og fortsæt?",
+    "unsavedAddressDiscardContinue": "Kassér adresse og fortsæt",
+    "addressRequiredFieldsNoPostalError": "Navn, gadeadresse, by og land er påkrævet."
   }
 }

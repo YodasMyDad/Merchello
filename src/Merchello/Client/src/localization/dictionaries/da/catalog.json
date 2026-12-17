@@ -669,7 +669,9 @@
     "tagsDescription": "Tilføj søgbare tags for at organisere produkter og understøtte filtrering.",
     "vendor": "Leverandør",
     "vendorDescription": "Producent, brand eller leverandør, der bruges til filtrering og rapportering.",
-    "vendorPlaceholder": "f.eks. Nordisk Handel"
+    "vendorPlaceholder": "f.eks. Nordisk Handel",
+    "mixedFilterCycleTooltip": "Blandet (%0%/%1% varianter): klik for at anvende på alle, fjerne fra alle eller beholde blandet.",
+    "failedToLoadFilters": "Kunne ikke indlæse tildelte filtre."
   },
   "merchelloCollections": {
     "addCollection": "Tilføj kollektion",

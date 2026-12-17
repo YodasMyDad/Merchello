@@ -669,7 +669,9 @@
     "tagsDescription": "Ajoutez des étiquettes recherchables pour organiser vos produits et alimenter le filtrage.",
     "vendor": "Fournisseur",
     "vendorDescription": "Fabricant, marque ou fournisseur utilisé pour le filtrage et les rapports.",
-    "vendorPlaceholder": "ex. : Maison Dupont"
+    "vendorPlaceholder": "ex. : Maison Dupont",
+    "mixedFilterCycleTooltip": "Mixte (%0%/%1% variantes) : cliquez pour appliquer à toutes, retirer de toutes ou conserver mixte.",
+    "failedToLoadFilters": "Impossible de charger les filtres attribués."
   },
   "merchelloCollections": {
     "addCollection": "Ajouter une collection",

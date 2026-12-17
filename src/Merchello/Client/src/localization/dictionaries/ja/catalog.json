@@ -669,7 +669,9 @@
     "tagsDescription": "商品を整理しフィルタリングに活用できる検索可能なタグを追加します。",
     "vendor": "ベンダー",
     "vendorDescription": "フィルタリングやレポートに使用されるメーカー、ブランド、または仕入先です。",
-    "vendorPlaceholder": "例：株式会社アクメ"
+    "vendorPlaceholder": "例：株式会社アクメ",
+    "mixedFilterCycleTooltip": "混在（%0%/%1% バリエーション）: クリックしてすべてに適用、すべてから削除、または混在のまま維持します。",
+    "failedToLoadFilters": "割り当て済みフィルターの読み込みに失敗しました。"
   },
   "merchelloCollections": {
     "addCollection": "コレクションを追加",

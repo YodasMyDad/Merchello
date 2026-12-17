@@ -892,7 +892,17 @@
     "pickProducts": "Выбрать товары",
     "addCustomLineItem": "+ Добавить произвольную позицию",
     "catalogProductTag": "Каталог",
-    "sameAsBilling": "Как платёжный"
+    "sameAsBilling": "Как платёжный",
+    "holdInventoryCatalogRequired": "Добавьте хотя бы один товар из каталога, чтобы зарезервировать остатки.",
+    "discardDraftConfirmHeadline": "Отменить изменения черновика",
+    "discardDraftConfirmMessage": "В этой форме черновика заказа есть несохранённые изменения. Отменить их?",
+    "discardDraftConfirmLabel": "Отменить изменения",
+    "savedAddressesAvailableNotice": "У этого клиента есть сохранённые адреса. Введённый вами адрес сохранён.",
+    "applyCustomerSavedAddress": "Применить сохранённый адрес клиента",
+    "lineTotal": "Сумма строки",
+    "estimatedSubtotal": "Предварительный итог (без налога)",
+    "taxCalculatedOnSaveHint": "Итоговый налог и суммы рассчитываются при сохранении.",
+    "viewConvertedOrder": "Открыть созданный заказ"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Ежедневно",

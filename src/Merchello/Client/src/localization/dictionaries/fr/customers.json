@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protocole UCP",
     "marketingSourceMerge": "Fusion de clients",
     "marketingSourceGdprErasure": "Effacement RGPD",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Impossible de charger les adresses enregistrées.",
+    "addressSavedHeadline": "Adresse enregistrée",
+    "addressAddedMessage": "Adresse enregistrée ajoutée.",
+    "addressUpdatedMessage": "Adresse enregistrée mise à jour.",
+    "addressDefaultUpdatedMessage": "Adresse par défaut mise à jour.",
+    "addressDeletedHeadline": "Adresse supprimée",
+    "addressDeletedMessage": "Adresse enregistrée supprimée.",
+    "unsavedAddressConfirmHeadline": "Modifications d'adresse non enregistrées",
+    "unsavedAddressConfirmMessage": "Vous avez des modifications non enregistrées dans le formulaire d'adresse. Les abandonner et continuer ?",
+    "unsavedAddressDiscardContinue": "Abandonner l'adresse et continuer",
+    "addressRequiredFieldsNoPostalError": "Le nom, l'adresse, la ville et le pays sont requis."
   }
 }

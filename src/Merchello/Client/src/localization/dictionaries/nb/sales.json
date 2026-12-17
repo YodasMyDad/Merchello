@@ -892,7 +892,17 @@
     "pickProducts": "Velg produkter",
     "addCustomLineItem": "+ Legg til egendefinert vare",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Samme som faktura"
+    "sameAsBilling": "Samme som faktura",
+    "holdInventoryCatalogRequired": "Legg til minst ett katalogprodukt for å reservere lager.",
+    "discardDraftConfirmHeadline": "Forkast utkastendringer",
+    "discardDraftConfirmMessage": "Du har ulagrede endringer i dette ordreutkastskjemaet. Forkaste dem?",
+    "discardDraftConfirmLabel": "Forkast endringer",
+    "savedAddressesAvailableNotice": "Denne kunden har lagrede adresser. Adressen du skrev inn ble beholdt.",
+    "applyCustomerSavedAddress": "Bruk kundens lagrede adresse",
+    "lineTotal": "Linjesum",
+    "estimatedSubtotal": "Estimert delsum (eks. mva.)",
+    "taxCalculatedOnSaveHint": "Endelig mva. og totaler beregnes ved lagring.",
+    "viewConvertedOrder": "Vis konvertert ordre"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Daglig",

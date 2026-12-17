@@ -77,6 +77,13 @@ public interface IPdfService
         DrawFooter(graphics, page, pageNumber, totalPages, generatedDate);
 
     /// <summary>
+    /// Measures the reserved vertical height (in points) required at the bottom of a page for the footer
+    /// and optional wrapped merchant footer notes, including breathing room above the divider.
+    /// </summary>
+    double MeasureFooterHeight(XGraphics graphics, PdfPage page, string? footerNotes = null) =>
+        Margins.Bottom + 10.0;
+
+    /// <summary>
     /// Draws a simple table with headers and rows.
     /// </summary>
     /// <param name="graphics">Graphics context.</param>
@@ -103,6 +110,54 @@ public interface IPdfService
         double leftMargin,
         string? accentColorHex) =>
         DrawTable(graphics, startY, columns, rows, leftMargin);
+
+    /// <summary>
+    /// Draws a table that automatically paginates onto continuation pages before colliding with the reserved footer area,
+    /// repeating the table header on each continuation page.
+    /// </summary>
+    (PdfPage Page, XGraphics Graphics, double NextY) DrawPaginatedTable(
+        PdfDocument document,
+        PdfPage page,
+        XGraphics graphics,
+        double startY,
+        IReadOnlyList<PdfTableColumn> columns,
+        IReadOnlyList<string[]> rows,
+        double leftMargin,
+        string? accentColorHex,
+        double footerReservedHeight,
+        Func<PdfPage, XGraphics, double> drawContinuationHeader,
+        Action<PdfPage>? onPageAdded = null)
+    {
+        var nextY = DrawTable(graphics, startY, columns, rows, leftMargin, accentColorHex);
+        return (page, graphics, nextY);
+    }
+
+    /// <summary>
+    /// Measures the height (in points) required to render wrapped multi-line text within <paramref name="maxWidth"/>.
+    /// </summary>
+    double MeasureWrappedTextHeight(
+        XGraphics graphics,
+        string text,
+        double maxWidth,
+        XFont? font = null,
+        double lineHeight = 14.0) => lineHeight;
+
+    /// <summary>
+    /// Draws word-wrapped multi-line text within <paramref name="maxWidth"/> and returns the Y position below the text.
+    /// </summary>
+    double DrawWrappedText(
+        XGraphics graphics,
+        string text,
+        double x,
+        double startY,
+        double maxWidth,
+        XFont? font = null,
+        XBrush? brush = null,
+        double lineHeight = 14.0)
+    {
+        DrawText(graphics, text, x, startY, font, brush);
+        return startY + lineHeight;
+    }
 
     /// <summary>
     /// Draws text at the specified position.

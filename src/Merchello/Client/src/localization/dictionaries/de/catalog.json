@@ -669,7 +669,9 @@
     "tagsDescription": "Fügen Sie durchsuchbare Tags hinzu, um Produkte zu organisieren und die Filterung zu verbessern.",
     "vendor": "Anbieter",
     "vendorDescription": "Hersteller, Marke oder Lieferant für Filterung und Berichte.",
-    "vendorPlaceholder": "z. B. Muster GmbH"
+    "vendorPlaceholder": "z. B. Muster GmbH",
+    "mixedFilterCycleTooltip": "Gemischt (%0%/%1% Varianten): Klicken, um auf alle anzuwenden, von allen zu entfernen oder gemischt zu belassen.",
+    "failedToLoadFilters": "Zugewiesene Filter konnten nicht geladen werden."
   },
   "merchelloCollections": {
     "addCollection": "Kollektion hinzufügen",

@@ -31,7 +31,7 @@ public class UmbracoMediaContentResolver(
         try
         {
             var media = mediaService.GetById(mediaKey.Value);
-            if (media == null)
+            if (media == null || media.Trashed)
             {
                 return null;
             }

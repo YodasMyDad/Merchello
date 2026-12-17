@@ -669,7 +669,9 @@
     "tagsDescription": "הוסף תגיות הניתנות לחיפוש כדי לארגן מוצרים ולשפר סינון.",
     "vendor": "ספק",
     "vendorDescription": "יצרן, מותג או ספק המשמש לסינון ולדוחות.",
-    "vendorPlaceholder": "לדוגמה: סחורות אקמי"
+    "vendorPlaceholder": "לדוגמה: סחורות אקמי",
+    "mixedFilterCycleTooltip": "מעורב (%0%/%1% גרסאות): לחץ להחלה על הכל, הסרה מהכל או השארה כמעורב.",
+    "failedToLoadFilters": "טעינת המסננים המוקצים נכשלה."
   },
   "merchelloCollections": {
     "addCollection": "הוסף אוסף",

@@ -892,7 +892,17 @@
     "pickProducts": "Вибрати товари",
     "addCustomLineItem": "+ Додати довільну позицію",
     "catalogProductTag": "Каталог",
-    "sameAsBilling": "Як платіжна"
+    "sameAsBilling": "Як платіжна",
+    "holdInventoryCatalogRequired": "Додайте принаймні один товар із каталогу, щоб зарезервувати запаси.",
+    "discardDraftConfirmHeadline": "Скасувати зміни чернетки",
+    "discardDraftConfirmMessage": "У цій формі чернетки замовлення є незбережені зміни. Скасувати їх?",
+    "discardDraftConfirmLabel": "Скасувати зміни",
+    "savedAddressesAvailableNotice": "У цього клієнта є збережені адреси. Введену вами адресу збережено.",
+    "applyCustomerSavedAddress": "Застосувати збережену адресу клієнта",
+    "lineTotal": "Сума рядка",
+    "estimatedSubtotal": "Орієнтовний проміжний підсумок (без податку)",
+    "taxCalculatedOnSaveHint": "Остаточний податок і підсумки розраховуються під час збереження.",
+    "viewConvertedOrder": "Переглянути створене замовлення"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Щодня",

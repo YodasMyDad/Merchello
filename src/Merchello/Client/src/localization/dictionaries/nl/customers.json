@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP-protocol",
     "marketingSourceMerge": "Klantsamenvoeging",
     "marketingSourceGdprErasure": "AVG/GDPR-verwijdering",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Kan opgeslagen adressen niet laden.",
+    "addressSavedHeadline": "Adres opgeslagen",
+    "addressAddedMessage": "Opgeslagen adres toegevoegd.",
+    "addressUpdatedMessage": "Opgeslagen adres bijgewerkt.",
+    "addressDefaultUpdatedMessage": "Standaardadres bijgewerkt.",
+    "addressDeletedHeadline": "Adres verwijderd",
+    "addressDeletedMessage": "Opgeslagen adres verwijderd.",
+    "unsavedAddressConfirmHeadline": "Niet-opgeslagen adreswijzigingen",
+    "unsavedAddressConfirmMessage": "Je hebt niet-opgeslagen wijzigingen in het adresformulier. Verwerpen en doorgaan?",
+    "unsavedAddressDiscardContinue": "Adres verwerpen en doorgaan",
+    "addressRequiredFieldsNoPostalError": "Naam, straatadres, plaats en land zijn verplicht."
   }
 }

@@ -669,7 +669,9 @@
     "tagsDescription": "Adicione etiquetas pesquisáveis para organizar produtos e potenciar a filtragem.",
     "vendor": "Fornecedor",
     "vendorDescription": "Fabricante, marca ou fornecedor utilizado para filtragem e relatórios.",
-    "vendorPlaceholder": "ex.: Acme Goods"
+    "vendorPlaceholder": "ex.: Acme Goods",
+    "mixedFilterCycleTooltip": "Misto (%0%/%1% variantes): clique para aplicar a todas, remover de todas ou manter misto.",
+    "failedToLoadFilters": "Falha ao carregar os filtros atribuídos."
   },
   "merchelloCollections": {
     "addCollection": "Adicionar coleção",

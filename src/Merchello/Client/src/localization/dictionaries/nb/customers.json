@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP-protokoll",
     "marketingSourceMerge": "Kundesammenslåing",
     "marketingSourceGdprErasure": "GDPR-sletting",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Kunne ikke laste lagrede adresser.",
+    "addressSavedHeadline": "Adresse lagret",
+    "addressAddedMessage": "Lagret adresse lagt til.",
+    "addressUpdatedMessage": "Lagret adresse oppdatert.",
+    "addressDefaultUpdatedMessage": "Standardadresse oppdatert.",
+    "addressDeletedHeadline": "Adresse slettet",
+    "addressDeletedMessage": "Lagret adresse fjernet.",
+    "unsavedAddressConfirmHeadline": "Ulagrede adresseendringer",
+    "unsavedAddressConfirmMessage": "Du har ulagrede endringer i adresseskjemaet. Forkaste dem og fortsette?",
+    "unsavedAddressDiscardContinue": "Forkast adresse og fortsett",
+    "addressRequiredFieldsNoPostalError": "Navn, gateadresse, poststed og land er påkrevd."
   }
 }

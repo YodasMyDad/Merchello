@@ -106,10 +106,20 @@ public class CustomerAddressService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var customerExists = await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsAnonymized, cancellationToken);
-                if (!customerExists)
+                var customer = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Id == customerId)
+                    .Select(c => new { c.IsAnonymized })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (customer == null)
                 {
                     result.AddErrorMessage("Customer not found.");
+                    return false;
+                }
+
+                if (customer.IsAnonymized)
+                {
+                    result.AddErrorMessage("Cannot modify addresses for an anonymized customer.");
                     return false;
                 }
 
@@ -120,20 +130,20 @@ public class CustomerAddressService(
 
                 created = _addressFactory.Create(
                     customerId,
-                    dto.Label?.Trim(),
+                    NullIfWhiteSpace(dto.Label),
                     dto.AddressType,
                     dto.IsDefault,
                     dto.Name.Trim(),
-                    dto.Company?.Trim(),
+                    NullIfWhiteSpace(dto.Company),
                     dto.AddressOne.Trim(),
-                    dto.AddressTwo?.Trim(),
+                    NullIfWhiteSpace(dto.AddressTwo),
                     dto.TownCity.Trim(),
-                    dto.CountyState?.Trim(),
-                    dto.RegionCode?.Trim().ToUpperInvariant(),
+                    NullIfWhiteSpace(dto.CountyState),
+                    NullIfWhiteSpace(dto.RegionCode)?.ToUpperInvariant(),
                     dto.PostalCode?.Trim() ?? string.Empty,
                     string.IsNullOrWhiteSpace(dto.Country) ? normalizedCountryCode : dto.Country.Trim(),
                     normalizedCountryCode,
-                    dto.Phone?.Trim());
+                    NullIfWhiteSpace(dto.Phone));
 
                 db.CustomerAddresses.Add(created);
                 await db.SaveChangesAsync(cancellationToken);
@@ -195,10 +205,20 @@ public class CustomerAddressService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var customerActive = await db.Customers.AnyAsync(c => c.Id == customerId && !c.IsAnonymized, cancellationToken);
-                if (!customerActive)
+                var customer = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Id == customerId)
+                    .Select(c => new { c.IsAnonymized })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (customer == null)
                 {
                     result.AddErrorMessage("Customer not found.");
+                    return false;
+                }
+
+                if (customer.IsAnonymized)
+                {
+                    result.AddErrorMessage("Cannot modify addresses for an anonymized customer.");
                     return false;
                 }
 
@@ -213,6 +233,8 @@ public class CustomerAddressService(
                 var nextCountryCode = dto.CountryCode != null
                     ? dto.CountryCode.Trim().ToUpperInvariant()
                     : existing.CountryCode;
+                var countryChanged = dto.CountryCode != null &&
+                    !string.Equals(existing.CountryCode, nextCountryCode, StringComparison.OrdinalIgnoreCase);
                 var nextPostalCode = dto.PostalCode != null
                     ? dto.PostalCode.Trim()
                     : existing.PostalCode;
@@ -241,10 +263,21 @@ public class CustomerAddressService(
                 if (dto.AddressOne != null) existing.AddressOne = dto.AddressOne.Trim();
                 if (dto.AddressTwo != null) existing.AddressTwo = dto.AddressTwo.Trim();
                 if (dto.TownCity != null) existing.TownCity = dto.TownCity.Trim();
-                if (dto.CountyState != null) existing.CountyState = dto.CountyState.Trim();
-                if (dto.RegionCode != null) existing.CountyStateCode = dto.RegionCode.Trim().ToUpperInvariant();
+
+                if (countryChanged)
+                {
+                    existing.CountyState = NullIfWhiteSpace(dto.CountyState);
+                    existing.CountyStateCode = NullIfWhiteSpace(dto.RegionCode)?.ToUpperInvariant();
+                    existing.Country = string.IsNullOrWhiteSpace(dto.Country) ? nextCountryCode : dto.Country.Trim();
+                }
+                else
+                {
+                    if (dto.CountyState != null) existing.CountyState = dto.CountyState.Trim();
+                    if (dto.RegionCode != null) existing.CountyStateCode = dto.RegionCode.Trim().ToUpperInvariant();
+                    if (dto.Country != null) existing.Country = dto.Country.Trim();
+                }
+
                 if (dto.PostalCode != null) existing.PostalCode = nextPostalCode;
-                if (dto.Country != null) existing.Country = dto.Country.Trim();
                 if (dto.CountryCode != null) existing.CountryCode = nextCountryCode;
                 if (dto.Phone != null) existing.Phone = dto.Phone.Trim();
                 existing.DateUpdated = DateTime.UtcNow;
@@ -307,6 +340,9 @@ public class CustomerAddressService(
         Guid addressId,
         CancellationToken cancellationToken = default) =>
         await UpdateAsync(customerId, addressId, new UpdateCustomerAddressDto { IsDefault = true }, cancellationToken);
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static bool IsPostalCodeOptional(string? countryCode) =>
         !string.IsNullOrWhiteSpace(countryCode) &&

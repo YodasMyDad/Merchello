@@ -669,7 +669,9 @@
     "tagsDescription": "Thêm các thẻ có thể tìm kiếm để sắp xếp sản phẩm và hỗ trợ lọc.",
     "vendor": "Nhà cung cấp",
     "vendorDescription": "Nhà sản xuất, thương hiệu hoặc nhà cung cấp dùng để lọc và báo cáo.",
-    "vendorPlaceholder": "ví dụ: Acme Goods"
+    "vendorPlaceholder": "ví dụ: Acme Goods",
+    "mixedFilterCycleTooltip": "Hỗn hợp (%0%/%1% biến thể): nhấp để áp dụng cho tất cả, xóa khỏi tất cả hoặc giữ hỗn hợp.",
+    "failedToLoadFilters": "Không thể tải các bộ lọc đã gán."
   },
   "merchelloCollections": {
     "addCollection": "Thêm bộ sưu tập",

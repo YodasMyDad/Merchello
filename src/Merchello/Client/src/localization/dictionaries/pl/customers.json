@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protokół UCP",
     "marketingSourceMerge": "Scalanie klientów",
     "marketingSourceGdprErasure": "Usunięcie RODO",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Nie udało się załadować zapisanych adresów.",
+    "addressSavedHeadline": "Adres zapisany",
+    "addressAddedMessage": "Zapisany adres został dodany.",
+    "addressUpdatedMessage": "Zapisany adres został zaktualizowany.",
+    "addressDefaultUpdatedMessage": "Domyślny adres został zaktualizowany.",
+    "addressDeletedHeadline": "Adres usunięty",
+    "addressDeletedMessage": "Zapisany adres został usunięty.",
+    "unsavedAddressConfirmHeadline": "Niezapisane zmiany adresu",
+    "unsavedAddressConfirmMessage": "Masz niezapisane zmiany w wbudowanym formularzu adresu. Odrzucić je i kontynuować?",
+    "unsavedAddressDiscardContinue": "Odrzuć adres i kontynuuj",
+    "addressRequiredFieldsNoPostalError": "Imię i nazwisko, ulica, miasto oraz kraj są wymagane."
   }
 }

@@ -669,7 +669,9 @@
     "tagsDescription": "新增可搜尋的標籤以整理商品並強化篩選功能。",
     "vendor": "供應商",
     "vendorDescription": "用於篩選與報表的製造商、品牌或供應商。",
-    "vendorPlaceholder": "例如：Acme Goods"
+    "vendorPlaceholder": "例如：Acme Goods",
+    "mixedFilterCycleTooltip": "混合（%0%/%1% 個規格）：點擊以套用至全部、從全部移除或保持混合狀態。",
+    "failedToLoadFilters": "載入已指派的篩選條件失敗。"
   },
   "merchelloCollections": {
     "addCollection": "新增商品系列",

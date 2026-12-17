@@ -892,7 +892,17 @@
     "pickProducts": "Produkte auswählen",
     "addCustomLineItem": "+ Benutzerdefinierte Position hinzufügen",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Wie Rechnungsadresse"
+    "sameAsBilling": "Wie Rechnungsadresse",
+    "holdInventoryCatalogRequired": "Fügen Sie mindestens ein Katalogprodukt hinzu, um Bestand zu reservieren.",
+    "discardDraftConfirmHeadline": "Entwurfsänderungen verwerfen",
+    "discardDraftConfirmMessage": "Sie haben ungespeicherte Änderungen in diesem Bestellentwurf. Verwerfen?",
+    "discardDraftConfirmLabel": "Änderungen verwerfen",
+    "savedAddressesAvailableNotice": "Dieser Kunde hat gespeicherte Adressen. Ihre eingegebene Adresse wurde beibehalten.",
+    "applyCustomerSavedAddress": "Gespeicherte Kundenadresse übernehmen",
+    "lineTotal": "Positionsbetrag",
+    "estimatedSubtotal": "Geschätzte Zwischensumme (ohne MwSt.)",
+    "taxCalculatedOnSaveHint": "Endgültige Steuern und Summen werden beim Speichern berechnet.",
+    "viewConvertedOrder": "Konvertierte Bestellung anzeigen"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Täglich",

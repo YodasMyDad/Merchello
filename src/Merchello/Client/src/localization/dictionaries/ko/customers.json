@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP 프로토콜",
     "marketingSourceMerge": "고객 병합",
     "marketingSourceGdprErasure": "GDPR 삭제",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "저장된 주소를 불러오지 못했습니다.",
+    "addressSavedHeadline": "주소 저장됨",
+    "addressAddedMessage": "저장된 주소가 추가되었습니다.",
+    "addressUpdatedMessage": "저장된 주소가 업데이트되었습니다.",
+    "addressDefaultUpdatedMessage": "기본 주소가 업데이트되었습니다.",
+    "addressDeletedHeadline": "주소 삭제됨",
+    "addressDeletedMessage": "저장된 주소가 제거되었습니다.",
+    "unsavedAddressConfirmHeadline": "저장되지 않은 주소 변경 사항",
+    "unsavedAddressConfirmMessage": "인라인 주소 양식에 저장되지 않은 수정 사항이 있습니다. 취소하고 계속하시겠습니까?",
+    "unsavedAddressDiscardContinue": "주소 취소 후 계속",
+    "addressRequiredFieldsNoPostalError": "이름, 도로명 주소, 도시 및 국가는 필수입니다."
   }
 }

@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP-Protokoll",
     "marketingSourceMerge": "Kundenzusammenführung",
     "marketingSourceGdprErasure": "DSGVO-Löschung",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Gespeicherte Adressen konnten nicht geladen werden.",
+    "addressSavedHeadline": "Adresse gespeichert",
+    "addressAddedMessage": "Gespeicherte Adresse hinzugefügt.",
+    "addressUpdatedMessage": "Gespeicherte Adresse aktualisiert.",
+    "addressDefaultUpdatedMessage": "Standardadresse aktualisiert.",
+    "addressDeletedHeadline": "Adresse gelöscht",
+    "addressDeletedMessage": "Gespeicherte Adresse entfernt.",
+    "unsavedAddressConfirmHeadline": "Ungespeicherte Adressänderungen",
+    "unsavedAddressConfirmMessage": "Sie haben ungespeicherte Änderungen im Adressformular. Verwerfen und fortfahren?",
+    "unsavedAddressDiscardContinue": "Adresse verwerfen & fortfahren",
+    "addressRequiredFieldsNoPostalError": "Name, Straße, Ort und Land sind erforderlich."
   }
 }

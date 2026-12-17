@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Протокол UCP",
     "marketingSourceMerge": "Об'єднання клієнтів",
     "marketingSourceGdprErasure": "Видалення за GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Не вдалося завантажити збережені адреси.",
+    "addressSavedHeadline": "Адресу збережено",
+    "addressAddedMessage": "Збережену адресу додано.",
+    "addressUpdatedMessage": "Збережену адресу оновлено.",
+    "addressDefaultUpdatedMessage": "Адресу за замовчуванням оновлено.",
+    "addressDeletedHeadline": "Адресу видалено",
+    "addressDeletedMessage": "Збережену адресу видалено.",
+    "unsavedAddressConfirmHeadline": "Незбережені зміни адреси",
+    "unsavedAddressConfirmMessage": "У вбудованій формі адреси є незбережені зміни. Скасувати їх і продовжити?",
+    "unsavedAddressDiscardContinue": "Скасувати адресу й продовжити",
+    "addressRequiredFieldsNoPostalError": "Ім'я, вулиця, місто та країна є обов'язковими."
   }
 }

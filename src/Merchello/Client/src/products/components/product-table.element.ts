@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type {
@@ -14,6 +14,7 @@ import { DEFAULT_PRODUCT_COLUMNS } from "@products/types/product.types.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getProductDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import type { WarningItem } from "@shared/types/index.js";
 import "@shared/components/warning-popover.element.js";
 import "@shared/components/product-image.element.js";
@@ -231,8 +232,8 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         <uui-table-head-cell class="checkbox-col" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
             aria-label="${localizeTerm(this, "merchelloProducts_selectAllProducts", "Select all products")}"
-            .indeterminate=${partiallySelected}
-            ?checked=${allVisibleSelected}
+            .indeterminate=${live(partiallySelected)}
+            .checked=${live(allVisibleSelected)}
             @change=${this._handleSelectAll}>
           </uui-checkbox>
         </uui-table-head-cell>
@@ -241,11 +242,16 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
 
     const columnLabel = this._getColumnLabel(column);
     const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
+    const numericHeaderClass = column === "price"
+      ? "price-col numeric-col"
+      : column === "variants"
+        ? "variants-col numeric-col"
+        : "";
     if (sortKey) {
       const isActive = this.sortBy === sortKey;
       const ariaSort = isActive ? (this.sortDir === "asc" ? "ascending" : "descending") : "none";
       return html`
-        <uui-table-head-cell aria-sort=${ariaSort} class=${column === "price" ? "price-col" : ""}>
+        <uui-table-head-cell aria-sort=${ariaSort} class=${numericHeaderClass}>
           <button
             type="button"
             class="sort-header-btn ${isActive ? "active" : ""}"
@@ -261,7 +267,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return html`<uui-table-head-cell class=${column === "price" ? "price-col" : ""}>${columnLabel}</uui-table-head-cell>`;
+    return html`<uui-table-head-cell class=${numericHeaderClass}>${columnLabel}</uui-table-head-cell>`;
   }
 
   private _renderCell(product: ProductListItemDto, column: ProductColumnKey): unknown {
@@ -278,7 +284,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
                 "Select %0%",
                 product.rootName || product.id,
               )}"
-              ?checked=${this.selectedIds.includes(product.id)}
+              .checked=${live(this.selectedIds.includes(product.id))}
               @change=${(e: Event) => this._handleSelectProduct(product.id, e)}
               @click=${(e: Event) => e.stopPropagation()}></uui-checkbox>
           </uui-table-cell>
@@ -338,7 +344,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       case "sku":
         return html`<uui-table-cell class="sku-cell">${product.sku ?? "-"}</uui-table-cell>`;
       case "price":
-        return html`<uui-table-cell class="price-cell">${this._formatPriceRange(product)}</uui-table-cell>`;
+        return html`<uui-table-cell class="price-cell numeric-col">${this._formatPriceRange(product)}</uui-table-cell>`;
       case "status": {
         const lifecycle = this._resolveLifecycleStatus(product);
         return html`<uui-table-cell><span class="badge ${lifecycle.cssClass}">${lifecycle.label}</span></uui-table-cell>`;
@@ -346,7 +352,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       case "purchaseable":
         return html`<uui-table-cell><span class="badge ${product.purchaseStatusCssClass}">${this._localizePurchaseStatusLabel(product.purchaseStatusLabel, product.purchaseStatusCssClass)}</span></uui-table-cell>`;
       case "variants":
-        return html`<uui-table-cell class="variants-cell"><span class="badge badge-default">${product.variantCount}</span></uui-table-cell>`;
+        return html`<uui-table-cell class="variants-cell numeric-col"><span class="badge badge-default">${product.variantCount}</span></uui-table-cell>`;
       case "warnings":
         return this._renderWarningsCell(product);
       default:
@@ -431,23 +437,13 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     badgeStyles,
     css`
       :host { display: block; }
-      .table-container {
-        overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-      }
       .product-table { width: 100%; }
       uui-table-head-cell, uui-table-cell { white-space: nowrap; }
-      uui-table-row.clickable { cursor: pointer; }
-      uui-table-row.clickable:hover { background: var(--uui-color-surface-emphasis); }
-      uui-table-row.clickable:focus-visible {
-        outline: 2px solid var(--uui-color-interactive);
-        outline-offset: -2px;
-      }
+      .numeric-col .sort-header-btn { justify-content: flex-end; width: 100%; }
       .checkbox-col { width: 40px; }
       .warnings-col { width: 40px; text-align: center; }
 

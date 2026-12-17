@@ -892,7 +892,17 @@
     "pickProducts": "選擇商品",
     "addCustomLineItem": "+ 新增自訂項目",
     "catalogProductTag": "商品目錄",
-    "sameAsBilling": "與帳單地址相同"
+    "sameAsBilling": "與帳單地址相同",
+    "holdInventoryCatalogRequired": "請至少新增一項目錄商品以保留庫存。",
+    "discardDraftConfirmHeadline": "捨棄草稿變更",
+    "discardDraftConfirmMessage": "此草稿訂單表單中有未儲存的變更。確定捨棄嗎？",
+    "discardDraftConfirmLabel": "捨棄變更",
+    "savedAddressesAvailableNotice": "此客戶有已儲存的地址。您手動輸入的地址已保留。",
+    "applyCustomerSavedAddress": "套用客戶已儲存的地址",
+    "lineTotal": "行小計",
+    "estimatedSubtotal": "預估小計（未稅）",
+    "taxCalculatedOnSaveHint": "最終稅額與總計將於儲存時計算。",
+    "viewConvertedOrder": "檢視已轉換的訂單"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",

@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCPプロトコル",
     "marketingSourceMerge": "顧客統合",
     "marketingSourceGdprErasure": "GDPR消去",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "保存済み住所の読み込みに失敗しました。",
+    "addressSavedHeadline": "住所を保存しました",
+    "addressAddedMessage": "保存済み住所を追加しました。",
+    "addressUpdatedMessage": "保存済み住所を更新しました。",
+    "addressDefaultUpdatedMessage": "既定の住所を更新しました。",
+    "addressDeletedHeadline": "住所を削除しました",
+    "addressDeletedMessage": "保存済み住所を削除しました。",
+    "unsavedAddressConfirmHeadline": "未保存の住所変更",
+    "unsavedAddressConfirmMessage": "インライン住所フォームに未保存の編集があります。破棄して続行しますか？",
+    "unsavedAddressDiscardContinue": "住所を破棄して続行",
+    "addressRequiredFieldsNoPostalError": "氏名、番地・住所、市区町村、国は必須です。"
   }
 }

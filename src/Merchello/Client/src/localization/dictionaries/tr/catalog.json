@@ -669,7 +669,9 @@
     "tagsDescription": "Ürünleri düzenlemek ve filtrelemeyi güçlendirmek için aranabilir etiketler ekleyin.",
     "vendor": "Satıcı",
     "vendorDescription": "Filtreleme ve raporlama için kullanılan üretici, marka veya tedarikçi.",
-    "vendorPlaceholder": "örn. Acme Goods"
+    "vendorPlaceholder": "örn. Acme Goods",
+    "mixedFilterCycleTooltip": "Karışık (%0%/%1% varyant): tümüne uygulamak, tümünden kaldırmak veya karışık bırakmak için tıklayın.",
+    "failedToLoadFilters": "Atanan filtreler yüklenemedi."
   },
   "merchelloCollections": {
     "addCollection": "Koleksiyon ekle",

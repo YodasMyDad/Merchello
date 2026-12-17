@@ -892,7 +892,17 @@
     "pickProducts": "Alege produse",
     "addCustomLineItem": "+ Adaugă articol personalizat",
     "catalogProductTag": "Catalog",
-    "sameAsBilling": "Identică cu facturarea"
+    "sameAsBilling": "Identică cu facturarea",
+    "holdInventoryCatalogRequired": "Adăugați cel puțin un produs din catalog pentru a rezerva stocul.",
+    "discardDraftConfirmHeadline": "Renunță la modificările schiței",
+    "discardDraftConfirmMessage": "Aveți modificări nesalvate în acest formular de comandă schiță. Renunțați la ele?",
+    "discardDraftConfirmLabel": "Renunță la modificări",
+    "savedAddressesAvailableNotice": "Acest client are adrese salvate. Adresa introdusă de dvs. a fost păstrată.",
+    "applyCustomerSavedAddress": "Aplică adresa salvată a clientului",
+    "lineTotal": "Total linie",
+    "estimatedSubtotal": "Subtotal estimat (fără taxe)",
+    "taxCalculatedOnSaveHint": "Taxele și totalurile finale sunt calculate la salvare.",
+    "viewConvertedOrder": "Vezi comanda convertită"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Zilnic",

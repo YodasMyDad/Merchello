@@ -835,53 +835,15 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                     : ""}
                 </uui-input>
               </div>
-              <div class="filter-dropdowns">
-                <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
-                  .options=${this._getProductTypeOptions()}
-                  @change=${this._handleProductTypeChange}></uui-select>
-                <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_collection", "Collection")}
-                  .options=${this._getCollectionOptions()}
-                  @change=${this._handleCollectionChange}></uui-select>
-                ${this._vendors.length > 0 || this._vendorFilter
-                  ? html`<uui-select
-                      label=${localizeTerm(this, "merchelloProducts_vendor", "Vendor")}
-                      .options=${this._getVendorOptions()}
-                      @change=${this._handleVendorChange}></uui-select>`
-                  : nothing}
-                ${this._tags.length > 0 || this._tagFilter
-                  ? html`<uui-select
-                      label=${localizeTerm(this, "merchelloProducts_tags", "Tags")}
-                      .options=${this._getTagOptions()}
-                      @change=${this._handleTagChange}></uui-select>`
-                  : nothing}
+              <div class="primary-filters">
                 <uui-select
                   label=${localizeTerm(this, "merchelloCommon_status", "Status")}
                   .options=${this._getStatusFilterOptions()}
                   @change=${this._handleStatusFilterChange}></uui-select>
                 <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
-                  .options=${this._getAvailabilityOptions()}
-                  @change=${this._handleAvailabilityChange}></uui-select>
-                <uui-select
-                  label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
-                  .options=${this._getStockStatusOptions()}
-                  @change=${this._handleStockStatusChange}></uui-select>
-                <uui-select
                   label=${localizeTerm(this, "merchelloProducts_sortBy", "Sort By")}
                   .options=${this._getSortOptions()}
                   @change=${this._handleSortSelectChange}></uui-select>
-                ${this._hasActiveFilters()
-                  ? html`
-                      <uui-button
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
-                        @click=${this._handleResetFilters}>
-                        ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
-                      </uui-button>
-                    `
-                  : ""}
               </div>
               <div class="header-actions">
                 <merchello-bulk-actions-slot
@@ -938,6 +900,48 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
                   : nothing}
               </div>
             </div>
+            <div class="filters-row">
+              <div class="filter-dropdowns">
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_productType", "Product Type")}
+                  .options=${this._getProductTypeOptions()}
+                  @change=${this._handleProductTypeChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_collection", "Collection")}
+                  .options=${this._getCollectionOptions()}
+                  @change=${this._handleCollectionChange}></uui-select>
+                ${this._vendors.length > 0 || this._vendorFilter
+                  ? html`<uui-select
+                      label=${localizeTerm(this, "merchelloProducts_vendor", "Vendor")}
+                      .options=${this._getVendorOptions()}
+                      @change=${this._handleVendorChange}></uui-select>`
+                  : nothing}
+                ${this._tags.length > 0 || this._tagFilter
+                  ? html`<uui-select
+                      label=${localizeTerm(this, "merchelloProducts_tags", "Tags")}
+                      .options=${this._getTagOptions()}
+                      @change=${this._handleTagChange}></uui-select>`
+                  : nothing}
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_availability", "Availability")}
+                  .options=${this._getAvailabilityOptions()}
+                  @change=${this._handleAvailabilityChange}></uui-select>
+                <uui-select
+                  label=${localizeTerm(this, "merchelloProducts_stockStatus", "Stock Status")}
+                  .options=${this._getStockStatusOptions()}
+                  @change=${this._handleStockStatusChange}></uui-select>
+                ${this._hasActiveFilters()
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloProducts_resetFilters", "Reset filters")}
+                        @click=${this._handleResetFilters}>
+                        ${localizeTerm(this, "merchelloCommon_reset", "Reset")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+            </div>
           </div>
           ${this._renderProductsContent()}
         </div>
@@ -949,10 +953,20 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
     collectionLayoutStyles,
     css`
     :host { display: block; height: 100%; background: var(--uui-color-background); }
-    .search-box { flex: 1 1 200px; min-width: 190px; max-width: 280px; }
+    .search-box { flex: 1 1 240px; min-width: 220px; max-width: 400px; }
     .search-box uui-icon[slot="prepend"] { margin-inline-start: 2px; color: var(--uui-color-text-alt); }
-    .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; }
-    .filter-dropdowns uui-select { min-width: 120px; }
+    .primary-filters { display: flex; gap: var(--uui-size-space-2); align-items: center; flex-wrap: wrap; }
+    .primary-filters uui-select { min-width: 140px; }
+    .filters-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      padding-top: var(--uui-size-space-2);
+      border-top: 1px solid var(--uui-color-divider, var(--uui-color-border));
+    }
+    .filter-dropdowns { display: flex; gap: var(--uui-size-space-2); flex-wrap: wrap; align-items: center; }
+    .filter-dropdowns uui-select { min-width: 130px; }
     .filter-dropdowns uui-button { align-self: stretch; }
     .loading { display: flex; justify-content: center; padding: var(--uui-size-space-6); }
     .error-banner {

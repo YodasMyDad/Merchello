@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP protokol",
     "marketingSourceMerge": "Spajanje kupaca",
     "marketingSourceGdprErasure": "GDPR brisanje",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Učitavanje sačuvanih adresa nije uspjelo.",
+    "addressSavedHeadline": "Adresa sačuvana",
+    "addressAddedMessage": "Sačuvana adresa je dodana.",
+    "addressUpdatedMessage": "Sačuvana adresa je ažurirana.",
+    "addressDefaultUpdatedMessage": "Podrazumijevana adresa je ažurirana.",
+    "addressDeletedHeadline": "Adresa obrisana",
+    "addressDeletedMessage": "Sačuvana adresa je uklonjena.",
+    "unsavedAddressConfirmHeadline": "Nesačuvane izmjene adrese",
+    "unsavedAddressConfirmMessage": "Imate nesačuvane izmjene u ugrađenoj formi za adresu. Odbaciti ih i nastaviti?",
+    "unsavedAddressDiscardContinue": "Odbaci adresu i nastavi",
+    "addressRequiredFieldsNoPostalError": "Ime, ulica, grad i država su obavezni."
   }
 }

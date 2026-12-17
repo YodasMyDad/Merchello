@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP 协议",
     "marketingSourceMerge": "客户合并",
     "marketingSourceGdprErasure": "GDPR 擦除",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "加载已保存的地址失败。",
+    "addressSavedHeadline": "地址已保存",
+    "addressAddedMessage": "已添加保存的地址。",
+    "addressUpdatedMessage": "已更新保存的地址。",
+    "addressDefaultUpdatedMessage": "已更新默认地址。",
+    "addressDeletedHeadline": "地址已删除",
+    "addressDeletedMessage": "已移除保存的地址。",
+    "unsavedAddressConfirmHeadline": "未保存的地址更改",
+    "unsavedAddressConfirmMessage": "内联地址表单中有未保存的修改。是否放弃修改并继续？",
+    "unsavedAddressDiscardContinue": "放弃地址并继续",
+    "addressRequiredFieldsNoPostalError": "姓名、街道地址、城市和国家/地区为必填项。"
   }
 }

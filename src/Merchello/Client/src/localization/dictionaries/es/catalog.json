@@ -669,7 +669,9 @@
     "tagsDescription": "Añade etiquetas buscables para organizar productos y facilitar el filtrado.",
     "vendor": "Proveedor",
     "vendorDescription": "Fabricante, marca o proveedor usado para filtrado e informes.",
-    "vendorPlaceholder": "p. ej., Comercial Ibérica"
+    "vendorPlaceholder": "p. ej., Comercial Ibérica",
+    "mixedFilterCycleTooltip": "Mixto (%0%/%1% variantes): haga clic para aplicar a todas, quitar de todas o mantener mixto.",
+    "failedToLoadFilters": "Error al cargar los filtros asignados."
   },
   "merchelloCollections": {
     "addCollection": "Añadir colección",

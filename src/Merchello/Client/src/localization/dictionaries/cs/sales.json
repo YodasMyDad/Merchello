@@ -892,7 +892,17 @@
     "pickProducts": "Vybrat produkty",
     "addCustomLineItem": "+ Přidat vlastní položku",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Stejná jako fakturační"
+    "sameAsBilling": "Stejná jako fakturační",
+    "holdInventoryCatalogRequired": "Pro rezervaci zásob přidejte alespoň jeden produkt z katalogu.",
+    "discardDraftConfirmHeadline": "Zahodit změny návrhu",
+    "discardDraftConfirmMessage": "V tomto formuláři návrhu objednávky máte neuložené změny. Zahodit je?",
+    "discardDraftConfirmLabel": "Zahodit změny",
+    "savedAddressesAvailableNotice": "Tento zákazník má uložené adresy. Vámi zadaná adresa byla zachována.",
+    "applyCustomerSavedAddress": "Použít uloženou adresu zákazníka",
+    "lineTotal": "Celkem za položku",
+    "estimatedSubtotal": "Odhadovaný mezisoučet (bez daně)",
+    "taxCalculatedOnSaveHint": "Konečná daň a součty se vypočítají při uložení.",
+    "viewConvertedOrder": "Zobrazit převedenou objednávku"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Denně",

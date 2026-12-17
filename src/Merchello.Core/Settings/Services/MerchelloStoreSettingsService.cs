@@ -2624,10 +2624,13 @@ public class MerchelloStoreSettingsService(
         store.StorePhone = NullIfWhiteSpace(baseStore.Phone);
         store.StoreWebsiteUrl = NullIfWhiteSpace(baseStore.WebsiteUrl);
         store.StoreAddress = baseStore.Address?.Trim() ?? string.Empty;
+        store.StoreLogoMediaKey = baseStore.LogoMediaKey;
         store.Policies = new MerchelloStorePoliciesSettings
         {
             TermsUrl = initialTermsUrl,
-            PrivacyUrl = initialPrivacyUrl
+            PrivacyUrl = initialPrivacyUrl,
+            TaxRegistrationNumber = NullIfWhiteSpace(baseStore.TaxRegistrationNumber),
+            DocumentFooterNotes = NullIfWhiteSpace(baseStore.DocumentFooterNotes)
         };
         store.Ucp = new MerchelloStoreUcpSettings
         {

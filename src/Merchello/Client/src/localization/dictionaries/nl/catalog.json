@@ -669,7 +669,9 @@
     "tagsDescription": "Voeg doorzoekbare labels toe om producten te ordenen en filtering te ondersteunen.",
     "vendor": "Leverancier",
     "vendorDescription": "Fabrikant, merk of leverancier gebruikt voor filtering en rapportage.",
-    "vendorPlaceholder": "bijv. Acme Goods"
+    "vendorPlaceholder": "bijv. Acme Goods",
+    "mixedFilterCycleTooltip": "Gemengd (%0%/%1% varianten): klik om op alle toe te passen, van alle te verwijderen of gemengd te houden.",
+    "failedToLoadFilters": "Kan toegewezen filters niet laden."
   },
   "merchelloCollections": {
     "addCollection": "Collectie toevoegen",

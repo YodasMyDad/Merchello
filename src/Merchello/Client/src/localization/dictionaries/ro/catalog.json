@@ -669,7 +669,9 @@
     "tagsDescription": "Adaugă etichete căutabile pentru a organiza produsele și a susține filtrarea.",
     "vendor": "Furnizor",
     "vendorDescription": "Producător, brand sau furnizor utilizat pentru filtrare și raportare.",
-    "vendorPlaceholder": "de ex., Acme Goods"
+    "vendorPlaceholder": "de ex., Acme Goods",
+    "mixedFilterCycleTooltip": "Mixt (%0%/%1% variante): faceți clic pentru a aplica tuturor, a elimina de la toate sau a păstra mixt.",
+    "failedToLoadFilters": "Încărcarea filtrelor atribuite a eșuat."
   },
   "merchelloCollections": {
     "addCollection": "Adaugă colecție",

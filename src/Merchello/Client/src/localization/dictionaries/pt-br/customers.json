@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protocolo UCP",
     "marketingSourceMerge": "Mesclagem de clientes",
     "marketingSourceGdprErasure": "Exclusão LGPD/GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Falha ao carregar os endereços salvos.",
+    "addressSavedHeadline": "Endereço salvo",
+    "addressAddedMessage": "Endereço salvo adicionado.",
+    "addressUpdatedMessage": "Endereço salvo atualizado.",
+    "addressDefaultUpdatedMessage": "Endereço padrão atualizado.",
+    "addressDeletedHeadline": "Endereço excluído",
+    "addressDeletedMessage": "Endereço salvo removido.",
+    "unsavedAddressConfirmHeadline": "Alterações de endereço não salvas",
+    "unsavedAddressConfirmMessage": "Você tem edições não salvas no formulário de endereço. Descartá-las e continuar?",
+    "unsavedAddressDiscardContinue": "Descartar endereço e continuar",
+    "addressRequiredFieldsNoPostalError": "Nome, endereço, cidade e país são obrigatórios."
   }
 }

@@ -892,7 +892,17 @@
     "pickProducts": "商品を選択",
     "addCustomLineItem": "+ カスタム項目を追加",
     "catalogProductTag": "カタログ",
-    "sameAsBilling": "請求先と同じ"
+    "sameAsBilling": "請求先と同じ",
+    "holdInventoryCatalogRequired": "在庫を確保するにはカタログ商品を1点以上追加してください。",
+    "discardDraftConfirmHeadline": "下書きの変更を破棄",
+    "discardDraftConfirmMessage": "この注文下書きフォームに未保存の変更があります。破棄しますか？",
+    "discardDraftConfirmLabel": "変更を破棄",
+    "savedAddressesAvailableNotice": "この顧客には保存済み住所があります。入力済みの住所は保持されました。",
+    "applyCustomerSavedAddress": "顧客の保存済み住所を適用",
+    "lineTotal": "行合計",
+    "estimatedSubtotal": "概算小計（税抜）",
+    "taxCalculatedOnSaveHint": "最終的な税額と合計は保存時に計算されます。",
+    "viewConvertedOrder": "変換済み注文を表示"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "毎日",

@@ -1822,7 +1822,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             description=${localizeTerm(
               this,
               "merchelloSettings_logoDescription",
-              "Media item used as the store logo.",
+              "Media item used as the store logo. Use PNG or JPEG for PDF invoices, packing slips, and quotes (SVG and WebP are not supported in PDFs).",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
             .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
@@ -1872,7 +1872,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             description=${localizeTerm(
               this,
               "merchelloSettings_documentFooterNotesDescription",
-              "Optional notes printed in the footer of PDF invoices, packing slips, and quotes (e.g., payment instructions, bank details, or legal footer).",
+              "Optional notes printed in the footer of PDF invoices, packing slips, and quotes (up to 1,000 characters; up to 6 wrapped lines appear on PDFs).",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
           </umb-property>

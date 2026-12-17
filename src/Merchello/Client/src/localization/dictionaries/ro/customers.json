@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protocol UCP",
     "marketingSourceMerge": "Fuzionare clienți",
     "marketingSourceGdprErasure": "Ștergere GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Încărcarea adreselor salvate a eșuat.",
+    "addressSavedHeadline": "Adresă salvată",
+    "addressAddedMessage": "Adresa salvată a fost adăugată.",
+    "addressUpdatedMessage": "Adresa salvată a fost actualizată.",
+    "addressDefaultUpdatedMessage": "Adresa implicită a fost actualizată.",
+    "addressDeletedHeadline": "Adresă ștearsă",
+    "addressDeletedMessage": "Adresa salvată a fost eliminată.",
+    "unsavedAddressConfirmHeadline": "Modificări de adresă nesalvate",
+    "unsavedAddressConfirmMessage": "Aveți modificări nesalvate în formularul de adresă integrat. Le renunțați și continuați?",
+    "unsavedAddressDiscardContinue": "Renunță la adresă și continuă",
+    "addressRequiredFieldsNoPostalError": "Numele, adresa stradală, orașul și țara sunt obligatorii."
   }
 }

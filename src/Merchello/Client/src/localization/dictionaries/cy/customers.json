@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protocol UCP",
     "marketingSourceMerge": "Uno cwsmeriaid",
     "marketingSourceGdprErasure": "Dileu GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Methwyd llwytho cyfeiriadau wedi'u cadw.",
+    "addressSavedHeadline": "Cyfeiriad wedi'i gadw",
+    "addressAddedMessage": "Ychwanegwyd y cyfeiriad wedi'i gadw.",
+    "addressUpdatedMessage": "Diweddarwyd y cyfeiriad wedi'i gadw.",
+    "addressDefaultUpdatedMessage": "Diweddarwyd y cyfeiriad diofyn.",
+    "addressDeletedHeadline": "Cyfeiriad wedi'i ddileu",
+    "addressDeletedMessage": "Tynnwyd y cyfeiriad wedi'i gadw.",
+    "unsavedAddressConfirmHeadline": "Newidiadau cyfeiriad heb eu cadw",
+    "unsavedAddressConfirmMessage": "Mae gennych olygiadau heb eu cadw yn y ffurflen cyfeiriad fewnol. Eu taflu a pharhau?",
+    "unsavedAddressDiscardContinue": "Taflu'r cyfeiriad a pharhau",
+    "addressRequiredFieldsNoPostalError": "Mae enw, cyfeiriad stryd, tref/dinas a gwlad yn ofynnol."
   }
 }

@@ -892,7 +892,17 @@
     "pickProducts": "Seleziona prodotti",
     "addCustomLineItem": "+ Aggiungi articolo personalizzato",
     "catalogProductTag": "Catalogo",
-    "sameAsBilling": "Uguale alla fatturazione"
+    "sameAsBilling": "Uguale alla fatturazione",
+    "holdInventoryCatalogRequired": "Aggiungi almeno un prodotto del catalogo per bloccare l'inventario.",
+    "discardDraftConfirmHeadline": "Scarta modifiche bozza",
+    "discardDraftConfirmMessage": "Sono presenti modifiche non salvate in questa bozza d'ordine. Scartarle?",
+    "discardDraftConfirmLabel": "Scarta modifiche",
+    "savedAddressesAvailableNotice": "Questo cliente ha indirizzi salvati. L'indirizzo digitato è stato mantenuto.",
+    "applyCustomerSavedAddress": "Applica indirizzo salvato del cliente",
+    "lineTotal": "Totale riga",
+    "estimatedSubtotal": "Subtotale stimato (IVA escl.)",
+    "taxCalculatedOnSaveHint": "Imposte e totali finali vengono calcolati al salvataggio.",
+    "viewConvertedOrder": "Visualizza ordine convertito"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Giornaliera",

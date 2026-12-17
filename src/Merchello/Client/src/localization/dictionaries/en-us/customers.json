@@ -25,6 +25,7 @@
     "addressRequiredFieldsError": "Name, street address, city, ZIP / postal code, and country are required.",
     "selectRegion": "Select state / province",
     "postalCode": "ZIP / Postal code",
-    "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe"
+    "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe",
+    "addressRequiredFieldsNoPostalError": "Name, street address, city, and country are required."
   }
 }

@@ -669,7 +669,9 @@
     "tagsDescription": "Dodajte pretražive oznake za organizaciju proizvoda i filtriranje.",
     "vendor": "Dobavljač",
     "vendorDescription": "Proizvođač, brend ili dobavljač koji se koristi za filtriranje i izvještavanje.",
-    "vendorPlaceholder": "npr., Bosna Trgovina"
+    "vendorPlaceholder": "npr., Bosna Trgovina",
+    "mixedFilterCycleTooltip": "Mješovito (%0%/%1% varijanti): kliknite za primjenu na sve, uklanjanje sa svih ili zadržavanje mješovitog stanja.",
+    "failedToLoadFilters": "Učitavanje dodijeljenih filtera nije uspjelo."
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",

@@ -669,7 +669,9 @@
     "tagsDescription": "Dodajte pretražive oznake za organizaciju proizvoda i filtriranje.",
     "vendor": "Dobavljač",
     "vendorDescription": "Proizvođač, robna marka ili dobavljač koji se koristi za filtriranje i izvješća.",
-    "vendorPlaceholder": "npr., Jadran Trgovina"
+    "vendorPlaceholder": "npr., Jadran Trgovina",
+    "mixedFilterCycleTooltip": "Mješovito (%0%/%1% varijanti): kliknite za primjenu na sve, uklanjanje sa svih ili zadržavanje mješovitog.",
+    "failedToLoadFilters": "Učitavanje dodijeljenih filtara nije uspjelo."
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",

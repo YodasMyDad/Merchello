@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protokol UCP",
     "marketingSourceMerge": "Sloučení zákazníků",
     "marketingSourceGdprErasure": "Výmaz GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Nepodařilo se načíst uložené adresy.",
+    "addressSavedHeadline": "Adresa uložena",
+    "addressAddedMessage": "Uložená adresa byla přidána.",
+    "addressUpdatedMessage": "Uložená adresa byla aktualizována.",
+    "addressDefaultUpdatedMessage": "Výchozí adresa byla aktualizována.",
+    "addressDeletedHeadline": "Adresa smazána",
+    "addressDeletedMessage": "Uložená adresa byla odstraněna.",
+    "unsavedAddressConfirmHeadline": "Neuložené změny adresy",
+    "unsavedAddressConfirmMessage": "V vloženém formuláři adresy máte neuložené úpravy. Zahodit je a pokračovat?",
+    "unsavedAddressDiscardContinue": "Zahodit adresu a pokračovat",
+    "addressRequiredFieldsNoPostalError": "Jméno, ulice, město a země jsou povinné."
   }
 }

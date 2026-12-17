@@ -892,7 +892,17 @@
     "pickProducts": "Chọn sản phẩm",
     "addCustomLineItem": "+ Thêm mục tùy chỉnh",
     "catalogProductTag": "Danh mục",
-    "sameAsBilling": "Giống địa chỉ thanh toán"
+    "sameAsBilling": "Giống địa chỉ thanh toán",
+    "holdInventoryCatalogRequired": "Thêm ít nhất một sản phẩm danh mục để giữ tồn kho.",
+    "discardDraftConfirmHeadline": "Hủy thay đổi bản nháp",
+    "discardDraftConfirmMessage": "Bạn có thay đổi chưa lưu trong biểu mẫu đơn hàng nháp này. Hủy bỏ chúng?",
+    "discardDraftConfirmLabel": "Hủy thay đổi",
+    "savedAddressesAvailableNotice": "Khách hàng này có địa chỉ đã lưu. Địa chỉ bạn đã nhập vẫn được giữ nguyên.",
+    "applyCustomerSavedAddress": "Áp dụng địa chỉ đã lưu của khách hàng",
+    "lineTotal": "Thành tiền dòng",
+    "estimatedSubtotal": "Tạm tính ước lượng (chưa thuế)",
+    "taxCalculatedOnSaveHint": "Thuế và tổng cộng cuối cùng được tính khi lưu.",
+    "viewConvertedOrder": "Xem đơn hàng đã chuyển đổi"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Hàng ngày",

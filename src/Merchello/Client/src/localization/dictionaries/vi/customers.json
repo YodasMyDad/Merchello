@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Giao thức UCP",
     "marketingSourceMerge": "Hợp nhất khách hàng",
     "marketingSourceGdprErasure": "Xóa dữ liệu GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Không thể tải danh sách địa chỉ đã lưu.",
+    "addressSavedHeadline": "Đã lưu địa chỉ",
+    "addressAddedMessage": "Đã thêm địa chỉ đã lưu.",
+    "addressUpdatedMessage": "Đã cập nhật địa chỉ đã lưu.",
+    "addressDefaultUpdatedMessage": "Đã cập nhật địa chỉ mặc định.",
+    "addressDeletedHeadline": "Đã xóa địa chỉ",
+    "addressDeletedMessage": "Đã xóa địa chỉ đã lưu.",
+    "unsavedAddressConfirmHeadline": "Thay đổi địa chỉ chưa được lưu",
+    "unsavedAddressConfirmMessage": "Bạn có chỉnh sửa chưa lưu trong biểu mẫu địa chỉ nội tuyến. Hủy bỏ và tiếp tục?",
+    "unsavedAddressDiscardContinue": "Hủy địa chỉ và tiếp tục",
+    "addressRequiredFieldsNoPostalError": "Tên, địa chỉ đường, thành phố và quốc gia là bắt buộc."
   }
 }

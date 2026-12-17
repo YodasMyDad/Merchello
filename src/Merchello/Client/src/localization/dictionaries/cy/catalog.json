@@ -669,7 +669,9 @@
     "tagsDescription": "Ychwanegwch dagiau y gellir eu chwilio i drefnu cynhyrchion a chefnogi hidlo.",
     "vendor": "Gwerthwr",
     "vendorDescription": "Gwneuthurwr, brand neu gyflenwr a ddefnyddir ar gyfer hidlo ac adrodd.",
-    "vendorPlaceholder": "e.e., Nwyddau Cymru"
+    "vendorPlaceholder": "e.e., Nwyddau Cymru",
+    "mixedFilterCycleTooltip": "Cymysg (%0%/%1% amrywiad): cliciwch i gymhwyso i bob un, tynnu oddi ar bob un, neu gadw'n gymysg.",
+    "failedToLoadFilters": "Methwyd llwytho hidlyddion wedi'u neilltuo."
   },
   "merchelloCollections": {
     "addCollection": "Ychwanegu casgliad",

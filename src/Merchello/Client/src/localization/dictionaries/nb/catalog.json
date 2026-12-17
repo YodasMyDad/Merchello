@@ -669,7 +669,9 @@
     "tagsDescription": "Legg til søkbare tagger for å organisere produkter og støtte filtrering.",
     "vendor": "Leverandør",
     "vendorDescription": "Produsent, merkevare eller leverandør brukt til filtrering og rapportering.",
-    "vendorPlaceholder": "f.eks. Nordisk Varehus"
+    "vendorPlaceholder": "f.eks. Nordisk Varehus",
+    "mixedFilterCycleTooltip": "Blandet (%0%/%1% varianter): klikk for å bruke på alle, fjerne fra alle eller beholde blandet.",
+    "failedToLoadFilters": "Kunne ikke laste tilordnede filtre."
   },
   "merchelloCollections": {
     "addCollection": "Legg til samling",

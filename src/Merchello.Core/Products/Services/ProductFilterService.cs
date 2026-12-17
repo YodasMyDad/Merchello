@@ -514,7 +514,7 @@ public class ProductFilterService(
                     await db.RootProducts
                         .AsNoTracking()
                         .Include(pr => pr.Products)
-                        .FirstOrDefaultAsync(pr => pr.Id == productRootId.Value, cancellationToken));
+                        .FirstOrDefaultAsync(pr => pr.Id == productRootId.Value, CancellationToken.None));
                 readScope.Complete();
             }
 
@@ -522,7 +522,7 @@ public class ProductFilterService(
             {
                 await notificationPublisher.PublishAsync(
                     new ProductSavedNotification(savedRoot),
-                    cancellationToken);
+                    CancellationToken.None);
             }
         }
 
@@ -858,7 +858,7 @@ public class ProductFilterService(
                     await db.RootProducts
                         .AsNoTracking()
                         .Include(pr => pr.Products)
-                        .FirstOrDefaultAsync(pr => pr.Id == parameters.ProductRootId, cancellationToken));
+                        .FirstOrDefaultAsync(pr => pr.Id == parameters.ProductRootId, CancellationToken.None));
                 readScope.Complete();
             }
 
@@ -866,7 +866,7 @@ public class ProductFilterService(
             {
                 await notificationPublisher.PublishAsync(
                     new ProductSavedNotification(savedRoot),
-                    cancellationToken);
+                    CancellationToken.None);
             }
         }
 

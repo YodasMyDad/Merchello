@@ -51,7 +51,8 @@
     "draftCancelledMessage": "The draft order has been canceled.",
     "selectRegion": "Select state / province",
     "postalCode": "ZIP / Postal Code",
-    "catalogProductTag": "Catalog"
+    "catalogProductTag": "Catalog",
+    "holdInventoryCatalogRequired": "Add at least one catalog product to hold inventory."
   },
   "merchelloSubscriptions": {
     "cancelledHeadline": "Subscription canceled",

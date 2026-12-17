@@ -202,7 +202,9 @@ public partial class PdfOrderDocumentRenderer(
 
         var slipSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
         using var document = pdfService.CreateDocument($"Packing Slip - {invoice.InvoiceNumber}", slipSettings.PaperSize);
-        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, hidePrices, pageNumber: 1, totalPages: 1, bundleLookup);
+        var renderedPages = new List<(PdfPage Page, string? FooterNotes)>();
+        DrawPackingSlipPage(document, invoice, order, warehouseNames, documentContext, hidePrices, renderedPages, bundleLookup);
+        StampPageFooters(renderedPages, DateTime.UtcNow);
 
         return new RenderedDocumentResult
         {
@@ -441,6 +443,7 @@ public partial class PdfOrderDocumentRenderer(
 
             var firstSlipPaperSize = ContextFor(slipPairs[0].Invoice).Template?.PdfSettings?.PaperSize ?? PdfPageSize.A4;
             using var slipDoc = pdfService.CreateDocument("Packing Slips", firstSlipPaperSize);
+            var slipPages = new List<(PdfPage Page, string? FooterNotes)>();
             for (var i = 0; i < slipPairs.Count; i++)
             {
                 var slipContext = ContextFor(slipPairs[i].Invoice);
@@ -451,10 +454,11 @@ public partial class PdfOrderDocumentRenderer(
                     warehouseNames,
                     slipContext,
                     hidePrices: parameters.HidePrices,
-                    pageNumber: i + 1,
-                    totalPages: slipPairs.Count,
+                    slipPages,
                     bundleLookup);
             }
+
+            StampPageFooters(slipPages, DateTime.UtcNow);
 
             var slipFileName = orderedInvoices.Count == 1
                 ? $"PackingSlip-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.pdf"
@@ -476,11 +480,14 @@ public partial class PdfOrderDocumentRenderer(
                 : $"Invoices ({orderedInvoices.Count})",
             firstInvoicePaperSize);
 
+        var invoicePages = new List<(PdfPage Page, string? FooterNotes)>();
         for (var i = 0; i < orderedInvoices.Count; i++)
         {
             var invoiceContext = ContextFor(orderedInvoices[i]);
-            DrawInvoicePage(document, orderedInvoices[i], invoiceContext, pageNumber: i + 1, totalPages: orderedInvoices.Count);
+            DrawInvoicePage(document, orderedInvoices[i], invoiceContext, invoicePages);
         }
+
+        StampPageFooters(invoicePages, DateTime.UtcNow);
 
         var fileName = orderedInvoices.Count == 1
             ? $"Invoice-{SanitizeFileName(orderedInvoices[0].InvoiceNumber)}.pdf"
@@ -581,7 +588,9 @@ public partial class PdfOrderDocumentRenderer(
         if (string.Equals(template.Alias, DocumentTemplateService.PackingSlipPdfAlias, StringComparison.OrdinalIgnoreCase))
         {
             using var slipDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
-            DrawPackingSlipPage(slipDoc, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices, pageNumber: 1, totalPages: 1);
+            var previewSlipPages = new List<(PdfPage Page, string? FooterNotes)>();
+            DrawPackingSlipPage(slipDoc, sampleInvoice, sampleOrder, warehouseNames, ctx, hidePrices, previewSlipPages);
+            StampPageFooters(previewSlipPages, DateTime.UtcNow);
             return new RenderedDocumentResult
             {
                 Content = pdfService.SaveToBytes(slipDoc),
@@ -591,7 +600,9 @@ public partial class PdfOrderDocumentRenderer(
         }
 
         using var invoiceDoc = pdfService.CreateDocument($"Preview - {template.Name}", pdfSettings.PaperSize);
-        DrawInvoicePage(invoiceDoc, sampleInvoice, ctx, pageNumber: 1, totalPages: 1);
+        var previewInvoicePages = new List<(PdfPage Page, string? FooterNotes)>();
+        DrawInvoicePage(invoiceDoc, sampleInvoice, ctx, previewInvoicePages);
+        StampPageFooters(previewInvoicePages, DateTime.UtcNow);
         return new RenderedDocumentResult
         {
             Content = pdfService.SaveToBytes(invoiceDoc),
@@ -724,15 +735,17 @@ public partial class PdfOrderDocumentRenderer(
         PdfDocument document,
         Invoice invoice,
         StoreDocumentContext documentContext,
-        int pageNumber,
-        int totalPages)
+        List<(PdfPage Page, string? FooterNotes)> renderedPages)
     {
         var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
         var (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
-        using (graphics)
+        var primaryOrder = invoice.Orders?.FirstOrDefault();
+        var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, primaryOrder, new Dictionary<Guid, string>());
+        renderedPages.Add((page, footerNotes));
+
+        try
         {
             var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode) ? invoice.CurrencyCode : _settings.StoreCurrencyCode;
-            var primaryOrder = invoice.Orders?.FirstOrDefault();
             var statusStamp = pdfSettings.ShowStatusStamp ? ResolveInvoiceStatusStamp(invoice, currencyCode) : null;
             var headerBranding = new PdfHeaderBranding(
                 LogoBytes: pdfSettings.ShowLogo ? documentContext.StoreLogoBytes : null,
@@ -755,6 +768,7 @@ public partial class PdfOrderDocumentRenderer(
             var leftX = pdfService.Margins.Left;
             var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
             var rightColX = page.Width.Point - pdfService.Margins.Right - 180;
+            var footerReservedHeight = pdfService.MeasureFooterHeight(graphics, page, footerNotes);
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText))
             {
@@ -792,14 +806,39 @@ public partial class PdfOrderDocumentRenderer(
                 : currencyService.GetCurrency(currencyCode).Symbol;
 
             var (columns, rows) = BuildInvoiceLineItemsTable(invoice, pdfSettings, currencyCode, symbol, printableWidth, hidePrices: false);
-            y = pdfService.DrawTable(graphics, y, columns, rows, leftX, pdfSettings.AccentColorHex);
+            (page, graphics, y) = pdfService.DrawPaginatedTable(
+                document,
+                page,
+                graphics,
+                y,
+                columns,
+                rows,
+                leftX,
+                pdfSettings.AccentColorHex,
+                footerReservedHeight,
+                (contPage, contGfx) => DrawContinuationBanner(contGfx, contPage, $"{title} — {invoice.InvoiceNumber} (continued)", documentContext.StoreName),
+                contPage => renderedPages.Add((contPage, footerNotes)));
             y += 16;
 
+            var totalsEstimatedHeight = pdfSettings.ShowTotals ? 120.0 : 0.0;
+            var bankLinesCount = string.IsNullOrWhiteSpace(pdfSettings.BankDetails)
+                ? 0
+                : Math.Min(8, pdfSettings.BankDetails.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+            var bankEstimatedHeight = bankLinesCount > 0 ? 34.0 + (bankLinesCount * 12.0) : 0.0;
+            var bottomBlockHeight = Math.Max(totalsEstimatedHeight, bankEstimatedHeight);
+
+            if (bottomBlockHeight > 0 && y + bottomBlockHeight > page.Height.Point - footerReservedHeight)
+            {
+                graphics.Dispose();
+                (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
+                renderedPages.Add((page, footerNotes));
+                y = DrawContinuationBanner(graphics, page, $"{title} — {invoice.InvoiceNumber} (continued)", documentContext.StoreName);
+            }
+
             var bankStartY = y;
-            var totalsEndY = y;
             if (pdfSettings.ShowTotals)
             {
-                totalsEndY = DrawInvoiceTotalsBlock(graphics, page, invoice, currencyCode, symbol, y);
+                _ = DrawInvoiceTotalsBlock(graphics, page, invoice, currencyCode, symbol, y);
             }
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.BankDetails))
@@ -807,10 +846,10 @@ public partial class PdfOrderDocumentRenderer(
                 var bankWidth = pdfSettings.ShowTotals ? Math.Max(180.0, printableWidth - 205.0) : printableWidth;
                 _ = DrawBankDetailsBlock(graphics, page, pdfSettings.BankDetails, leftX, bankStartY, pdfSettings.AccentColorHex, bankWidth);
             }
-
-            _ = totalsEndY;
-            var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, primaryOrder, new Dictionary<Guid, string>());
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, footerNotes);
+        }
+        finally
+        {
+            graphics.Dispose();
         }
     }
 
@@ -1007,13 +1046,15 @@ public partial class PdfOrderDocumentRenderer(
         Dictionary<Guid, string> warehouseNames,
         StoreDocumentContext documentContext,
         bool hidePrices,
-        int pageNumber,
-        int totalPages,
+        List<(PdfPage Page, string? FooterNotes)> renderedPages,
         Dictionary<Guid, List<BundleExplosionLine>>? bundleLookup = null)
     {
         var pdfSettings = documentContext.Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
         var (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
-        using (graphics)
+        var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, order, warehouseNames);
+        renderedPages.Add((page, footerNotes));
+
+        try
         {
             var headerBranding = new PdfHeaderBranding(
                 LogoBytes: pdfSettings.ShowLogo ? documentContext.StoreLogoBytes : null,
@@ -1034,6 +1075,7 @@ public partial class PdfOrderDocumentRenderer(
             var leftX = pdfService.Margins.Left;
             var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
             var rightColX = page.Width.Point - pdfService.Margins.Right - 200;
+            var footerReservedHeight = pdfService.MeasureFooterHeight(graphics, page, footerNotes);
 
             if (!string.IsNullOrWhiteSpace(pdfSettings.CustomHeaderText))
             {
@@ -1123,17 +1165,37 @@ public partial class PdfOrderDocumentRenderer(
                 }
             }
 
-            y = pdfService.DrawTable(graphics, y, columns, rows, leftX, pdfSettings.AccentColorHex);
+            (page, graphics, y) = pdfService.DrawPaginatedTable(
+                document,
+                page,
+                graphics,
+                y,
+                columns,
+                rows,
+                leftX,
+                pdfSettings.AccentColorHex,
+                footerReservedHeight,
+                (contPage, contGfx) => DrawContinuationBanner(contGfx, contPage, $"{title} — {invoice.InvoiceNumber} (continued)", documentContext.StoreName),
+                contPage => renderedPages.Add((contPage, footerNotes)));
 
             y += 18;
+            if (y + 20 > page.Height.Point - footerReservedHeight)
+            {
+                graphics.Dispose();
+                (page, graphics) = pdfService.AddPage(document, pdfSettings.PaperSize);
+                renderedPages.Add((page, footerNotes));
+                y = DrawContinuationBanner(graphics, page, $"{title} — {invoice.InvoiceNumber} (continued)", documentContext.StoreName);
+            }
+
             var totalUnits = itemList.Sum(li =>
                 li.ProductId.HasValue && bundleLookup != null && bundleLookup.TryGetValue(li.ProductId.Value, out var comps) && comps.Count > 0
                     ? comps.Sum(c => c.ComponentQuantityPerBundle * li.Quantity)
                     : li.Quantity);
             pdfService.DrawText(graphics, $"Total Units to Pack: {totalUnits}", leftX, y, pdfService.Fonts.BodyBold);
-
-            var footerNotes = ResolveEffectiveFooterNotes(pdfSettings, documentContext, invoice, order, warehouseNames);
-            pdfService.DrawFooter(graphics, page, pageNumber, totalPages, DateTime.UtcNow, footerNotes);
+        }
+        finally
+        {
+            graphics.Dispose();
         }
     }
 
@@ -1151,7 +1213,7 @@ public partial class PdfOrderDocumentRenderer(
 
         var firstSettings = contextFor(invoices[0]).Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
         using var document = pdfService.CreateDocument($"Warehouse Pick List ({invoices.Count} orders)", firstSettings.PaperSize);
-        var totalPages = Math.Max(1, warehouseGroups.Count);
+        var renderedPages = new List<(PdfPage Page, string? FooterNotes)>();
 
         for (var i = 0; i < warehouseGroups.Count; i++)
         {
@@ -1160,8 +1222,13 @@ public partial class PdfOrderDocumentRenderer(
             var groupContexts = group.Select(x => contextFor(x.Invoice)).ToList();
             var pageSettings = groupContexts[0].Template?.PdfSettings ?? new DocumentTemplatePdfSettings();
             var (storeName, storeAddress, storeLogoBytes, taxRegNumber, footerNotes) = ResolveSharedBranding(groupContexts);
+            var effectiveFooter = !string.IsNullOrWhiteSpace(pageSettings.CustomFooterText)
+                ? pageSettings.CustomFooterText
+                : footerNotes;
             var (page, graphics) = pdfService.AddPage(document, pageSettings.PaperSize);
-            using (graphics)
+            renderedPages.Add((page, effectiveFooter));
+
+            try
             {
                 var headerBranding = new PdfHeaderBranding(
                     LogoBytes: pageSettings.ShowLogo ? storeLogoBytes : null,
@@ -1175,6 +1242,7 @@ public partial class PdfOrderDocumentRenderer(
 
                 var leftX = pdfService.Margins.Left;
                 var printableWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
+                var footerReservedHeight = pdfService.MeasureFooterHeight(graphics, page, effectiveFooter);
                 var invoiceNumbers = group.Select(x => x.Invoice.InvoiceNumber).Distinct().ToList();
                 pdfService.DrawText(graphics, $"Orders Included ({invoiceNumbers.Count}): {Truncate(string.Join(", ", invoiceNumbers), 85)}", leftX, y);
                 y += 22;
@@ -1225,18 +1293,38 @@ public partial class PdfOrderDocumentRenderer(
                     })
                     .ToList();
 
-                y = pdfService.DrawTable(graphics, y, columns, pickRows, leftX, pageSettings.AccentColorHex);
+                (page, graphics, y) = pdfService.DrawPaginatedTable(
+                    document,
+                    page,
+                    graphics,
+                    y,
+                    columns,
+                    pickRows,
+                    leftX,
+                    pageSettings.AccentColorHex,
+                    footerReservedHeight,
+                    (contPage, contGfx) => DrawContinuationBanner(contGfx, contPage, $"{headerTitle} (continued)", storeName),
+                    contPage => renderedPages.Add((contPage, effectiveFooter)));
+
                 y += 16;
+                if (y + 20 > page.Height.Point - footerReservedHeight)
+                {
+                    graphics.Dispose();
+                    (page, graphics) = pdfService.AddPage(document, pageSettings.PaperSize);
+                    renderedPages.Add((page, effectiveFooter));
+                    y = DrawContinuationBanner(graphics, page, $"{headerTitle} (continued)", storeName);
+                }
 
                 var totalPickUnits = explodedPickItems.Sum(x => x.Quantity);
                 pdfService.DrawText(graphics, $"Total Units to Pick: {totalPickUnits}", leftX, y, pdfService.Fonts.BodyBold);
-
-                var effectiveFooter = !string.IsNullOrWhiteSpace(pageSettings.CustomFooterText)
-                    ? pageSettings.CustomFooterText
-                    : footerNotes;
-                pdfService.DrawFooter(graphics, page, i + 1, totalPages, DateTime.UtcNow, effectiveFooter);
+            }
+            finally
+            {
+                graphics.Dispose();
             }
         }
+
+        StampPageFooters(renderedPages, DateTime.UtcNow);
 
         return new RenderedDocumentResult
         {
@@ -1244,6 +1332,32 @@ public partial class PdfOrderDocumentRenderer(
             ContentType = "application/pdf",
             FileName = $"PickList-{DateTime.UtcNow:yyyyMMdd-HHmm}.pdf"
         };
+    }
+
+    private double DrawContinuationBanner(XGraphics graphics, PdfPage page, string heading, string companyName)
+    {
+        var y = pdfService.Margins.Top;
+        var leftX = pdfService.Margins.Left;
+        var contentWidth = Math.Max(120.0, page.Width.Point - pdfService.Margins.Left - pdfService.Margins.Right);
+        var rightWidth = graphics.MeasureString(companyName, pdfService.Fonts.Small).Width;
+        var maxHeadingWidth = Math.Max(120.0, contentWidth - rightWidth - 16.0);
+
+        pdfService.DrawText(graphics, companyName, page.Width.Point - pdfService.Margins.Right - rightWidth, y, pdfService.Fonts.Small, XBrushes.DimGray);
+        var nextY = pdfService.DrawWrappedText(graphics, heading, leftX, y, maxHeadingWidth, pdfService.Fonts.BodyBold, XBrushes.Black, lineHeight: 14.0);
+        var lineY = Math.Max(nextY, y + 10) + 4;
+        pdfService.DrawLine(graphics, lineY, pdfService.Margins.Left, pdfService.Margins.Right, page);
+        return lineY + 14;
+    }
+
+    private void StampPageFooters(List<(PdfPage Page, string? FooterNotes)> renderedPages, DateTime generatedUtc)
+    {
+        var totalPages = Math.Max(1, renderedPages.Count);
+        for (var i = 0; i < renderedPages.Count; i++)
+        {
+            var (page, footerNotes) = renderedPages[i];
+            using var footerGfx = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
+            pdfService.DrawFooter(footerGfx, page, i + 1, totalPages, generatedUtc, footerNotes);
+        }
     }
 
     private double DrawSimpleWrappedText(
@@ -1702,6 +1816,7 @@ public partial class PdfOrderDocumentRenderer(
         {
             InvoicePaymentStatus.Paid => new PdfStatusStamp("PAID", PdfStatusStampTone.Positive),
             InvoicePaymentStatus.PartiallyPaid => new PdfStatusStamp("PARTIALLY PAID", PdfStatusStampTone.Warning),
+            InvoicePaymentStatus.Authorized => new PdfStatusStamp("AUTHORIZED", PdfStatusStampTone.Warning),
             InvoicePaymentStatus.AwaitingPayment => new PdfStatusStamp("AWAITING PAYMENT", PdfStatusStampTone.Warning),
             InvoicePaymentStatus.Refunded => new PdfStatusStamp("REFUNDED", PdfStatusStampTone.Neutral),
             InvoicePaymentStatus.PartiallyRefunded => new PdfStatusStamp("PARTIALLY REFUNDED", PdfStatusStampTone.Warning),

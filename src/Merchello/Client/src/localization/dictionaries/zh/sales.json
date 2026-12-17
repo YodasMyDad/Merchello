@@ -892,7 +892,17 @@
     "pickProducts": "选择商品",
     "addCustomLineItem": "+ 添加自定义项目",
     "catalogProductTag": "商品目录",
-    "sameAsBilling": "与账单地址相同"
+    "sameAsBilling": "与账单地址相同",
+    "holdInventoryCatalogRequired": "请至少添加一件目录商品以预留库存。",
+    "discardDraftConfirmHeadline": "放弃草稿更改",
+    "discardDraftConfirmMessage": "此草稿订单表单中有未保存的更改。确定放弃吗？",
+    "discardDraftConfirmLabel": "放弃更改",
+    "savedAddressesAvailableNotice": "此客户有已保存的地址。您手动输入的地址已保留。",
+    "applyCustomerSavedAddress": "应用客户已保存的地址",
+    "lineTotal": "行小计",
+    "estimatedSubtotal": "预估小计（不含税）",
+    "taxCalculatedOnSaveHint": "最终税费和总计将在保存时计算。",
+    "viewConvertedOrder": "查看已转换的订单"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",

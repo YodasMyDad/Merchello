@@ -892,7 +892,17 @@
     "pickProducts": "בחר מוצרים",
     "addCustomLineItem": "+ הוסף פריט מותאם אישית",
     "catalogProductTag": "קטלוג",
-    "sameAsBilling": "זהה לחיוב"
+    "sameAsBilling": "זהה לחיוב",
+    "holdInventoryCatalogRequired": "הוסף לפחות מוצר קטלוג אחד כדי לשריין מלאי.",
+    "discardDraftConfirmHeadline": "ביטול שינויי הטיוטה",
+    "discardDraftConfirmMessage": "יש לך שינויים שלא נשמרו בטופס טיוטת ההזמנה הזה. לבטל אותם?",
+    "discardDraftConfirmLabel": "בטל שינויים",
+    "savedAddressesAvailableNotice": "ללקוח זה יש כתובות שמורות. הכתובת שהזנת נשמרה.",
+    "applyCustomerSavedAddress": "החל כתובת שמורה של הלקוח",
+    "lineTotal": "סה\"כ שורה",
+    "estimatedSubtotal": "סכום ביניים משוער (ללא מס)",
+    "taxCalculatedOnSaveHint": "המס והסכומים הסופיים מחושבים בעת השמירה.",
+    "viewConvertedOrder": "צפה בהזמנה שהומרה"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "יומי",

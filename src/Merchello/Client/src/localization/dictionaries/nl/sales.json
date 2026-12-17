@@ -892,7 +892,17 @@
     "pickProducts": "Producten kiezen",
     "addCustomLineItem": "+ Aangepast artikel toevoegen",
     "catalogProductTag": "Catalogus",
-    "sameAsBilling": "Gelijk aan factuuradres"
+    "sameAsBilling": "Gelijk aan factuuradres",
+    "holdInventoryCatalogRequired": "Voeg ten minste één catalogusproduct toe om voorraad vast te houden.",
+    "discardDraftConfirmHeadline": "Conceptwijzigingen verwerpen",
+    "discardDraftConfirmMessage": "Je hebt niet-opgeslagen wijzigingen in dit conceptbestelformulier. Verwerpen?",
+    "discardDraftConfirmLabel": "Wijzigingen verwerpen",
+    "savedAddressesAvailableNotice": "Deze klant heeft opgeslagen adressen. Je ingevoerde adres is behouden.",
+    "applyCustomerSavedAddress": "Opgeslagen adres van klant toepassen",
+    "lineTotal": "Regeltotaal",
+    "estimatedSubtotal": "Geschat subtotaal (excl. btw)",
+    "taxCalculatedOnSaveHint": "Definitieve btw en totalen worden bij opslaan berekend.",
+    "viewConvertedOrder": "Omgezette bestelling bekijken"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagelijks",

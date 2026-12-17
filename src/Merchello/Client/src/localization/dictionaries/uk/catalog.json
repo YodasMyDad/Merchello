@@ -669,7 +669,9 @@
     "tagsDescription": "Додайте теги для пошуку, організації товарів і зручної фільтрації.",
     "vendor": "Постачальник",
     "vendorDescription": "Виробник, бренд або постачальник, що використовується для фільтрації та звітності.",
-    "vendorPlaceholder": "напр., Acme Goods"
+    "vendorPlaceholder": "напр., Acme Goods",
+    "mixedFilterCycleTooltip": "Змішано (%0%/%1% варіантів): натисніть, щоб застосувати до всіх, видалити з усіх або залишити змішаним.",
+    "failedToLoadFilters": "Не вдалося завантажити призначені фільтри."
   },
   "merchelloCollections": {
     "addCollection": "Додати колекцію",

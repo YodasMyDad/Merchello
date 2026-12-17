@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { ProductFilterGroupDto, ProductFilterDto } from "@filters/types/filters.types.js";
@@ -61,6 +61,9 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
   /** Show "save required" message for new products */
   @property({ type: Boolean }) isNewProduct = false;
 
+  /** Read-only RBAC gate (disables filter toggling when caller lacks catalog write permission) */
+  @property({ type: Boolean }) readonly = false;
+
   private get _isMultiVariantMode(): boolean {
     return this.variantCount > 1;
   }
@@ -71,6 +74,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
 
   /** Handle filter checkbox toggle in single-variant mode */
   private _handleSingleFilterToggle(filterId: string, checked: boolean): void {
+    if (this.readonly) return;
     const newFilterIds = checked
       ? [...new Set([...this.assignedFilterIds, filterId])]
       : this.assignedFilterIds.filter((id) => id !== filterId);
@@ -86,6 +90,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
 
   /** Handle filter checkbox click in multi-variant batch mode */
   private _handleBatchFilterToggle(filterId: string): void {
+    if (this.readonly) return;
     const assignedCount = this.filterVariantCounts[filterId] ?? 0;
     const isOriginalAll = assignedCount >= this.variantCount;
     const isOriginalMixed = assignedCount > 0 && assignedCount < this.variantCount;
@@ -119,6 +124,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
   }
 
   private _handleResetPendingFilter(filterId: string): void {
+    if (this.readonly) return;
     const nextAdd = this.pendingAddFilterIds.filter((id) => id !== filterId);
     const nextRemove = this.pendingRemoveFilterIds.filter((id) => id !== filterId);
     this._dispatchBatchChange(nextAdd, nextRemove);
@@ -154,7 +160,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
       return { checked: true, indeterminate: false, assignedCount, pendingAction: null };
     }
     if (assignedCount > 0) {
-      return { checked: true, indeterminate: true, assignedCount, pendingAction: null };
+      return { checked: false, indeterminate: true, assignedCount, pendingAction: null };
     }
     return { checked: false, indeterminate: false, assignedCount, pendingAction: null };
   }
@@ -290,7 +296,8 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
       <div class="filter-checkbox-item">
         <uui-checkbox
           label=${filter.name}
-          ?checked=${isChecked}
+          ?disabled=${this.readonly}
+          .checked=${live(isChecked)}
           @change=${(e: Event) => this._handleSingleFilterToggle(filter.id, (e.target as HTMLInputElement).checked)}>
           ${filter.hexColour
             ? html`<span class="filter-color-swatch" style="background: ${filter.hexColour}"></span>`
@@ -304,14 +311,27 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
   private _renderMultiVariantFilterItem(filter: ProductFilterDto): unknown {
     const state = this._getEffectiveMultiVariantState(filter.id);
     const isMixed = state.indeterminate;
+    const isOriginalMixed = state.assignedCount > 0 && state.assignedCount < this.variantCount;
     const isRowHighlighted = isMixed || state.pendingAction !== null;
+    const mixedTooltip = isOriginalMixed
+      ? localizeTerm(
+          this,
+          "merchelloProducts_mixedFilterCycleTooltip",
+          "Mixed (%0%/%1% variants): click to apply to all, remove from all, or keep mixed.",
+          state.assignedCount,
+          this.variantCount,
+        )
+      : "";
 
     return html`
       <div class="filter-checkbox-item filter-checkbox-item--multi ${isMixed ? "partial" : ""} ${state.pendingAction ? `pending-${state.pendingAction}` : ""}">
         <uui-checkbox
           label=${filter.name}
-          .checked=${state.checked}
-          .indeterminate=${state.indeterminate}
+          title=${mixedTooltip}
+          aria-checked=${state.indeterminate ? "mixed" : String(state.checked)}
+          ?disabled=${this.readonly}
+          .checked=${live(state.checked)}
+          .indeterminate=${live(state.indeterminate)}
           @change=${() => this._handleBatchFilterToggle(filter.id)}>
           <span class="filter-label-wrap">
             ${filter.hexColour
@@ -362,7 +382,7 @@ export class MerchelloProductFiltersElement extends UmbElementMixin(LitElement) 
                       </span>
                     `
                   : nothing}
-          ${isRowHighlighted && state.pendingAction !== null
+          ${!this.readonly && isRowHighlighted && state.pendingAction !== null
             ? html`
                 <uui-button
                   compact

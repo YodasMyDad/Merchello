@@ -892,7 +892,17 @@
     "pickProducts": "Odaberi proizvode",
     "addCustomLineItem": "+ Dodaj prilagođenu stavku",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Isto kao za naplatu"
+    "sameAsBilling": "Isto kao za naplatu",
+    "holdInventoryCatalogRequired": "Dodajte barem jedan proizvod iz kataloga za rezervaciju zaliha.",
+    "discardDraftConfirmHeadline": "Odbaci izmjene nacrta",
+    "discardDraftConfirmMessage": "Imate nespremljene izmjene u ovom obrascu nacrta narudžbe. Odbaciti ih?",
+    "discardDraftConfirmLabel": "Odbaci izmjene",
+    "savedAddressesAvailableNotice": "Ovaj kupac ima spremljene adrese. Vaša unesena adresa je zadržana.",
+    "applyCustomerSavedAddress": "Primijeni spremljenu adresu kupca",
+    "lineTotal": "Ukupno stavke",
+    "estimatedSubtotal": "Procijenjeni međuzbroj (bez poreza)",
+    "taxCalculatedOnSaveHint": "Konačni porez i iznosi izračunavaju se prilikom spremanja.",
+    "viewConvertedOrder": "Prikaži pretvorenu narudžbu"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dnevno",

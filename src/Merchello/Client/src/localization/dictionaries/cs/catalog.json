@@ -669,7 +669,9 @@
     "tagsDescription": "Přidejte vyhledatelné štítky pro organizaci produktů a snadné filtrování.",
     "vendor": "Dodavatel",
     "vendorDescription": "Výrobce, značka nebo dodavatel používaný pro filtrování a přehledy.",
-    "vendorPlaceholder": "např. Novák Zboží"
+    "vendorPlaceholder": "např. Novák Zboží",
+    "mixedFilterCycleTooltip": "Smíšené (%0%/%1% variant): kliknutím použijete na vše, odeberete ze všech nebo ponecháte smíšené.",
+    "failedToLoadFilters": "Nepodařilo se načíst přiřazené filtry."
   },
   "merchelloCollections": {
     "addCollection": "Přidat kolekci",

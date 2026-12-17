@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Protocolo UCP",
     "marketingSourceMerge": "Fusão de clientes",
     "marketingSourceGdprErasure": "Eliminação RGPD",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Falha ao carregar os endereços guardados.",
+    "addressSavedHeadline": "Endereço guardado",
+    "addressAddedMessage": "Endereço guardado adicionado.",
+    "addressUpdatedMessage": "Endereço guardado atualizado.",
+    "addressDefaultUpdatedMessage": "Endereço predefinido atualizado.",
+    "addressDeletedHeadline": "Endereço eliminado",
+    "addressDeletedMessage": "Endereço guardado removido.",
+    "unsavedAddressConfirmHeadline": "Alterações de endereço por guardar",
+    "unsavedAddressConfirmMessage": "Tem edições por guardar no formulário de endereço integrado. Descartá-las e continuar?",
+    "unsavedAddressDiscardContinue": "Descartar endereço e continuar",
+    "addressRequiredFieldsNoPostalError": "Nome, morada, localidade e país são obrigatórios."
   }
 }

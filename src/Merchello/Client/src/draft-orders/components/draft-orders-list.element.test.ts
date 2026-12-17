@@ -9,6 +9,7 @@ const {
   getCustomerAddresses,
   getLocalityCountries,
   getLocalityRegions,
+  getSettings,
   modalOpenMock,
 } = vi.hoisted(() => ({
   getDraftOrders: vi.fn(),
@@ -18,6 +19,7 @@ const {
   getCustomerAddresses: vi.fn(),
   getLocalityCountries: vi.fn(),
   getLocalityRegions: vi.fn(),
+  getSettings: vi.fn(),
   modalOpenMock: vi.fn(),
 }));
 
@@ -32,6 +34,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
     html: (..._args: unknown[]) => "",
     css: (..._args: unknown[]) => "",
     nothing: null,
+    live: (value: unknown) => value,
     customElement: (tagName: string) => (target: CustomElementConstructor) => {
       if (!customElements.get(tagName)) {
         customElements.define(tagName, target);
@@ -57,7 +60,9 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 
 vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
+  UMB_DISCARD_CHANGES_MODAL: Symbol("UMB_DISCARD_CHANGES_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  umbOpenModal: vi.fn(),
   UmbModalToken: class {
     constructor(public alias: string) {}
   },
@@ -76,6 +81,7 @@ vi.mock("@api/merchello-api.js", () => ({
     getCustomerAddresses,
     getLocalityCountries,
     getLocalityRegions,
+    getSettings,
   },
 }));
 
@@ -91,6 +97,7 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
   },
 }));
 
+import * as storeSettings from "@api/store-settings.js";
 import { MerchelloDraftOrdersListElement } from "@draft-orders/components/draft-orders-list.element.js";
 
 interface DraftOrdersTestAccess {
@@ -151,6 +158,14 @@ function createPage(items: DraftOrderListItemDto[]): { data: DraftOrderPageDto }
 describe("MerchelloDraftOrdersListElement concurrency and search debounce", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(storeSettings, "getStoreSettings").mockResolvedValue({
+      currencyCode: "USD",
+      currencySymbol: "$",
+      defaultShippingCountry: "US",
+    } as never);
+    getSettings.mockResolvedValue({
+      data: { currencyCode: "USD", currencySymbol: "$", defaultShippingCountry: "US" },
+    });
     getDraftOrders.mockResolvedValue(createPage([]));
     getLocalityCountries.mockResolvedValue({
       data: [
@@ -290,6 +305,14 @@ describe("MerchelloDraftOrdersListElement concurrency and search debounce", () =
 describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(storeSettings, "getStoreSettings").mockResolvedValue({
+      currencyCode: "USD",
+      currencySymbol: "$",
+      defaultShippingCountry: "US",
+    } as never);
+    getSettings.mockResolvedValue({
+      data: { currencyCode: "USD", currencySymbol: "$", defaultShippingCountry: "US" },
+    });
     getDraftOrders.mockResolvedValue(createPage([]));
     getLocalityCountries.mockResolvedValue({
       data: [
@@ -434,6 +457,7 @@ describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () =>
       _shippingSameAsBilling: boolean;
     };
 
+    await flushMicrotasks();
     t._openCreateForm();
     await flushMicrotasks();
     expect(getLocalityRegions).toHaveBeenCalledWith("US");
@@ -491,5 +515,245 @@ describe("Phase 3: MerchelloDraftOrdersListElement pickers and addresses", () =>
     });
     expect(payload.shippingSameAsBilling).toBe(true);
     expect(payload.shippingAddress).toBeUndefined();
+  });
+
+  it("P0-01: does not round-trip stale taxRate on edit for catalog or tax-group items", async () => {
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    const t = target as unknown as {
+      _openEditForm(draft: unknown): Promise<void>;
+      _lineItems: Array<{ productId?: string | null; taxGroupId?: string | null; taxRate?: number | null }>;
+    };
+
+    await t._openEditForm({
+      id: "draft-edit-1",
+      draftNumber: "DRF-0001",
+      status: "Open",
+      statusLabel: "Open",
+      statusCssClass: "default",
+      currencyCode: "USD",
+      currencySymbol: "$",
+      total: 100,
+      formattedTotal: "$100.00",
+      itemCount: 2,
+      reserveInventory: false,
+      taxExempt: true,
+      shippingSameAsBilling: true,
+      shippingAmount: 0,
+      discountAmount: 0,
+      subTotal: 100,
+      tax: 0,
+      billingAddress: { name: "B2B Buyer", countryCode: "US" },
+      shippingAddress: { name: "B2B Buyer", countryCode: "US" },
+      lineItems: [
+        {
+          id: "li-1",
+          productId: "prod-1",
+          taxGroupId: "tg-1",
+          name: "Catalog Widget",
+          quantity: 1,
+          unitPrice: 80,
+          cost: 30,
+          isTaxable: true,
+          taxRate: 0,
+          lineTotal: 80,
+        },
+        {
+          id: "li-2",
+          productId: null,
+          taxGroupId: null,
+          name: "Custom Ad-hoc Fee",
+          quantity: 1,
+          unitPrice: 20,
+          cost: 0,
+          isTaxable: true,
+          taxRate: 12.5,
+          lineTotal: 20,
+        },
+      ],
+    });
+
+    expect(t._lineItems[0].taxRate).toBeUndefined();
+    expect(t._lineItems[1].taxRate).toBe(12.5);
+  });
+
+  it("P1-03: syncs full guest name to billingAddress.name across multi-character typing without 1-char truncation", async () => {
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    await flushMicrotasks();
+
+    const t = target as unknown as {
+      _openCreateForm(): void;
+      _handleCustomerNameInput(value: string): void;
+      _updateAddress(target: "billing" | "shipping", patch: Record<string, string>): void;
+      _billingAddress: { name: string; countryCode: string };
+      _lineItems: Array<{ name: string; quantity: number; unitPrice: number; isTaxable: boolean }>;
+      _handleSaveDraft(): Promise<void>;
+    };
+
+    t._openCreateForm();
+    // Simulate incremental typing via real handler: "A" -> "Al" -> "Alice Smith"
+    t._handleCustomerNameInput("A");
+    expect(t._billingAddress.name).toBe("A");
+    t._handleCustomerNameInput("Al");
+    expect(t._billingAddress.name).toBe("Al");
+    t._handleCustomerNameInput("Alice Smith");
+    expect(t._billingAddress.name).toBe("Alice Smith");
+
+    t._lineItems = [{ name: "Consulting", quantity: 1, unitPrice: 100, isTaxable: false }];
+
+    await t._handleSaveDraft();
+    expect(createDraftOrder).toHaveBeenCalledTimes(1);
+    expect(createDraftOrder.mock.calls[0][0].billingAddress.name).toBe("Alice Smith");
+
+    // Once billing name is explicitly edited, further customer name edits do not clobber it
+    t._openCreateForm();
+    t._handleCustomerNameInput("Bob");
+    t._updateAddress("billing", { name: "Accounts Payable" });
+    t._handleCustomerNameInput("Bob Jones");
+    expect(t._billingAddress.name).toBe("Accounts Payable");
+  });
+
+  it("P1-04: switching from Customer A to Customer B without addresses wipes Customer A PII, while manual guest address is preserved on link", async () => {
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    await flushMicrotasks();
+
+    const t = target as unknown as {
+      _openCreateForm(): void;
+      _openCustomerPicker(): Promise<void>;
+      _updateAddress(target: "billing" | "shipping", patch: Record<string, string>): void;
+      _billingAddress: { name: string; addressOne: string; phone: string; countryCode: string };
+      _selectedCustomerId: string | null;
+      _selectedCustomerLabel: string;
+      _pendingCustomerAddressApply: boolean;
+    };
+
+    // 1. Pick Customer A who has a saved address and phone
+    t._openCreateForm();
+    getCustomerAddresses.mockResolvedValueOnce({
+      data: [
+        {
+          id: "addr-a",
+          customerId: "cust-a",
+          addressType: 3,
+          isDefault: true,
+          name: "Customer A",
+          addressOne: "10 Secret Lane",
+          townCity: "Boston",
+          postalCode: "02108",
+          country: "United States",
+          countryCode: "US",
+          phone: "+1 617-555-0199",
+        },
+      ],
+    });
+    modalOpenMock.mockReturnValueOnce({
+      onSubmit: () =>
+        Promise.resolve({
+          selectedCustomerIds: ["cust-a"],
+          selectedCustomers: [{ id: "cust-a", firstName: "Alice", lastName: "A", email: "a@example.com", phone: "+1 617-555-0199", taxExempt: false }],
+        }),
+    });
+    await t._openCustomerPicker();
+    expect(t._billingAddress.addressOne).toBe("10 Secret Lane");
+    expect(t._billingAddress.phone).toBe("+1 617-555-0199");
+
+    // 2. Switch to Customer B who has NO saved addresses -> Customer A's address & phone MUST NOT leak!
+    getCustomerAddresses.mockResolvedValueOnce({ data: [] });
+    modalOpenMock.mockReturnValueOnce({
+      onSubmit: () =>
+        Promise.resolve({
+          selectedCustomerIds: ["cust-b"],
+          selectedCustomers: [{ id: "cust-b", firstName: "Bob", lastName: "B", email: "b@example.com", phone: null, taxExempt: false }],
+        }),
+    });
+    await t._openCustomerPicker();
+    expect(t._selectedCustomerId).toBe("cust-b");
+    expect(t._billingAddress.addressOne).toBe("");
+    expect(t._billingAddress.phone).toBe("");
+    expect(t._billingAddress.name).toBe("Bob B");
+
+    // 3. New guest draft with manually typed drop-ship address -> linking a customer preserves typed address & flags notice
+    t._openCreateForm();
+    t._updateAddress("billing", { addressOne: "99 Drop Ship Blvd", townCity: "Seattle", postalCode: "98101" });
+    getCustomerAddresses.mockResolvedValueOnce({
+      data: [
+        {
+          id: "addr-c",
+          customerId: "cust-c",
+          addressType: 3,
+          isDefault: true,
+          name: "Carol C",
+          addressOne: "500 Corp Way",
+          townCity: "Miami",
+          postalCode: "33101",
+          country: "United States",
+          countryCode: "US",
+        },
+      ],
+    });
+    modalOpenMock.mockReturnValueOnce({
+      onSubmit: () =>
+        Promise.resolve({
+          selectedCustomerIds: ["cust-c"],
+          selectedCustomers: [{ id: "cust-c", firstName: "Carol", lastName: "C", email: "c@example.com", taxExempt: false }],
+        }),
+    });
+    await t._openCustomerPicker();
+    expect(t._billingAddress.addressOne).toBe("99 Drop Ship Blvd");
+    expect(t._pendingCustomerAddressApply).toBe(true);
+  });
+
+  it("P2-01: respects store defaultShippingCountry, preserves raw decimal/qty input while typing, and avoids raw customer GUID fallback", async () => {
+    vi.spyOn(storeSettings, "getStoreSettings").mockResolvedValueOnce({
+      currencyCode: "GBP",
+      currencySymbol: "£",
+      defaultShippingCountry: "GB",
+    } as never);
+
+    const target = new MerchelloDraftOrdersListElement();
+    document.body.appendChild(target);
+    await flushMicrotasks();
+
+    const t = target as unknown as {
+      _openCreateForm(): void;
+      _openCustomerPicker(): Promise<void>;
+      _handleLineQuantityInput(index: number, raw: string): void;
+      _handleLineQuantityCommit(index: number, raw: string): void;
+      _handleLinePriceInput(index: number, raw: string): void;
+      _handleLinePriceCommit(index: number, raw: string): void;
+      _billingAddress: { countryCode: string };
+      _selectedCustomerLabel: string;
+      _lineItems: Array<{ quantity: number; unitPrice: number; quantityInput?: string; unitPriceInput?: string }>;
+    };
+
+    t._openCreateForm();
+    expect(t._billingAddress.countryCode).toBe("GB");
+
+    // Mid-keystroke typing of decimals & replacing qty must not snap back
+    t._handleLineQuantityInput(0, "");
+    expect(t._lineItems[0].quantityInput).toBe("");
+    t._handleLineQuantityInput(0, "25");
+    t._handleLineQuantityCommit(0, "25");
+    expect(t._lineItems[0].quantity).toBe(25);
+
+    t._handleLinePriceInput(0, "12.");
+    expect(t._lineItems[0].unitPriceInput).toBe("12.");
+    t._handleLinePriceInput(0, "12.50");
+    t._handleLinePriceCommit(0, "12.50");
+    expect(t._lineItems[0].unitPrice).toBe(12.5);
+
+    // Zero-GUID check: missing customer details falls back to "Customer", never raw UUID
+    modalOpenMock.mockReturnValueOnce({
+      onSubmit: () =>
+        Promise.resolve({
+          selectedCustomerIds: ["550e8400-e29b-41d4-a716-446655440000"],
+          selectedCustomers: [],
+        }),
+    });
+    await t._openCustomerPicker();
+    expect(t._selectedCustomerLabel).not.toContain("550e8400");
+    expect(t._selectedCustomerLabel).toBe("Customer");
   });
 });

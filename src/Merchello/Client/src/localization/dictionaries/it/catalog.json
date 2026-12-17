@@ -669,7 +669,9 @@
     "tagsDescription": "Aggiungi tag ricercabili per organizzare i prodotti e migliorare il filtraggio.",
     "vendor": "Fornitore",
     "vendorDescription": "Produttore, marchio o fornitore utilizzato per filtri e reportistica.",
-    "vendorPlaceholder": "es. Rossi Distribuzione"
+    "vendorPlaceholder": "es. Rossi Distribuzione",
+    "mixedFilterCycleTooltip": "Misto (%0%/%1% varianti): clicca per applicare a tutte, rimuovere da tutte o mantenere misto.",
+    "failedToLoadFilters": "Impossibile caricare i filtri assegnati."
   },
   "merchelloCollections": {
     "addCollection": "Aggiungi collezione",

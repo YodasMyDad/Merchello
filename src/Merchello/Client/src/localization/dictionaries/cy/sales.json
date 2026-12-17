@@ -892,7 +892,17 @@
     "pickProducts": "Dewis Cynhyrchion",
     "addCustomLineItem": "+ Ychwanegu Eitem Bersonol",
     "catalogProductTag": "Catalog",
-    "sameAsBilling": "Yr un fath â bilio"
+    "sameAsBilling": "Yr un fath â bilio",
+    "holdInventoryCatalogRequired": "Ychwanegwch o leiaf un cynnyrch catalog i gadw stoc.",
+    "discardDraftConfirmHeadline": "Taflu newidiadau'r drafft",
+    "discardDraftConfirmMessage": "Mae gennych newidiadau heb eu cadw yn y ffurflen archeb ddrafft hon. Eu taflu?",
+    "discardDraftConfirmLabel": "Taflu newidiadau",
+    "savedAddressesAvailableNotice": "Mae gan y cwsmer hwn gyfeiriadau wedi'u cadw. Cadwyd y cyfeiriad a deipiwyd gennych.",
+    "applyCustomerSavedAddress": "Defnyddio cyfeiriad wedi'i gadw'r cwsmer",
+    "lineTotal": "Cyfanswm y Llinell",
+    "estimatedSubtotal": "Is-gyfanswm amcangyfrifedig (heb dreth)",
+    "taxCalculatedOnSaveHint": "Cyfrifir y dreth a'r cyfansymiau terfynol wrth gadw.",
+    "viewConvertedOrder": "Gweld yr archeb wedi'i throsi"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Yn ddyddiol",

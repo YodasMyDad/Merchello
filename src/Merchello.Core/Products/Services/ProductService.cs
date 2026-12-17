@@ -871,10 +871,43 @@ public class ProductService(
         };
     }
 
+    private static IQueryable<LineItem> BuildCompletedProductSalesQuery(
+        MerchelloDbContext db,
+        IStoreContext? storeContext,
+        DateTime? fromDate,
+        DateTime? toDate)
+    {
+        var query = db.LineItems
+            .AsNoTracking()
+            .Where(li => li.LineItemType == LineItemType.Product)
+            .Where(li => li.ProductId != null)
+            .Where(li => li.Order != null &&
+                         li.Order.Status == OrderStatus.Completed &&
+                         li.Order.Invoice != null &&
+                         !li.Order.Invoice.IsDeleted &&
+                         !li.Order.Invoice.IsCancelled)
+            .ApplyStoreScope(storeContext, li => li.Order!.StoreId);
+
+        // Apply date range filter on order creation date (when sale was made)
+        // Using DateCreated rather than CompletedDate as it's always set and represents when the sale occurred
+        if (fromDate.HasValue)
+        {
+            query = query.Where(li => li.Order!.DateCreated >= fromDate.Value);
+        }
+
+        if (toDate.HasValue)
+        {
+            query = query.Where(li => li.Order!.DateCreated <= toDate.Value);
+        }
+
+        return query;
+    }
+
     /// <summary>
     /// Gets product IDs ordered by popularity (total quantity sold) for a given date range.
     /// </summary>
     /// <param name="db">Database context</param>
+    /// <param name="storeContext">Active store context for multi-store sales isolation</param>
     /// <param name="validProductIds">Query of valid product IDs to filter by</param>
     /// <param name="fromDate">Start date for sales aggregation (inclusive)</param>
     /// <param name="toDate">End date for sales aggregation (inclusive)</param>
@@ -884,6 +917,7 @@ public class ProductService(
     /// <returns>List of product IDs ordered by popularity (most sold first)</returns>
     private static async Task<List<Guid>> GetProductIdsByPopularityAsync(
         MerchelloDbContext db,
+        IStoreContext? storeContext,
         IQueryable<Guid> validProductIds,
         DateTime? fromDate,
         DateTime? toDate,
@@ -891,29 +925,15 @@ public class ProductService(
         int take,
         CancellationToken cancellationToken)
     {
-        // Build line items query for completed orders with product line items
-        var lineItemsQuery = db.LineItems
-            .Where(li => li.LineItemType == LineItemType.Product)
-            .Where(li => li.ProductId != null)
-            .Where(li => validProductIds.Contains(li.ProductId!.Value))
-            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
+        var lineItemsQuery = BuildCompletedProductSalesQuery(db, storeContext, fromDate, toDate)
+            .Where(li => validProductIds.Contains(li.ProductId!.Value));
 
-        // Apply date range filter on order creation date (when sale was made)
-        // Using DateCreated rather than CompletedDate as it's always set and represents when the sale occurred
-        if (fromDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated >= fromDate.Value);
-        }
-        if (toDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated <= toDate.Value);
-        }
-
-        // Aggregate sales by ProductId and order by total quantity descending
+        // Aggregate sales by ProductId and order by total quantity descending with deterministic tie-breaker
         var popularProductIds = await lineItemsQuery
             .GroupBy(li => li.ProductId!.Value)
             .Select(g => new { ProductId = g.Key, TotalQuantity = g.Sum(li => li.Quantity) })
             .OrderByDescending(x => x.TotalQuantity)
+            .ThenBy(x => x.ProductId)
             .Skip(skip)
             .Take(take)
             .Select(x => x.ProductId)
@@ -927,26 +947,14 @@ public class ProductService(
     /// </summary>
     private static async Task<int> GetPopularProductsCountAsync(
         MerchelloDbContext db,
+        IStoreContext? storeContext,
         IQueryable<Guid> validProductIds,
         DateTime? fromDate,
         DateTime? toDate,
         CancellationToken cancellationToken)
     {
-        var lineItemsQuery = db.LineItems
-            .Where(li => li.LineItemType == LineItemType.Product)
-            .Where(li => li.ProductId != null)
-            .Where(li => validProductIds.Contains(li.ProductId!.Value))
-            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
-
-        // Using DateCreated for consistency with GetProductIdsByPopularityAsync
-        if (fromDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated >= fromDate.Value);
-        }
-        if (toDate.HasValue)
-        {
-            lineItemsQuery = lineItemsQuery.Where(li => li.Order!.DateCreated <= toDate.Value);
-        }
+        var lineItemsQuery = BuildCompletedProductSalesQuery(db, storeContext, fromDate, toDate)
+            .Where(li => validProductIds.Contains(li.ProductId!.Value));
 
         return await lineItemsQuery
             .Select(li => li.ProductId)
@@ -1494,6 +1502,7 @@ public class ProductService(
                 // Get count of products with sales
                 var totalSoldCount = await GetPopularProductsCountAsync(
                     db,
+                    storeContext,
                     validProductIds,
                     parameters.PopularityFromDate,
                     parameters.PopularityToDate,
@@ -1522,6 +1531,7 @@ public class ProductService(
                     {
                         var soldIds = await GetProductIdsByPopularityAsync(
                             db,
+                            storeContext,
                             validProductIds,
                             parameters.PopularityFromDate,
                             parameters.PopularityToDate,
@@ -1535,19 +1545,11 @@ public class ProductService(
                     var remainingTake = pageSize - orderedIds.Count;
                     if (remainingTake > 0)
                     {
-                        var soldLineItemsQuery = db.LineItems
-                            .Where(li => li.LineItemType == LineItemType.Product)
-                            .Where(li => li.ProductId != null)
-                            .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
-
-                        if (parameters.PopularityFromDate.HasValue)
-                        {
-                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated >= parameters.PopularityFromDate.Value);
-                        }
-                        if (parameters.PopularityToDate.HasValue)
-                        {
-                            soldLineItemsQuery = soldLineItemsQuery.Where(li => li.Order!.DateCreated <= parameters.PopularityToDate.Value);
-                        }
+                        var soldLineItemsQuery = BuildCompletedProductSalesQuery(
+                            db,
+                            storeContext,
+                            parameters.PopularityFromDate,
+                            parameters.PopularityToDate);
 
                         var soldProductIdQuery = soldLineItemsQuery
                             .Select(li => li.ProductId!.Value)
@@ -1759,47 +1761,45 @@ public class ProductService(
             {
                 var matchingRootIdsQuery = resultQuery.Select(p => p.ProductRootId).Distinct();
 
-                var salesQuery = db.LineItems
-                    .AsNoTracking()
-                    .Where(li => li.LineItemType == LineItemType.Product)
-                    .Where(li => li.ProductId != null)
-                    .Where(li => li.Order != null && li.Order.Status == OrderStatus.Completed);
+                var salesQuery = BuildCompletedProductSalesQuery(
+                    db,
+                    storeContext,
+                    parameters.PopularityFromDate,
+                    parameters.PopularityToDate);
 
-                if (parameters.PopularityFromDate.HasValue)
-                {
-                    salesQuery = salesQuery.Where(li => li.Order!.DateCreated >= parameters.PopularityFromDate.Value);
-                }
-                if (parameters.PopularityToDate.HasValue)
-                {
-                    salesQuery = salesQuery.Where(li => li.Order!.DateCreated <= parameters.PopularityToDate.Value);
-                }
-
-                var soldByRoot = await salesQuery
+                var soldByRootQuery = salesQuery
                     .Join(
                         db.Products.AsNoTracking().Where(p => matchingRootIdsQuery.Contains(p.ProductRootId)),
                         li => li.ProductId!.Value,
                         p => p.Id,
                         (li, p) => new { p.ProductRootId, li.Quantity })
                     .GroupBy(x => x.ProductRootId)
-                    .Select(g => new { ProductRootId = g.Key, TotalSold = g.Sum(x => x.Quantity) })
-                    .OrderByDescending(x => x.TotalSold)
-                    .ToListAsync(cancellationToken);
+                    .Select(g => new { ProductRootId = g.Key, TotalSold = g.Sum(x => x.Quantity) });
 
+                var totalSoldRoots = await soldByRootQuery.CountAsync(cancellationToken);
                 var skip = pageIndex * pageSize;
-                var pageRootIds = soldByRoot
-                    .Skip(skip)
-                    .Take(pageSize)
-                    .Select(x => x.ProductRootId)
-                    .ToList();
+
+                List<Guid> pageRootIds = [];
+                if (skip < totalSoldRoots)
+                {
+                    pageRootIds = await soldByRootQuery
+                        .OrderByDescending(x => x.TotalSold)
+                        .ThenBy(x => x.ProductRootId)
+                        .Skip(skip)
+                        .Take(pageSize)
+                        .Select(x => x.ProductRootId)
+                        .ToListAsync(cancellationToken);
+                }
 
                 var remainingTake = pageSize - pageRootIds.Count;
                 if (remainingTake > 0)
                 {
-                    var soldRootIdSet = soldByRoot.Select(x => x.ProductRootId).ToHashSet();
-                    var unsoldSkip = Math.Max(0, skip - soldByRoot.Count);
+                    var soldRootIdsQuery = soldByRootQuery.Select(x => x.ProductRootId);
+                    var unsoldSkip = Math.Max(0, skip - totalSoldRoots);
                     var unsoldRootIds = await resultQuery
-                        .Where(p => !soldRootIdSet.Contains(p.ProductRootId))
+                        .Where(p => !soldRootIdsQuery.Contains(p.ProductRootId))
                         .OrderBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.ProductRootId)
                         .Skip(unsoldSkip)
                         .Take(remainingTake)
                         .Select(p => p.ProductRootId)

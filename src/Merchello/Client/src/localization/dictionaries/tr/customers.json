@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP protokolü",
     "marketingSourceMerge": "Müşteri birleştirme",
     "marketingSourceGdprErasure": "GDPR silme",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Kayıtlı adresler yüklenemedi.",
+    "addressSavedHeadline": "Adres kaydedildi",
+    "addressAddedMessage": "Kayıtlı adres eklendi.",
+    "addressUpdatedMessage": "Kayıtlı adres güncellendi.",
+    "addressDefaultUpdatedMessage": "Varsayılan adres güncellendi.",
+    "addressDeletedHeadline": "Adres silindi",
+    "addressDeletedMessage": "Kayıtlı adres kaldırıldı.",
+    "unsavedAddressConfirmHeadline": "Kaydedilmemiş adres değişiklikleri",
+    "unsavedAddressConfirmMessage": "Satır içi adres formunda kaydedilmemiş düzenlemeleriniz var. Vazgeçip devam edilsin mi?",
+    "unsavedAddressDiscardContinue": "Adresten vazgeç ve devam et",
+    "addressRequiredFieldsNoPostalError": "Ad, açık adres, şehir ve ülke zorunludur."
   }
 }

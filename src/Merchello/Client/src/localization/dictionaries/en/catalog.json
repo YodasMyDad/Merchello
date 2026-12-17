@@ -669,7 +669,9 @@
     "tagsDescription": "Add searchable tags to organise products and power filtering.",
     "vendor": "Vendor",
     "vendorDescription": "Manufacturer, brand, or supplier used for filtering and reporting.",
-    "vendorPlaceholder": "e.g., Acme Goods"
+    "vendorPlaceholder": "e.g., Acme Goods",
+    "mixedFilterCycleTooltip": "Mixed (%0%/%1% variants): click to apply to all, remove from all, or keep mixed.",
+    "failedToLoadFilters": "Failed to load assigned filters."
   },
   "merchelloCollections": {
     "addCollection": "Add collection",

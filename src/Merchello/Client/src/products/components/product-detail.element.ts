@@ -185,6 +185,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _filterVariantCounts: Record<string, number> = {};
   @state() private _pendingAddFilterIds: string[] = [];
   @state() private _pendingRemoveFilterIds: string[] = [];
+  @state() private _filtersLoadError: string | null = null;
 
   // Shipping exclusions state
   @state() private _shippingOptions: ShippingOptionExclusionDto[] = [];
@@ -226,6 +227,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #assignedFiltersRequestId = 0;
 
   #optionSorter = new UmbSorterController<ProductOptionDto>(this, {
     getUniqueOfElement: (el) => el.getAttribute("data-option-id") ?? "",
@@ -282,7 +284,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               this._variantFormData = { ...product.variants[0] };
             }
             // Load filters for both single-variant and multi-variant products
-            this._loadAssignedFilters();
+            void this._loadAssignedFilters();
             // Load element property values from product
             if (product.elementProperties) {
               this._elementPropertyValues = { ...product.elementProperties };
@@ -505,9 +507,6 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         if (!this.#isConnected) return;
       }
 
-      // Load assigned filters for existing product
-      await this._loadAssignedFilters();
-
     } catch {
       // Component will still function but with limited options
     }
@@ -519,13 +518,22 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
    */
   private async _loadAssignedFilters(): Promise<void> {
     if (!this._product || this.#workspaceContext?.isNew) return;
+    const requestId = ++this.#assignedFiltersRequestId;
+    this._filtersLoadError = null;
 
     if (this._isSingleVariant()) {
       const variantId = this._product.variants[0]?.id;
       if (!variantId) return;
 
-      const { data } = await MerchelloApi.getFiltersForProduct(variantId);
-      if (!this.#isConnected) return;
+      const { data, error } = await MerchelloApi.getFiltersForProduct(variantId);
+      if (!this.#isConnected || requestId !== this.#assignedFiltersRequestId) return;
+
+      if (error) {
+        this._filtersLoadError =
+          error.message ||
+          localizeTerm(this, "merchelloProducts_failedToLoadFilters", "Failed to load assigned filters.");
+        return;
+      }
 
       if (data) {
         const filterIds = data.map((f) => f.id);
@@ -538,8 +546,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    const { data } = await MerchelloApi.getProductRootFiltersSummary(this._product.id);
-    if (!this.#isConnected) return;
+    const { data, error } = await MerchelloApi.getProductRootFiltersSummary(this._product.id);
+    if (!this.#isConnected || requestId !== this.#assignedFiltersRequestId) return;
+
+    if (error) {
+      this._filtersLoadError =
+        error.message ||
+        localizeTerm(this, "merchelloProducts_failedToLoadFilters", "Failed to load assigned filters.");
+      return;
+    }
 
     if (data) {
       const counts: Record<string, number> = {};
@@ -1478,7 +1493,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     }
 
     // Save filter assignments if changed (single-variant direct or multi-variant batch delta)
-    await this._saveFilterAssignments();
+    const filtersSaved = await this._saveFilterAssignments();
+    if (!filtersSaved) {
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloProducts_failedToSaveFilters",
+        "Failed to save filters",
+      );
+      return;
+    }
 
     // Save shipping exclusions (bulk mode - applies to all variants)
     await this._saveShippingExclusions();
@@ -4186,9 +4209,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   private _renderFiltersTab(): unknown {
     const isNew = this.#workspaceContext?.isNew ?? true;
     const variantCount = this._product?.variants.length ?? 1;
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
 
     return html`
       <div class="tab-content">
+        ${this._filtersLoadError
+          ? html`
+              <div class="error-banner" role="alert">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>${this._filtersLoadError}</span>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${() => void this._loadAssignedFilters()}>
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                </uui-button>
+              </div>
+            `
+          : nothing}
         <merchello-product-filters
           .filterGroups=${this._filterGroups}
           .assignedFilterIds=${this._assignedFilterIds}
@@ -4197,6 +4236,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           .pendingAddFilterIds=${this._pendingAddFilterIds}
           .pendingRemoveFilterIds=${this._pendingRemoveFilterIds}
           .isNewProduct=${isNew}
+          ?readonly=${!canWriteCatalog}
           @filters-change=${this._handleFiltersChange}
           @batch-filters-change=${this._handleBatchFiltersChange}>
         </merchello-product-filters>
@@ -4230,13 +4270,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   /**
    * Saves filter assignments for single-variant products or batch-applies deltas across all variants.
+   * Returns false if saving fails so the caller preserves staged pending deltas and skips the success toast.
    */
-  private async _saveFilterAssignments(): Promise<void> {
-    if (!this._product || !this._hasFilterChanges()) return;
+  private async _saveFilterAssignments(): Promise<boolean> {
+    if (!this._product || !this._hasFilterChanges()) return true;
 
     if (this._isSingleVariant()) {
       const variantId = this._product.variants[0]?.id;
-      if (!variantId) return;
+      if (!variantId) return true;
 
       const { error } = await MerchelloApi.assignFiltersToProduct(variantId, this._assignedFilterIds);
 
@@ -4247,11 +4288,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             message: error.message,
           },
         });
-        return;
+        return false;
       }
 
       this._originalAssignedFilterIds = [...this._assignedFilterIds];
-      return;
+      return true;
     }
 
     const { data, error } = await MerchelloApi.batchUpdateProductRootFilters(this._product.id, {
@@ -4266,7 +4307,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           message: error.message,
         },
       });
-      return;
+      return false;
     }
 
     if (data) {
@@ -4278,6 +4319,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     }
     this._pendingAddFilterIds = [];
     this._pendingRemoveFilterIds = [];
+    return true;
   }
 
   /**

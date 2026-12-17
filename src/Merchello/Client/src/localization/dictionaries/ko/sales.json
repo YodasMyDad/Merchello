@@ -892,7 +892,17 @@
     "pickProducts": "상품 선택",
     "addCustomLineItem": "+ 사용자 지정 항목 추가",
     "catalogProductTag": "카탈로그",
-    "sameAsBilling": "청구지와 동일"
+    "sameAsBilling": "청구지와 동일",
+    "holdInventoryCatalogRequired": "재고를 임시 확보하려면 카탈로그 상품을 1개 이상 추가하세요.",
+    "discardDraftConfirmHeadline": "임시 주문 변경 사항 취소",
+    "discardDraftConfirmMessage": "이 임시 주문 양식에 저장되지 않은 변경 사항이 있습니다. 취소하시겠습니까?",
+    "discardDraftConfirmLabel": "변경 사항 취소",
+    "savedAddressesAvailableNotice": "이 고객에게 저장된 주소가 있습니다. 입력한 주소는 그대로 유지되었습니다.",
+    "applyCustomerSavedAddress": "고객의 저장된 주소 적용",
+    "lineTotal": "항목 합계",
+    "estimatedSubtotal": "예상 소계(세금 별도)",
+    "taxCalculatedOnSaveHint": "최종 세금 및 합계는 저장 시 계산됩니다.",
+    "viewConvertedOrder": "변환된 주문 보기"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "매일",

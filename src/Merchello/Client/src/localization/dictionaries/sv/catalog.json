@@ -669,7 +669,9 @@
     "tagsDescription": "Lägg till sökbara taggar för att organisera produkter och förbättra filtreringen.",
     "vendor": "Leverantör",
     "vendorDescription": "Tillverkare, varumärke eller leverantör som används för filtrering och rapportering.",
-    "vendorPlaceholder": "t.ex. Acme Goods"
+    "vendorPlaceholder": "t.ex. Acme Goods",
+    "mixedFilterCycleTooltip": "Blandat (%0%/%1% varianter): klicka för att tillämpa på alla, ta bort från alla eller behålla blandat.",
+    "failedToLoadFilters": "Det gick inte att läsa in tilldelade filter."
   },
   "merchelloCollections": {
     "addCollection": "Lägg till samling",

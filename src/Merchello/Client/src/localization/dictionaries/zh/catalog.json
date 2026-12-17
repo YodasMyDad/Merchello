@@ -669,7 +669,9 @@
     "tagsDescription": "添加可搜索的标签以整理商品并支持筛选。",
     "vendor": "供应商",
     "vendorDescription": "用于筛选和报表的制造商、品牌或供应商。",
-    "vendorPlaceholder": "例如：Acme Goods"
+    "vendorPlaceholder": "例如：Acme Goods",
+    "mixedFilterCycleTooltip": "混合（%0%/%1% 个变体）：点击以应用到全部、从全部移除或保持混合状态。",
+    "failedToLoadFilters": "加载已分配的筛选条件失败。"
   },
   "merchelloCollections": {
     "addCollection": "添加集合",

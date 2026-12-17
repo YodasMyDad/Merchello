@@ -404,6 +404,17 @@
     "marketingSourceUcp": "פרוטוקול UCP",
     "marketingSourceMerge": "מיזוג לקוחות",
     "marketingSourceGdprErasure": "מחיקת GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "טעינת הכתובות השמורות נכשלה.",
+    "addressSavedHeadline": "הכתובת נשמרה",
+    "addressAddedMessage": "כתובת שמורה נוספה.",
+    "addressUpdatedMessage": "כתובת שמורה עודכנה.",
+    "addressDefaultUpdatedMessage": "כתובת ברירת המחדל עודכנה.",
+    "addressDeletedHeadline": "הכתובת נמחקה",
+    "addressDeletedMessage": "כתובת שמורה הוסרה.",
+    "unsavedAddressConfirmHeadline": "שינויי כתובת לא שמורים",
+    "unsavedAddressConfirmMessage": "יש לך שינויים שלא נשמרו בטופס הכתובת המוטמע. לבטל אותם ולהמשיך?",
+    "unsavedAddressDiscardContinue": "בטל כתובת והמשך",
+    "addressRequiredFieldsNoPostalError": "שם, כתובת רחוב, עיר ומדינה הם שדות חובה."
   }
 }

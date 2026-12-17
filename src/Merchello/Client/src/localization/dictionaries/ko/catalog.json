@@ -669,7 +669,9 @@
     "tagsDescription": "상품을 체계적으로 정리하고 필터링을 지원할 검색 가능한 태그를 추가하세요.",
     "vendor": "공급업체",
     "vendorDescription": "필터링 및 보고서에 사용되는 제조사, 브랜드 또는 공급업체입니다.",
-    "vendorPlaceholder": "예: 한빛상사"
+    "vendorPlaceholder": "예: 한빛상사",
+    "mixedFilterCycleTooltip": "혼합(%0%/%1% 옵션): 클릭하여 모두에 적용, 모두에서 제거 또는 혼합 유지로 전환합니다.",
+    "failedToLoadFilters": "할당된 필터를 불러오지 못했습니다."
   },
   "merchelloCollections": {
     "addCollection": "컬렉션 추가",

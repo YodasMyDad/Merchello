@@ -892,7 +892,17 @@
     "pickProducts": "Ürün Seç",
     "addCustomLineItem": "+ Özel Kalem Ekle",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Fatura adresiyle aynı"
+    "sameAsBilling": "Fatura adresiyle aynı",
+    "holdInventoryCatalogRequired": "Stok ayırmak için en az bir katalog ürünü ekleyin.",
+    "discardDraftConfirmHeadline": "Taslak değişikliklerinden vazgeç",
+    "discardDraftConfirmMessage": "Bu taslak sipariş formunda kaydedilmemiş değişiklikleriniz var. Vazgeçilsin mi?",
+    "discardDraftConfirmLabel": "Değişikliklerden vazgeç",
+    "savedAddressesAvailableNotice": "Bu müşterinin kayıtlı adresleri var. Yazdığınız adres korundu.",
+    "applyCustomerSavedAddress": "Müşterinin kayıtlı adresini uygula",
+    "lineTotal": "Satır Toplamı",
+    "estimatedSubtotal": "Tahmini ara toplam (vergi hariç)",
+    "taxCalculatedOnSaveHint": "Nihai vergi ve toplamlar kaydedildiğinde hesaplanır.",
+    "viewConvertedOrder": "Dönüştürülen siparişi görüntüle"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Günlük",

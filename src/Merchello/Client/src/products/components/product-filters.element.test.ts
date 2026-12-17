@@ -20,6 +20,25 @@ const FILTER_GROUPS: ProductFilterGroupDto[] = [
   },
 ];
 
+type CheckboxLike = HTMLElement & {
+  checked: boolean;
+  indeterminate: boolean;
+  disabled?: boolean;
+};
+
+function findCheckbox(el: MerchelloProductFiltersElement, label: string): CheckboxLike {
+  const cb = el.shadowRoot?.querySelector<CheckboxLike>(`uui-checkbox[label="${label}"]`);
+  expect(cb).not.toBeNull();
+  return cb!;
+}
+
+/** Simulates a real browser checkbox interaction: mutates DOM checked/indeterminate then dispatches change. */
+function simulateCheckboxToggle(cb: CheckboxLike): void {
+  cb.checked = !cb.checked;
+  cb.indeterminate = false;
+  cb.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 describe("Phase 3: merchello-product-filters single-variant and multi-variant batch modes", () => {
   const originalAttachInternals = HTMLElement.prototype.attachInternals;
 
@@ -45,7 +64,7 @@ describe("Phase 3: merchello-product-filters single-variant and multi-variant ba
     document.body.innerHTML = "";
   });
 
-  it("emits filters-change in single-variant mode", async () => {
+  it("emits filters-change via real DOM uui-checkbox events in single-variant mode", async () => {
     const el = document.createElement("merchello-product-filters") as MerchelloProductFiltersElement;
     el.filterGroups = FILTER_GROUPS;
     el.assignedFilterIds = ["f-cotton"];
@@ -58,15 +77,15 @@ describe("Phase 3: merchello-product-filters single-variant and multi-variant ba
       events.push((e as CustomEvent<FiltersChangeDetail>).detail);
     });
 
-    (el as unknown as { _handleSingleFilterToggle(id: string, checked: boolean): void })._handleSingleFilterToggle(
-      "f-wool",
-      true,
-    );
+    const woolCb = findCheckbox(el, "Wool");
+    expect(woolCb.checked).toBe(false);
+    simulateCheckboxToggle(woolCb);
+    await el.updateComplete;
 
     expect(events).toEqual([{ filterIds: ["f-cotton", "f-wool"] }]);
   });
 
-  it("cycles mixed per-variant filters cleanly without mutating untouched mixed filters", async () => {
+  it("P1-01: keeps DOM checked/indeterminate in sync across real uui-checkbox 3-state clicks via Lit live()", async () => {
     const el = document.createElement("merchello-product-filters") as MerchelloProductFiltersElement;
     el.filterGroups = FILTER_GROUPS;
     el.variantCount = 3;
@@ -80,12 +99,6 @@ describe("Phase 3: merchello-product-filters single-variant and multi-variant ba
     document.body.appendChild(el);
     await el.updateComplete;
 
-    // Renders batch mode intro and Mixed badge for f-wool
-    const text = el.shadowRoot?.textContent ?? "";
-    expect(text).toContain("Manage Filters Across Variants");
-    expect(text).toContain("1/3 variants");
-    expect(text).toContain("Mixed");
-
     const batchEvents: BatchFiltersChangeDetail[] = [];
     el.addEventListener("batch-filters-change", (e) => {
       const detail = (e as CustomEvent<BatchFiltersChangeDetail>).detail;
@@ -94,75 +107,91 @@ describe("Phase 3: merchello-product-filters single-variant and multi-variant ba
       el.pendingRemoveFilterIds = detail.removeFilterIds;
     });
 
-    const toggle = (id: string) =>
-      (el as unknown as { _handleBatchFilterToggle(filterId: string): void })._handleBatchFilterToggle(id);
+    const cottonCb = findCheckbox(el, "Cotton");
+    const woolCb = findCheckbox(el, "Wool");
+    const linenCb = findCheckbox(el, "Linen");
 
-    // 1. Add an unassigned filter (f-linen) -> stages add only; untouched mixed f-wool stays absent from deltas
-    toggle("f-linen");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen"],
-      removeFilterIds: [],
-    });
+    // Initial DOM state: Cotton checked, Wool mixed (unchecked + indeterminate), Linen unchecked
+    expect(cottonCb.checked).toBe(true);
+    expect(cottonCb.indeterminate).toBe(false);
+    expect(woolCb.checked).toBe(false);
+    expect(woolCb.indeterminate).toBe(true);
+    expect(woolCb.getAttribute("aria-checked")).toBe("mixed");
+    expect(linenCb.checked).toBe(false);
+    expect(linenCb.indeterminate).toBe(false);
 
-    // 2. Toggle mixed filter (f-wool): Mixed -> Apply to all
-    toggle("f-wool");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen", "f-wool"],
-      removeFilterIds: [],
-    });
+    // 1. Click Linen (0/3 -> Apply to all); untouched mixed f-wool stays absent from deltas
+    simulateCheckboxToggle(linenCb);
+    await el.updateComplete;
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen"], removeFilterIds: [] });
+    expect(linenCb.checked).toBe(true);
+    expect(linenCb.indeterminate).toBe(false);
 
-    // 3. Toggle mixed filter again: Apply to all -> Remove from all
-    toggle("f-wool");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen"],
-      removeFilterIds: ["f-wool"],
-    });
+    // 2. Click Mixed Wool (Mixed -> Apply to all): even if browser flips checked false before change, live() forces checked=true!
+    woolCb.checked = false;
+    woolCb.indeterminate = false;
+    woolCb.dispatchEvent(new Event("change", { bubbles: true }));
+    await el.updateComplete;
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen", "f-wool"], removeFilterIds: [] });
+    expect(woolCb.checked).toBe(true);
+    expect(woolCb.indeterminate).toBe(false);
+    expect(woolCb.getAttribute("aria-checked")).toBe("true");
+    expect(el.shadowRoot?.textContent).toContain("Apply to all");
 
-    // 4. Toggle mixed filter a third time: Remove from all -> Restore original mixed state
-    toggle("f-wool");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen"],
-      removeFilterIds: [],
-    });
+    // 3. Click Wool again (Apply to all -> Remove from all)
+    simulateCheckboxToggle(woolCb);
+    await el.updateComplete;
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen"], removeFilterIds: ["f-wool"] });
+    expect(woolCb.checked).toBe(false);
+    expect(woolCb.indeterminate).toBe(false);
+    expect(el.shadowRoot?.textContent).toContain("Remove from all");
 
-    // 5. Toggle a fully-assigned filter (f-cotton): All -> Remove from all
-    toggle("f-cotton");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen"],
-      removeFilterIds: ["f-cotton"],
-    });
+    // 4. Click Wool third time (Remove from all -> Restored Mixed)
+    simulateCheckboxToggle(woolCb);
+    await el.updateComplete;
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen"], removeFilterIds: [] });
+    expect(woolCb.checked).toBe(false);
+    expect(woolCb.indeterminate).toBe(true);
+    expect(woolCb.getAttribute("aria-checked")).toBe("mixed");
 
-    // 6. Reset single pending filter
-    (el as unknown as { _handleResetPendingFilter(filterId: string): void })._handleResetPendingFilter("f-cotton");
-    expect(batchEvents[batchEvents.length - 1]).toEqual({
-      addFilterIds: ["f-linen"],
-      removeFilterIds: [],
-    });
+    // 5. Click Cotton (All -> Remove from all) then click real rendered Reset button
+    simulateCheckboxToggle(cottonCb);
+    await el.updateComplete;
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen"], removeFilterIds: ["f-cotton"] });
+    expect(cottonCb.checked).toBe(false);
+
+    const cottonRow = cottonCb.closest(".filter-checkbox-item--multi");
+    const resetBtn = cottonRow?.querySelector<HTMLElement & { click(): void | Promise<void> }>("uui-button[label='Reset']");
+    expect(resetBtn).not.toBeNull();
+    await resetBtn!.click();
+    await el.updateComplete;
+
+    expect(batchEvents[batchEvents.length - 1]).toEqual({ addFilterIds: ["f-linen"], removeFilterIds: [] });
+    expect(cottonCb.checked).toBe(true);
+    expect(cottonCb.indeterminate).toBe(false);
   });
 
-  it("exposes checked/indeterminate state accurately for all, mixed, none, and pending actions", () => {
+  it("P2-02: disables checkboxes, hides Reset buttons, and blocks change events when readonly is true", async () => {
     const el = document.createElement("merchello-product-filters") as MerchelloProductFiltersElement;
-    el.variantCount = 4;
-    el.filterVariantCounts = { all: 4, mixed: 2 };
-    el.pendingAddFilterIds = ["adding"];
-    el.pendingRemoveFilterIds = ["removing"];
+    el.filterGroups = FILTER_GROUPS;
+    el.variantCount = 3;
+    el.filterVariantCounts = { "f-cotton": 3, "f-wool": 1 };
+    el.pendingAddFilterIds = ["f-linen"];
+    el.readonly = true;
+    document.body.appendChild(el);
+    await el.updateComplete;
 
-    const inspect = (id: string) =>
-      (
-        el as unknown as {
-          _getEffectiveMultiVariantState(filterId: string): {
-            checked: boolean;
-            indeterminate: boolean;
-            assignedCount: number;
-            pendingAction: "add" | "remove" | null;
-          };
-        }
-      )._getEffectiveMultiVariantState(id);
+    const events: BatchFiltersChangeDetail[] = [];
+    el.addEventListener("batch-filters-change", (e) => {
+      events.push((e as CustomEvent<BatchFiltersChangeDetail>).detail);
+    });
 
-    expect(inspect("all")).toEqual({ checked: true, indeterminate: false, assignedCount: 4, pendingAction: null });
-    expect(inspect("mixed")).toEqual({ checked: true, indeterminate: true, assignedCount: 2, pendingAction: null });
-    expect(inspect("none")).toEqual({ checked: false, indeterminate: false, assignedCount: 0, pendingAction: null });
-    expect(inspect("adding")).toEqual({ checked: true, indeterminate: false, assignedCount: 0, pendingAction: "add" });
-    expect(inspect("removing")).toEqual({ checked: false, indeterminate: false, assignedCount: 0, pendingAction: "remove" });
+    const woolCb = findCheckbox(el, "Wool");
+    expect(woolCb.hasAttribute("disabled")).toBe(true);
+    expect(el.shadowRoot?.querySelector("uui-button[label='Reset']")).toBeNull();
+
+    simulateCheckboxToggle(woolCb);
+    await el.updateComplete;
+    expect(events).toHaveLength(0);
   });
 });

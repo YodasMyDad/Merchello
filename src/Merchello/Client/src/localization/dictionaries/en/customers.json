@@ -404,6 +404,17 @@
     "marketingSourceUcp": "UCP protocol",
     "marketingSourceMerge": "Customer merge",
     "marketingSourceGdprErasure": "GDPR erasure",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Failed to load saved addresses.",
+    "addressSavedHeadline": "Address saved",
+    "addressAddedMessage": "Saved address added.",
+    "addressUpdatedMessage": "Saved address updated.",
+    "addressDefaultUpdatedMessage": "Default address updated.",
+    "addressDeletedHeadline": "Address deleted",
+    "addressDeletedMessage": "Saved address removed.",
+    "unsavedAddressConfirmHeadline": "Unsaved address changes",
+    "unsavedAddressConfirmMessage": "You have unsaved edits in the inline address form. Discard them and continue?",
+    "unsavedAddressDiscardContinue": "Discard address & continue",
+    "addressRequiredFieldsNoPostalError": "Name, street address, town/city, and country are required."
   }
 }

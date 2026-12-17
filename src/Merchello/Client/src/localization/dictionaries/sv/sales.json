@@ -892,7 +892,17 @@
     "pickProducts": "Välj produkter",
     "addCustomLineItem": "+ Lägg till egen rad",
     "catalogProductTag": "Katalog",
-    "sameAsBilling": "Samma som fakturering"
+    "sameAsBilling": "Samma som fakturering",
+    "holdInventoryCatalogRequired": "Lägg till minst en katalogprodukt för att reservera lager.",
+    "discardDraftConfirmHeadline": "Ignorera utkaständringar",
+    "discardDraftConfirmMessage": "Du har osparade ändringar i detta orderutkastformulär. Ignorera dem?",
+    "discardDraftConfirmLabel": "Ignorera ändringar",
+    "savedAddressesAvailableNotice": "Denna kund har sparade adresser. Din inmatade adress behölls.",
+    "applyCustomerSavedAddress": "Använd kundens sparade adress",
+    "lineTotal": "Radsumma",
+    "estimatedSubtotal": "Beräknad delsumma (exkl. moms)",
+    "taxCalculatedOnSaveHint": "Slutlig moms och totalsummor beräknas när du sparar.",
+    "viewConvertedOrder": "Visa konverterad beställning"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagligen",

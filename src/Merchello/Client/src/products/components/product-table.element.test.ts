@@ -18,6 +18,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
     html: renderTemplate,
     css: (..._args: unknown[]) => "",
     nothing: null,
+    live: (value: unknown) => value,
     customElement: (tagName: string) => (target: CustomElementConstructor) => {
       if (!customElements.get(tagName)) {
         customElements.define(tagName, target);
@@ -47,6 +48,10 @@ vi.mock("@shared/utils/navigation.js", () => ({
 
 vi.mock("@shared/styles/badge.styles.js", () => ({
   badgeStyles: "",
+}));
+
+vi.mock("@shared/styles/table.styles.js", () => ({
+  merchelloTableStyles: "",
 }));
 
 vi.mock("@shared/components/warning-popover.element.js", () => ({}));

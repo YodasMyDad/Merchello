@@ -109,10 +109,12 @@ describe("customer edit modal", () => {
     getSubscriptionsMock.mockReset();
     getGiftCardsMock.mockReset();
     getConfiguredLanguagesMock.mockResolvedValue({
-      data: [
-        { isoCode: "en-GB", cultureName: "English (United Kingdom)", isDefault: true },
-        { isoCode: "fr-FR", cultureName: "French (France)", isDefault: false },
-      ],
+      data: {
+        languages: [
+          { isoCode: "en-GB", cultureName: "English (United Kingdom)", isDefault: true, isMandatory: true },
+          { isoCode: "fr-FR", cultureName: "French (France)", isDefault: false, isMandatory: false },
+        ],
+      },
     });
     getLocalityCountriesMock.mockResolvedValue({
       data: [
@@ -284,10 +286,10 @@ describe("customer edit modal", () => {
     expect(elLegacy.shadowRoot?.querySelector(".marketing-audit-meta")).toBeNull();
   });
 
-  it("Phase 3: loads preferredCulture, submits updates, and sends clearPreferredCulture when reset to store default", async () => {
+  it("Phase 3 (P1-08): renders configured languages in uui-select and sends clearPreferredCulture when reset to store default", async () => {
     getCustomerAddressesMock.mockResolvedValue({ data: [] });
     updateCustomerMock.mockResolvedValue({
-      data: { id: "cust-culture", email: "culture@example.com", preferredCulture: "fr-FR" },
+      data: { id: "cust-culture", email: "culture@example.com", preferredCulture: null },
     });
 
     const el = new MerchelloCustomerEditModalElement();
@@ -319,14 +321,20 @@ describe("customer edit modal", () => {
     await new Promise((r) => setTimeout(r, 0));
     await el.updateComplete;
 
-    const access = el as unknown as {
-      _preferredCulture: string;
-      _handleSave(): Promise<void>;
-    };
-    expect(access._preferredCulture).toBe("fr-FR");
+    // Must render <uui-select>, NOT <uui-input> fallback!
+    const cultureSelect = el.shadowRoot?.querySelector<
+      HTMLElement & { value: string; options: Array<{ value: string; name: string; selected?: boolean }> }
+    >("uui-select#customer-preferred-culture");
+    expect(cultureSelect).not.toBeNull();
+    expect(cultureSelect!.options.map((o) => o.value)).toEqual(["", "en-GB", "fr-FR"]);
+    expect(cultureSelect!.options.find((o) => o.value === "fr-FR")?.selected).toBe(true);
 
-    // Clear preferred culture back to store default
-    access._preferredCulture = "";
+    // Change via real DOM event back to Store default ("")
+    cultureSelect!.value = "";
+    cultureSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+    await el.updateComplete;
+
+    const access = el as unknown as { _handleSave(): Promise<void> };
     await access._handleSave();
 
     expect(updateCustomerMock).toHaveBeenCalledWith(
@@ -335,6 +343,128 @@ describe("customer edit modal", () => {
         clearPreferredCulture: true,
       }),
     );
+  });
+
+  it("Phase 3 (P1-05, P1-08 & P3-02): isolates inline address editor outside outer form, sends empty strings on update clear, shows inline errors, and renders label + address type + full country", async () => {
+    const usAddress = {
+      id: "addr-us",
+      customerId: "cust-addr-fix",
+      label: "US HQ",
+      addressType: 1,
+      addressTypeLabel: "Billing",
+      isDefault: false,
+      name: "Sam Buyer",
+      company: "Acme Corp",
+      addressOne: "100 Main St",
+      addressTwo: "Floor 4",
+      townCity: "New York",
+      countyState: "New York",
+      regionCode: "NY",
+      postalCode: "10001",
+      country: "United States",
+      countryCode: "US",
+      phone: "+1 212 555 0100",
+      dateCreated: "2026-01-01T00:00:00Z",
+      dateUpdated: "2026-01-01T00:00:00Z",
+    };
+
+    getCustomerAddressesMock.mockResolvedValue({ data: [usAddress] });
+    getLocalityRegionsMock.mockImplementation(async (code: string) =>
+      code === "US" ? { data: [{ regionCode: "NY", name: "New York" }] } : { data: [] },
+    );
+    updateCustomerAddressMock.mockResolvedValue({ data: { ...usAddress, countryCode: "GB", country: "United Kingdom", company: "", countyState: null, regionCode: null } });
+
+    const el = new MerchelloCustomerEditModalElement();
+    el.data = {
+      customer: {
+        id: "cust-addr-fix",
+        email: "sam@example.com",
+        firstName: "Sam",
+        lastName: "Buyer",
+        phone: null,
+        notes: null,
+        preferredCulture: null,
+        taxExempt: false,
+        taxExemptionNumber: null,
+        memberKey: null,
+        dateCreated: "2026-01-01T00:00:00Z",
+        orderCount: 0,
+        tags: [],
+        isFlagged: false,
+        acceptsMarketing: false,
+        hasAccountTerms: false,
+        paymentTermsDays: null,
+        creditLimit: null,
+      },
+    };
+
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // P3-02: Card shows both custom label AND address-type tag, plus full country name (not "US")
+    const cardHeader = el.shadowRoot?.querySelector(".address-card-header")?.textContent ?? "";
+    expect(cardHeader).toContain("US HQ");
+    expect(cardHeader).toContain("Billing");
+    const cardLines = el.shadowRoot?.querySelector(".address-lines")?.textContent ?? "";
+    expect(cardLines).toContain("United States");
+
+    // P1-08: Saved addresses box is OUTSIDE <form id="MerchelloCustomerEditForm">
+    const form = el.shadowRoot?.querySelector("form#MerchelloCustomerEditForm");
+    expect(form).not.toBeNull();
+    expect(form!.querySelector(".address-list")).toBeNull();
+
+    // Open edit form on US address
+    const editBtn = Array.from(el.shadowRoot?.querySelectorAll(".address-card-actions uui-button") ?? []).find((b) =>
+      b.textContent?.includes("Edit"),
+    ) as HTMLElement;
+    editBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Add address button is disabled while inline editor is open
+    const addBtn = el.shadowRoot?.querySelector<HTMLElement>(".address-box-toolbar uui-button");
+    expect(addBtn?.hasAttribute("disabled")).toBe(true);
+
+    // P1-05: Clear company & phone and change country US -> GB, then press Enter inside address editor
+    const access = el as unknown as {
+      _handleAddressCountryChange(code: string): void;
+      _updateAddressForm(patch: Record<string, unknown>): void;
+    };
+    access._handleAddressCountryChange("GB");
+    access._updateAddressForm({ company: "", phone: "", addressTwo: "", postalCode: "SW1A 1AA" });
+    await el.updateComplete;
+
+    const line1Input = el.shadowRoot?.querySelector<HTMLElement>("#addr-line1");
+    expect(line1Input).not.toBeNull();
+    line1Input!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+
+    // Enter saved the inline address and NEVER submitted outer customer update
+    expect(updateCustomerMock).not.toHaveBeenCalled();
+    expect(updateCustomerAddressMock).toHaveBeenCalledWith(
+      "cust-addr-fix",
+      "addr-us",
+      expect.objectContaining({
+        company: "",
+        phone: "",
+        addressTwo: "",
+        countyState: "",
+        regionCode: "",
+        countryCode: "GB",
+        country: "United Kingdom",
+      }),
+    );
+
+    // P1-08: Address load failure shows inline retryable error (never "No saved addresses recorded")
+    getCustomerAddressesMock.mockResolvedValueOnce({ error: { message: "Addresses unavailable" } });
+    await (el as unknown as { _loadAddresses(): Promise<void> })._loadAddresses();
+    await el.updateComplete;
+
+    const boxText = el.shadowRoot?.textContent ?? "";
+    expect(boxText).toContain("Addresses unavailable");
+    expect(boxText).not.toContain("No saved addresses recorded");
   });
 
   it("Phase 3: creates, edits, sets default, and deletes saved customer addresses", async () => {

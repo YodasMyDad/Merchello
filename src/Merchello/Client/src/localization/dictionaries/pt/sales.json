@@ -892,7 +892,17 @@
     "pickProducts": "Escolher produtos",
     "addCustomLineItem": "+ Adicionar item personalizado",
     "catalogProductTag": "Catálogo",
-    "sameAsBilling": "Igual à faturação"
+    "sameAsBilling": "Igual à faturação",
+    "holdInventoryCatalogRequired": "Adicione pelo menos um produto do catálogo para reservar stock.",
+    "discardDraftConfirmHeadline": "Descartar alterações do rascunho",
+    "discardDraftConfirmMessage": "Tem alterações por guardar neste formulário de rascunho de encomenda. Descartá-las?",
+    "discardDraftConfirmLabel": "Descartar alterações",
+    "savedAddressesAvailableNotice": "Este cliente tem endereços guardados. O endereço introduzido foi mantido.",
+    "applyCustomerSavedAddress": "Aplicar endereço guardado do cliente",
+    "lineTotal": "Total da linha",
+    "estimatedSubtotal": "Subtotal estimado (sem impostos)",
+    "taxCalculatedOnSaveHint": "Impostos e totais finais são calculados ao guardar.",
+    "viewConvertedOrder": "Ver encomenda convertida"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Diária",

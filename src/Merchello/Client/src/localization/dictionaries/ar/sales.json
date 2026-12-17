@@ -892,7 +892,17 @@
     "pickProducts": "اختيار المنتجات",
     "addCustomLineItem": "+ إضافة عنصر مخصص",
     "catalogProductTag": "الكتالوج",
-    "sameAsBilling": "مطابق لعنوان الفوترة"
+    "sameAsBilling": "مطابق لعنوان الفوترة",
+    "holdInventoryCatalogRequired": "أضف منتجاً واحداً على الأقل من الكتالوج لحجز المخزون.",
+    "discardDraftConfirmHeadline": "تجاهل تغييرات المسودة",
+    "discardDraftConfirmMessage": "لديك تغييرات غير محفوظة في نموذج مسودة الطلب هذا. هل تريد تجاهلها؟",
+    "discardDraftConfirmLabel": "تجاهل التغييرات",
+    "savedAddressesAvailableNotice": "يمتلك هذا العميل عناوين محفوظة. تم الاحتفاظ بالعنوان الذي أدخلته.",
+    "applyCustomerSavedAddress": "تطبيق العنوان المحفوظ للعميل",
+    "lineTotal": "إجمالي البند",
+    "estimatedSubtotal": "المجموع الفرعي التقديري (بدون الضريبة)",
+    "taxCalculatedOnSaveHint": "تُحسب الضريبة والإجماليات النهائية عند الحفظ.",
+    "viewConvertedOrder": "عرض الطلب المحوّل"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "يومياً",

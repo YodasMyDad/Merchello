@@ -404,6 +404,17 @@
     "marketingSourceUcp": "Протокол UCP",
     "marketingSourceMerge": "Объединение клиентов",
     "marketingSourceGdprErasure": "Удаление по GDPR",
-    "marketingSourceApi": "API"
+    "marketingSourceApi": "API",
+    "failedToLoadAddresses": "Не удалось загрузить сохранённые адреса.",
+    "addressSavedHeadline": "Адрес сохранён",
+    "addressAddedMessage": "Сохранённый адрес добавлен.",
+    "addressUpdatedMessage": "Сохранённый адрес обновлён.",
+    "addressDefaultUpdatedMessage": "Адрес по умолчанию обновлён.",
+    "addressDeletedHeadline": "Адрес удалён",
+    "addressDeletedMessage": "Сохранённый адрес удалён.",
+    "unsavedAddressConfirmHeadline": "Несохранённые изменения адреса",
+    "unsavedAddressConfirmMessage": "Во встроенной форме адреса есть несохранённые изменения. Отменить их и продолжить?",
+    "unsavedAddressDiscardContinue": "Отменить адрес и продолжить",
+    "addressRequiredFieldsNoPostalError": "Имя, улица, город и страна обязательны для заполнения."
   }
 }
