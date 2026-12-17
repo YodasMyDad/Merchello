@@ -309,6 +309,12 @@ public static class StorefrontSiteHelper
         }
 
         var scheme = string.IsNullOrWhiteSpace(request.Scheme) ? "https" : request.Scheme;
-        return $"{scheme}://{request.Host.ToUriComponent()}{trimmed}";
+        var pathBase = request.PathBase.HasValue ? request.PathBase.ToUriComponent().TrimEnd('/') : string.Empty;
+        var effectivePath = !string.IsNullOrEmpty(pathBase) &&
+                            !trimmed.Equals(pathBase, StringComparison.OrdinalIgnoreCase) &&
+                            !trimmed.StartsWith(pathBase + "/", StringComparison.OrdinalIgnoreCase)
+            ? $"{pathBase}{trimmed}"
+            : trimmed;
+        return $"{scheme}://{request.Host.ToUriComponent()}{effectivePath}";
     }
 }

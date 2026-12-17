@@ -297,6 +297,119 @@ public class StorefrontContextService(
         }, ct);
     }
 
+    public async Task<Dictionary<Guid, ProductLocationAvailability>> GetProductsAvailabilityAsync(
+        IReadOnlyCollection<Product> products,
+        int quantity = 1,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductLocationAvailability>(products.Count);
+        if (products.Count == 0)
+        {
+            return results;
+        }
+
+        var location = await GetShippingLocationAsync(ct);
+        var countryCode = location.CountryCode;
+        var regionCode = location.RegionCode;
+        var providerCapabilities = await GetEnabledProviderCapabilitiesAsync(ct);
+        var allowedWarehouseIds = await GetAllowedWarehouseIdsAsync(ct);
+        var showStockLevels = await GetShowStockLevelsAsync(ct);
+        string? cachedCountryName = null;
+
+        foreach (var product in products)
+        {
+            if (product == null || results.ContainsKey(product.Id))
+            {
+                continue;
+            }
+
+            var canShipToLocation = CanShipToLocation(product, countryCode, regionCode, providerCapabilities, allowedWarehouseIds);
+            if (!canShipToLocation)
+            {
+                if (cachedCountryName == null)
+                {
+                    var countries = await localityCatalog.GetCountriesAsync(ct);
+                    var country = countries.FirstOrDefault(c => c.Code.Equals(countryCode, StringComparison.OrdinalIgnoreCase));
+                    cachedCountryName = country?.Name ?? countryCode;
+                }
+
+                results[product.Id] = new ProductLocationAvailability(
+                    CanShipToLocation: false,
+                    HasStock: false,
+                    AvailableStock: 0,
+                    StatusMessage: $"Not available in {cachedCountryName}",
+                    ShowStockLevels: showStockLevels);
+                continue;
+            }
+
+            var availableStock = await GetAvailableStockForLocationInternalAsync(
+                product,
+                countryCode,
+                regionCode,
+                providerCapabilities,
+                allowedWarehouseIds,
+                ct);
+            var hasUnlimitedStock = availableStock == int.MaxValue;
+            var hasImmediateStock = hasUnlimitedStock || availableStock >= quantity;
+            var isBackorder = false;
+            var hasStock = hasImmediateStock;
+
+            if (!hasImmediateStock && HasBackorderCapacityForLocation(product, countryCode, regionCode, quantity, providerCapabilities, allowedWarehouseIds))
+            {
+                hasStock = true;
+                isBackorder = true;
+            }
+
+            var isPreOrder = product.IsPreOrder;
+            var expectedReleaseUtc = product.ExpectedReleaseDateUtc;
+            var formattedRelease = expectedReleaseUtc.HasValue
+                ? expectedReleaseUtc.Value.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)
+                : null;
+
+            string statusMessage;
+            if (isPreOrder && hasStock)
+            {
+                statusMessage = formattedRelease != null
+                    ? $"Pre-Order — Expected {formattedRelease}"
+                    : "Pre-Order";
+            }
+            else if (isBackorder)
+            {
+                statusMessage = formattedRelease != null
+                    ? $"Backorder — Expected {formattedRelease}"
+                    : "Available on Backorder";
+            }
+            else if (hasUnlimitedStock)
+            {
+                statusMessage = "In Stock";
+            }
+            else if (availableStock <= 0)
+            {
+                statusMessage = "Out of Stock";
+            }
+            else if (availableStock < quantity)
+            {
+                statusMessage = $"Only {availableStock} available";
+            }
+            else
+            {
+                statusMessage = "In Stock";
+            }
+
+            results[product.Id] = new ProductLocationAvailability(
+                CanShipToLocation: true,
+                HasStock: hasStock,
+                AvailableStock: hasUnlimitedStock ? 0 : availableStock,
+                StatusMessage: statusMessage,
+                ShowStockLevels: showStockLevels,
+                IsBackorder: isBackorder,
+                IsPreOrder: isPreOrder,
+                ExpectedReleaseDateUtc: expectedReleaseUtc);
+        }
+
+        return results;
+    }
+
     public async Task<ProductLocationAvailability> GetProductAvailabilityForLocationAsync(
         ProductAvailabilityParameters parameters,
         CancellationToken ct = default)

@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Ret venligst 1 fejl i formularen, før du fortsætter.",
   "checkout.fixFormErrorsPlural": "Ret venligst {0} fejl i formularen, før du fortsætter.",
   "checkout.completeRequiredFields": "Udfyld venligst alle påkrævede felter.",
+  "checkout.fieldRequired": "{0} er påkrævet.",
+  "checkout.fieldInvalid": "{0} er ugyldig.",
   "checkout.processingYourOrder": "Behandler din ordre...",
   "checkout.saveAddressesError": "Kunne ikke gemme adresser.",
   "checkout.saveShippingError": "Kunne ikke gemme leveringsvalg.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Bekræftelse af betalingsmetode mislykkedes. Prøv igen.",
   "account.customVaultProviderNotice": "Følg instruktionerne fra din betalingsudbyder for at fuldføre opsætningen.",
   "account.removeDefaultPaymentMethodWarning": "Dette er din standardbetalingsmetode. En anden gemt metode bliver din standard, hvis en er tilgængelig.",
-  "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne udbyder. Fjernelse af denne metode kan påvirke kommende fornyelser."
+  "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne udbyder. Fjernelse af denne metode kan påvirke kommende fornyelser.",
+  "cart.loadError": "Kunne ikke indlæse din kurv lige nu.",
+  "cart.loadNetworkError": "Netværksfejl ved indlæsning af din kurv."
 }

@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Vă rugăm să remediați 1 eroare din formular înainte de a continua.",
   "checkout.fixFormErrorsPlural": "Vă rugăm să remediați {0} erori din formular înainte de a continua.",
   "checkout.completeRequiredFields": "Vă rugăm să completați toate câmpurile obligatorii.",
+  "checkout.fieldRequired": "{0} este obligatoriu.",
+  "checkout.fieldInvalid": "{0} nu este valid.",
   "checkout.processingYourOrder": "Se procesează comanda dvs...",
   "checkout.saveAddressesError": "Nu s-au putut salva adresele.",
   "checkout.saveShippingError": "Nu s-au putut salva selecțiile de livrare.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Verificarea metodei de plată a eșuat. Te rugăm să încerci din nou.",
   "account.customVaultProviderNotice": "Urmează instrucțiunile furnizorului de plăți pentru a finaliza configurarea.",
   "account.removeDefaultPaymentMethodWarning": "Aceasta este metoda ta de plată implicită. O altă metodă salvată va deveni implicită, dacă este disponibilă.",
-  "account.removePaymentMethodSubscriptionWarning": "Ai abonamente active la acest furnizor. Eliminarea acestei metode poate afecta reînnoirile viitoare."
+  "account.removePaymentMethodSubscriptionWarning": "Ai abonamente active la acest furnizor. Eliminarea acestei metode poate afecta reînnoirile viitoare.",
+  "cart.loadError": "Nu s-a putut încărca coșul în acest moment.",
+  "cart.loadNetworkError": "Eroare de rețea la încărcarea coșului."
 }

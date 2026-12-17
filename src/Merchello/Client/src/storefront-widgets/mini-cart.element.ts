@@ -3,11 +3,13 @@ import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
-  buildStorefrontHeaders,
+  buildRequestInit,
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
+  fetchWidgetLocalization,
   formatCurrencyFallback,
+  formatCustomPropertyKey,
   formatCustomPropertyValue,
   formatWidgetString,
   getMonogram,
@@ -120,6 +122,8 @@ export class MerchelloMiniCartElement extends LitElement {
   @state() private _basket: MiniCartBasket = { items: [], appliedDiscounts: [], itemCount: 0, isEmpty: true };
   @state() private _discountCode = "";
   @state() private _message = "";
+  @state() private _messageType: "info" | "success" | "error" = "info";
+  @state() private _loadError = "";
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
@@ -248,8 +252,8 @@ export class MerchelloMiniCartElement extends LitElement {
     }
   };
 
-  private _buildHeaders(extra?: Record<string, string>): Record<string, string> | undefined {
-    return buildStorefrontHeaders(resolveStoreKey(this.storeKey), extra);
+  private _requestInit(init: RequestInit = {}): RequestInit {
+    return buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, init);
   }
 
   private _checkoutApiUrl(path: string): string {
@@ -279,45 +283,17 @@ export class MerchelloMiniCartElement extends LitElement {
     }
 
     this._loadedLocalizationCulture = targetCulture;
-    const base = this.apiBase.replace(/\/+$/, "");
-    const query = targetCulture ? `?culture=${encodeURIComponent(targetCulture)}` : "";
-    const url = `${base}/localization${query}`;
-    const headers = this._buildHeaders();
 
     const loadTask = (async () => {
-      try {
-        const res = await fetch(url, {
-          credentials: this.credentials,
-          ...(headers ? { headers } : {}),
-        });
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => null)) as {
-          culture?: unknown;
-          direction?: unknown;
-          isRtl?: unknown;
-          strings?: unknown;
-        } | null;
-        if (
-          data &&
-          typeof data === "object" &&
-          data.strings &&
-          typeof data.strings === "object" &&
-          !Array.isArray(data.strings)
-        ) {
-          this._strings = data.strings as Record<string, string>;
-          const explicitDir =
-            typeof data.direction === "string"
-              ? data.direction
-              : data.isRtl === true
-                ? "rtl"
-                : data.isRtl === false
-                  ? "ltr"
-                  : undefined;
-          const resolvedCulture = typeof data.culture === "string" ? data.culture : targetCulture;
-          this._dir = resolveWidgetDirection(resolvedCulture, explicitDir);
-        }
-      } catch {
-        // Gracefully fall back to built-in English strings when /localization is unavailable
+      const result = await fetchWidgetLocalization(
+        this.apiBase,
+        this.culture,
+        resolveStoreKey(this.storeKey),
+        this.credentials,
+      );
+      if (result) {
+        this._strings = result.strings;
+        this._dir = result.direction;
       }
     })();
 
@@ -396,79 +372,83 @@ export class MerchelloMiniCartElement extends LitElement {
     this._refreshAbortController = controller;
 
     this._loading = true;
+    this._loadError = "";
     try {
-      const headers = this._buildHeaders();
       const [, res] = await Promise.all([
         this._ensureLocalizationLoaded(),
-        fetch(`${this.apiBase.replace(/\/+$/, "")}/basket`, {
-          credentials: this.credentials,
-          signal: controller.signal,
-          ...(headers ? { headers } : {}),
-        }),
+        fetch(
+          `${this.apiBase.replace(/\/+$/, "")}/basket`,
+          this._requestInit({ signal: controller.signal }),
+        ),
       ]);
       if (requestId !== this._refreshRequestId || controller.signal.aborted) {
         return;
       }
-      if (res.ok) {
-        const data = (await res.json()) as {
-          items?: MiniCartItem[];
-          lineItems?: MiniCartItem[];
-          appliedDiscounts?: MiniCartAppliedDiscount[];
-          itemCount?: number;
-          subTotal?: number;
-          displaySubTotal?: number;
-          taxInclusiveDisplaySubTotal?: number;
-          displayDiscount?: number;
-          taxInclusiveDisplayDiscount?: number;
-          displayCurrencyCode?: string;
-          displayCurrencySymbol?: string;
-          currencySymbol?: string;
-          exchangeRate?: number;
-          displayPricesIncTax?: boolean;
-          taxIncludedMessage?: string | null;
-          formattedDisplaySubTotal?: string;
-          formattedTaxInclusiveDisplaySubTotal?: string;
-          formattedDisplayDiscount?: string;
-          formattedTaxInclusiveDisplayDiscount?: string;
-          formattedSubTotal?: string;
-          formattedDisplayTotal?: string;
-          formattedTotal?: string;
-          isEmpty?: boolean;
-        };
-        if (requestId !== this._refreshRequestId || controller.signal.aborted) {
-          return;
-        }
-        const rawItems = data.items ?? data.lineItems ?? [];
-        const items = rawItems.filter(isDisplayableCartItem);
-        const appliedDiscounts = Array.isArray(data.appliedDiscounts) ? data.appliedDiscounts : [];
-        const itemCount = data.itemCount ?? items.reduce((sum, i) => sum + (i.quantity || 0), 0);
-        this._basket = {
-          items,
-          appliedDiscounts,
-          itemCount,
-          subTotal: data.subTotal,
-          displaySubTotal: data.displaySubTotal,
-          taxInclusiveDisplaySubTotal: data.taxInclusiveDisplaySubTotal,
-          displayDiscount: data.displayDiscount,
-          taxInclusiveDisplayDiscount: data.taxInclusiveDisplayDiscount,
-          displayCurrencyCode: data.displayCurrencyCode,
-          displayCurrencySymbol: data.displayCurrencySymbol ?? data.currencySymbol,
-          exchangeRate: data.exchangeRate,
-          displayPricesIncTax: data.displayPricesIncTax,
-          taxIncludedMessage: data.taxIncludedMessage,
-          formattedDisplaySubTotal: data.formattedDisplaySubTotal ?? data.formattedSubTotal,
-          formattedTaxInclusiveDisplaySubTotal: data.formattedTaxInclusiveDisplaySubTotal,
-          formattedDisplayDiscount: data.formattedDisplayDiscount,
-          formattedTaxInclusiveDisplayDiscount: data.formattedTaxInclusiveDisplayDiscount,
-          formattedDisplayTotal: data.formattedDisplayTotal ?? data.formattedTotal,
-          isEmpty: data.isEmpty ?? items.length === 0,
-        };
+      if (!res.ok) {
+        this._loadError = this._t("cart.loadError", "Unable to load your basket right now.");
+        return;
       }
+      const data = (await res.json()) as {
+        items?: MiniCartItem[];
+        lineItems?: MiniCartItem[];
+        appliedDiscounts?: MiniCartAppliedDiscount[];
+        itemCount?: number;
+        subTotal?: number;
+        displaySubTotal?: number;
+        taxInclusiveDisplaySubTotal?: number;
+        displayDiscount?: number;
+        taxInclusiveDisplayDiscount?: number;
+        displayCurrencyCode?: string;
+        displayCurrencySymbol?: string;
+        currencySymbol?: string;
+        exchangeRate?: number;
+        displayPricesIncTax?: boolean;
+        taxIncludedMessage?: string | null;
+        formattedDisplaySubTotal?: string;
+        formattedTaxInclusiveDisplaySubTotal?: string;
+        formattedDisplayDiscount?: string;
+        formattedTaxInclusiveDisplayDiscount?: string;
+        formattedSubTotal?: string;
+        formattedDisplayTotal?: string;
+        formattedTotal?: string;
+        isEmpty?: boolean;
+      };
+      if (requestId !== this._refreshRequestId || controller.signal.aborted) {
+        return;
+      }
+      const rawItems = data.items ?? data.lineItems ?? [];
+      const items = rawItems.filter(isDisplayableCartItem);
+      const appliedDiscounts = Array.isArray(data.appliedDiscounts) ? data.appliedDiscounts : [];
+      const itemCount = data.itemCount ?? items.reduce((sum, i) => sum + (i.quantity || 0), 0);
+      this._basket = {
+        items,
+        appliedDiscounts,
+        itemCount,
+        subTotal: data.subTotal,
+        displaySubTotal: data.displaySubTotal,
+        taxInclusiveDisplaySubTotal: data.taxInclusiveDisplaySubTotal,
+        displayDiscount: data.displayDiscount,
+        taxInclusiveDisplayDiscount: data.taxInclusiveDisplayDiscount,
+        displayCurrencyCode: data.displayCurrencyCode,
+        displayCurrencySymbol: data.displayCurrencySymbol ?? data.currencySymbol,
+        exchangeRate: data.exchangeRate,
+        displayPricesIncTax: data.displayPricesIncTax,
+        taxIncludedMessage: data.taxIncludedMessage,
+        formattedDisplaySubTotal: data.formattedDisplaySubTotal ?? data.formattedSubTotal,
+        formattedTaxInclusiveDisplaySubTotal: data.formattedTaxInclusiveDisplaySubTotal,
+        formattedDisplayDiscount: data.formattedDisplayDiscount,
+        formattedTaxInclusiveDisplayDiscount: data.formattedTaxInclusiveDisplayDiscount,
+        formattedDisplayTotal: data.formattedDisplayTotal ?? data.formattedTotal,
+        isEmpty: data.isEmpty ?? items.length === 0,
+      };
+      this._loadError = "";
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
       }
-      // Silent network failure in mini-cart widget
+      if (requestId === this._refreshRequestId) {
+        this._loadError = this._t("cart.loadNetworkError", "Network error loading your basket.");
+      }
     } finally {
       if (requestId === this._refreshRequestId) {
         this._loading = false;
@@ -482,17 +462,21 @@ export class MerchelloMiniCartElement extends LitElement {
       return;
     }
     this._message = "";
+    this._messageType = "info";
     this._busyItemId = lineItemId;
     try {
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/update`, {
-        method: "POST",
-        credentials: this.credentials,
-        headers: this._buildHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ lineItemId, quantity }),
-      });
+      const res = await fetch(
+        `${this.apiBase.replace(/\/+$/, "")}/basket/update`,
+        this._requestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lineItemId, quantity }),
+        }),
+      );
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
         this._message = data.errorMessage || data.message || this._t("cart.updateQuantityError", "Unable to update quantity.");
+        this._messageType = "error";
         return;
       }
       await this.refresh();
@@ -505,6 +489,7 @@ export class MerchelloMiniCartElement extends LitElement {
       });
     } catch {
       this._message = this._t("cart.updateQuantityNetworkError", "Unable to update quantity right now.");
+      this._messageType = "error";
     } finally {
       this._busyItemId = null;
     }
@@ -512,17 +497,17 @@ export class MerchelloMiniCartElement extends LitElement {
 
   private async _removeItem(lineItemId: string): Promise<void> {
     this._message = "";
+    this._messageType = "info";
     this._busyItemId = lineItemId;
     try {
-      const headers = this._buildHeaders();
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`, {
-        method: "DELETE",
-        credentials: this.credentials,
-        ...(headers ? { headers } : {}),
-      });
+      const res = await fetch(
+        `${this.apiBase.replace(/\/+$/, "")}/basket/${encodeURIComponent(lineItemId)}`,
+        this._requestInit({ method: "DELETE" }),
+      );
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { message?: string; errorMessage?: string };
         this._message = data.errorMessage || data.message || this._t("cart.removeItemError", "Unable to remove item.");
+        this._messageType = "error";
         return;
       }
       await this.refresh();
@@ -535,6 +520,7 @@ export class MerchelloMiniCartElement extends LitElement {
       });
     } catch {
       this._message = this._t("cart.removeItemNetworkError", "Unable to remove item right now.");
+      this._messageType = "error";
     } finally {
       this._busyItemId = null;
     }
@@ -543,25 +529,27 @@ export class MerchelloMiniCartElement extends LitElement {
   private async _applyDiscount(e: Event): Promise<void> {
     e.preventDefault();
     const code = this._discountCode.trim();
-    if (!code || this._applyingDiscount) return;
+    if (!code || this._applyingDiscount || this._removingDiscountId) return;
     this._applyingDiscount = true;
     this._message = "";
+    this._messageType = "info";
     try {
-      const res = await fetch(this._checkoutApiUrl("/discount/apply"), {
-        method: "POST",
-        credentials: this.credentials,
-        headers: this._buildHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ code }),
-      });
+      const res = await fetch(
+        this._checkoutApiUrl("/discount/apply"),
+        this._requestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        }),
+      );
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         message?: string;
         errorMessage?: string;
       };
-      this._message = data.success
-        ? this._t("cart.discountApplied", "Applied {0}", code.toUpperCase())
-        : data.errorMessage || data.message || this._t("cart.invalidCode", "Invalid code");
-      if (data.success) {
+      if (res.ok && data.success) {
+        this._message = this._t("cart.discountApplied", "Applied {0}", code.toUpperCase());
+        this._messageType = "success";
         this._discountCode = "";
         await this.refresh();
         dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
@@ -571,9 +559,13 @@ export class MerchelloMiniCartElement extends LitElement {
           itemCount: this._basket.itemCount,
           formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
         });
+      } else {
+        this._message = data.errorMessage || data.message || this._t("cart.invalidCode", "Invalid code");
+        this._messageType = "error";
       }
     } catch {
       this._message = this._t("cart.applyDiscountNetworkError", "Unable to apply discount code right now.");
+      this._messageType = "error";
     } finally {
       this._applyingDiscount = false;
     }
@@ -586,13 +578,12 @@ export class MerchelloMiniCartElement extends LitElement {
 
     this._removingDiscountId = discount.id;
     this._message = "";
+    this._messageType = "info";
     try {
-      const headers = this._buildHeaders();
-      const res = await fetch(this._checkoutApiUrl(`/discount/${encodeURIComponent(discount.id)}`), {
-        method: "DELETE",
-        credentials: this.credentials,
-        ...(headers ? { headers } : {}),
-      });
+      const res = await fetch(
+        this._checkoutApiUrl(`/discount/${encodeURIComponent(discount.id)}`),
+        this._requestInit({ method: "DELETE" }),
+      );
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         message?: string;
@@ -603,10 +594,12 @@ export class MerchelloMiniCartElement extends LitElement {
           data.errorMessage ||
           data.message ||
           this._t("checkout.discountRemoveError", "Unable to remove discount.");
+        this._messageType = "error";
         return;
       }
 
       this._message = this._t("checkout.discountRemoved", "Discount removed.");
+      this._messageType = "success";
       await this.refresh();
       dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
         source: "mini-cart",
@@ -617,6 +610,7 @@ export class MerchelloMiniCartElement extends LitElement {
       });
     } catch {
       this._message = this._t("checkout.discountRemoveRetryError", "Unable to remove discount right now.");
+      this._messageType = "error";
     } finally {
       this._removingDiscountId = null;
     }
@@ -737,9 +731,28 @@ export class MerchelloMiniCartElement extends LitElement {
               <div class="drawer-body" part="body">
                 ${this._loading && this._basket.items.length === 0
                   ? html`<p class="muted">${this._t("cart.loading", "Loading cart...")}</p>`
-                  : this._basket.isEmpty
-                    ? html`<p class="muted empty-state">${this._t("cart.empty", "Your cart is empty.")}</p>`
-                    : html`
+                  : this._loadError && this._basket.items.length === 0
+                    ? html`
+                        <div class="load-error-state" role="alert">
+                          <p class="feedback feedback-error">${this._loadError}</p>
+                          <button type="button" class="retry-btn" part="retry-button" @click=${() => void this.refresh()}>
+                            ${this._t("checkout.tryAgain", "Try again")}
+                          </button>
+                        </div>
+                      `
+                    : this._basket.isEmpty
+                      ? html`<p class="muted empty-state">${this._t("cart.empty", "Your cart is empty.")}</p>`
+                      : html`
+                        ${this._loadError
+                          ? html`
+                              <div class="load-error-banner" role="alert">
+                                <span class="feedback-error">${this._loadError}</span>
+                                <button type="button" class="retry-btn" part="retry-button" @click=${() => void this.refresh()}>
+                                  ${this._t("checkout.tryAgain", "Try again")}
+                                </button>
+                              </div>
+                            `
+                          : nothing}
                         <ul class="items" part="items">
                           ${this._basket.items.map((item) => {
                             const safeImg = resolveSafeImageUrl(item.imageUrl);
@@ -750,6 +763,17 @@ export class MerchelloMiniCartElement extends LitElement {
                               item.formattedLineTotal ||
                               "";
                             const isBusy = this._busyItemId === item.id;
+                            const uploadedFallback = this._t("checkout.uploadedFile", "Uploaded file");
+                            const customPropEntries =
+                              item.customProperties && Object.keys(item.customProperties).length > 0
+                                ? Object.entries(item.customProperties).map(([k, v]) => {
+                                    const label = formatCustomPropertyKey(k);
+                                    const fullValue = formatCustomPropertyValue(v, uploadedFallback);
+                                    const truncated =
+                                      fullValue.length > 140 ? `${fullValue.slice(0, 140).trimEnd()}…` : fullValue;
+                                    return { label, displayValue: truncated, fullValue, isTruncated: fullValue.length > 140 };
+                                  })
+                                : [];
                             return html`
                               <li class="item" part="item">
                                 <div class="item-row">
@@ -760,13 +784,23 @@ export class MerchelloMiniCartElement extends LitElement {
                                   </div>
                                   <div class="item-content">
                                     <div class="item-info">
-                                      <div>
+                                      <div class="item-details">
                                         <strong>${title}</strong>
                                         ${item.selectedOptions && item.selectedOptions.length > 0
                                           ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
                                           : nothing}
-                                        ${item.customProperties && Object.keys(item.customProperties).length > 0
-                                          ? html`<div class="item-meta">${Object.entries(item.customProperties).map(([k, v]) => `${k}: ${formatCustomPropertyValue(v, this._t("cart.uploadedFile", "Uploaded file"))}`).join(" • ")}</div>`
+                                        ${customPropEntries.length > 0
+                                          ? html`
+                                              <div class="item-meta item-custom-props">
+                                                ${customPropEntries.map(
+                                                  (entry, idx) => html`
+                                                    <span title=${entry.isTruncated ? entry.fullValue : nothing}>
+                                                      ${entry.label}: ${entry.displayValue}${idx < customPropEntries.length - 1 ? " • " : ""}
+                                                    </span>
+                                                  `,
+                                                )}
+                                              </div>
+                                            `
                                           : nothing}
                                       </div>
                                       <span class="item-price">${lineTotal}</span>
@@ -790,11 +824,11 @@ export class MerchelloMiniCartElement extends LitElement {
                                 <input
                                   placeholder=${this._t("cart.discountCodePlaceholder", "Discount code")}
                                   aria-label=${this._t("cart.discountCodePlaceholder", "Discount code")}
-                                  ?disabled=${this._applyingDiscount}
+                                  ?disabled=${this._applyingDiscount || Boolean(this._removingDiscountId)}
                                   .value=${this._discountCode}
                                   @input=${(e: Event) => (this._discountCode = (e.target as HTMLInputElement).value)}
                                 />
-                                <button type="submit" ?disabled=${this._applyingDiscount}>
+                                <button type="submit" ?disabled=${this._applyingDiscount || Boolean(this._removingDiscountId)}>
                                   ${this._applyingDiscount
                                     ? this._t("checkout.applying", "Applying...")
                                     : this._t("cart.apply", "Apply")}
@@ -807,13 +841,18 @@ export class MerchelloMiniCartElement extends LitElement {
                               <div class="discount-chips" part="discounts">
                                 ${this._basket.appliedDiscounts.map((discount) => {
                                   const label = discount.code || discount.name;
+                                  const tooltip =
+                                    discount.code && discount.name && discount.code !== discount.name
+                                      ? discount.name
+                                      : nothing;
                                   const isRemoving = this._removingDiscountId === discount.id;
+                                  const isAnyDiscountBusy = Boolean(this._removingDiscountId) || this._applyingDiscount;
                                   return html`
                                     <span class="discount-chip" part="discount-chip">
                                       <svg class="discount-chip-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 0 1 0 2.828l-7 7a2 2 0 0 1-2.828 0l-7-7A1.994 1.994 0 0 1 3 12V7a4 4 0 0 1 4-4Z" />
                                       </svg>
-                                      <span class="discount-chip-label">${label}</span>
+                                      <span class="discount-chip-label" title=${tooltip}>${label}</span>
                                       ${discount.amount > 0 && discount.formattedAmount
                                         ? html`<span class="discount-chip-amount">-${discount.formattedAmount}</span>`
                                         : nothing}
@@ -824,10 +863,11 @@ export class MerchelloMiniCartElement extends LitElement {
                                               type="button"
                                               class="discount-chip-remove"
                                               part="discount-remove"
-                                              ?disabled=${isRemoving || this._applyingDiscount}
+                                              ?disabled=${isAnyDiscountBusy}
+                                              aria-busy=${isRemoving ? "true" : nothing}
                                               aria-label=${this._t("checkout.removeDiscountAria", "Remove discount {0}", label)}
                                               @click=${() => void this._removeDiscount(discount)}
-                                            >×</button>
+                                            >${isRemoving ? "…" : "×"}</button>
                                           `}
                                     </span>
                                   `;
@@ -835,7 +875,16 @@ export class MerchelloMiniCartElement extends LitElement {
                               </div>
                             `
                           : nothing}
-                        ${this._message ? html`<p class="muted" role="status">${this._message}</p>` : nothing}
+                        ${this._message
+                          ? html`
+                              <p
+                                class="feedback ${this._messageType === "error" ? "feedback-error" : this._messageType === "success" ? "feedback-success" : "muted"}"
+                                role=${this._messageType === "error" ? "alert" : "status"}
+                              >
+                                ${this._message}
+                              </p>
+                            `
+                          : nothing}
                       `}
               </div>
 
@@ -989,9 +1038,16 @@ export class MerchelloMiniCartElement extends LitElement {
     .item-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .item-monogram { font-size: 0.85rem; font-weight: 700; color: var(--merchello-muted, #6b7280); }
     .item-content { flex: 1; min-width: 0; }
+    .item-details { min-width: 0; }
     .item-info { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
     .item-price { font-weight: 600; white-space: nowrap; }
-    .item-meta { color: var(--merchello-muted, #6b7280); font-size: 0.8rem; margin-top: 2px; }
+    .item-meta {
+      color: var(--merchello-muted, #6b7280);
+      font-size: 0.8rem;
+      margin-top: 2px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .qty-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     .qty-row button {
       padding: 4px 10px;
@@ -1058,8 +1114,10 @@ export class MerchelloMiniCartElement extends LitElement {
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      min-width: 24px;
+      min-height: 24px;
       margin-inline-start: 2px;
-      padding: 0 4px;
+      padding: 0;
       border: none;
       background: transparent;
       color: var(--merchello-muted, #6b7280);
@@ -1070,12 +1128,60 @@ export class MerchelloMiniCartElement extends LitElement {
     }
     .discount-chip-remove:hover:not(:disabled) {
       color: var(--merchello-danger, #b91c1c);
-      background: rgba(185, 28, 28, 0.08);
+      background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 10%, transparent);
     }
     .discount-chip-remove:disabled {
       opacity: 0.45;
       cursor: not-allowed;
     }
+    .trigger:focus-visible,
+    .close-btn:focus-visible,
+    .qty-row button:focus-visible,
+    .promo-row button:focus-visible,
+    .discount-chip-remove:focus-visible,
+    .retry-btn:focus-visible,
+    .checkout-btn:focus-visible,
+    .basket-link:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+    }
+    .load-error-state {
+      text-align: center;
+      padding: 24px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .load-error-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: var(--merchello-radius, 8px);
+      border: 1px solid color-mix(in srgb, var(--merchello-danger, #b91c1c) 30%, transparent);
+      background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 8%, transparent);
+      font-size: 0.85rem;
+    }
+    .retry-btn {
+      padding: 6px 14px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: var(--merchello-radius, 6px);
+      background: var(--merchello-bg, #ffffff);
+      color: var(--merchello-ink, #111827);
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .retry-btn:hover {
+      border-color: var(--merchello-accent, #111827);
+    }
+    .feedback { font-size: 0.88rem; margin: 10px 0 0; }
+    .feedback-error { color: var(--merchello-danger, #b91c1c); font-weight: 500; }
+    .feedback-success { color: var(--merchello-success, #0f6d43); font-weight: 500; }
     .summary-row {
       display: flex;
       justify-content: space-between;
@@ -1089,7 +1195,7 @@ export class MerchelloMiniCartElement extends LitElement {
       margin: -6px 0 12px;
       font-size: 0.78rem;
       color: var(--merchello-muted, #6b7280);
-      text-align: right;
+      text-align: end;
     }
     .checkout-btn {
       display: block;

@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Por favor, corrija 1 erro no formulário antes de continuar.",
   "checkout.fixFormErrorsPlural": "Por favor, corrija {0} erros no formulário antes de continuar.",
   "checkout.completeRequiredFields": "Por favor, preencha todos os campos obrigatórios.",
+  "checkout.fieldRequired": "{0} é obrigatório.",
+  "checkout.fieldInvalid": "{0} é inválido.",
   "checkout.processingYourOrder": "A processar a sua encomenda...",
   "checkout.saveAddressesError": "Não foi possível guardar as moradas.",
   "checkout.saveShippingError": "Não foi possível guardar as seleções de envio.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "A verificação do método de pagamento falhou. Tente novamente.",
   "account.customVaultProviderNotice": "Siga as instruções do seu fornecedor de pagamentos para concluir a configuração.",
   "account.removeDefaultPaymentMethodWarning": "Este é o seu método de pagamento predefinido. Outro método guardado passará a ser o predefinido, se disponível.",
-  "account.removePaymentMethodSubscriptionWarning": "Tem subscrições ativas com este fornecedor. Remover este método pode afetar as próximas renovações."
+  "account.removePaymentMethodSubscriptionWarning": "Tem subscrições ativas com este fornecedor. Remover este método pode afetar as próximas renovações.",
+  "cart.loadError": "Não foi possível carregar o seu cesto de momento.",
+  "cart.loadNetworkError": "Erro de rede ao carregar o seu cesto."
 }

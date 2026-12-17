@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "請先修正 1 個表單錯誤再繼續。",
   "checkout.fixFormErrorsPlural": "請先修正 {0} 個表單錯誤再繼續。",
   "checkout.completeRequiredFields": "請填寫所有必填欄位。",
+  "checkout.fieldRequired": "{0}為必填。",
+  "checkout.fieldInvalid": "{0}無效。",
   "checkout.processingYourOrder": "正在處理您的訂單...",
   "checkout.saveAddressesError": "無法儲存地址。",
   "checkout.saveShippingError": "無法儲存運送選項。",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "付款方式驗證失敗，請再試一次。",
   "account.customVaultProviderNotice": "請依照付款服務商的指示完成付款方式設定。",
   "account.removeDefaultPaymentMethodWarning": "這是您的預設付款方式。若有其他已儲存的方式，系統會自動將其設為預設。",
-  "account.removePaymentMethodSubscriptionWarning": "您在此付款服務商處有啟用中的訂閱。移除此方式可能會影響即將到來的續訂。"
+  "account.removePaymentMethodSubscriptionWarning": "您在此付款服務商處有啟用中的訂閱。移除此方式可能會影響即將到來的續訂。",
+  "cart.loadError": "目前無法載入您的購物車。",
+  "cart.loadNetworkError": "載入購物車時發生網路錯誤。"
 }

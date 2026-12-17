@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Veuillez corriger 1 erreur dans le formulaire avant de continuer.",
   "checkout.fixFormErrorsPlural": "Veuillez corriger {0} erreurs dans le formulaire avant de continuer.",
   "checkout.completeRequiredFields": "Veuillez remplir tous les champs obligatoires.",
+  "checkout.fieldRequired": "{0} est obligatoire.",
+  "checkout.fieldInvalid": "{0} n'est pas valide.",
   "checkout.processingYourOrder": "Traitement de votre commande...",
   "checkout.saveAddressesError": "Impossible d'enregistrer les adresses.",
   "checkout.saveShippingError": "Impossible d'enregistrer les choix de livraison.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "La vérification du moyen de paiement a échoué. Veuillez réessayer.",
   "account.customVaultProviderNotice": "Suivez les instructions de votre prestataire de paiement pour terminer la configuration.",
   "account.removeDefaultPaymentMethodWarning": "Il s'agit de votre moyen de paiement par défaut. Un autre moyen enregistré deviendra votre choix par défaut s'il y en a un.",
-  "account.removePaymentMethodSubscriptionWarning": "Vous avez des abonnements actifs auprès de ce prestataire. La suppression de ce moyen peut affecter les prochains renouvellements."
+  "account.removePaymentMethodSubscriptionWarning": "Vous avez des abonnements actifs auprès de ce prestataire. La suppression de ce moyen peut affecter les prochains renouvellements.",
+  "cart.loadError": "Impossible de charger votre panier pour le moment.",
+  "cart.loadNetworkError": "Erreur réseau lors du chargement de votre panier."
 }

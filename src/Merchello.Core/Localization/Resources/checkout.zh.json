@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "继续前请修正 1 处表单错误。",
   "checkout.fixFormErrorsPlural": "继续前请修正 {0} 处表单错误。",
   "checkout.completeRequiredFields": "请填写所有必填字段。",
+  "checkout.fieldRequired": "{0}为必填项。",
+  "checkout.fieldInvalid": "{0}无效。",
   "checkout.processingYourOrder": "正在处理您的订单...",
   "checkout.saveAddressesError": "无法保存地址。",
   "checkout.saveShippingError": "无法保存配送选择。",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "支付方式验证失败，请重试。",
   "account.customVaultProviderNotice": "请按照支付服务商的提示完成支付方式设置。",
   "account.removeDefaultPaymentMethodWarning": "这是您的默认支付方式。如有其他已保存的支付方式，系统将自动将其设为默认。",
-  "account.removePaymentMethodSubscriptionWarning": "您在此支付服务商处有生效中的订阅。移除此支付方式可能会影响即将到来的续费。"
+  "account.removePaymentMethodSubscriptionWarning": "您在此支付服务商处有生效中的订阅。移除此支付方式可能会影响即将到来的续费。",
+  "cart.loadError": "目前无法加载您的购物车。",
+  "cart.loadNetworkError": "加载购物车时发生网络错误。"
 }

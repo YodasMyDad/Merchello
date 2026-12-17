@@ -4,6 +4,35 @@ function getApi() {
 
 const SAFE_COLOR_REGEX = /^(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*,\s*|\s+)\d{1,3}(?:%|\b)(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|hsla?\(\s*\d{1,3}(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}%(?:\s*,\s*|\s+)\d{1,3}%(?:\s*(?:,|\/)\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)|transparent|[a-zA-Z]{3,24})$/;
 const ALLOWED_BORDER_STYLES = new Set(["none", "solid", "dashed", "dotted", "double"]);
+const DECIMAL_NUMBER_REGEX = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+const ISO_DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DEFAULT_ALLOWED_UPLOAD_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".pdf", ".txt"];
+const IMAGE_UPLOAD_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const HARD_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+function isValidIsoDateString(value) {
+    const match = ISO_DATE_REGEX.exec(value);
+    if (!match) return false;
+    const year = Number.parseInt(match[1], 10);
+    const month = Number.parseInt(match[2], 10);
+    const day = Number.parseInt(match[3], 10);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+function formatUploadBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return "";
+    if (bytes >= 1024 * 1024) {
+        const mb = bytes / (1024 * 1024);
+        return `${Number(mb.toFixed(1))} MB`;
+    }
+    if (bytes >= 1024) {
+        return `${Math.round(bytes / 1024)} KB`;
+    }
+    return `${bytes} B`;
+}
 
 function buildSanitizedUpsellStyle(surfaceStyle, elementKey) {
     const elStyle = surfaceStyle?.[elementKey];
@@ -102,9 +131,32 @@ export function registerProductPage(Alpine) {
         currencySymbol: config.currencySymbol || "",
         decimalPlaces: typeof config.decimalPlaces === "number" ? config.decimalPlaces : null,
         lowStockThreshold: config.lowStockThreshold ?? 5,
-        includesTax: config.includesTax || false,
-        taxRate: config.taxRate || 0,
+        maxLineItemQuantity: config.maxLineItemQuantity ?? 10000,
+        defaultIncludesTax: config.includesTax || false,
+        defaultTaxRate: config.taxRate || 0,
+        incTaxRateTemplate: config.incTaxRateTemplate || "inc. {0}% tax",
         googleAutoDiscount: config.googleAutoDiscount || null,
+        _pageHideHandler: null,
+
+        get includesTax() {
+            if (typeof this.currentVariant?.includesTax === "boolean") {
+                return this.currentVariant.includesTax;
+            }
+            return this.defaultIncludesTax;
+        },
+
+        get effectiveTaxRate() {
+            if (typeof this.currentVariant?.taxRate === "number") {
+                return this.currentVariant.taxRate;
+            }
+            return this.defaultTaxRate;
+        },
+
+        get formattedTaxNote() {
+            if (!this.includesTax || this.effectiveTaxRate <= 0) return "";
+            const rateStr = Number(this.effectiveTaxRate.toFixed(2)).toString();
+            return this.incTaxRateTemplate.replace("{0}", rateStr);
+        },
 
         get hasGoogleAutoDiscount() {
             if (!this.googleAutoDiscount || !this.selectedVariantId) return false;
@@ -245,24 +297,35 @@ export function registerProductPage(Alpine) {
             return base + addonsTotal;
         },
 
+        get addonsDisplayTotal() {
+            return this.selectedAddons.reduce((sum, addon) => sum + (addon.displayPrice || 0), 0);
+        },
+
         get displayTotalPrice() {
             let base = this.activePriceTier ? this.activePriceTier.unitPrice : this.displayPrice;
             if (this.hasGoogleAutoDiscount) {
                 const activeCurrency = (this.currencyCode || Alpine.store("currency")?.code || "").toUpperCase();
                 const gadCurrency = (this.googleAutoDiscount.currencyCode || "").toUpperCase();
+                const pct = Number(this.googleAutoDiscount.discountPercentage) || 0;
+                const gadPrice = Number(this.googleAutoDiscount.discountedPrice) || 0;
                 if (!activeCurrency || !gadCurrency || activeCurrency === gadCurrency) {
-                    base = this.googleAutoDiscount.discountedPrice;
-                } else {
-                    base = this.displayPrice * (1 - (this.googleAutoDiscount.discountPercentage || 0) / 100);
+                    if (gadPrice > 0 && gadPrice < base) {
+                        base = gadPrice;
+                    } else if (pct > 0) {
+                        base = base * (1 - pct / 100);
+                    } else if (gadPrice > 0) {
+                        base = Math.min(gadPrice, base);
+                    }
+                } else if (pct > 0) {
+                    base = base * (1 - pct / 100);
                 }
             }
-            const addonsTotal = this.selectedAddons.reduce((sum, addon) => sum + (addon.displayPrice || 0), 0);
-            return base + addonsTotal;
+            return base + this.addonsDisplayTotal;
         },
 
-        get formattedDisplayTotalPrice() {
+        formatCurrencyAmount(amount) {
             if (this.currencySymbol && typeof this.decimalPlaces === "number") {
-                const numeric = Number(this.displayTotalPrice);
+                const numeric = Number(amount);
                 const safeValue = Number.isFinite(numeric) ? numeric : 0;
                 const isNegative = safeValue < 0;
                 const formattedNumber = new Intl.NumberFormat(undefined, {
@@ -271,7 +334,29 @@ export function registerProductPage(Alpine) {
                 }).format(Math.abs(safeValue));
                 return `${isNegative ? "-" : ""}${this.currencySymbol}${formattedNumber}`;
             }
-            return Alpine.store("currency").formatDisplayPrice(this.displayTotalPrice);
+            return Alpine.store("currency").formatDisplayPrice(amount);
+        },
+
+        get formattedDisplayTotalPrice() {
+            return this.formatCurrencyAmount(this.displayTotalPrice);
+        },
+
+        get hasVolumeDiscount() {
+            return Boolean(
+                this.activePriceTier &&
+                this.activePriceTier.savingsPercentage > 0 &&
+                !this.hasGoogleAutoDiscount
+            );
+        },
+
+        get formattedBaseUnitPrice() {
+            const baseUnit = this.priceTiers.length > 0 ? this.priceTiers[0].unitPrice : this.displayPrice;
+            return this.formatCurrencyAmount(baseUnit + this.addonsDisplayTotal);
+        },
+
+        get formattedLineTotal() {
+            const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
+            return this.formatCurrencyAmount(this.displayTotalPrice * qty);
         },
 
         formatTierRange(tier) {
@@ -284,15 +369,31 @@ export function registerProductPage(Alpine) {
             return `${tier.minQuantity}+`;
         },
 
+        isTierAvailable(tier) {
+            if (!tier || !this.inStock) return false;
+            if (this.trackStock && !this.isBackorder && tier.minQuantity > this.stockCount) {
+                return false;
+            }
+            return tier.minQuantity <= this.maxQuantity;
+        },
+
         selectPriceTier(minQuantity) {
             const parsed = Number.parseInt(minQuantity, 10);
             if (!Number.isFinite(parsed) || parsed < 1) return;
+            const matchingTier = this.priceTiers.find((t) => t.minQuantity === parsed);
+            if (matchingTier && !this.isTierAvailable(matchingTier)) {
+                this.statusAnnouncement = `Quantity tier ${this.formatTierRange(matchingTier)} exceeds available stock.`;
+                return;
+            }
             this.quantity = Math.min(parsed, this.maxQuantity);
+            this.statusAnnouncement = `Quantity set to ${this.quantity}. Volume price ${this.formattedDisplayTotalPrice} each.`;
         },
 
         get maxQuantity() {
-            if (!this.trackStock || this.isBackorder) return 99;
-            return Math.max(1, Math.min(this.stockCount, 99));
+            const highestTierQty = this.priceTiers.reduce((max, t) => Math.max(max, Number(t.minQuantity) || 0), 0);
+            const ceiling = Math.max(1, Number(this.maxLineItemQuantity) || 10000, highestTierQty);
+            if (!this.trackStock || this.isBackorder) return ceiling;
+            return Math.max(1, Math.min(this.stockCount, ceiling));
         },
 
         init() {
@@ -311,11 +412,31 @@ export function registerProductPage(Alpine) {
                 }
             });
 
+            this._pageHideHandler = () => this.revokeAllUploadedFilePreviews();
+            window.addEventListener("pagehide", this._pageHideHandler);
+
             this.$nextTick(() => {
                 this.initGallerySwipers();
                 this.initOptionSwipers();
                 this.loadProductUpsells();
             });
+        },
+
+        destroy() {
+            this.revokeAllUploadedFilePreviews();
+            if (this._pageHideHandler) {
+                window.removeEventListener("pagehide", this._pageHideHandler);
+                this._pageHideHandler = null;
+            }
+        },
+
+        revokeAllUploadedFilePreviews() {
+            if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return;
+            for (const entry of Object.values(this.uploadedFiles || {})) {
+                if (entry?.previewUrl) {
+                    URL.revokeObjectURL(entry.previewUrl);
+                }
+            }
         },
 
         getSelectedOptionValue(optionAlias) {
@@ -487,11 +608,14 @@ export function registerProductPage(Alpine) {
 
         setCustomProperty(optionId, key, value) {
             if (!key) return;
+            const stringValue = value ?? "";
             this.customProperties = {
                 ...this.customProperties,
-                [key]: value ?? ""
+                [key]: stringValue
             };
-            if (String(value ?? "").trim().length > 0) {
+            const trimmed = String(stringValue).trim();
+            const option = this.addonOptions.find((item) => item.id === optionId);
+            if (trimmed.length > 0 || !option?.isRequired) {
                 this.clearAddonValidationError(optionId);
             }
         },
@@ -504,7 +628,25 @@ export function registerProductPage(Alpine) {
             return this.uploadedFiles[optionId]?.fileName || "";
         },
 
+        getUploadedFilePreviewUrl(optionId) {
+            return this.uploadedFiles[optionId]?.previewUrl || "";
+        },
+
+        getUploadedFileSize(optionId) {
+            const bytes = this.uploadedFiles[optionId]?.sizeBytes;
+            return typeof bytes === "number" && bytes > 0 ? formatUploadBytes(bytes) : "";
+        },
+
+        revokeUploadedFilePreview(optionId) {
+            const existing = this.uploadedFiles[optionId];
+            if (existing?.previewUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+                URL.revokeObjectURL(existing.previewUrl);
+            }
+        },
+
         clearCustomFile(optionId, key, inputId) {
+            this.revokeUploadedFilePreview(optionId);
+
             const nextProps = { ...this.customProperties };
             delete nextProps[key];
             this.customProperties = nextProps;
@@ -533,28 +675,34 @@ export function registerProductPage(Alpine) {
             const option = this.addonOptions.find((item) => item.id === optionId);
             const optionName = option?.name || "file upload";
 
-            if (option?.allowedFileExtensions && option.allowedFileExtensions.length > 0) {
-                const allowed = option.allowedFileExtensions.map((ext) => {
+            const allowed = option?.allowedFileExtensions && option.allowedFileExtensions.length > 0
+                ? option.allowedFileExtensions.map((ext) => {
                     const normalized = String(ext || "").trim().toLowerCase();
                     return normalized.startsWith(".") ? normalized : `.${normalized}`;
-                });
-                const fileNameLower = (file.name || "").toLowerCase();
-                const dotIndex = fileNameLower.lastIndexOf(".");
-                const fileExt = dotIndex >= 0 ? fileNameLower.slice(dotIndex) : "";
-                if (!fileExt || !allowed.includes(fileExt)) {
-                    this.addonValidationErrors = {
-                        ...this.addonValidationErrors,
-                        [optionId]: `File type is not allowed for ${optionName}. Accepted: ${allowed.join(", ")}.`
-                    };
-                    if (input) input.value = "";
-                    return;
-                }
-            }
+                })
+                : DEFAULT_ALLOWED_UPLOAD_EXTENSIONS;
 
-            if (option?.maxFileSizeBytes && option.maxFileSizeBytes > 0 && file.size > option.maxFileSizeBytes) {
+            const fileNameLower = (file.name || "").toLowerCase();
+            const dotIndex = fileNameLower.lastIndexOf(".");
+            const fileExt = dotIndex >= 0 ? fileNameLower.slice(dotIndex) : "";
+            if (!fileExt || !allowed.includes(fileExt)) {
+                this.clearCustomFile(optionId, key);
                 this.addonValidationErrors = {
                     ...this.addonValidationErrors,
-                    [optionId]: `File exceeds the maximum permitted size for ${optionName}.`
+                    [optionId]: `File type is not allowed for ${optionName}. Accepted: ${allowed.join(", ")}.`
+                };
+                if (input) input.value = "";
+                return;
+            }
+
+            const effectiveMaxBytes = option?.maxFileSizeBytes && option.maxFileSizeBytes > 0
+                ? Math.min(option.maxFileSizeBytes, HARD_MAX_UPLOAD_BYTES)
+                : DEFAULT_MAX_UPLOAD_BYTES;
+            if (file.size > effectiveMaxBytes) {
+                this.clearCustomFile(optionId, key);
+                this.addonValidationErrors = {
+                    ...this.addonValidationErrors,
+                    [optionId]: `File exceeds the maximum permitted size (${formatUploadBytes(effectiveMaxBytes)}) for ${optionName}.`
                 };
                 if (input) input.value = "";
                 return;
@@ -568,6 +716,13 @@ export function registerProductPage(Alpine) {
             try {
                 const result = await api.basket.uploadCustomFile(file, this.selectedVariantId, optionId);
                 if (result.success && result.data?.opaqueToken) {
+                    this.revokeUploadedFilePreview(optionId);
+                    const isImageFile =
+                        (typeof file.type === "string" && file.type.startsWith("image/")) ||
+                        IMAGE_UPLOAD_EXTENSIONS.has(fileExt);
+                    const previewUrl = isImageFile && typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
+                        ? URL.createObjectURL(file)
+                        : "";
                     this.customProperties = {
                         ...this.customProperties,
                         [key]: result.data.opaqueToken
@@ -576,11 +731,14 @@ export function registerProductPage(Alpine) {
                         ...this.uploadedFiles,
                         [optionId]: {
                             fileName: result.data.originalFileName || file.name,
-                            token: result.data.opaqueToken
+                            token: result.data.opaqueToken,
+                            sizeBytes: result.data.sizeBytes || file.size,
+                            previewUrl
                         }
                     };
                     this.clearAddonValidationError(optionId);
                 } else {
+                    this.clearCustomFile(optionId, key);
                     this.addonValidationErrors = {
                         ...this.addonValidationErrors,
                         [optionId]: result.error || `Unable to upload file for ${optionName}.`
@@ -589,6 +747,7 @@ export function registerProductPage(Alpine) {
                 }
             } catch (error) {
                 console.error("Custom file upload failed:", error);
+                this.clearCustomFile(optionId, key);
                 this.addonValidationErrors = {
                     ...this.addonValidationErrors,
                     [optionId]: `Unable to upload file for ${optionName}.`
@@ -644,8 +803,14 @@ export function registerProductPage(Alpine) {
                     continue;
                 }
 
-                if (inputType === "Number" && Number.isNaN(Number(value))) {
+                if (inputType === "Number" && !DECIMAL_NUMBER_REGEX.test(value)) {
                     validationErrors[option.id] = `${optionName} must be a valid number.`;
+                    firstInvalidOptionId ??= option.id;
+                    continue;
+                }
+
+                if (inputType === "Date" && !isValidIsoDateString(value)) {
+                    validationErrors[option.id] = `${optionName} must be a valid date.`;
                     firstInvalidOptionId ??= option.id;
                     continue;
                 }
@@ -770,7 +935,11 @@ export function registerProductPage(Alpine) {
             this.clampQuantity();
 
             if (!this.validateRequiredAddons()) {
-                Alpine.store("toast").show("Please select all required options before adding to basket.", "danger");
+                const errorValues = Object.values(this.addonValidationErrors).filter(Boolean);
+                const toastMessage = errorValues.length === 1
+                    ? errorValues[0]
+                    : "Please fix the highlighted customization options before adding to basket.";
+                Alpine.store("toast").show(toastMessage, "danger");
                 return;
             }
 

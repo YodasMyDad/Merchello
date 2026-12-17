@@ -51,6 +51,16 @@
  */
 
 /**
+ * @typedef {Object} AppliedDiscountDto
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} [code]
+ * @property {number} amount
+ * @property {string} formattedAmount
+ * @property {boolean} isAutomatic
+ */
+
+/**
  * @typedef {Object} StorefrontLineItemDto
  * @property {string} id
  * @property {string} sku
@@ -75,6 +85,14 @@
  * @property {string} lineItemType
  * @property {string | null} dependentLineItemSku
  * @property {string | null} parentLineItemId
+ * @property {boolean} [isAutoAdded]
+ * @property {string | null} [autoAddedByUpsellRuleId]
+ * @property {Object.<string, string> | null} [customProperties]
+ * @property {boolean} [isSubscription]
+ * @property {string | null} [subscriptionBillingInterval]
+ * @property {number | null} [subscriptionBillingIntervalCount]
+ * @property {number | null} [subscriptionTrialDays]
+ * @property {string | null} [imageUrl]
  */
 
 /**
@@ -87,6 +105,7 @@
 /**
  * @typedef {Object} StorefrontBasketDto
  * @property {StorefrontLineItemDto[]} items
+ * @property {AppliedDiscountDto[]} appliedDiscounts
  * @property {number} subTotal
  * @property {number} discount
  * @property {number} tax
@@ -261,9 +280,12 @@ const MerchelloApi = {
         try {
             const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
             const storeKey = this.resolveActiveStoreKey();
+            const method = (options.method || 'GET').toUpperCase();
+            const isMutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
             const headers = {
                 'Content-Type': 'application/json',
                 ...(storeKey ? { 'X-Merchello-Store': storeKey } : {}),
+                ...(isMutating ? { 'X-Requested-With': 'fetch' } : {}),
                 ...options.headers
             };
             const response = await fetch(url, {
@@ -273,10 +295,13 @@ const MerchelloApi = {
             });
 
             if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
+                const errorData = await response.json().catch(() => null);
+                const message = typeof errorData === 'string'
+                    ? errorData
+                    : errorData?.errorMessage || errorData?.message || errorData?.error || `Request failed with status ${response.status}`;
                 return {
                     success: false,
-                    error: errorData.message || `Request failed with status ${response.status}`
+                    error: message
                 };
             }
 
@@ -363,7 +388,10 @@ const MerchelloApi = {
                 formData.append('file', file);
 
                 const storeKey = MerchelloApi.resolveActiveStoreKey();
-                const headers = storeKey ? { 'X-Merchello-Store': storeKey } : {};
+                const headers = {
+                    'X-Requested-With': 'fetch',
+                    ...(storeKey ? { 'X-Merchello-Store': storeKey } : {})
+                };
                 const response = await fetch(url, {
                     method: 'POST',
                     credentials: 'include',
@@ -371,16 +399,27 @@ const MerchelloApi = {
                     body: formData
                 });
 
-                const data = await response.json().catch(() => ({}));
-                if (!response.ok || data.success === false) {
+                const rawText = await response.text().catch(() => '');
+                let data = null;
+                if (rawText) {
+                    try {
+                        data = JSON.parse(rawText);
+                    } catch {
+                        data = rawText;
+                    }
+                }
+                if (!response.ok || (data && typeof data === 'object' && data.success === false)) {
+                    const errorMessage = typeof data === 'string'
+                        ? data.trim() || `Upload failed with status ${response.status}`
+                        : data?.errorMessage || data?.error || data?.message || `Upload failed with status ${response.status}`;
                     return {
                         success: false,
-                        error: data.errorMessage || data.error || data.message || `Upload failed with status ${response.status}`,
-                        data
+                        error: errorMessage,
+                        data: data && typeof data === 'object' ? data : undefined
                     };
                 }
 
-                return { success: true, data };
+                return { success: true, data: data && typeof data === 'object' ? data : {} };
             } catch (error) {
                 console.error('Custom file upload error:', error);
                 return {

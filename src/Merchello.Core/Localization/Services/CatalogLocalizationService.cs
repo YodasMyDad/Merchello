@@ -438,6 +438,17 @@ public class CatalogLocalizationService(
             }
         }
 
+        // Single-language sites should not emit lone hreflang noise; multi-language sites include x-default.
+        if (alternates.Count <= 1)
+        {
+            return [];
+        }
+
+        if (!alternates.Any(a => string.Equals(a.Culture, "x-default", StringComparison.OrdinalIgnoreCase)))
+        {
+            alternates.Add(new ProductAlternateUrl("x-default", alternates[0].Url));
+        }
+
         return alternates;
     }
 

@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Åtgärda 1 formulärfel innan du fortsätter.",
   "checkout.fixFormErrorsPlural": "Åtgärda {0} formulärfel innan du fortsätter.",
   "checkout.completeRequiredFields": "Fyll i alla obligatoriska fält.",
+  "checkout.fieldRequired": "{0} är obligatoriskt.",
+  "checkout.fieldInvalid": "{0} är ogiltigt.",
   "checkout.processingYourOrder": "Behandlar din beställning...",
   "checkout.saveAddressesError": "Kunde inte spara adresser.",
   "checkout.saveShippingError": "Kunde inte spara fraktval.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Verifieringen av betalningsmetoden misslyckades. Försök igen.",
   "account.customVaultProviderNotice": "Följ instruktionerna från din betalningsleverantör för att slutföra konfigureringen.",
   "account.removeDefaultPaymentMethodWarning": "Detta är din standardbetalningsmetod. En annan sparad metod blir standard om någon finns tillgänglig.",
-  "account.removePaymentMethodSubscriptionWarning": "Du har aktiva prenumerationer hos denna leverantör. Att ta bort metoden kan påverka kommande förnyelser."
+  "account.removePaymentMethodSubscriptionWarning": "Du har aktiva prenumerationer hos denna leverantör. Att ta bort metoden kan påverka kommande förnyelser.",
+  "cart.loadError": "Det gick inte att läsa in din varukorg just nu.",
+  "cart.loadNetworkError": "Nätverksfel vid inläsning av din varukorg."
 }

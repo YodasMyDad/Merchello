@@ -9,6 +9,9 @@ public class ProductBundleComponentDto
     public string? ComponentProductRootName { get; set; }
     public string ComponentSku { get; set; } = string.Empty;
     public string? ComponentProductUrl { get; set; }
+    public string? ComponentImageUrl { get; set; }
+    public bool ComponentAvailableForPurchase { get; set; } = true;
+    public bool ComponentInStock { get; set; } = true;
     public decimal ComponentPrice { get; set; }
     public decimal ComponentCostOfGoods { get; set; }
     public int Quantity { get; set; } = 1;

@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "يرجى تصحيح خطأ واحد في النموذج قبل المتابعة.",
   "checkout.fixFormErrorsPlural": "يرجى تصحيح {0} أخطاء في النموذج قبل المتابعة.",
   "checkout.completeRequiredFields": "يرجى إكمال جميع الحقول المطلوبة.",
+  "checkout.fieldRequired": "{0} مطلوب.",
+  "checkout.fieldInvalid": "{0} غير صالح.",
   "checkout.processingYourOrder": "جارٍ معالجة طلبك...",
   "checkout.saveAddressesError": "تعذّر حفظ العناوين.",
   "checkout.saveShippingError": "تعذّر حفظ اختيارات الشحن.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "فشل التحقق من طريقة الدفع. يُرجى المحاولة مرة أخرى.",
   "account.customVaultProviderNotice": "اتبع تعليمات مزود الدفع لإكمال إعداد طريقة الدفع.",
   "account.removeDefaultPaymentMethodWarning": "هذه هي طريقة الدفع الافتراضية الخاصة بك. ستصبح طريقة محفوظة أخرى هي الافتراضية إن وُجدت.",
-  "account.removePaymentMethodSubscriptionWarning": "لديك اشتراكات نشطة لدى مزود الدفع هذا. قد يؤثر حذف هذه الطريقة على التجديدات القادمة."
+  "account.removePaymentMethodSubscriptionWarning": "لديك اشتراكات نشطة لدى مزود الدفع هذا. قد يؤثر حذف هذه الطريقة على التجديدات القادمة.",
+  "cart.loadError": "تعذّر تحميل سلة التسوق حاليًا.",
+  "cart.loadNetworkError": "حدث خطأ في الشبكة أثناء تحميل سلة التسوق."
 }

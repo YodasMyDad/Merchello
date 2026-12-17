@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "続行する前に1件のフォームエラーを修正してください。",
   "checkout.fixFormErrorsPlural": "続行する前に{0}件のフォームエラーを修正してください。",
   "checkout.completeRequiredFields": "すべての必須項目を入力してください。",
+  "checkout.fieldRequired": "{0}は必須です。",
+  "checkout.fieldInvalid": "{0}が無効です。",
   "checkout.processingYourOrder": "ご注文を処理しています...",
   "checkout.saveAddressesError": "住所を保存できませんでした。",
   "checkout.saveShippingError": "配送方法の選択を保存できませんでした。",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "お支払い方法の確認に失敗しました。もう一度お試しください。",
   "account.customVaultProviderNotice": "決済プロバイダーの案内に従って、お支払い方法の設定を完了してください。",
   "account.removeDefaultPaymentMethodWarning": "これは既定のお支払い方法です。他に保存済みの方法がある場合、そちらが既定に設定されます。",
-  "account.removePaymentMethodSubscriptionWarning": "このプロバイダーで有効な定期購入があります。削除すると次回の更新に影響する場合があります。"
+  "account.removePaymentMethodSubscriptionWarning": "このプロバイダーで有効な定期購入があります。削除すると次回の更新に影響する場合があります。",
+  "cart.loadError": "現在カートを読み込めません。",
+  "cart.loadNetworkError": "カートの読み込み中にネットワークエラーが発生しました。"
 }

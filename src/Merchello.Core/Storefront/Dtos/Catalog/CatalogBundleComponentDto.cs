@@ -16,6 +16,12 @@ public class CatalogBundleComponentDto
 
     public string? ProductUrl { get; set; }
 
+    public string? ImageUrl { get; set; }
+
+    public bool AvailableForPurchase { get; set; } = true;
+
+    public bool InStock { get; set; } = true;
+
     public int Quantity { get; set; } = 1;
 
     public bool IsOptional { get; set; }

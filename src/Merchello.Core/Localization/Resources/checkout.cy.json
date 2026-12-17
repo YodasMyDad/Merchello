@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Cywirwch 1 gwall yn y ffurflen cyn parhau.",
   "checkout.fixFormErrorsPlural": "Cywirwch {0} gwall yn y ffurflen cyn parhau.",
   "checkout.completeRequiredFields": "Cwblhewch yr holl feysydd gofynnol.",
+  "checkout.fieldRequired": "Mae angen {0}.",
+  "checkout.fieldInvalid": "Mae {0} yn annilys.",
   "checkout.processingYourOrder": "Yn prosesu eich archeb...",
   "checkout.saveAddressesError": "Methu cadw cyfeiriadau.",
   "checkout.saveShippingError": "Methu cadw dewisiadau cludo.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Methodd gwirio'r dull talu. Rhowch gynnig arall arni.",
   "account.customVaultProviderNotice": "Dilynwch gyfarwyddiadau eich darparwr taliadau i gwblhau gosod y dull talu.",
   "account.removeDefaultPaymentMethodWarning": "Dyma eich dull talu diofyn. Bydd dull arall sydd wedi'i gadw yn dod yn ddiofyn os yw ar gael.",
-  "account.removePaymentMethodSubscriptionWarning": "Mae gennych danysgrifiadau gweithredol gyda'r darparwr hwn. Gall tynnu'r dull hwn effeithio ar adnewyddiadau sydd ar ddod."
+  "account.removePaymentMethodSubscriptionWarning": "Mae gennych danysgrifiadau gweithredol gyda'r darparwr hwn. Gall tynnu'r dull hwn effeithio ar adnewyddiadau sydd ar ddod.",
+  "cart.loadError": "Methu â llwytho'ch basged ar hyn o bryd.",
+  "cart.loadNetworkError": "Gwall rhwydwaith wrth lwytho'ch basged."
 }

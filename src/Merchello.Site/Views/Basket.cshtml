@@ -201,7 +201,17 @@
                                                 <template x-if="item.customProperties && Object.keys(item.customProperties).length > 0">
                                                     <div class="basket-item-options">
                                                         <template x-for="entry in getCustomPropertyEntries(item)" :key="entry.key">
-                                                            <span class="basket-option-chip" x-text="entry.key + ': ' + entry.value"></span>
+                                                            <span class="basket-option-chip" :title="entry.isTruncated ? entry.fullValue : null">
+                                                                <template x-if="!entry.isTruncated">
+                                                                    <span x-text="entry.label + ': ' + entry.value"></span>
+                                                                </template>
+                                                                <template x-if="entry.isTruncated">
+                                                                    <details class="basket-option-chip-details">
+                                                                        <summary x-text="entry.label + ': ' + entry.value"></summary>
+                                                                        <span class="basket-option-chip-full" x-text="entry.fullValue"></span>
+                                                                    </details>
+                                                                </template>
+                                                            </span>
                                                         </template>
                                                     </div>
                                                 </template>

@@ -31,4 +31,10 @@ public class CatalogProductSummaryDto
     public List<string> Tags { get; set; } = [];
     public List<string> CollectionNames { get; set; } = [];
     public int VariantCount { get; set; }
+
+    /// <summary>
+    /// True when the product defines required add-ons or non-select personalization inputs (Text/TextArea/Date/Number/FileUpload)
+    /// that require visiting the product detail page rather than quick-adding directly from a grid card.
+    /// </summary>
+    public bool HasRequiredOptions { get; set; }
 }

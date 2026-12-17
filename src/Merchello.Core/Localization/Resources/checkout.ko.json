@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "계속하기 전에 1개의 입력 오류를 수정해 주세요.",
   "checkout.fixFormErrorsPlural": "계속하기 전에 {0}개의 입력 오류를 수정해 주세요.",
   "checkout.completeRequiredFields": "모든 필수 항목을 입력해 주세요.",
+  "checkout.fieldRequired": "{0}은(는) 필수 항목입니다.",
+  "checkout.fieldInvalid": "{0}이(가) 올바르지 않습니다.",
   "checkout.processingYourOrder": "주문 처리 중...",
   "checkout.saveAddressesError": "주소를 저장할 수 없습니다.",
   "checkout.saveShippingError": "선택한 배송 방법을 저장할 수 없습니다.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "결제 수단 인증에 실패했습니다. 다시 시도해 주세요.",
   "account.customVaultProviderNotice": "결제 제공업체의 안내에 따라 결제 수단 설정을 완료해 주세요.",
   "account.removeDefaultPaymentMethodWarning": "기본 결제 수단입니다. 다른 저장된 수단이 있으면 기본 수단으로 자동 설정됩니다.",
-  "account.removePaymentMethodSubscriptionWarning": "이 결제 제공업체에 활성 구독이 있습니다. 삭제 시 다가오는 자동 갱신에 영향을 줄 수 있습니다."
+  "account.removePaymentMethodSubscriptionWarning": "이 결제 제공업체에 활성 구독이 있습니다. 삭제 시 다가오는 자동 갱신에 영향을 줄 수 있습니다.",
+  "cart.loadError": "지금은 장바구니를 불러올 수 없습니다.",
+  "cart.loadNetworkError": "장바구니를 불러오는 중 네트워크 오류가 발생했습니다."
 }

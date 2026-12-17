@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Molimo ispravite 1 grešku u obrascu prije nastavka.",
   "checkout.fixFormErrorsPlural": "Molimo ispravite {0} grešaka u obrascu prije nastavka.",
   "checkout.completeRequiredFields": "Molimo popunite sva obavezna polja.",
+  "checkout.fieldRequired": "{0} je obavezno.",
+  "checkout.fieldInvalid": "{0} nije ispravno.",
   "checkout.processingYourOrder": "Obrada vaše narudžbe...",
   "checkout.saveAddressesError": "Nije moguće sačuvati adrese.",
   "checkout.saveShippingError": "Nije moguće sačuvati odabire dostave.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Provjera načina plaćanja nije uspjela. Pokušajte ponovo.",
   "account.customVaultProviderNotice": "Slijedite upute pružatelja plaćanja da dovršite postavljanje načina plaćanja.",
   "account.removeDefaultPaymentMethodWarning": "Ovo je vaš zadani način plaćanja. Drugi sačuvani način će postati zadani ako je dostupan.",
-  "account.removePaymentMethodSubscriptionWarning": "Imate aktivne pretplate kod ovog pružatelja. Uklanjanje ovog načina može uticati na buduće obnove."
+  "account.removePaymentMethodSubscriptionWarning": "Imate aktivne pretplate kod ovog pružatelja. Uklanjanje ovog načina može uticati na buduće obnove.",
+  "cart.loadError": "Nije moguće učitati vašu korpu u ovom trenutku.",
+  "cart.loadNetworkError": "Mrežna greška prilikom učitavanja vaše korpe."
 }

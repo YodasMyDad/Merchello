@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "נא לתקן שגיאה אחת בטופס לפני שתמשיך.",
   "checkout.fixFormErrorsPlural": "נא לתקן {0} שגיאות בטופס לפני שתמשיך.",
   "checkout.completeRequiredFields": "נא למלא את כל שדות החובה.",
+  "checkout.fieldRequired": "{0} הוא שדה חובה.",
+  "checkout.fieldInvalid": "{0} אינו תקין.",
   "checkout.processingYourOrder": "מעבד את הזמנתך...",
   "checkout.saveAddressesError": "לא ניתן לשמור את הכתובות.",
   "checkout.saveShippingError": "לא ניתן לשמור את בחירות המשלוח.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "אימות אמצעי התשלום נכשל. אנא נסה שוב.",
   "account.customVaultProviderNotice": "פעל לפי הוראות ספק התשלומים שלך כדי להשלים את הגדרת אמצעי התשלום.",
   "account.removeDefaultPaymentMethodWarning": "זהו אמצעי התשלום המוגדר כברירת מחדל. אמצעי תשלום שמור אחר יהפוך לברירת המחדל אם קיים.",
-  "account.removePaymentMethodSubscriptionWarning": "יש לך מנויים פעילים אצל ספק זה. הסרת אמצעי תשלום זה עלולה להשפיע על חידושים קרובים."
+  "account.removePaymentMethodSubscriptionWarning": "יש לך מנויים פעילים אצל ספק זה. הסרת אמצעי תשלום זה עלולה להשפיע על חידושים קרובים.",
+  "cart.loadError": "לא ניתן לטעון את העגלה שלך כרגע.",
+  "cart.loadNetworkError": "שגיאת רשת בעת טעינת העגלה שלך."
 }

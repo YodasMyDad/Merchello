@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Будь ласка, виправте 1 помилку у формі перед продовженням.",
   "checkout.fixFormErrorsPlural": "Будь ласка, виправте помилки у формі ({0}) перед продовженням.",
   "checkout.completeRequiredFields": "Будь ласка, заповніть усі обов’язкові поля.",
+  "checkout.fieldRequired": "Поле «{0}» є обов’язковим.",
+  "checkout.fieldInvalid": "Поле «{0}» заповнено неправильно.",
   "checkout.processingYourOrder": "Обробка вашого замовлення...",
   "checkout.saveAddressesError": "Не вдалося зберегти адреси.",
   "checkout.saveShippingError": "Не вдалося зберегти вибрану доставку.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Не вдалося перевірити спосіб оплати. Спробуйте ще раз.",
   "account.customVaultProviderNotice": "Дотримуйтесь інструкцій вашого платіжного провайдера, щоб завершити налаштування способу оплати.",
   "account.removeDefaultPaymentMethodWarning": "Це ваш основний спосіб оплати. Якщо є інший збережений спосіб, він стане основним.",
-  "account.removePaymentMethodSubscriptionWarning": "У вас є активні підписки в цього провайдера. Видалення цього способу може вплинути на майбутні подовження."
+  "account.removePaymentMethodSubscriptionWarning": "У вас є активні підписки в цього провайдера. Видалення цього способу може вплинути на майбутні подовження.",
+  "cart.loadError": "Не вдалося завантажити кошик прямо зараз.",
+  "cart.loadNetworkError": "Помилка мережі під час завантаження кошика."
 }

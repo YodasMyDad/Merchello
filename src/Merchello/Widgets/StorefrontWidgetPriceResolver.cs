@@ -115,6 +115,121 @@ public static class StorefrontWidgetPriceResolver
             return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
         }
 
+        return await BuildDisplayPriceFromResolvedAsync(
+            product,
+            resolved,
+            displayContext,
+            taxService,
+            currencyService,
+            taxRateCache,
+            ct);
+    }
+
+    /// <summary>
+    /// Batch-resolves display prices and quantity-break tiers for all variants on a product detail page
+    /// in a single Market / Price List candidate-loading pass.
+    /// </summary>
+    public static async Task<Dictionary<Guid, (ProductDisplayPrice DisplayPrice, IReadOnlyList<ProductDisplayPriceTier> PriceTiers)>>
+        ResolveDisplayPricesWithTiersBatchAsync(
+            IReadOnlyCollection<Product> products,
+            StorefrontDisplayContext displayContext,
+            ITaxService taxService,
+            ICurrencyService currencyService,
+            IPriceResolutionService? priceResolutionService = null,
+            StorefrontWidgetMemberPricingContext? memberContext = null,
+            IDictionary<Guid, decimal>? taxRateCache = null,
+            CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, (ProductDisplayPrice DisplayPrice, IReadOnlyList<ProductDisplayPriceTier> PriceTiers)>(products.Count);
+        if (products.Count == 0)
+        {
+            return results;
+        }
+
+        var distinctProducts = products
+            .Where(p => p != null)
+            .GroupBy(p => p.Id)
+            .Select(g => g.First())
+            .ToList();
+
+        if (priceResolutionService == null)
+        {
+            foreach (var product in distinctProducts)
+            {
+                var fallbackPrice = await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+                results[product.Id] = (fallbackPrice, []);
+            }
+
+            return results;
+        }
+
+        var requests = distinctProducts
+            .Select(product => new PriceResolutionRequest
+            {
+                ProductId = product.Id,
+                BasePriceInStoreCurrency = product.Price,
+                CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+                StoreCurrencyCode = displayContext.StoreCurrencyCode,
+                TargetCurrencyCode = displayContext.CurrencyCode,
+                Quantity = 1,
+                CountryCode = displayContext.TaxCountryCode,
+                CustomerSegmentIds = memberContext?.CustomerSegmentIds,
+                MemberGroupKeys = memberContext?.MemberGroupKeys,
+                MemberGroupNames = memberContext?.MemberGroupNames,
+                StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
+            })
+            .ToList();
+
+        var batch = await priceResolutionService.ResolveProductPricesWithTiersBatchAsync(requests, ct);
+
+        foreach (var product in distinctProducts)
+        {
+            if (!batch.TryGetValue(product.Id, out var resolvedEntry))
+            {
+                var fallbackPrice = await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
+                results[product.Id] = (fallbackPrice, []);
+                continue;
+            }
+
+            var resolved = resolvedEntry.UnitPrice;
+            var displayPrice = resolved == null ||
+                (!resolved.IsFixedPresentmentOverride && !resolved.MarketId.HasValue && !resolved.PriceListId.HasValue)
+                ? await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct)
+                : await BuildDisplayPriceFromResolvedAsync(
+                    product,
+                    resolved,
+                    displayContext,
+                    taxService,
+                    currencyService,
+                    taxRateCache,
+                    ct);
+
+            var displayTiers = await MapResolvedTiersToDisplayAsync(
+                product,
+                resolvedEntry.PriceTiers,
+                displayContext,
+                taxService,
+                currencyService,
+                displayPrice.Amount,
+                displayPrice.CurrencyCode,
+                taxRateCache,
+                ct);
+
+            results[product.Id] = (displayPrice, displayTiers);
+        }
+
+        return results;
+    }
+
+    private static async Task<ProductDisplayPrice> BuildDisplayPriceFromResolvedAsync(
+        Product product,
+        ResolvedProductPrice resolved,
+        StorefrontDisplayContext displayContext,
+        ITaxService taxService,
+        ICurrencyService currencyService,
+        IDictionary<Guid, decimal>? taxRateCache,
+        CancellationToken ct)
+    {
         var effectiveCurrencyCode = !string.IsNullOrWhiteSpace(resolved.CurrencyCode)
             ? resolved.CurrencyCode
             : displayContext.CurrencyCode;
@@ -254,6 +369,29 @@ public static class StorefrontWidgetPriceResolver
             StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
         }, ct);
 
+        return await MapResolvedTiersToDisplayAsync(
+            product,
+            resolvedTiers,
+            displayContext,
+            taxService,
+            currencyService,
+            baseDisplayUnitPrice,
+            displayContext.CurrencyCode,
+            taxRateCache,
+            ct);
+    }
+
+    private static async Task<IReadOnlyList<ProductDisplayPriceTier>> MapResolvedTiersToDisplayAsync(
+        Product product,
+        IReadOnlyList<ResolvedPriceTier> resolvedTiers,
+        StorefrontDisplayContext displayContext,
+        ITaxService taxService,
+        ICurrencyService currencyService,
+        decimal baseDisplayUnitPrice,
+        string baseDisplayCurrencyCode,
+        IDictionary<Guid, decimal>? taxRateCache,
+        CancellationToken ct)
+    {
         if (resolvedTiers is not { Count: >= 2 })
         {
             return [];
@@ -310,7 +448,12 @@ public static class StorefrontWidgetPriceResolver
             var referenceUnitPrice = displayTiers.Count > 0
                 ? displayTiers[0].UnitPrice
                 : (baseDisplayUnitPrice > 0m ? baseDisplayUnitPrice : finalAmount);
-            int? savingsPct = referenceUnitPrice > 0m && finalAmount < referenceUnitPrice
+            var referenceCurrencyCode = displayTiers.Count > 0
+                ? displayTiers[0].CurrencyCode
+                : baseDisplayCurrencyCode;
+            int? savingsPct = string.Equals(effectiveCurrencyCode, referenceCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                              referenceUnitPrice > 0m &&
+                              finalAmount < referenceUnitPrice
                 ? (int)Math.Round((1m - (finalAmount / referenceUnitPrice)) * 100m, MidpointRounding.AwayFromZero)
                 : null;
             if (savingsPct is <= 0)

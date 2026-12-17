@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Popraw 1 błąd w formularzu przed kontynuowaniem.",
   "checkout.fixFormErrorsPlural": "Popraw błędy w formularzu ({0}) przed kontynuowaniem.",
   "checkout.completeRequiredFields": "Wypełnij wszystkie wymagane pola.",
+  "checkout.fieldRequired": "Pole {0} jest wymagane.",
+  "checkout.fieldInvalid": "Pole {0} jest nieprawidłowe.",
   "checkout.processingYourOrder": "Przetwarzanie zamówienia...",
   "checkout.saveAddressesError": "Nie udało się zapisać adresów.",
   "checkout.saveShippingError": "Nie udało się zapisać wybranych metod dostawy.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Weryfikacja metody płatności nie powiodła się. Spróbuj ponownie.",
   "account.customVaultProviderNotice": "Postępuj zgodnie z instrukcjami dostawcy płatności, aby dokończyć konfigurację.",
   "account.removeDefaultPaymentMethodWarning": "To jest Twoja domyślna metoda płatności. Inna zapisana metoda zostanie ustawiona jako domyślna, jeśli jest dostępna.",
-  "account.removePaymentMethodSubscriptionWarning": "Masz aktywne subskrypcje u tego dostawcy. Usunięcie tej metody może wpłynąć na nadchodzące odnowienia."
+  "account.removePaymentMethodSubscriptionWarning": "Masz aktywne subskrypcje u tego dostawcy. Usunięcie tej metody może wpłynąć na nadchodzące odnowienia.",
+  "cart.loadError": "Nie można teraz załadować koszyka.",
+  "cart.loadNetworkError": "Błąd sieci podczas ładowania koszyka."
 }

@@ -140,9 +140,14 @@ public class CheckoutDtoMapper(
                                      basket.LineItems.Any(li =>
                                          li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
                                          li.IsTaxable && li.TaxRate > 0m));
-        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        var parsedPricesOverride = false;
+        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
+                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
+        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
+            ? parsedPricesOverride
+            : (basket.MarketId.HasValue
+                ? basket.PricesIncludeTax
+                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
         var effectiveContext = displayContext with
         {
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,

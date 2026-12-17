@@ -40,6 +40,7 @@ export interface GridProductItem {
   isBundle?: boolean;
   productTypeName?: string | null;
   variantCount?: number;
+  hasRequiredOptions?: boolean;
 }
 
 export interface GridCollectionHeader {
@@ -134,11 +135,14 @@ export class MerchelloProductGridElement extends LitElement {
   }
   @state() private _addingProductId: string | null = null;
   @state() private _addedProductId: string | null = null;
+  @state() private _liveAnnouncement = "";
   @state() private _strings: Record<string, string> = {};
   @state() private _dir: "ltr" | "rtl" = "ltr";
 
   private readonly _originId = createWidgetInstanceId("product-grid");
   private _initialized = false;
+  private _hasLoadedOnce = false;
+  private _pendingPageChangeFeedback = false;
   private _refreshScheduled = false;
   private _scheduledRefreshToken = 0;
   private _refreshRequestId = 0;
@@ -224,13 +228,23 @@ export class MerchelloProductGridElement extends LitElement {
   }
 
   public async goToPage(targetPage: number): Promise<void> {
-    const clamped = Math.min(Math.max(1, this._totalPages), Math.max(1, Math.floor(targetPage)));
+    const normalized = Math.max(1, Math.floor(targetPage));
+    if (!this._hasLoadedOnce) {
+      this._currentPage = normalized;
+      this.page = normalized;
+      this._pendingPageChangeFeedback = true;
+      await this.refresh();
+      return;
+    }
+
+    const clamped = Math.min(Math.max(1, this._totalPages), normalized);
     if (clamped === this._currentPage || this._loading) {
       return;
     }
 
     this._currentPage = clamped;
     this.page = clamped;
+    this._pendingPageChangeFeedback = true;
     await this.refresh();
   }
 
@@ -337,11 +351,33 @@ export class MerchelloProductGridElement extends LitElement {
       this._totalPages = resolvedTotalPages;
       this._currentPage = Math.min(resolvedTotalPages, Math.max(1, Math.floor(resolvedPage || 1)));
       this.page = this._currentPage;
+      this._hasLoadedOnce = true;
+
+      if (this._pendingPageChangeFeedback) {
+        this._pendingPageChangeFeedback = false;
+        this._liveAnnouncement = this._t("widget.pageOf", "Page {0} of {1}", this._currentPage, this._totalPages);
+        const activeInside = this.shadowRoot?.activeElement as HTMLElement | null;
+        void this.updateComplete.then(() => {
+          if (!this.isConnected) return;
+          if (typeof this.getBoundingClientRect === "function" && typeof this.scrollIntoView === "function") {
+            const rect = this.getBoundingClientRect();
+            if (rect.top < 0) {
+              this.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+          }
+          if (activeInside && (!activeInside.isConnected || (activeInside as HTMLButtonElement).disabled)) {
+            const currentBtn = this.shadowRoot?.querySelector<HTMLElement>(".page-btn.is-current");
+            const firstLink = this.shadowRoot?.querySelector<HTMLElement>(".title a");
+            (currentBtn ?? firstLink)?.focus();
+          }
+        });
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
       }
       if (requestId === this._refreshRequestId) {
+        this._pendingPageChangeFeedback = false;
         this._errorMessage = this._t("widget.networkErrorLoadProducts", "Network error loading products.");
         this._items = [];
       }
@@ -383,6 +419,7 @@ export class MerchelloProductGridElement extends LitElement {
       }
 
       this._addedProductId = variantId;
+      this._liveAnnouncement = this._t("checkout.itemAddedAnnouncement", "{0} added to your order.", item.name);
       if (this._addedTimer) clearTimeout(this._addedTimer);
       this._addedTimer = setTimeout(() => {
         this._addedTimer = null;
@@ -505,25 +542,40 @@ export class MerchelloProductGridElement extends LitElement {
   }
 
   override render() {
-    if (this._loading) {
-      return html`<p class="status" dir=${this._dir}>${this._t("widget.loadingProducts", "Loading products...")}</p>`;
+    if (this._loading && this._items.length === 0) {
+      return html`
+        <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
+        <p class="status" dir=${this._dir}>${this._t("widget.loadingProducts", "Loading products...")}</p>
+      `;
     }
 
     if (this._errorMessage) {
-      return html`<p class="status error" dir=${this._dir} role="alert">${this._errorMessage}</p>`;
+      return html`
+        <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
+        <div class="status-block" dir=${this._dir}>
+          <p class="status error" role="alert">${this._errorMessage}</p>
+          <button type="button" class="retry-btn" part="retry-button" @click=${() => void this.refresh()}>
+            ${this._t("checkout.tryAgain", "Try again")}
+          </button>
+        </div>
+      `;
     }
 
     if (this._items.length === 0) {
       const emptyText = this.hasAttribute("empty-message")
         ? this.emptyMessage
         : this._t("widget.noProductsAvailable", this.emptyMessage);
-      return html`<p class="status" part="empty" dir=${this._dir}>${emptyText}</p>`;
+      return html`
+        <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
+        <p class="status" part="empty" dir=${this._dir}>${emptyText}</p>
+      `;
     }
 
     const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
     const headerImage = this._collectionHeader ? resolveSafeImageUrl(this._collectionHeader.imageUrl) : null;
 
     return html`
+      <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
       ${this.showCollectionHeader && this._collectionHeader
         ? html`
             <header class="collection-header" part="collection-header" dir=${this._dir}>
@@ -540,12 +592,19 @@ export class MerchelloProductGridElement extends LitElement {
           `
         : nothing}
       ${this._addError ? html`<p class="status error" dir=${this._dir} role="alert">${this._addError}</p>` : nothing}
-      <div class="grid" part="grid" dir=${this._dir} style="--merchello-grid-columns: ${colCount}">
+      <div
+        class="grid ${this._loading ? "is-loading" : ""}"
+        part="grid"
+        dir=${this._dir}
+        aria-busy=${this._loading ? "true" : "false"}
+        style="--merchello-grid-columns: ${colCount}"
+      >
         ${this._items.map((item) => {
           const href = resolveProductUrl(item.rootUrl, this.storePrefix);
           const img = resolveSafeImageUrl(item.imageUrl);
           const hasMultipleVariants = (item.variantCount ?? 1) > 1;
-          const canQuickAdd = this.showAddToCart && item.inStock && Boolean(item.defaultVariantId) && !hasMultipleVariants;
+          const needsOptionsPage = hasMultipleVariants || Boolean(item.hasRequiredOptions);
+          const canQuickAdd = this.showAddToCart && item.inStock && Boolean(item.defaultVariantId) && !needsOptionsPage;
           const isAdding = this._addingProductId === item.defaultVariantId;
           const isAdded = this._addedProductId === item.defaultVariantId;
           const hasCompareAt =
@@ -613,7 +672,7 @@ export class MerchelloProductGridElement extends LitElement {
                         </button>
                       `
                     : href
-                      ? html`<a class="action-btn action-outline" part="button" href=${href}>${hasMultipleVariants ? this._t("widget.selectOptions", "Select Options") : this._t("widget.viewProduct", "View Product")}</a>`
+                      ? html`<a class="action-btn action-outline" part="button" href=${href}>${needsOptionsPage ? this._t("widget.selectOptions", "Select Options") : this._t("widget.viewProduct", "View Product")}</a>`
                       : nothing
                   : nothing}
               </div>
@@ -635,6 +694,11 @@ export class MerchelloProductGridElement extends LitElement {
       display: grid;
       grid-template-columns: repeat(var(--merchello-grid-columns, 4), minmax(0, 1fr));
       gap: var(--merchello-grid-gap, 20px);
+      transition: opacity 150ms ease;
+    }
+    .grid.is-loading {
+      opacity: 0.55;
+      pointer-events: none;
     }
     @media (max-width: 1024px) {
       .grid { grid-template-columns: repeat(min(var(--merchello-grid-columns, 4), 3), minmax(0, 1fr)); }
@@ -777,6 +841,39 @@ export class MerchelloProductGridElement extends LitElement {
     .action-btn.is-added { background: var(--merchello-success, #0f6d43); border-color: var(--merchello-success, #0f6d43); }
     .action-btn.action-outline { background: transparent; color: var(--merchello-ink, #111827); }
     .action-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .title a:focus-visible,
+    .page-btn:focus-visible,
+    .action-btn:focus-visible,
+    .retry-btn:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+    }
+    .status-block {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 24px 0;
+    }
+    .status-block .status {
+      padding: 0;
+      margin: 0;
+    }
+    .retry-btn {
+      padding: 8px 16px;
+      border-radius: var(--merchello-radius, 8px);
+      border: 1px solid var(--merchello-border, #d1d5db);
+      background: var(--merchello-bg, #ffffff);
+      color: var(--merchello-ink, #111827);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .retry-btn:hover {
+      background: var(--merchello-surface-subtle, #f3f4f6);
+      border-color: var(--merchello-accent, #111827);
+    }
     .status { text-align: center; padding: 24px 0; color: var(--merchello-muted, #6b7280); }
     .status.error { color: var(--merchello-danger, #b91c1c); }
     .collection-header {

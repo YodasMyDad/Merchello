@@ -58,6 +58,29 @@ public interface IStorefrontContextService
         CancellationToken ct = default);
 
     /// <summary>
+    /// Batch-resolves availability for multiple product variants at the current customer's location,
+    /// loading location, shipping provider capabilities, store warehouse scope, and stock settings once.
+    /// </summary>
+    async Task<Dictionary<Guid, ProductLocationAvailability>> GetProductsAvailabilityAsync(
+        IReadOnlyCollection<Product> products,
+        int quantity = 1,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductLocationAvailability>(products.Count);
+        foreach (var product in products)
+        {
+            if (product == null || results.ContainsKey(product.Id))
+            {
+                continue;
+            }
+
+            results[product.Id] = await GetProductAvailabilityAsync(product, quantity, ct);
+        }
+
+        return results;
+    }
+
+    /// <summary>
     /// Gets full availability info for a product at a specific location.
     /// </summary>
     Task<ProductLocationAvailability> GetProductAvailabilityForLocationAsync(

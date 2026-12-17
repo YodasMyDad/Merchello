@@ -30,6 +30,14 @@ public interface IStorefrontDtoMapper
         string storeCurrencySymbol,
         BasketLocationAvailability? availability = null);
 
+    StorefrontBasketDto MapBasket(
+        Basket? basket,
+        StorefrontDisplayContext displayContext,
+        string storeCurrencySymbol,
+        BasketLocationAvailability? availability,
+        bool? isTaxExempt) =>
+        MapBasket(basket, displayContext, storeCurrencySymbol, availability);
+
     ShippingCountriesDto MapShippingCountries(
         IReadOnlyCollection<CountryAvailability> countries,
         ShippingLocation currentLocation,

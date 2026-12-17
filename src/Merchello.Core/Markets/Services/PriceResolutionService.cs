@@ -73,6 +73,102 @@ public class PriceResolutionService(
             return [];
         }
 
+        (string EffectiveCurrency, decimal ExchangeRate)? fallbackFx = null;
+        return await ResolvePriceTiersWithCandidatesAsync(
+            request,
+            storeCurrency,
+            targetCurrency,
+            market,
+            memberLists,
+            marketLists,
+            async () =>
+            {
+                fallbackFx ??= await ResolveFallbackExchangeRateAsync(storeCurrency, targetCurrency, ct);
+                return fallbackFx.Value;
+            });
+    }
+
+    public async Task<Dictionary<Guid, ResolvedProductPriceWithTiers>> ResolveProductPricesWithTiersBatchAsync(
+        IReadOnlyList<PriceResolutionRequest> requests,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ResolvedProductPriceWithTiers>(requests.Count);
+        if (requests.Count == 0)
+        {
+            return results;
+        }
+
+        var first = requests[0];
+        var (market, memberLists, marketLists) = await LoadPricingCandidatesAsync(first, ct);
+        var fallbackFxCache = new Dictionary<(string Store, string Target), (string EffectiveCurrency, decimal ExchangeRate)>();
+
+        async Task<(string EffectiveCurrency, decimal ExchangeRate)> GetFallbackFxAsync(string storeCurr, string targetCurr)
+        {
+            var key = (storeCurr, targetCurr);
+            if (!fallbackFxCache.TryGetValue(key, out var cached))
+            {
+                cached = await ResolveFallbackExchangeRateAsync(storeCurr, targetCurr, ct);
+                fallbackFxCache[key] = cached;
+            }
+
+            return cached;
+        }
+
+        foreach (var request in requests)
+        {
+            if (request.ProductId == Guid.Empty || results.ContainsKey(request.ProductId))
+            {
+                continue;
+            }
+
+            var storeCurrency = string.IsNullOrWhiteSpace(request.StoreCurrencyCode)
+                ? "USD"
+                : request.StoreCurrencyCode.Trim().ToUpperInvariant();
+            var targetCurrency = string.IsNullOrWhiteSpace(request.TargetCurrencyCode)
+                ? storeCurrency
+                : request.TargetCurrencyCode.Trim().ToUpperInvariant();
+            var qty = Math.Max(1, request.Quantity);
+
+            var unitPrice = TryResolveFromPriceLists(
+                memberLists,
+                marketLists,
+                request.ProductId,
+                targetCurrency,
+                qty,
+                market,
+                request.StorePricesIncludeTax);
+            if (unitPrice == null)
+            {
+                var (effectiveCurrency, exchangeRate) = await GetFallbackFxAsync(storeCurrency, targetCurrency);
+                unitPrice = BuildDynamicOrFallbackResult(request, market, effectiveCurrency, exchangeRate);
+            }
+
+            IReadOnlyList<ResolvedPriceTier> tiers = memberLists.Count == 0 && marketLists.Count == 0
+                ? []
+                : await ResolvePriceTiersWithCandidatesAsync(
+                    request,
+                    storeCurrency,
+                    targetCurrency,
+                    market,
+                    memberLists,
+                    marketLists,
+                    () => GetFallbackFxAsync(storeCurrency, targetCurrency));
+
+            results[request.ProductId] = new ResolvedProductPriceWithTiers(unitPrice, tiers);
+        }
+
+        return results;
+    }
+
+    private async Task<IReadOnlyList<ResolvedPriceTier>> ResolvePriceTiersWithCandidatesAsync(
+        PriceResolutionRequest request,
+        string storeCurrency,
+        string targetCurrency,
+        Market? market,
+        List<PriceList> memberLists,
+        List<PriceList> marketLists,
+        Func<Task<(string EffectiveCurrency, decimal ExchangeRate)>> getFallbackFxAsync)
+    {
         var candidateQuantities = new SortedSet<int>();
         foreach (var list in memberLists.Concat(marketLists))
         {
@@ -94,7 +190,6 @@ public class PriceResolutionService(
 
         candidateQuantities.Add(1);
 
-        (string EffectiveCurrency, decimal ExchangeRate)? fallbackFx = null;
         var resolvedBreaks = new List<(int MinQuantity, ResolvedProductPrice Resolved)>();
 
         foreach (var threshold in candidateQuantities)
@@ -110,12 +205,12 @@ public class PriceResolutionService(
 
             if (resolved == null)
             {
-                fallbackFx ??= await ResolveFallbackExchangeRateAsync(storeCurrency, targetCurrency, ct);
+                var (effectiveCurrency, exchangeRate) = await getFallbackFxAsync();
                 resolved = BuildDynamicOrFallbackResult(
                     request,
                     market,
-                    fallbackFx.Value.EffectiveCurrency,
-                    fallbackFx.Value.ExchangeRate);
+                    effectiveCurrency,
+                    exchangeRate);
             }
 
             if (resolvedBreaks.Count > 0)
@@ -133,6 +228,14 @@ public class PriceResolutionService(
         }
 
         if (resolvedBreaks.Count < 2)
+        {
+            return [];
+        }
+
+        // Never emit a tier table with mixed currencies (e.g. qty=1 falling back to store currency
+        // when live FX is unavailable while qty=5+ resolves from a fixed foreign-currency PriceList).
+        var firstCurrency = resolvedBreaks[0].Resolved.CurrencyCode;
+        if (resolvedBreaks.Any(b => !string.Equals(b.Resolved.CurrencyCode, firstCurrency, StringComparison.OrdinalIgnoreCase)))
         {
             return [];
         }

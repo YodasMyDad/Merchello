@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Please fix 1 form error before continuing.",
   "checkout.fixFormErrorsPlural": "Please fix {0} form errors before continuing.",
   "checkout.completeRequiredFields": "Please complete all required fields.",
+  "checkout.fieldRequired": "{0} is required.",
+  "checkout.fieldInvalid": "{0} is invalid.",
   "checkout.processingYourOrder": "Processing your order...",
   "checkout.saveAddressesError": "Unable to save addresses.",
   "checkout.saveShippingError": "Unable to save shipping selections.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Payment method verification failed. Please try again.",
   "account.customVaultProviderNotice": "Follow your payment provider's instructions to complete payment method setup.",
   "account.removeDefaultPaymentMethodWarning": "This is your default payment method. Another saved method will become your default if available.",
-  "account.removePaymentMethodSubscriptionWarning": "You have active subscriptions with this provider. Removing this method may affect upcoming renewals."
+  "account.removePaymentMethodSubscriptionWarning": "You have active subscriptions with this provider. Removing this method may affect upcoming renewals.",
+  "cart.loadError": "Unable to load your basket right now.",
+  "cart.loadNetworkError": "Network error loading your basket."
 }

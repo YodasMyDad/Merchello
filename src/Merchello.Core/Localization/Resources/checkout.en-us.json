@@ -63,5 +63,7 @@
   "checkout.recoveryUnsubscribedMessage": "You have been unsubscribed from cart reminder emails.",
   "account.pendingOptInCancelled": "Pending marketing subscription canceled.",
   "account.reorderedItemsPartial": "Added {0} item(s) to your cart. {1} item(s) are no longer available.",
-  "account.postalCodeOptionalField": "ZIP / Postal code (optional)"
+  "account.postalCodeOptionalField": "ZIP / Postal code (optional)",
+  "cart.loadError": "Unable to load your cart right now.",
+  "cart.loadNetworkError": "Network error loading your cart."
 }

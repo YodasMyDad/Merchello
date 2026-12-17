@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Vennligst rett 1 feil i skjemaet før du fortsetter.",
   "checkout.fixFormErrorsPlural": "Vennligst rett {0} feil i skjemaet før du fortsetter.",
   "checkout.completeRequiredFields": "Vennligst fyll ut alle påkrevde felt.",
+  "checkout.fieldRequired": "{0} er påkrevd.",
+  "checkout.fieldInvalid": "{0} er ugyldig.",
   "checkout.processingYourOrder": "Behandler ordren din...",
   "checkout.saveAddressesError": "Kunne ikke lagre adresser.",
   "checkout.saveShippingError": "Kunne ikke lagre leveringsvalg.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Bekreftelse av betalingsmetode mislyktes. Prøv igjen.",
   "account.customVaultProviderNotice": "Følg instruksjonene fra betalingsleverandøren din for å fullføre oppsettet.",
   "account.removeDefaultPaymentMethodWarning": "Dette er din standard betalingsmetode. En annen lagret metode blir standard hvis en er tilgjengelig.",
-  "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne leverandøren. Å fjerne denne metoden kan påvirke kommende fornyelser."
+  "account.removePaymentMethodSubscriptionWarning": "Du har aktive abonnementer hos denne leverandøren. Å fjerne denne metoden kan påvirke kommende fornyelser.",
+  "cart.loadError": "Kunne ikke laste handlekurven din akkurat nå.",
+  "cart.loadNetworkError": "Nettverksfeil ved lasting av handlekurven din."
 }

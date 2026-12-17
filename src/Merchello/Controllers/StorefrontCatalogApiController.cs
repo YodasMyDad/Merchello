@@ -338,6 +338,23 @@ public class StorefrontCatalogApiController(
                         .Cast<string>()
                         .ToList();
                 }
+
+                if (variant.BundleComponents is { Count: > 0 })
+                {
+                    foreach (var component in variant.BundleComponents)
+                    {
+                        if (!string.IsNullOrWhiteSpace(component.ImageUrl))
+                        {
+                            component.ImageUrl = StorefrontMediaUrlResolver.Resolve(
+                                component.ImageUrl,
+                                mediaCache,
+                                mediaService,
+                                mediaUrlGenerators,
+                                width: 120,
+                                height: 120);
+                        }
+                    }
+                }
             }
         }
     }

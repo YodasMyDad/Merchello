@@ -12,6 +12,32 @@ public interface IProductBundleService
 {
     Task<ProductBundleConfigDto?> GetBundleConfigAsync(Guid productId, Guid? warehouseId = null, CancellationToken ct = default);
 
+    /// <summary>
+    /// Batch-loads bundle configurations for multiple bundle product IDs in a single query.
+    /// </summary>
+    async Task<Dictionary<Guid, ProductBundleConfigDto>> GetBundleConfigsAsync(
+        IReadOnlyCollection<Guid> productIds,
+        Guid? warehouseId = null,
+        CancellationToken ct = default)
+    {
+        var results = new Dictionary<Guid, ProductBundleConfigDto>();
+        foreach (var productId in productIds)
+        {
+            if (productId == Guid.Empty || results.ContainsKey(productId))
+            {
+                continue;
+            }
+
+            var config = await GetBundleConfigAsync(productId, warehouseId, ct);
+            if (config != null)
+            {
+                results[productId] = config;
+            }
+        }
+
+        return results;
+    }
+
     Task<CrudResult<ProductBundleConfigDto>> SaveBundleConfigAsync(Guid productId, SaveProductBundleConfigDto dto, CancellationToken ct = default);
 
     Task<int> CalculateBundleAvailableStockAsync(Guid bundleProductId, Guid warehouseId, CancellationToken ct = default);

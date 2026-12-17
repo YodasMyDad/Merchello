@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Vui lòng sửa 1 lỗi trên biểu mẫu trước khi tiếp tục.",
   "checkout.fixFormErrorsPlural": "Vui lòng sửa {0} lỗi trên biểu mẫu trước khi tiếp tục.",
   "checkout.completeRequiredFields": "Vui lòng điền đầy đủ tất cả các trường bắt buộc.",
+  "checkout.fieldRequired": "{0} là bắt buộc.",
+  "checkout.fieldInvalid": "{0} không hợp lệ.",
   "checkout.processingYourOrder": "Đang xử lý đơn hàng của bạn...",
   "checkout.saveAddressesError": "Không thể lưu địa chỉ.",
   "checkout.saveShippingError": "Không thể lưu các lựa chọn vận chuyển.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Xác minh phương thức thanh toán thất bại. Vui lòng thử lại.",
   "account.customVaultProviderNotice": "Làm theo hướng dẫn của nhà cung cấp thanh toán để hoàn tất thiết lập phương thức thanh toán.",
   "account.removeDefaultPaymentMethodWarning": "Đây là phương thức thanh toán mặc định của bạn. Một phương thức đã lưu khác sẽ trở thành mặc định nếu có.",
-  "account.removePaymentMethodSubscriptionWarning": "Bạn có gói đăng ký đang hoạt động với nhà cung cấp này. Việc xóa phương thức này có thể ảnh hưởng đến lần gia hạn tới."
+  "account.removePaymentMethodSubscriptionWarning": "Bạn có gói đăng ký đang hoạt động với nhà cung cấp này. Việc xóa phương thức này có thể ảnh hưởng đến lần gia hạn tới.",
+  "cart.loadError": "Không thể tải giỏ hàng của bạn lúc này.",
+  "cart.loadNetworkError": "Lỗi mạng khi tải giỏ hàng của bạn."
 }

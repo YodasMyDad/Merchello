@@ -118,7 +118,15 @@ public class StorefrontDtoMapper(
         Basket? basket,
         StorefrontDisplayContext displayContext,
         string storeCurrencySymbol,
-        BasketLocationAvailability? availability = null)
+        BasketLocationAvailability? availability = null) =>
+        MapBasket(basket, displayContext, storeCurrencySymbol, availability, isTaxExempt: null);
+
+    public StorefrontBasketDto MapBasket(
+        Basket? basket,
+        StorefrontDisplayContext displayContext,
+        string storeCurrencySymbol,
+        BasketLocationAvailability? availability,
+        bool? isTaxExempt)
     {
         var symbol = displayContext.CurrencySymbol;
         if (basket == null || basket.LineItems.Count == 0)
@@ -136,15 +144,57 @@ public class StorefrontDtoMapper(
             };
         }
 
-        var effectiveCatalogPricesIncludeTax = basket.MarketId.HasValue
-            ? basket.PricesIncludeTax
-            : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax);
+        // Honor Market/PriceList PricesIncludeTax overrides and B2B tax exemption identically to CheckoutDtoMapper
+        var protectedData = basket.GetProtectedExtendedData();
+        var parsedExempt = false;
+        var hasExplicitExempt = protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+                                bool.TryParse(rawExempt, out parsedExempt);
+        var isTaxExemptBasket = isTaxExempt
+            ?? (hasExplicitExempt
+                ? parsedExempt
+                : basket.IsTaxExempt || (basket.Tax == 0m &&
+                                         basket.AdjustedSubTotal > 0m &&
+                                         basket.LineItems.Any(li =>
+                                             li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                                             li.IsTaxable && li.TaxRate > 0m)));
+
+        var parsedPricesOverride = false;
+        var hasPricesIncludeTaxOverride = protectedData.TryGetValue(Constants.ExtendedDataKeys.PricesIncludeTaxOverride, out var rawPricesOverride) &&
+                                          bool.TryParse(rawPricesOverride, out parsedPricesOverride);
+        var effectiveCatalogPricesIncludeTax = hasPricesIncludeTaxOverride
+            ? parsedPricesOverride
+            : (basket.MarketId.HasValue
+                ? basket.PricesIncludeTax
+                : (basket.PricesIncludeTax || displayContext.CatalogPricesIncludeTax));
+
         var effectiveContext = displayContext with
         {
             CatalogPricesIncludeTax = effectiveCatalogPricesIncludeTax,
-            ShippingTaxRate = displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate
+            DisplayPricesIncTax = isTaxExemptBasket && !effectiveCatalogPricesIncludeTax
+                ? false
+                : displayContext.DisplayPricesIncTax,
+            IsShippingTaxable = isTaxExemptBasket ? false : displayContext.IsShippingTaxable,
+            ShippingTaxRate = isTaxExemptBasket
+                ? 0m
+                : (displayContext.ShippingTaxRate ?? basket.EffectiveShippingTaxRate)
         };
-        var displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
+        var previousIsTaxExempt = basket.IsTaxExempt;
+        if (isTaxExempt.HasValue)
+        {
+            basket.IsTaxExempt = isTaxExempt.Value;
+        }
+        DisplayAmounts displayAmounts;
+        try
+        {
+            displayAmounts = basket.GetDisplayAmounts(effectiveContext, currencyService);
+        }
+        finally
+        {
+            if (isTaxExempt.HasValue)
+            {
+                basket.IsTaxExempt = previousIsTaxExempt;
+            }
+        }
         var displayDecimals = displayContext.DecimalPlaces;
         var storeDecimals = GetStoreCurrencyDecimalPlaces(displayContext.StoreCurrencyCode);
         var productLines = basket.LineItems
@@ -154,6 +204,9 @@ public class StorefrontDtoMapper(
         var orderLevelTaxRatePercent = totalProductStoreAmount > 0m
             ? productLines.Where(li => li.LineItemType != LineItemType.GiftCard && li.IsTaxable && li.TaxRate > 0m)
                 .Sum(li => li.Amount * li.Quantity * li.TaxRate) / totalProductStoreAmount
+            : 0m;
+        var effectivePaymentFeeTaxRate = (basket.PaymentFee ?? 0m) > 0m && basket.PaymentFeeTax > 0m
+            ? (basket.PaymentFeeTax / basket.PaymentFee!.Value) * 100m
             : 0m;
 
         var appliedDiscountEntries = new List<(Guid GroupKey, Guid Id, string Name, string? Code, decimal Amount, bool IsAutomatic)>();
@@ -189,9 +242,15 @@ public class StorefrontDtoMapper(
                         ? effectiveContext.ShippingTaxRate
                         : null;
                 }
+                else if (li.IsPaymentFeeDiscount())
+                {
+                    applicableTaxRate = effectivePaymentFeeTaxRate > 0m ? effectivePaymentFeeTaxRate : null;
+                }
                 else if (linkedItem != null)
                 {
-                    applicableTaxRate = linkedItem is { IsTaxable: true, TaxRate: > 0m } ? linkedItem.TaxRate : null;
+                    applicableTaxRate = linkedItem is { IsTaxable: true, TaxRate: > 0m } && linkedItem.LineItemType != LineItemType.GiftCard
+                        ? linkedItem.TaxRate
+                        : null;
                 }
                 else
                 {

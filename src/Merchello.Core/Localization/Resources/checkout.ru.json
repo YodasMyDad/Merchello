@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Пожалуйста, исправьте 1 ошибку в форме перед продолжением.",
   "checkout.fixFormErrorsPlural": "Пожалуйста, исправьте ошибки в форме ({0}) перед продолжением.",
   "checkout.completeRequiredFields": "Пожалуйста, заполните все обязательные поля.",
+  "checkout.fieldRequired": "Поле «{0}» обязательно для заполнения.",
+  "checkout.fieldInvalid": "Поле «{0}» заполнено неверно.",
   "checkout.processingYourOrder": "Обработка вашего заказа...",
   "checkout.saveAddressesError": "Не удалось сохранить адреса.",
   "checkout.saveShippingError": "Не удалось сохранить выбранные способы доставки.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Не удалось подтвердить способ оплаты. Попробуйте ещё раз.",
   "account.customVaultProviderNotice": "Следуйте инструкциям платёжного провайдера для завершения настройки способа оплаты.",
   "account.removeDefaultPaymentMethodWarning": "Это ваш основной способ оплаты. Если есть другой сохранённый способ, он станет основным.",
-  "account.removePaymentMethodSubscriptionWarning": "У вас есть активные подписки у этого провайдера. Удаление этого способа может повлиять на предстоящие продления."
+  "account.removePaymentMethodSubscriptionWarning": "У вас есть активные подписки у этого провайдера. Удаление этого способа может повлиять на предстоящие продления.",
+  "cart.loadError": "Не удалось загрузить корзину прямо сейчас.",
+  "cart.loadNetworkError": "Ошибка сети при загрузке корзины."
 }

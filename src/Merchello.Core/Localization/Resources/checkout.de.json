@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Bitte beheben Sie 1 Formularfehler, bevor Sie fortfahren.",
   "checkout.fixFormErrorsPlural": "Bitte beheben Sie {0} Formularfehler, bevor Sie fortfahren.",
   "checkout.completeRequiredFields": "Bitte füllen Sie alle Pflichtfelder aus.",
+  "checkout.fieldRequired": "{0} ist erforderlich.",
+  "checkout.fieldInvalid": "{0} ist ungültig.",
   "checkout.processingYourOrder": "Ihre Bestellung wird verarbeitet...",
   "checkout.saveAddressesError": "Adressen konnten nicht gespeichert werden.",
   "checkout.saveShippingError": "Versandauswahl konnte nicht gespeichert werden.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Die Überprüfung der Zahlungsmethode ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
   "account.customVaultProviderNotice": "Folgen Sie den Anweisungen Ihres Zahlungsanbieters, um die Einrichtung abzuschließen.",
   "account.removeDefaultPaymentMethodWarning": "Dies ist Ihre Standard-Zahlungsmethode. Falls vorhanden, wird eine andere gespeicherte Methode als Standard festgelegt.",
-  "account.removePaymentMethodSubscriptionWarning": "Sie haben aktive Abonnements bei diesem Anbieter. Das Entfernen dieser Methode kann anstehende Verlängerungen beeinträchtigen."
+  "account.removePaymentMethodSubscriptionWarning": "Sie haben aktive Abonnements bei diesem Anbieter. Das Entfernen dieser Methode kann anstehende Verlängerungen beeinträchtigen.",
+  "cart.loadError": "Ihr Warenkorb konnte derzeit nicht geladen werden.",
+  "cart.loadNetworkError": "Netzwerkfehler beim Laden Ihres Warenkorbs."
 }

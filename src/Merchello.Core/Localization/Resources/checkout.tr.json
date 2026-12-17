@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Devam etmeden önce lütfen 1 form hatasını düzeltin.",
   "checkout.fixFormErrorsPlural": "Devam etmeden önce lütfen {0} form hatasını düzeltin.",
   "checkout.completeRequiredFields": "Lütfen tüm zorunlu alanları doldurun.",
+  "checkout.fieldRequired": "{0} zorunludur.",
+  "checkout.fieldInvalid": "{0} geçersiz.",
   "checkout.processingYourOrder": "Siparişiniz işleniyor...",
   "checkout.saveAddressesError": "Adresler kaydedilemedi.",
   "checkout.saveShippingError": "Kargo seçimleri kaydedilemedi.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Ödeme yöntemi doğrulaması başarısız oldu. Lütfen tekrar deneyin.",
   "account.customVaultProviderNotice": "Ödeme yöntemi kurulumunu tamamlamak için ödeme sağlayıcınızın talimatlarını izleyin.",
   "account.removeDefaultPaymentMethodWarning": "Bu sizin varsayılan ödeme yönteminizdir. Başka bir kayıtlı yöntem varsa varsayılan olarak ayarlanacaktır.",
-  "account.removePaymentMethodSubscriptionWarning": "Bu sağlayıcıda aktif abonelikleriniz var. Bu yöntemi kaldırmak yaklaşan yenilemeleri etkileyebilir."
+  "account.removePaymentMethodSubscriptionWarning": "Bu sağlayıcıda aktif abonelikleriniz var. Bu yöntemi kaldırmak yaklaşan yenilemeleri etkileyebilir.",
+  "cart.loadError": "Sepetiniz şu anda yüklenemiyor.",
+  "cart.loadNetworkError": "Sepetiniz yüklenirken ağ hatası oluştu."
 }

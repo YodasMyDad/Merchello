@@ -1,8 +1,10 @@
 using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
@@ -63,7 +65,8 @@ public class StorefrontApiController(
     IMerchelloMultiStoreService? multiStoreService = null,
     IPublishedMediaCache? mediaCache = null,
     IMediaService? mediaService = null,
-    MediaUrlGeneratorCollection? mediaUrlGenerators = null) : ControllerBase
+    MediaUrlGeneratorCollection? mediaUrlGenerators = null,
+    ICustomerService? customerService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -220,10 +223,16 @@ public class StorefrontApiController(
     {
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var isTaxExempt = await ResolveAuthenticatedBasketTaxExemptionAsync(basket, ct);
 
         if (!includeAvailability || basket == null || basket.LineItems.Count == 0)
         {
-            var dto = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct));
+            var dto = storefrontDtoMapper.MapBasket(
+                basket,
+                displayContext,
+                await GetStoreCurrencySymbolAsync(ct),
+                availability: null,
+                isTaxExempt: isTaxExempt);
             await PopulateLineItemImagesAsync(basket, dto, ct);
             return Ok(dto);
         }
@@ -234,9 +243,53 @@ public class StorefrontApiController(
             regionCode,
             ct);
 
-        var dtoWithAvailability = storefrontDtoMapper.MapBasket(basket, displayContext, await GetStoreCurrencySymbolAsync(ct), availability);
+        var dtoWithAvailability = storefrontDtoMapper.MapBasket(
+            basket,
+            displayContext,
+            await GetStoreCurrencySymbolAsync(ct),
+            availability,
+            isTaxExempt);
         await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
         return Ok(dtoWithAvailability);
+    }
+
+    private async Task<bool?> ResolveAuthenticatedBasketTaxExemptionAsync(
+        Basket? basket,
+        CancellationToken ct)
+    {
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return null;
+        }
+
+        var protectedData = basket.GetProtectedExtendedData();
+        if (protectedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsTaxExempt, out var rawExempt) &&
+            bool.TryParse(rawExempt, out var parsedExempt))
+        {
+            return parsedExempt;
+        }
+
+        if (customerService == null ||
+            memberManager == null ||
+            !basket.CustomerId.HasValue ||
+            basket.CustomerId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null || member.Key == Guid.Empty)
+        {
+            return null;
+        }
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        if (customer == null || customer.Id != basket.CustomerId.Value || customer.IsAnonymized)
+        {
+            return null;
+        }
+
+        return customer.TaxExempt;
     }
 
     private async Task PopulateLineItemImagesAsync(
@@ -851,7 +904,9 @@ public class StorefrontApiController(
     {
         if (customLineItemFileService == null)
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Custom file upload service is not registered.");
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                CustomFileUploadResult.Failed("Custom file upload service is not registered."));
         }
 
         if (rateLimiter != null)
@@ -861,18 +916,20 @@ public class StorefrontApiController(
             var hourLimit = rateLimiter.TryAcquire($"custom-upload:hr:{ip}", 50, TimeSpan.FromHours(1));
             if (!minLimit.IsAllowed || !hourLimit.IsAllowed)
             {
-                return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Upload rate limit exceeded. Please try again later." });
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    CustomFileUploadResult.Failed("Upload rate limit exceeded. Please try again later."));
             }
         }
 
         if (file == null || file.Length == 0)
         {
-            return BadRequest("A non-empty file is required.");
+            return BadRequest(CustomFileUploadResult.Failed("A non-empty file is required."));
         }
 
         if (!productId.HasValue || productId.Value == Guid.Empty)
         {
-            return BadRequest("A valid productId with an active file-upload option is required.");
+            return BadRequest(CustomFileUploadResult.Failed("A valid productId with an active file-upload option is required."));
         }
 
         var product = await productService.GetProduct(new GetProductParameters
@@ -882,19 +939,37 @@ public class StorefrontApiController(
             NoTracking = true
         }, ct);
 
-        if (product?.ProductRoot == null || !product.AvailableForPurchase || !product.CanPurchase)
+        var isAvailableForUpload = product?.ProductRoot != null
+            && product.ProductRoot.IsCurrentlyPublished()
+            && product.AvailableForPurchase
+            && product.CanPurchase;
+
+        if (isAvailableForUpload &&
+            storeContext != null &&
+            storeContext.CurrentStoreId != Guid.Empty &&
+            multiStoreService != null)
         {
-            return BadRequest("Product is not available for file uploads.");
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (allowedProductIds != null && !allowedProductIds.Contains(product!.ProductRootId))
+            {
+                isAvailableForUpload = false;
+            }
         }
 
-        var matchingOption = product.ProductRoot.ProductOptions?
+        if (!isAvailableForUpload)
+        {
+            return BadRequest(CustomFileUploadResult.Failed("Product is not available for file uploads."));
+        }
+
+        var matchingOption = product!.ProductRoot!.ProductOptions?
             .FirstOrDefault(o =>
+                !o.IsVariant &&
                 o.InputType == Core.Products.Models.OptionInputType.FileUpload &&
                 (!optionId.HasValue || o.Id == optionId.Value));
 
         if (matchingOption == null)
         {
-            return BadRequest("This product does not accept custom file uploads.");
+            return BadRequest(CustomFileUploadResult.Failed("Product is not available for file uploads."));
         }
 
         IReadOnlyList<string>? allowedExtensions = matchingOption.AllowedFileExtensions is { Count: > 0 }

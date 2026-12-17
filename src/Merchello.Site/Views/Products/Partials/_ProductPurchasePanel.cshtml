@@ -1,9 +1,11 @@
 @model MerchelloProductViewModel
+@using System.Globalization
 @using Merchello.Core.Products.Dtos
 @using Merchello.Core.Products.Models
 @using Merchello.Core.Subscriptions.Models
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Widgets
+@inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
 @{
     var settings = (Merchello.Core.Shared.Models.MerchelloSettings)ViewData["Settings"]!;
     var displayContext = (Merchello.Core.Storefront.Models.StorefrontDisplayContext)ViewData["DisplayContext"]!;
@@ -11,6 +13,10 @@
     var currencySymbol = selectedDisplayPrice?.CurrencySymbol ?? displayContext.CurrencySymbol;
     var includesTax = (bool)(ViewData["IncludesTax"] ?? false);
     var taxRate = (decimal)(ViewData["TaxRate"] ?? 0m);
+    var incTaxRateTemplate = (ViewData["IncTaxRateTemplate"] as string) is { Length: > 0 } tmpl ? tmpl : "inc. {0}% tax";
+    var ssrTaxNote = taxRate > 0m
+        ? string.Format(CultureInfo.InvariantCulture, incTaxRateTemplate, taxRate.ToString("0.##", CultureInfo.InvariantCulture))
+        : "";
     var ssrTrackStock = (bool)(ViewData["SsrTrackStock"] ?? false);
     var ssrTotalStock = (int)(ViewData["SsrTotalStock"] ?? 0);
     var ssrCanShipToLocation = (bool)(ViewData["SsrCanShipToLocation"] ?? false);
@@ -86,22 +92,34 @@
                 }
             }
             <span class="product-price-compare"
-                  x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount"
-                  x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : formattedDisplayPreviousPrice"
+                  x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount || hasVolumeDiscount"
+                  x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : (hasVolumeDiscount ? formattedBaseUnitPrice : formattedDisplayPreviousPrice)"
                   @((ssrIsOnSale && ssrDisplayPreviousPrice.HasValue) || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{currencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : ssrIsOnSale && ssrDisplayPreviousPrice.HasValue ? $"{currencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
             <span class="product-badge product-badge-sale"
-                  x-show="onSale && !hasGoogleAutoDiscount"
+                  x-show="onSale && !hasGoogleAutoDiscount && !hasVolumeDiscount"
                   @(ssrIsOnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
             <span class="product-badge product-badge-promo"
                   x-show="hasGoogleAutoDiscount"
                   @(hasGoogleAutoDiscount ? "" : "x-cloak")>
                 <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
             </span>
-            @if (includesTax)
-            {
-                <span class="product-tax-note" x-show="includesTax">inc. @taxRate.ToString("0.##")% VAT</span>
-            }
+            <span class="volume-tier-savings"
+                  x-show="hasVolumeDiscount"
+                  x-text="activePriceTier ? 'Save ' + activePriceTier.savingsPercentage + '%' : ''"
+                  x-cloak></span>
+            <span class="product-tax-note"
+                  x-show="includesTax && effectiveTaxRate > 0"
+                  x-text="formattedTaxNote"
+                  @(includesTax && taxRate > 0m ? "" : "x-cloak")>@ssrTaxNote</span>
         </div>
+
+        <p class="product-line-total-summary"
+           x-show="quantity > 1"
+           x-cloak>
+            <span x-text="formattedDisplayTotalPrice + ' each'"></span>
+            <span aria-hidden="true"> &middot; </span>
+            <strong>Total <span x-text="formattedLineTotal"></span></strong>
+        </p>
 
         @if (Model.ProductRoot.IsSubscriptionProduct)
         {
@@ -115,7 +133,43 @@
                  x-show="priceTiers.length > 0"
                  @(selectedPriceTiers.Count > 0 ? "" : "x-cloak")>
             <h2 class="product-subpanel-heading">Volume Pricing</h2>
-            <table class="table table-sm product-volume-table mb-0">
+            @if (selectedPriceTiers.Count > 0)
+            {
+                <noscript>
+                    <table class="table table-sm product-volume-table mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Quantity</th>
+                                <th scope="col">Unit Price</th>
+                                <th scope="col" class="text-end">Savings</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var tier in selectedPriceTiers)
+                            {
+                                var qtyLabel = tier.MaxQuantity.HasValue
+                                    ? (tier.MinQuantity == tier.MaxQuantity.Value ? $"{tier.MinQuantity}" : $"{tier.MinQuantity}–{tier.MaxQuantity.Value}")
+                                    : $"{tier.MinQuantity}+";
+                                <tr>
+                                    <td>@qtyLabel</td>
+                                    <td class="fw-semibold">@tier.FormattedUnitPrice</td>
+                                    <td class="text-end">
+                                        @if (tier.SavingsPercentage is > 0)
+                                        {
+                                            <span class="volume-tier-savings">Save @tier.SavingsPercentage%</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">&mdash;</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </noscript>
+            }
+            <table class="table table-sm product-volume-table mb-0" x-cloak>
                 <thead>
                     <tr>
                         <th scope="col">Quantity</th>
@@ -124,36 +178,20 @@
                     </tr>
                 </thead>
                 <tbody>
-                    <noscript>
-                        @foreach (var tier in selectedPriceTiers)
-                        {
-                            var qtyLabel = tier.MaxQuantity.HasValue
-                                ? (tier.MinQuantity == tier.MaxQuantity.Value ? $"{tier.MinQuantity}" : $"{tier.MinQuantity}–{tier.MaxQuantity.Value}")
-                                : $"{tier.MinQuantity}+";
-                            <tr>
-                                <td>@qtyLabel</td>
-                                <td class="fw-semibold">@tier.FormattedUnitPrice</td>
-                                <td class="text-end">
-                                    @if (tier.SavingsPercentage is > 0)
-                                    {
-                                        <span class="volume-tier-savings">Save @tier.SavingsPercentage%</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="text-muted">&mdash;</span>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </noscript>
                     <template x-for="tier in priceTiers" :key="tier.minQuantity">
-                        <tr :class="{ 'is-active-tier': activePriceTier && activePriceTier.minQuantity === tier.minQuantity }">
+                        <tr :class="{ 'is-active-tier': activePriceTier && activePriceTier.minQuantity === tier.minQuantity, 'is-tier-unavailable': !isTierAvailable(tier) }">
                             <td>
                                 <button type="button"
                                         class="volume-tier-qty-btn"
+                                        :disabled="!isTierAvailable(tier)"
+                                        :aria-disabled="!isTierAvailable(tier) ? 'true' : null"
+                                        :title="!isTierAvailable(tier) ? 'Exceeds available stock' : null"
                                         :aria-pressed="activePriceTier && activePriceTier.minQuantity === tier.minQuantity ? 'true' : 'false'"
                                         @@click="selectPriceTier(tier.minQuantity)"
                                         x-text="formatTierRange(tier)"></button>
+                                <span class="volume-tier-stock-note"
+                                      x-show="trackStock && !isBackorder && tier.minQuantity > stockCount"
+                                      x-cloak>Exceeds available stock</span>
                             </td>
                             <td class="fw-semibold" x-text="tier.formattedUnitPrice"></td>
                             <td class="text-end">
@@ -175,33 +213,66 @@
                  x-show="isBundle && bundleComponents.length > 0"
                  @(Model.SelectedVariant.IsBundle && selectedBundleComponents.Count > 0 ? "" : "x-cloak")>
             <h2 class="product-subpanel-heading">What&rsquo;s Included</h2>
-            <ul class="product-bundle-list mb-0">
+            @if (selectedBundleComponents.Count > 0)
+            {
                 <noscript>
-                    @foreach (var comp in selectedBundleComponents)
-                    {
-                        var compUrl = StorefrontSiteHelper.ResolveStorePrefixedPath(Model.StorePathPrefix, comp.ComponentProductUrl);
-                        var compDisplayName = !string.IsNullOrWhiteSpace(comp.ComponentName) ? comp.ComponentName : (comp.ComponentProductRootName ?? "Item");
-                        <li class="product-bundle-item">
-                            <span class="product-bundle-qty">@(comp.Quantity)&times;</span>
-                            <div class="product-bundle-info">
-                                @if (!string.IsNullOrWhiteSpace(compUrl))
-                                {
-                                    <a href="@compUrl" class="product-bundle-link">@compDisplayName</a>
-                                }
-                                else
-                                {
-                                    <span class="product-bundle-name">@compDisplayName</span>
-                                }
-                                @if (!string.IsNullOrWhiteSpace(comp.ComponentSku))
-                                {
-                                    <span class="product-bundle-sku">@comp.ComponentSku</span>
-                                }
-                            </div>
-                        </li>
-                    }
+                    <ul class="product-bundle-list mb-0">
+                        @foreach (var comp in selectedBundleComponents)
+                        {
+                            var compUrl = StorefrontSiteHelper.ResolveStorePrefixedPath(Model.StorePathPrefix, comp.ComponentProductUrl);
+                            var compImageUrl = StorefrontSiteHelper.ResolveMediaOrSafeUrl(comp.ComponentImageUrl, MediaCache, cropWidth: 120);
+                            var compDisplayName = !string.IsNullOrWhiteSpace(comp.ComponentName) ? comp.ComponentName : (comp.ComponentProductRootName ?? "Item");
+                            var compUnavailable = !comp.ComponentAvailableForPurchase || !comp.ComponentInStock;
+                            <li class="product-bundle-item">
+                                <div class="product-bundle-thumb" aria-hidden="true">
+                                    @if (!string.IsNullOrWhiteSpace(compImageUrl))
+                                    {
+                                        <img src="@compImageUrl" alt="" loading="lazy" />
+                                    }
+                                    else
+                                    {
+                                        <span>@compDisplayName.Substring(0, Math.Min(2, compDisplayName.Length)).ToUpperInvariant()</span>
+                                    }
+                                </div>
+                                <span class="product-bundle-qty">@(comp.Quantity)&times;</span>
+                                <div class="product-bundle-info">
+                                    @if (!string.IsNullOrWhiteSpace(compUrl))
+                                    {
+                                        <a href="@compUrl" class="product-bundle-link">@compDisplayName</a>
+                                    }
+                                    else
+                                    {
+                                        <span class="product-bundle-name">@compDisplayName</span>
+                                    }
+                                    @if (comp.IsOptional)
+                                    {
+                                        <span class="product-bundle-badge product-bundle-badge-optional">Optional</span>
+                                    }
+                                    @if (compUnavailable)
+                                    {
+                                        <span class="product-bundle-badge product-bundle-badge-unavailable">@(comp.ComponentAvailableForPurchase ? "Out of stock" : "Unavailable")</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(comp.ComponentSku))
+                                    {
+                                        <span class="product-bundle-sku">@comp.ComponentSku</span>
+                                    }
+                                </div>
+                            </li>
+                        }
+                    </ul>
                 </noscript>
+            }
+            <ul class="product-bundle-list mb-0" x-cloak>
                 <template x-for="comp in bundleComponents" :key="comp.componentProductId">
                     <li class="product-bundle-item">
+                        <div class="product-bundle-thumb" aria-hidden="true">
+                            <template x-if="comp.imageUrl">
+                                <img :src="comp.imageUrl" alt="" loading="lazy" />
+                            </template>
+                            <template x-if="!comp.imageUrl">
+                                <span x-text="(comp.name || 'IT').slice(0, 2).toUpperCase()"></span>
+                            </template>
+                        </div>
                         <span class="product-bundle-qty" x-text="comp.quantity + '×'"></span>
                         <div class="product-bundle-info">
                             <template x-if="isSafeProductUrl(comp.url)">
@@ -209,6 +280,13 @@
                             </template>
                             <template x-if="!isSafeProductUrl(comp.url)">
                                 <span class="product-bundle-name" x-text="comp.name"></span>
+                            </template>
+                            <template x-if="comp.isOptional">
+                                <span class="product-bundle-badge product-bundle-badge-optional">Optional</span>
+                            </template>
+                            <template x-if="comp.availableForPurchase === false || comp.inStock === false">
+                                <span class="product-bundle-badge product-bundle-badge-unavailable"
+                                      x-text="comp.availableForPurchase === false ? 'Unavailable' : 'Out of stock'"></span>
                             </template>
                             <template x-if="comp.sku">
                                 <span class="product-bundle-sku" x-text="comp.sku"></span>

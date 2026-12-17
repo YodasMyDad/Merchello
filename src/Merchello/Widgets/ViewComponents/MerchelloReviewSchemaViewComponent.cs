@@ -34,7 +34,8 @@ public class MerchelloReviewSchemaViewComponent(
         string? productUrl = null,
         string? sku = null,
         int maxReviews = 5,
-        string? viewName = null)
+        string? viewName = null,
+        bool includeAggregateRating = true)
     {
         if (productRootId == Guid.Empty)
         {
@@ -55,45 +56,70 @@ public class MerchelloReviewSchemaViewComponent(
             PageSize = Math.Clamp(maxReviews, 0, 10)
         }, RequestAborted);
 
+        if (!includeAggregateRating && !topReviews.Items.Any())
+        {
+            return View(ResolveWidgetViewPath("ReviewSchema", viewName), new MerchelloReviewSchemaViewModel());
+        }
+
         var trimmedProductUrl = string.IsNullOrWhiteSpace(productUrl) ? null : productUrl.Trim();
-        var schema = new Dictionary<string, object?>
+        var schema = new Dictionary<string, object>
         {
             ["@context"] = "https://schema.org",
-            ["@type"] = "Product",
-            ["@id"] = trimmedProductUrl != null ? $"{trimmedProductUrl}#product" : null,
-            ["name"] = string.IsNullOrWhiteSpace(productName) ? null : productName.Trim(),
-            ["url"] = trimmedProductUrl,
-            ["sku"] = string.IsNullOrWhiteSpace(sku) ? null : sku.Trim(),
-            ["aggregateRating"] = new Dictionary<string, object>
+            ["@type"] = "Product"
+        };
+        if (trimmedProductUrl != null)
+        {
+            schema["@id"] = $"{trimmedProductUrl}#product";
+            schema["url"] = trimmedProductUrl;
+        }
+        if (!string.IsNullOrWhiteSpace(productName))
+        {
+            schema["name"] = productName.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(sku))
+        {
+            schema["sku"] = sku.Trim();
+        }
+        if (includeAggregateRating)
+        {
+            schema["aggregateRating"] = new Dictionary<string, object>
             {
                 ["@type"] = "AggregateRating",
                 ["ratingValue"] = summary.AverageRating.ToString("0.00", CultureInfo.InvariantCulture),
                 ["reviewCount"] = summary.TotalReviews,
                 ["bestRating"] = 5,
                 ["worstRating"] = 1
-            }
-        };
+            };
+        }
 
         if (topReviews.Items.Any())
         {
-            schema["review"] = topReviews.Items.Select(r => new Dictionary<string, object?>
+            schema["review"] = topReviews.Items.Select(r =>
             {
-                ["@type"] = "Review",
-                ["author"] = new Dictionary<string, object>
+                var reviewNode = new Dictionary<string, object>
                 {
-                    ["@type"] = "Person",
-                    ["name"] = r.AuthorName
-                },
-                ["datePublished"] = r.DateReviewedUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                ["name"] = string.IsNullOrWhiteSpace(r.Title) ? null : r.Title,
-                ["reviewBody"] = r.Body,
-                ["reviewRating"] = new Dictionary<string, object>
+                    ["@type"] = "Review",
+                    ["author"] = new Dictionary<string, object>
+                    {
+                        ["@type"] = "Person",
+                        ["name"] = r.AuthorName
+                    },
+                    ["datePublished"] = r.DateReviewedUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    ["reviewBody"] = r.Body,
+                    ["reviewRating"] = new Dictionary<string, object>
+                    {
+                        ["@type"] = "Rating",
+                        ["ratingValue"] = r.Rating,
+                        ["bestRating"] = 5,
+                        ["worstRating"] = 1
+                    }
+                };
+                if (!string.IsNullOrWhiteSpace(r.Title))
                 {
-                    ["@type"] = "Rating",
-                    ["ratingValue"] = r.Rating,
-                    ["bestRating"] = 5,
-                    ["worstRating"] = 1
+                    reviewNode["name"] = r.Title;
                 }
+
+                return reviewNode;
             }).ToList();
         }
 

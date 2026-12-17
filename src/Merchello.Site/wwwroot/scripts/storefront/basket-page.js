@@ -151,13 +151,51 @@ export function registerBasketPage(Alpine) {
             });
         },
 
+        formatCustomPropertyKey(key) {
+            const raw = String(key ?? "").trim();
+            if (!raw) return "";
+            if (/\s/.test(raw) && !raw.includes("_") && !raw.includes("-")) {
+                return raw;
+            }
+            return raw
+                .replace(/[_-]+/g, " ")
+                .replace(/([a-z])([A-Z])/g, "$1 $2")
+                .replace(/([A-Za-z])(\d)/g, "$1 $2")
+                .replace(/(\d)([A-Za-z])/g, "$1 $2")
+                .replace(/\s+/g, " ")
+                .trim()
+                .split(" ")
+                .map((word) => (word.length > 0 ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
+                .join(" ");
+        },
+
         getCustomPropertyEntries(item) {
             if (!item?.customProperties || typeof item.customProperties !== "object") return [];
-            const opaqueUploadPattern = /^[0-9a-f]{32}\.[a-z0-9]{1,10}$/i;
+            const opaqueUploadPattern = /^[0-9a-f]{32}\.([a-z0-9]{1,10})$/i;
+            const uploadPrefix = "merchello-upload:";
             return Object.entries(item.customProperties).map(([key, value]) => {
                 const raw = String(value ?? "").trim();
-                const display = opaqueUploadPattern.test(raw) ? "Uploaded file" : raw;
-                return { key, value: display };
+                let display = raw;
+                if (raw.toLowerCase().startsWith(uploadPrefix)) {
+                    const rest = raw.slice(uploadPrefix.length);
+                    const colonIdx = rest.indexOf(":");
+                    const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
+                    display = candidate.split(/[\\/]/).pop()?.trim() || "Uploaded file";
+                } else {
+                    const match = opaqueUploadPattern.exec(raw);
+                    if (match) {
+                        display = match[1] ? `Uploaded file (${match[1].toUpperCase()})` : "Uploaded file";
+                    }
+                }
+                const isTruncated = display.length > 140;
+                const preview = isTruncated ? `${display.slice(0, 140).trimEnd()}…` : display;
+                return {
+                    key,
+                    label: this.formatCustomPropertyKey(key),
+                    value: preview,
+                    fullValue: display,
+                    isTruncated
+                };
             });
         },
 

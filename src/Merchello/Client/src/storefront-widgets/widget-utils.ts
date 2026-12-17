@@ -137,17 +137,15 @@ export function formatWidgetString(
 
 export function shouldFetchWidgetLocalization(explicitCulture?: string | null): boolean {
   if (explicitCulture?.trim()) return true;
-  const windowCulture = getWindowStoreConfig()?.culture?.trim();
-  if (windowCulture) {
-    const lc = windowCulture.toLowerCase();
-    return lc !== "en" && lc !== "en-gb";
+  const windowConfig = getWindowStoreConfig();
+  if (windowConfig?.strings && typeof windowConfig.strings === "object" && !Array.isArray(windowConfig.strings)) {
+    return true;
   }
-  if (typeof document !== "undefined") {
-    const docLang = document.documentElement?.lang?.trim();
-    if (docLang) {
-      const lc = docLang.toLowerCase();
-      return lc !== "en" && lc !== "en-gb";
-    }
+  if (windowConfig?.culture?.trim()) {
+    return true;
+  }
+  if (typeof document !== "undefined" && document.documentElement?.lang?.trim()) {
+    return true;
   }
   return false;
 }
@@ -621,6 +619,33 @@ export function formatCurrencyFallback(
   }
 }
 
+const OPAQUE_UPLOAD_TOKEN_REGEX = /^[0-9a-f]{32}\.([a-z0-9]{1,10})$/i;
+
+export function formatCustomPropertyKey(key: string | null | undefined): string {
+  const raw = (key ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+
+  // Keep already human-formatted labels containing spaces intact
+  if (/\s/.test(raw) && !raw.includes("_") && !raw.includes("-")) {
+    return raw;
+  }
+
+  const spaced = raw
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Za-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([A-Za-z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return spaced
+    .split(" ")
+    .map((word) => (word.length > 0 ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
+    .join(" ");
+}
+
 export function formatCustomPropertyValue(
   value: string | null | undefined,
   fallbackLabel = "Uploaded file",
@@ -637,6 +662,12 @@ export function formatCustomPropertyValue(
     const candidate = colonIdx >= 0 ? rest.slice(colonIdx + 1) : rest;
     const filename = candidate.split(/[\\/]/).pop()?.trim();
     return filename || fallbackLabel;
+  }
+
+  const opaqueMatch = OPAQUE_UPLOAD_TOKEN_REGEX.exec(raw);
+  if (opaqueMatch) {
+    const ext = opaqueMatch[1]?.toUpperCase();
+    return ext ? `${fallbackLabel} (${ext})` : fallbackLabel;
   }
 
   return raw;

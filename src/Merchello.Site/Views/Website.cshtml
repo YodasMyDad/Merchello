@@ -1,8 +1,10 @@
 ﻿@inherits Umbraco.Cms.Web.Common.Views.UmbracoViewPage
+@using System.Globalization
 @using Merchello.Site.Shared.Helpers
 @using Umbraco.Cms.Web.Common.PublishedModels
 @inject Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService StoreSettingsService
 @inject Merchello.Core.Settings.Services.Interfaces.IStoreContext StoreContext
+@inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
 @{
     Layout = null;
 
@@ -48,10 +50,15 @@
     var metaDescription = !string.IsNullOrWhiteSpace(explicitMetaDescription)
         ? explicitMetaDescription
         : metaModel?.MetaDescription;
+
+    var activeCulture = !string.IsNullOrWhiteSpace(CultureInfo.CurrentUICulture.Name)
+        ? CultureInfo.CurrentUICulture.Name
+        : "en";
+    var isRtl = CheckoutLocalizationService.IsRightToLeft(activeCulture);
 }
 
 <!doctype html>
-<html lang="en">
+<html lang="@activeCulture" dir="@(isRtl ? "rtl" : "ltr")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

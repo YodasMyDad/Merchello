@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Před pokračováním prosím opravte 1 chybu ve formuláři.",
   "checkout.fixFormErrorsPlural": "Před pokračováním prosím opravte chyby ve formuláři ({0}).",
   "checkout.completeRequiredFields": "Vyplňte prosím všechna povinná pole.",
+  "checkout.fieldRequired": "Pole {0} je povinné.",
+  "checkout.fieldInvalid": "Pole {0} není platné.",
   "checkout.processingYourOrder": "Zpracování vaší objednávky...",
   "checkout.saveAddressesError": "Nepodařilo se uložit adresy.",
   "checkout.saveShippingError": "Nepodařilo se uložit výběr dopravy.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Ověření platební metody se nezdařilo. Zkuste to prosím znovu.",
   "account.customVaultProviderNotice": "Postupujte podle pokynů poskytovatele plateb pro dokončení nastavení platební metody.",
   "account.removeDefaultPaymentMethodWarning": "Toto je vaše výchozí platební metoda. Pokud je k dispozici jiná uložená metoda, stane se výchozí.",
-  "account.removePaymentMethodSubscriptionWarning": "U tohoto poskytovatele máte aktivní předplatná. Odebrání této metody může ovlivnit nadcházející obnovení."
+  "account.removePaymentMethodSubscriptionWarning": "U tohoto poskytovatele máte aktivní předplatná. Odebrání této metody může ovlivnit nadcházející obnovení.",
+  "cart.loadError": "Nepodařilo se právě teď načíst váš košík.",
+  "cart.loadNetworkError": "Chyba sítě při načítání vašeho košíku."
 }

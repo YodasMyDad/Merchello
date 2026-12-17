@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Los 1 formulierfout op voordat je doorgaat.",
   "checkout.fixFormErrorsPlural": "Los {0} formulierfouten op voordat je doorgaat.",
   "checkout.completeRequiredFields": "Vul alle verplichte velden in.",
+  "checkout.fieldRequired": "{0} is verplicht.",
+  "checkout.fieldInvalid": "{0} is ongeldig.",
   "checkout.processingYourOrder": "Je bestelling wordt verwerkt...",
   "checkout.saveAddressesError": "Kan adressen niet opslaan.",
   "checkout.saveShippingError": "Kan verzendkeuzes niet opslaan.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Verificatie van de betaalmethode is mislukt. Probeer het opnieuw.",
   "account.customVaultProviderNotice": "Volg de instructies van je betaalprovider om de installatie te voltooien.",
   "account.removeDefaultPaymentMethodWarning": "Dit is je standaard betaalmethode. Een andere opgeslagen methode wordt automatisch als standaard ingesteld indien beschikbaar.",
-  "account.removePaymentMethodSubscriptionWarning": "Je hebt actieve abonnementen bij deze provider. Het verwijderen van deze methode kan toekomstige verlengingen beïnvloeden."
+  "account.removePaymentMethodSubscriptionWarning": "Je hebt actieve abonnementen bij deze provider. Het verwijderen van deze methode kan toekomstige verlengingen beïnvloeden.",
+  "cart.loadError": "Kan je winkelwagen momenteel niet laden.",
+  "cart.loadNetworkError": "Netwerkfout bij het laden van je winkelwagen."
 }

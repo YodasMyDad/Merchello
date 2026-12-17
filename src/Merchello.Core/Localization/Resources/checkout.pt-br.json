@@ -352,6 +352,8 @@
   "checkout.fixFormErrorSingle": "Corrija 1 erro no formulário antes de continuar.",
   "checkout.fixFormErrorsPlural": "Corrija {0} erros no formulário antes de continuar.",
   "checkout.completeRequiredFields": "Preencha todos os campos obrigatórios.",
+  "checkout.fieldRequired": "{0} é obrigatório.",
+  "checkout.fieldInvalid": "{0} é inválido.",
   "checkout.processingYourOrder": "Processando seu pedido...",
   "checkout.saveAddressesError": "Não foi possível salvar os endereços.",
   "checkout.saveShippingError": "Não foi possível salvar as opções de frete.",
@@ -826,5 +828,7 @@
   "account.paymentMethodSetupFailed": "Falha na verificação da forma de pagamento. Tente novamente.",
   "account.customVaultProviderNotice": "Siga as instruções do seu provedor de pagamentos para concluir a configuração.",
   "account.removeDefaultPaymentMethodWarning": "Esta é a sua forma de pagamento padrão. Outra forma salva se tornará a padrão, se disponível.",
-  "account.removePaymentMethodSubscriptionWarning": "Você tem assinaturas ativas com este provedor. Remover esta forma de pagamento pode afetar as próximas renovações."
+  "account.removePaymentMethodSubscriptionWarning": "Você tem assinaturas ativas com este provedor. Remover esta forma de pagamento pode afetar as próximas renovações.",
+  "cart.loadError": "Não foi possível carregar seu carrinho no momento.",
+  "cart.loadNetworkError": "Erro de rede ao carregar seu carrinho."
 }
