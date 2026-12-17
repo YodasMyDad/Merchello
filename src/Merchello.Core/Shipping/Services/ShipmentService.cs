@@ -88,6 +88,11 @@ public class ShipmentService(
                 throw new InvalidOperationException("Cannot create shipment for cancelled order");
             }
 
+            if (order.Status is OrderStatus.OnHold or OrderStatus.AwaitingStock)
+            {
+                throw new InvalidOperationException($"Cannot create shipment while order status is {order.Status.ToLabel()}");
+            }
+
             if (order.Status == OrderStatus.Shipped || order.Status == OrderStatus.Completed)
             {
                 throw new InvalidOperationException("Order has already been fully shipped");

@@ -83,4 +83,13 @@ public class CheckoutLineItemDto
 
     /// <summary>Optional free trial length in days when IsSubscription is true.</summary>
     public int? SubscriptionTrialDays { get; set; }
+
+    /// <summary>True when this line item is fulfilled via backorder capacity.</summary>
+    public bool IsBackorder { get; set; }
+
+    /// <summary>True when this line item represents a pre-order product.</summary>
+    public bool IsPreOrder { get; set; }
+
+    /// <summary>Optional expected release / ship date (UTC) for backordered or pre-order items.</summary>
+    public DateTime? ExpectedReleaseDateUtc { get; set; }
 }

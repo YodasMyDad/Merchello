@@ -69,6 +69,9 @@ export function registerBasketPage(Alpine) {
     Alpine.data("basketPage", (configArg, itemMetaArg) => {
         const config = configArg && typeof configArg === "object" ? configArg : readJsonScript("basket-page-config", {});
         const itemMeta = itemMetaArg && typeof itemMetaArg === "object" ? itemMetaArg : readJsonScript("basket-item-meta", {});
+        const locBundle = readJsonScript("basket-page-strings", { culture: "", strings: {} });
+        const locStrings = locBundle.strings || {};
+        const locCulture = locBundle.culture || undefined;
         return {
         items: config.items || [],
         itemMeta: itemMeta || {},
@@ -206,6 +209,49 @@ export function registerBasketPage(Alpine) {
 
         getItemMessage(lineItemId) {
             return this.itemAvailability[lineItemId]?.message || "";
+        },
+
+        formatUtcReleaseDate(isoDate) {
+            if (!isoDate) return "";
+            const parsed = new Date(isoDate);
+            if (Number.isNaN(parsed.getTime())) return "";
+            try {
+                return parsed.toLocaleDateString(locCulture || undefined, {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                    timeZone: "UTC"
+                });
+            } catch {
+                return parsed.toISOString().slice(0, 10);
+            }
+        },
+
+        getBackorderLabel(item) {
+            if (!item) return "";
+            const avail = this.itemAvailability[item.id];
+            const isPreOrder = Boolean(avail?.isPreOrder || item.isPreOrder);
+            const isBackorder = Boolean(avail?.isBackorder || item.isBackorder);
+            if (!isPreOrder && !isBackorder) return "";
+
+            const releaseDate = avail?.expectedReleaseDateUtc || item.expectedReleaseDateUtc || null;
+            const formattedDate = this.formatUtcReleaseDate(releaseDate);
+            if (isPreOrder) {
+                const tmpl = locStrings.preOrderExpected || "Pre-Order — Expected {0}";
+                return formattedDate ? tmpl.replace("{0}", formattedDate) : (locStrings.preOrder || "Pre-Order");
+            }
+
+            const tmpl = locStrings.backorderExpected || "Backorder — Expected {0}";
+            return formattedDate ? tmpl.replace("{0}", formattedDate) : (locStrings.availableOnBackorder || "Available on Backorder");
+        },
+
+        get hasBackorderOrPreOrderItems() {
+            return this.productItems.some((item) => Boolean(this.getBackorderLabel(item)));
+        },
+
+        get backorderOrderNotice() {
+            return locStrings.backorderOrderNotice ||
+                "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives.";
         },
 
         get estimatedTotal() {

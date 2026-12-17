@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Rheswm canslo (dewisol)",
   "account.showingReturnsOf": "Yn dangos {0} o {1} dychweliad",
   "account.loadMoreReturns": "Llwytho mwy o ddychweliadau",
-  "account.returnStepperAriaLabel": "Cynnydd dychwelyd ar gyfer {0}"
+  "account.returnStepperAriaLabel": "Cynnydd dychwelyd ar gyfer {0}",
+  "account.statusAwaitingStock": "Yn disgwyl stoc",
+  "checkout.availableOnBackorder": "Ar gael ar ôl-archeb",
+  "checkout.backorder": "Ôl-archeb",
+  "checkout.backorderExpected": "Ôl-archeb — Disgwylir {0}",
+  "checkout.backorderOrderNotice": "Mae un neu fwy o eitemau yn eich archeb ar ôl-archeb neu rag-archeb a byddant yn cael eu cludo cyn gynted ag y bydd stoc yn cyrraedd.",
+  "checkout.backorderShipsWhenArrives": "Ôl-archeb — Cludir pan fydd stoc yn cyrraedd",
+  "checkout.emailAwaitingStockNotice": "Mae un neu fwy o eitemau yn eich archeb ar ôl-archeb neu rag-archeb ac yn disgwyl stoc ar hyn o bryd. Byddwn yn cludo eich archeb cyn gynted ag y bydd stoc yn cyrraedd.",
+  "checkout.preOrder": "Rhag-archeb",
+  "checkout.preOrderExpected": "Rhag-archeb — Disgwylir {0}",
+  "widget.backorderCta": "Ôl-archebu",
+  "widget.inStock": "Mewn stoc",
+  "widget.notAvailableInCountry": "Ddim ar gael yn {0}",
+  "widget.onlyAvailable": "Dim ond {0} ar gael",
+  "widget.preOrderCta": "Rhag-archebu"
 }

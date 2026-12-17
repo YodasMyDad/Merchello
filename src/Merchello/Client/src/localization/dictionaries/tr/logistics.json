@@ -588,7 +588,12 @@
     "stockSetFailed": "Stok ayarlanamadı",
     "stockSetHeadline": "Stok güncellendi",
     "stockSetMessage": "%0% stoku %1% olarak ayarlandı.",
-    "transferQuantityLabel": "Transfer Miktarı"
+    "transferQuantityLabel": "Transfer Miktarı",
+    "belowReservedWarning": "Yeni mevcut stok (%0%), şu anda ayrılmış birim sayısından (%1%) düşük.",
+    "enableTracking": "Takibi etkinleştir",
+    "noMatchingInventoryHeadline": "Eşleşen envanter kaydı yok",
+    "noMatchingMovementsHeadline": "Eşleşen stok hareketi yok",
+    "stockPreview": "Sonuç: Mevcut %0% → %1% · Kullanılabilir %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Tedarikçi",

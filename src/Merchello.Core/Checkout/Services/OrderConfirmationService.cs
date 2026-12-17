@@ -163,7 +163,10 @@ public class OrderConfirmationService(
                         IsSubscription = isSubscription,
                         SubscriptionBillingInterval = subInterval,
                         SubscriptionBillingIntervalCount = subIntervalCount,
-                        SubscriptionTrialDays = subTrialDays
+                        SubscriptionTrialDays = subTrialDays,
+                        IsBackorder = li.GetIsBackorder(),
+                        IsPreOrder = li.GetIsPreOrder(),
+                        ExpectedReleaseDateUtc = li.GetExpectedReleaseDateUtc()
                     });
                 }
             }

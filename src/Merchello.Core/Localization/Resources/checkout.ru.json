@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Причина отмены (необязательно)",
   "account.showingReturnsOf": "Показано {0} из {1} возвратов",
   "account.loadMoreReturns": "Загрузить ещё возвраты",
-  "account.returnStepperAriaLabel": "Статус возврата {0}"
+  "account.returnStepperAriaLabel": "Статус возврата {0}",
+  "account.statusAwaitingStock": "Ожидает поступления",
+  "checkout.availableOnBackorder": "Доступно под заказ",
+  "checkout.backorder": "Под заказ",
+  "checkout.backorderExpected": "Под заказ — Ожидается {0}",
+  "checkout.backorderOrderNotice": "Один или несколько товаров в вашем заказе оформлены под заказ или по предзаказу и будут отправлены, как только поступят на склад.",
+  "checkout.backorderShipsWhenArrives": "Под заказ — Отправка при поступлении на склад",
+  "checkout.emailAwaitingStockNotice": "Один или несколько товаров в вашем заказе оформлены под заказ или по предзаказу и ожидают поступления на склад. Мы отправим ваш заказ сразу после пополнения запасов.",
+  "checkout.preOrder": "Предзаказ",
+  "checkout.preOrderExpected": "Предзаказ — Ожидается {0}",
+  "widget.backorderCta": "Оформить под заказ",
+  "widget.inStock": "В наличии",
+  "widget.notAvailableInCountry": "Недоступно в {0}",
+  "widget.onlyAvailable": "Доступно только {0}",
+  "widget.preOrderCta": "Предзаказать"
 }

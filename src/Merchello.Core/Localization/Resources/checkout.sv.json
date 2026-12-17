@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Orsak till avbokning (valfritt)",
   "account.showingReturnsOf": "Visar {0} av {1} returer",
   "account.loadMoreReturns": "Ladda fler returer",
-  "account.returnStepperAriaLabel": "Returstatus för {0}"
+  "account.returnStepperAriaLabel": "Returstatus för {0}",
+  "account.statusAwaitingStock": "Inväntar lager",
+  "checkout.availableOnBackorder": "Tillgänglig för restorder",
+  "checkout.backorder": "Restorder",
+  "checkout.backorderExpected": "Restorder — Förväntas {0}",
+  "checkout.backorderOrderNotice": "En eller flera artiklar i din beställning är restnoterade eller förbeställda och skickas så snart de finns i lager.",
+  "checkout.backorderShipsWhenArrives": "Restorder — Skickas när varan finns i lager",
+  "checkout.emailAwaitingStockNotice": "En eller flera artiklar i din beställning är restnoterade eller förbeställda och inväntar lager. Vi skickar din beställning så snart lagret fylls på.",
+  "checkout.preOrder": "Förbeställning",
+  "checkout.preOrderExpected": "Förbeställning — Förväntas {0}",
+  "widget.backorderCta": "Restnotera",
+  "widget.inStock": "I lager",
+  "widget.notAvailableInCountry": "Inte tillgänglig i {0}",
+  "widget.onlyAvailable": "Endast {0} tillgängliga",
+  "widget.preOrderCta": "Förbeställ"
 }

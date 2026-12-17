@@ -588,7 +588,12 @@
     "stockSetFailed": "Не удалось задать остаток",
     "stockSetHeadline": "Остаток обновлён",
     "stockSetMessage": "Для «%0%» установлен остаток %1%.",
-    "transferQuantityLabel": "Количество для перемещения"
+    "transferQuantityLabel": "Количество для перемещения",
+    "belowReservedWarning": "Новый остаток (%0%) меньше текущего количества зарезервированных единиц (%1%).",
+    "enableTracking": "Включить учёт",
+    "noMatchingInventoryHeadline": "Подходящие записи остатков не найдены",
+    "noMatchingMovementsHeadline": "Подходящие движения остатков не найдены",
+    "stockPreview": "Итог: В наличии %0% → %1% · Доступно %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Поставщик",

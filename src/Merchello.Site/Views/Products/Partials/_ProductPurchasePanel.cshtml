@@ -35,6 +35,16 @@
     var usps = ViewData["Usps"] as List<string> ?? [];
     var ssrEffectivePrice = ViewData["SsrEffectivePrice"] is decimal effPrice ? effPrice : ssrDisplayPrice;
     var ssrIsOnSale = Model.OnSale || (ssrDisplayPreviousPrice.HasValue && ssrDisplayPreviousPrice.Value > ssrDisplayPrice);
+    var localizedStrings = ViewData["LocalizedStrings"] as Dictionary<string, string>;
+    string T(string key, string fallback) =>
+        localizedStrings != null && localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+            ? val
+            : fallback;
+    var preOrderFallback = T("checkout.preOrder", "Pre-Order");
+    var availableOnBackorderFallback = T("checkout.availableOnBackorder", "Available on Backorder");
+    var preOrderCtaLabel = T("widget.preOrderCta", "Pre-Order");
+    var backorderCtaLabel = T("widget.backorderCta", "Backorder");
+    var addToCartCtaLabel = T("widget.addToCart", "Add to Basket");
 }
 
 <div class="col-lg-6">
@@ -301,7 +311,7 @@
             <noscript>
                 @if (ssrInStock && (ssrIsPreOrder || ssrIsBackorder))
                 {
-                    <span class="stock-pill stock-pill-warning">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? "Pre-Order" : "Available on Backorder"))</span>
+                    <span class="stock-pill stock-pill-warning">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
                 }
                 else if (ssrInStock && ssrIsLowStock && settings.ShowStockLevels)
                 {
@@ -328,7 +338,7 @@
                     <circle cx="12" cy="12" r="9" />
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
                 </svg>
-                <span x-text="availabilityMessage || (isPreOrder ? 'Pre-Order' : 'Available on Backorder')">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? "Pre-Order" : "Available on Backorder"))</span>
+                <span x-text="availabilityMessage || (isPreOrder ? localizedStrings.preOrder : localizedStrings.availableOnBackorder)">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
             </span>
 
             <span class="stock-pill stock-pill-warning"
@@ -446,7 +456,7 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 7h12l1 13H5L6 7Z" />
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 7a3 3 0 0 1 6 0" />
                             </svg>
-                            <span x-text="addToCartCtaLabel">@(ssrIsPreOrder ? "Pre-Order" : (ssrIsBackorder ? "Backorder" : "Add to Basket"))</span>
+                            <span x-text="addToCartCtaLabel">@(ssrIsPreOrder ? preOrderCtaLabel : (ssrIsBackorder ? backorderCtaLabel : addToCartCtaLabel))</span>
                         </span>
                         <span class="add-to-cart-btn-state"
                               x-show="!isLoading && !inStock && canShipToLocation"

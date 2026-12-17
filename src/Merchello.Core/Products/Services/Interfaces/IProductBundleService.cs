@@ -57,6 +57,25 @@ public interface IProductBundleService
         CancellationToken ct = default) =>
         CalculateBundleAvailableStockAsync(bundleProductId, warehouseId, alreadyAllocatedComponentStock, ct);
 
+    async Task<BundleStockCapacity> CalculateBundleStockCapacityAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock = null,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations = null,
+        CancellationToken ct = default)
+    {
+        var immediate = await CalculateBundleAvailableStockAsync(
+            bundleProductId,
+            warehouseId,
+            alreadyAllocatedComponentStock,
+            releasableComponentReservations,
+            ct);
+        return new BundleStockCapacity(
+            ImmediateAvailable: immediate,
+            AllowsBackorder: false,
+            MaxOrderableQuantity: immediate == int.MaxValue ? null : immediate);
+    }
+
     Task<decimal> CalculateBundleCogsAsync(Guid bundleProductId, CancellationToken ct = default);
 
     Task<List<BundleExplosionLine>> ExplodeBundleAsync(Guid bundleProductId, int bundleQuantity, CancellationToken ct = default);

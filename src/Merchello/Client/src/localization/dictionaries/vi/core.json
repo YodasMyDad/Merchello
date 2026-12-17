@@ -406,6 +406,9 @@
     "approved": "Đã phê duyệt",
     "rejected": "Đã từ chối",
     "received": "Đã nhận hàng",
-    "untracked": "Không theo dõi"
+    "untracked": "Không theo dõi",
+    "awaitingStock": "Đang chờ hàng",
+    "backordered": "Đang đặt trước",
+    "backorderOpen": "Cho phép đặt trước"
   }
 }

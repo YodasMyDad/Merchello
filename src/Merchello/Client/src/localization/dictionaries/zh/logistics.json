@@ -588,7 +588,12 @@
     "stockSetFailed": "设置库存失败",
     "stockSetHeadline": "库存已更新",
     "stockSetMessage": "已将 %0% 的库存设为 %1%。",
-    "transferQuantityLabel": "调拨数量"
+    "transferQuantityLabel": "调拨数量",
+    "belowReservedWarning": "新的现货库存（%0%）低于当前已预留数量（%1%）。",
+    "enableTracking": "启用库存跟踪",
+    "noMatchingInventoryHeadline": "未找到匹配的库存记录",
+    "noMatchingMovementsHeadline": "未找到匹配的库存变动记录",
+    "stockPreview": "结果：现货 %0% → %1% · 可用 %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "供应商",

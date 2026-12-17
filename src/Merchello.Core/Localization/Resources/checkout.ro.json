@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Motivul anulării (opțional)",
   "account.showingReturnsOf": "Se afișează {0} din {1} retururi",
   "account.loadMoreReturns": "Încarcă mai multe retururi",
-  "account.returnStepperAriaLabel": "Progresul returului {0}"
+  "account.returnStepperAriaLabel": "Progresul returului {0}",
+  "account.statusAwaitingStock": "În așteptarea stocului",
+  "checkout.availableOnBackorder": "Disponibil la comandă",
+  "checkout.backorder": "Comandă în așteptare",
+  "checkout.backorderExpected": "Comandă în așteptare — Estimat {0}",
+  "checkout.backorderOrderNotice": "Unul sau mai multe articole din comanda dvs. sunt la comandă sau în precomandă și vor fi expediate imediat ce ajunge stocul.",
+  "checkout.backorderShipsWhenArrives": "Comandă în așteptare — Se expediază când ajunge stocul",
+  "checkout.emailAwaitingStockNotice": "Unul sau mai multe articole din comanda dvs. sunt la comandă sau în precomandă și așteaptă stocul. Vom expedia comanda imediat ce stocul va fi disponibil.",
+  "checkout.preOrder": "Precomandă",
+  "checkout.preOrderExpected": "Precomandă — Estimat {0}",
+  "widget.backorderCta": "Comandă în așteptare",
+  "widget.inStock": "În stoc",
+  "widget.notAvailableInCountry": "Indisponibil în {0}",
+  "widget.onlyAvailable": "Doar {0} disponibile",
+  "widget.preOrderCta": "Precomandă"
 }

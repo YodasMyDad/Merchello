@@ -3176,6 +3176,9 @@ export class MerchelloAccountPortalElement extends LitElement {
         return this._t("account.statusUnpaid", "Unpaid");
       case "awaiting payment":
         return this._t("account.statusAwaitingPayment", "Awaiting Payment");
+      case "awaiting stock":
+      case "awaitingstock":
+        return this._t("account.statusAwaitingStock", "Awaiting Stock");
       case "authorised":
       case "authorized":
         return this._t("account.statusAuthorised", "Authorised");
@@ -3221,6 +3224,8 @@ export class MerchelloAccountPortalElement extends LitElement {
         return "badge-info";
       case "unpaid":
       case "awaiting payment":
+      case "awaiting stock":
+      case "awaitingstock":
       case "partially paid":
       case "partially refunded":
       case "pending":

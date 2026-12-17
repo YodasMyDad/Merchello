@@ -234,6 +234,31 @@ public class StorefrontApiController(
                 availability: null,
                 isTaxExempt: isTaxExempt);
             await PopulateLineItemImagesAsync(basket, dto, ct);
+
+            // Enrich line items with live backorder/pre-order flags even when full availability map is omitted
+            // (so mini-cart and headless consumers display accurate backorder badges without extra query params).
+            if (basket != null && basket.LineItems.Count > 0)
+            {
+                var liveAvailability = await storefrontContext.GetBasketAvailabilityAsync(
+                    basket.LineItems,
+                    countryCode,
+                    regionCode,
+                    ct);
+                if (liveAvailability?.Items != null && liveAvailability.Items.Count > 0)
+                {
+                    var availByLineId = liveAvailability.Items.ToDictionary(i => i.LineItemId);
+                    foreach (var itemDto in dto.Items)
+                    {
+                        if (availByLineId.TryGetValue(itemDto.Id, out var itemAvail))
+                        {
+                            itemDto.IsBackorder = itemAvail.IsBackorder;
+                            itemDto.IsPreOrder = itemAvail.IsPreOrder;
+                            itemDto.ExpectedReleaseDateUtc = itemAvail.ExpectedReleaseDateUtc;
+                        }
+                    }
+                }
+            }
+
             return Ok(dto);
         }
 

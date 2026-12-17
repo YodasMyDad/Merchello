@@ -382,6 +382,29 @@ export class MerchelloProductsWorkspaceContext
     this.loadElementType(product.elementTypeAlias ?? null).catch(() => undefined);
   }
 
+  /**
+   * Patches one or more variants in the loaded product without resetting unsaved
+   * product-root draft edits. Used after inline variant grid saves.
+   */
+  patchVariants(updatedVariants: ProductVariantDto[]): void {
+    const current = this.#product.getValue();
+    if (!current || updatedVariants.length === 0) return;
+
+    const byId = new Map(updatedVariants.map((variant) => [variant.id, variant]));
+    const nextVariants = current.variants.map((existing) => byId.get(existing.id) ?? existing);
+    const patched: ProductRootDetailDto = {
+      ...current,
+      variants: nextVariants,
+    };
+    this.#product.setValue(patched);
+    if (this.#draftProduct) {
+      this.#draftProduct = {
+        ...this.#draftProduct,
+        variants: nextVariants,
+      };
+    }
+  }
+
   // Element Type Methods
 
   async loadElementType(elementTypeAlias?: string | null): Promise<void> {

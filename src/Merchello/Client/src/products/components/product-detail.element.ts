@@ -35,6 +35,7 @@ import { MERCHELLO_OPTION_EDITOR_MODAL } from "@products/modals/option-editor-mo
 import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-batch-update-modal.token.js";
 import { MERCHELLO_CLONE_PRODUCT_MODAL } from "@products/modals/product-clone-modal.token.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import {
   getProductsListHref,
   getVariantDetailHref,
@@ -42,7 +43,7 @@ import {
   navigateToProductsList,
   navigateToVariantDetail,
 } from "@shared/utils/navigation.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, getCurrencyStep } from "@shared/utils/formatting.js";
 import "@shared/components/editable-text-list.element.js";
 import "@shared/components/actions-dropdown.element.js";
 import "@shared/presence/editing-presence.element.js";
@@ -81,7 +82,7 @@ import {
   formatUrlAsBreadcrumb,
 } from "@products/utils/variant-helpers.js";
 import { getSelectedWarehouseSetupSummary } from "@products/utils/warehouse-setup.js";
-import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
+import { getCurrencySymbol, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 
 import { UmbDataTypeDetailRepository } from "@umbraco-cms/backoffice/data-type";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
@@ -156,8 +157,18 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     string,
     { sku?: string; price?: number; stockByWarehouse?: Record<string, number> }
   > = {};
+  @state() private _inlineVariantRawInputs: Record<
+    string,
+    { price?: string; stockByWarehouse?: Record<string, string> }
+  > = {};
+  @state() private _inlineVariantFieldErrors: Record<
+    string,
+    { price?: string; stockByWarehouse?: Record<string, string> }
+  > = {};
+  @state() private _inlineVariantErrors: Record<string, string> = {};
   @state() private _inlineStockWarehouseId = "";
   @state() private _isSavingInlineVariants = false;
+  @state() private _tagFeedback: string | null = null;
 
   // ============================================
   // State: Reference Data (dropdowns)
@@ -226,7 +237,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloProductsWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #saveShortcut?: MerchelloSaveShortcutController;
   #isConnected = false;
+  #skipFormSyncOnce = false;
   #assignedFiltersRequestId = 0;
 
   #optionSorter = new UmbSorterController<ProductOptionDto>(this, {
@@ -244,13 +257,20 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
-    new MerchelloSaveShortcutController(this, {
+    this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
       canSave: () =>
         !this._isLoading &&
         !this._isSaving &&
         !this._isDeleting &&
         this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+      isDirty: () => this._hasUnsavedChanges(),
+      sameWorkspacePrefix: () => {
+        if (this.#workspaceContext?.isNew) {
+          return "edit/products/create/tab/";
+        }
+        return this._product?.id ? `edit/products/${this._product.id}/tab/` : undefined;
+      },
     });
     this.#optionSorter.disable();
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
@@ -261,6 +281,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           () => this._handleWorkspaceSubmit(),
         );
         this.observe(this.#workspaceContext.product, (product) => {
+          if (this.#skipFormSyncOnce) {
+            this.#skipFormSyncOnce = false;
+            this._product = product ?? null;
+            this._isLoading = !product;
+            return;
+          }
           this._product = product ?? null;
           if (product) {
             this._formData = { ...product };
@@ -269,6 +295,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             // Reset batch-selection and inline edit state when product reloads
             this._selectedVariantIds = [];
             this._inlineVariantEdits = {};
+            this._inlineVariantRawInputs = {};
+            this._inlineVariantFieldErrors = {};
+            this._inlineVariantErrors = {};
             const firstVariantWarehouseId =
               product.variants.flatMap((v) => v.warehouseStock ?? [])[0]?.warehouseId ?? "";
             if (
@@ -1239,7 +1268,90 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     };
   }
 
+  private _hasUnsavedChanges(): boolean {
+    if (!this._product || this._isSaving || this._isDeleting) return false;
+
+    if (
+      Object.keys(this._inlineVariantEdits).length > 0 ||
+      Object.keys(this._inlineVariantRawInputs).length > 0 ||
+      this._tagInput.trim().length > 0 ||
+      this._pendingAddFilterIds.length > 0 ||
+      this._pendingRemoveFilterIds.length > 0
+    ) {
+      return true;
+    }
+
+    const p = this._product;
+    const f = this._formData;
+    const scalarChanged =
+      (f.rootName ?? "") !== (p.rootName ?? "") ||
+      (f.vendor ?? "") !== (p.vendor ?? "") ||
+      (f.description ?? "") !== (p.description ?? "") ||
+      (f.rootUrl ?? "") !== (p.rootUrl ?? "") ||
+      (f.pageTitle ?? "") !== (p.pageTitle ?? "") ||
+      (f.metaDescription ?? "") !== (p.metaDescription ?? "") ||
+      (f.canonicalUrl ?? "") !== (p.canonicalUrl ?? "") ||
+      Boolean(f.noIndex) !== Boolean(p.noIndex) ||
+      f.status !== p.status ||
+      (f.taxGroupId ?? "") !== (p.taxGroupId ?? "") ||
+      (f.productTypeId ?? "") !== (p.productTypeId ?? "") ||
+      Boolean(f.isDigitalProduct) !== Boolean(p.isDigitalProduct) ||
+      (f.viewAlias ?? "") !== (p.viewAlias ?? "") ||
+      (f.elementTypeAlias ?? "") !== (p.elementTypeAlias ?? "") ||
+      (f.shoppingFeedBrand ?? "") !== (p.shoppingFeedBrand ?? "") ||
+      (f.shoppingFeedCondition ?? "") !== (p.shoppingFeedCondition ?? "") ||
+      (f.googleShoppingFeedCategory ?? "") !== (p.googleShoppingFeedCategory ?? "") ||
+      (f.publishAtUtc ?? "") !== (p.publishAtUtc ?? "") ||
+      (f.unpublishAtUtc ?? "") !== (p.unpublishAtUtc ?? "") ||
+      Boolean(f.isSubscriptionProduct) !== Boolean(p.isSubscriptionProduct);
+
+    if (scalarChanged) return true;
+
+    if (
+      JSON.stringify(f.tags ?? []) !== JSON.stringify(p.tags ?? []) ||
+      JSON.stringify(f.collectionIds ?? []) !== JSON.stringify(p.collectionIds ?? []) ||
+      JSON.stringify(f.warehouseIds ?? []) !== JSON.stringify(p.warehouseIds ?? []) ||
+      JSON.stringify(f.rootImages ?? []) !== JSON.stringify(p.rootImages ?? []) ||
+      JSON.stringify(f.productOptions ?? []) !== JSON.stringify(p.productOptions ?? []) ||
+      JSON.stringify(this._elementPropertyValues ?? {}) !== JSON.stringify(p.elementProperties ?? {})
+    ) {
+      return true;
+    }
+
+    if (this._isSingleVariant() && p.variants[0]) {
+      if (JSON.stringify(this._variantFormData) !== JSON.stringify(p.variants[0])) {
+        return true;
+      }
+      if (JSON.stringify(this._assignedFilterIds) !== JSON.stringify(this._originalAssignedFilterIds)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private async _handleSave(): Promise<void> {
+    // Commit any typed-but-unsubmitted tag before validating & saving
+    if (this._tagInput.trim()) {
+      this._addProductTag();
+    }
+
+    if (this._hasInlineFieldErrors()) {
+      const msg = localizeTerm(
+        this,
+        "merchelloProducts_fixInlineVariantErrors",
+        "Fix invalid inline variant values before saving.",
+      );
+      this._errorMessage = msg;
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloProducts_validationFailed", "Validation failed"),
+          message: msg,
+        },
+      });
+      return;
+    }
+
     if (!this._validateForm()) {
       return;
     }
@@ -1312,6 +1424,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         message: localizeTerm(this, "merchelloProducts_productDeletedMessage", '"%0%" has been deleted.', productName),
       },
     });
+    this.#saveShortcut?.allowNextNavigation();
     navigateToProductsList();
   }
 
@@ -2046,10 +2159,13 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             )}>
             <div slot="editor">
               <input
+                id="product-vendor-input"
                 type="text"
                 class="native-text-input"
+                aria-label=${localizeTerm(this, "merchelloProducts_vendor", "Vendor")}
                 list="product-detail-vendors-list"
                 maxlength="200"
+                ?disabled=${!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
                 .value=${this._formData.vendor ?? ""}
                 placeholder=${localizeTerm(this, "merchelloProducts_vendorPlaceholder", "e.g., Acme Goods")}
                 @input=${(e: Event) => {
@@ -2070,33 +2186,49 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               "Add searchable tags to organise products and power filtering.",
             )}>
             <div slot="editor" class="tags-editor">
-              <div class="tags-input-row">
-                <input
-                  type="text"
-                  class="native-text-input"
-                  list="product-detail-tags-list"
-                  .value=${this._tagInput}
-                  placeholder=${localizeTerm(this, "merchelloProducts_tagInputPlaceholder", "Type a tag and press Enter")}
-                  @input=${(e: Event) => {
-                    this._tagInput = (e.target as HTMLInputElement).value;
-                  }}
-                  @keydown=${(e: KeyboardEvent) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      this._addProductTag();
-                    }
-                  }} />
-                <datalist id="product-detail-tags-list">
-                  ${this._knownTags.map((t) => html`<option value=${t.name}></option>`)}
-                </datalist>
-                <uui-button
-                  look="secondary"
-                  compact
-                  label=${localizeTerm(this, "merchelloCommon_add", "Add")}
-                  @click=${this._addProductTag}>
-                  ${localizeTerm(this, "merchelloCommon_add", "Add")}
-                </uui-button>
-              </div>
+              ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                ? html`
+                    <div class="tags-input-row">
+                      <input
+                        id="product-tags-input"
+                        type="text"
+                        class="native-text-input"
+                        maxlength="100"
+                        aria-label=${localizeTerm(this, "merchelloProducts_tags", "Tags")}
+                        list="product-detail-tags-list"
+                        .value=${this._tagInput}
+                        placeholder=${localizeTerm(this, "merchelloProducts_tagInputPlaceholder", "Type a tag and press Enter")}
+                        @input=${(e: Event) => {
+                          this._tagInput = (e.target as HTMLInputElement).value;
+                          this._tagFeedback = null;
+                        }}
+                        @keydown=${(e: KeyboardEvent) => {
+                          if (e.key === "Enter" || e.key === ",") {
+                            e.preventDefault();
+                            this._addProductTag();
+                          } else if (e.key === "Backspace" && this._tagInput === "") {
+                            const tags = this._formData.tags ?? [];
+                            if (tags.length > 0) {
+                              this._formData = { ...this._formData, tags: tags.slice(0, -1) };
+                            }
+                          }
+                        }} />
+                      <datalist id="product-detail-tags-list">
+                        ${this._knownTags.map((t) => html`<option value=${t.name}></option>`)}
+                      </datalist>
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${localizeTerm(this, "merchelloCommon_add", "Add")}
+                        @click=${this._addProductTag}>
+                        ${localizeTerm(this, "merchelloCommon_add", "Add")}
+                      </uui-button>
+                    </div>
+                    ${this._tagFeedback
+                      ? html`<span class="tag-feedback" role="status">${this._tagFeedback}</span>`
+                      : nothing}
+                  `
+                : nothing}
               ${(this._formData.tags ?? []).length > 0
                 ? html`
                     <div class="tags-chip-list">
@@ -2104,18 +2236,24 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                         (tag) => html`
                           <span class="product-tag-chip">
                             ${tag}
-                            <button
-                              type="button"
-                              aria-label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                              @click=${() => this._removeProductTag(tag)}>
-                              ×
-                            </button>
+                            ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                              ? html`
+                                  <button
+                                    type="button"
+                                    aria-label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                                    @click=${() => this._removeProductTag(tag)}>
+                                    ×
+                                  </button>
+                                `
+                              : nothing}
                           </span>
                         `,
                       )}
                     </div>
                   `
-                : nothing}
+                : !this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+                  ? html`<span class="readonly-empty">—</span>`
+                  : nothing}
             </div>
           </umb-property-layout>
         </uui-box>
@@ -2787,18 +2925,40 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     if (parts.length === 0) return;
 
     const current = [...(this._formData.tags ?? [])];
+    let skippedDuplicate = false;
+    let truncated = false;
     for (const part of parts) {
-      if (!current.some((existing) => existing.toLowerCase() === part.toLowerCase())) {
-        current.push(part);
+      const normalized = part.length > 100 ? part.slice(0, 100) : part;
+      if (part.length > 100) truncated = true;
+      if (current.some((existing) => existing.toLowerCase() === normalized.toLowerCase())) {
+        skippedDuplicate = true;
+        continue;
       }
+      current.push(normalized);
     }
     this._formData = { ...this._formData, tags: current };
     this._tagInput = "";
+    if (truncated) {
+      this._tagFeedback = localizeTerm(
+        this,
+        "merchelloProducts_tagTruncatedNotice",
+        "Tags are limited to 100 characters.",
+      );
+    } else if (skippedDuplicate) {
+      this._tagFeedback = localizeTerm(
+        this,
+        "merchelloProducts_tagDuplicateNotice",
+        "Tag is already added.",
+      );
+    } else {
+      this._tagFeedback = null;
+    }
   }
 
   private _removeProductTag(tag: string): void {
     const next = (this._formData.tags ?? []).filter((t) => t !== tag);
     this._formData = { ...this._formData, tags: next };
+    this._tagFeedback = null;
   }
 
   private async _handleCloneProduct(): Promise<void> {
@@ -2827,6 +2987,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       },
     });
 
+    this.#saveShortcut?.allowNextNavigation();
     navigateToProductDetail(value.clonedProductId);
   }
 
@@ -2845,12 +3006,30 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }
 
+  private _hasInlineFieldErrors(): boolean {
+    return Object.values(this._inlineVariantFieldErrors).some(
+      (entry) =>
+        Boolean(entry.price) ||
+        Boolean(entry.stockByWarehouse && Object.keys(entry.stockByWarehouse).length > 0),
+    );
+  }
+
   private _setInlineVariantField(
     variant: ProductVariantDto,
     field: "sku" | "price" | "stock",
     rawValue: string,
   ): void {
     const currentEdit = { ...(this._inlineVariantEdits[variant.id] ?? {}) };
+    const nextRawAll = { ...this._inlineVariantRawInputs };
+    const currentRaw = { ...(nextRawAll[variant.id] ?? {}) };
+    const nextErrAll = { ...this._inlineVariantFieldErrors };
+    const currentErr = { ...(nextErrAll[variant.id] ?? {}) };
+
+    if (this._inlineVariantErrors[variant.id]) {
+      const nextRowErrors = { ...this._inlineVariantErrors };
+      delete nextRowErrors[variant.id];
+      this._inlineVariantErrors = nextRowErrors;
+    }
 
     if (field === "sku") {
       const nextSku = rawValue;
@@ -2860,29 +3039,69 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         currentEdit.sku = nextSku;
       }
     } else if (field === "price") {
-      const parsed = Number(rawValue);
-      if (!Number.isFinite(parsed) || parsed < 0) return;
-      if (parsed === variant.price) {
+      const trimmed = rawValue.trim();
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
+      if (trimmed === "" || !Number.isFinite(parsed) || parsed < 0) {
+        currentRaw.price = rawValue;
+        currentErr.price = localizeTerm(
+          this,
+          "merchelloProducts_inlineInvalidPrice",
+          "Enter a non-negative price.",
+        );
         delete currentEdit.price;
       } else {
-        currentEdit.price = parsed;
+        delete currentErr.price;
+        if (parsed === variant.price) {
+          delete currentEdit.price;
+          delete currentRaw.price;
+        } else {
+          currentEdit.price = parsed;
+          currentRaw.price = rawValue;
+        }
       }
     } else if (field === "stock") {
       const whId = this._inlineStockWarehouseId || variant.warehouseStock?.[0]?.warehouseId;
       if (!whId) return;
-      const parsed = Number.parseInt(rawValue, 10);
-      if (!Number.isInteger(parsed) || parsed < 0) return;
-      const baseWs = variant.warehouseStock?.find((ws) => ws.warehouseId === whId);
+      const trimmed = rawValue.trim();
+      const nextRawStock = { ...(currentRaw.stockByWarehouse ?? {}) };
+      const nextErrStock = { ...(currentErr.stockByWarehouse ?? {}) };
       const nextStockMap = { ...(currentEdit.stockByWarehouse ?? {}) };
-      if (baseWs && parsed === baseWs.stock) {
+
+      if (!/^\d+$/.test(trimmed)) {
+        nextRawStock[whId] = rawValue;
+        nextErrStock[whId] = localizeTerm(
+          this,
+          "merchelloProducts_inlineInvalidStock",
+          "Enter a whole number (0 or greater).",
+        );
         delete nextStockMap[whId];
       } else {
-        nextStockMap[whId] = parsed;
+        const parsed = Number.parseInt(trimmed, 10);
+        delete nextErrStock[whId];
+        const baseWs = variant.warehouseStock?.find((ws) => ws.warehouseId === whId);
+        if (baseWs && parsed === baseWs.stock) {
+          delete nextStockMap[whId];
+          delete nextRawStock[whId];
+        } else {
+          nextStockMap[whId] = parsed;
+          nextRawStock[whId] = rawValue;
+        }
       }
+
       if (Object.keys(nextStockMap).length > 0) {
         currentEdit.stockByWarehouse = nextStockMap;
       } else {
         delete currentEdit.stockByWarehouse;
+      }
+      if (Object.keys(nextRawStock).length > 0) {
+        currentRaw.stockByWarehouse = nextRawStock;
+      } else {
+        delete currentRaw.stockByWarehouse;
+      }
+      if (Object.keys(nextErrStock).length > 0) {
+        currentErr.stockByWarehouse = nextErrStock;
+      } else {
+        delete currentErr.stockByWarehouse;
       }
     }
 
@@ -2896,25 +3115,75 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     } else {
       delete nextAll[variant.id];
     }
+
+    const hasAnyRaw =
+      currentRaw.price !== undefined ||
+      (currentRaw.stockByWarehouse && Object.keys(currentRaw.stockByWarehouse).length > 0);
+    if (hasAnyRaw) {
+      nextRawAll[variant.id] = currentRaw;
+    } else {
+      delete nextRawAll[variant.id];
+    }
+
+    const hasAnyErr =
+      currentErr.price !== undefined ||
+      (currentErr.stockByWarehouse && Object.keys(currentErr.stockByWarehouse).length > 0);
+    if (hasAnyErr) {
+      nextErrAll[variant.id] = currentErr;
+    } else {
+      delete nextErrAll[variant.id];
+    }
+
     this._inlineVariantEdits = nextAll;
+    this._inlineVariantRawInputs = nextRawAll;
+    this._inlineVariantFieldErrors = nextErrAll;
   }
 
   private _discardInlineVariantEdits(): void {
     this._inlineVariantEdits = {};
+    this._inlineVariantRawInputs = {};
+    this._inlineVariantFieldErrors = {};
+    this._inlineVariantErrors = {};
   }
 
-  private async _saveInlineVariantEdits(reloadAndNotify = true): Promise<string | null> {
+  private async _saveInlineVariantEdits(notify = true): Promise<string | null> {
     if (!this._product?.id) return null;
+
+    if (this._hasInlineFieldErrors()) {
+      const msg = localizeTerm(
+        this,
+        "merchelloProducts_fixInlineVariantErrors",
+        "Fix invalid inline variant values before saving.",
+      );
+      if (notify) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloProducts_validationFailed", "Validation failed"),
+            message: msg,
+          },
+        });
+      }
+      return msg;
+    }
+
     const entries = Object.entries(this._inlineVariantEdits);
     if (entries.length === 0) return null;
 
     this._isSavingInlineVariants = true;
     const errors: string[] = [];
+    const succeededVariants: ProductVariantDto[] = [];
+    const remainingEdits = { ...this._inlineVariantEdits };
+    const remainingRaw = { ...this._inlineVariantRawInputs };
+    const nextRowErrors: Record<string, string> = {};
     let updatedCount = 0;
 
     for (const [variantId, edit] of entries) {
       const variant = this._product.variants.find((v) => v.id === variantId);
-      if (!variant) continue;
+      if (!variant) {
+        delete remainingEdits[variantId];
+        delete remainingRaw[variantId];
+        continue;
+      }
 
       const stockUpdates =
         edit.stockByWarehouse && Object.keys(edit.stockByWarehouse).length > 0
@@ -2931,7 +3200,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             })
           : undefined;
 
-      const { error } = await MerchelloApi.updateVariant(this._product.id, variantId, {
+      const { data, error } = await MerchelloApi.updateVariant(this._product.id, variantId, {
         ...(edit.sku !== undefined ? { sku: edit.sku } : {}),
         ...(edit.price !== undefined ? { price: edit.price } : {}),
         ...(stockUpdates ? { warehouseStock: stockUpdates } : {}),
@@ -2940,29 +3209,44 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       if (!this.#isConnected) return null;
 
       if (error) {
+        nextRowErrors[variantId] = error.message;
         errors.push(`${variant.name || variant.sku || variantId}: ${error.message}`);
       } else {
         updatedCount++;
+        delete remainingEdits[variantId];
+        delete remainingRaw[variantId];
+        if (data) {
+          succeededVariants.push(data);
+        }
       }
     }
 
     this._isSavingInlineVariants = false;
+    this._inlineVariantEdits = remainingEdits;
+    this._inlineVariantRawInputs = remainingRaw;
+    this._inlineVariantErrors = nextRowErrors;
+
+    // Patch succeeded variants in place without triggering a full workspace reload that would wipe unsaved root edits
+    if (succeededVariants.length > 0 && this.#workspaceContext) {
+      this.#skipFormSyncOnce = true;
+      this.#workspaceContext.patchVariants(succeededVariants);
+    }
 
     if (errors.length > 0) {
       const errorMsg = errors.join("; ");
-      this.#notificationContext?.peek("danger", {
+      this.#notificationContext?.peek(updatedCount > 0 ? "warning" : "danger", {
         data: {
-          headline: localizeTerm(this, "merchelloProducts_failedToSaveVariantData", "Failed to save variant data"),
+          headline:
+            updatedCount > 0
+              ? localizeTerm(this, "merchelloProducts_partialSuccess", "Partial success")
+              : localizeTerm(this, "merchelloProducts_failedToSaveVariantData", "Failed to save variant data"),
           message: errorMsg,
         },
       });
       return errorMsg;
     }
 
-    this._inlineVariantEdits = {};
-
-    if (reloadAndNotify) {
-      await this.#workspaceContext?.reload();
+    if (notify) {
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloProducts_inlineVariantsSavedHeadline", "Variants updated"),
@@ -2987,7 +3271,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
     const inlineWarehouses = this._getInlineVariantWarehouses();
     const activeStockWhId = this._inlineStockWarehouseId || inlineWarehouses[0]?.id || "";
-    const inlineDirtyCount = Object.keys(this._inlineVariantEdits).length;
+    const inlineDirtyIds = new Set([
+      ...Object.keys(this._inlineVariantEdits),
+      ...Object.keys(this._inlineVariantRawInputs),
+    ]);
+    const inlineDirtyCount = inlineDirtyIds.size;
+    const hasInlineErrors = this._hasInlineFieldErrors();
 
     const searchQuery = this._variantSearchTerm.trim().toLowerCase();
     const variants = searchQuery
@@ -3092,7 +3381,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                     look="primary"
                     color="positive"
                     compact
-                    ?disabled=${this._isSavingInlineVariants}
+                    ?disabled=${this._isSavingInlineVariants || hasInlineErrors}
                     label=${localizeTerm(this, "merchelloProducts_saveVariantChanges", "Save Variant Changes")}
                     @click=${() => this._saveInlineVariantEdits(true)}>
                     ${this._isSavingInlineVariants
@@ -3105,7 +3394,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           : nothing}
 
         <div class="table-container">
-          <uui-table class="data-table">
+          <uui-table class="merchello-table">
             <uui-table-head>
               <uui-table-head-cell style="width: 56px;">
                 <uui-checkbox
@@ -3120,8 +3409,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               </uui-table-head-cell>
               <uui-table-head-cell>${localizeTerm(this, "merchelloProducts_variant", "Variant")}</uui-table-head-cell>
               <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_sku", "SKU")}</uui-table-head-cell>
-              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_price", "Price")}</uui-table-head-cell>
-              <uui-table-head-cell>${localizeTerm(this, "merchelloProducts_stock", "Stock")}</uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_price", "Price")}</uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloProducts_stock", "Stock")}</uui-table-head-cell>
               <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
             </uui-table-head>
             ${variants.map((variant) =>
@@ -3241,20 +3530,33 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       : "";
     const variantDisplayName = variant.name || localizeTerm(this, "merchelloProducts_unnamed", "Unnamed");
     const edit = this._inlineVariantEdits[variant.id];
+    const rawInputs = this._inlineVariantRawInputs[variant.id];
+    const fieldErrors = this._inlineVariantFieldErrors[variant.id];
+    const rowError = this._inlineVariantErrors[variant.id];
     const skuValue = edit?.sku !== undefined ? edit.sku : (variant.sku ?? "");
-    const priceValue = edit?.price !== undefined ? edit.price : variant.price;
+    const priceDisplayValue =
+      rawInputs?.price !== undefined
+        ? rawInputs.price
+        : String(edit?.price !== undefined ? edit.price : variant.price);
     const targetWs = activeStockWhId
       ? variant.warehouseStock?.find((ws) => ws.warehouseId === activeStockWhId)
       : variant.warehouseStock?.[0];
-    const stockValue =
-      targetWs && edit?.stockByWarehouse?.[targetWs.warehouseId] !== undefined
-        ? edit.stockByWarehouse[targetWs.warehouseId]
-        : (targetWs?.stock ?? 0);
-    const isRowDirty = Boolean(edit);
+    const stockDisplayValue =
+      targetWs && rawInputs?.stockByWarehouse?.[targetWs.warehouseId] !== undefined
+        ? rawInputs.stockByWarehouse[targetWs.warehouseId]
+        : String(
+            targetWs && edit?.stockByWarehouse?.[targetWs.warehouseId] !== undefined
+              ? edit.stockByWarehouse[targetWs.warehouseId]
+              : (targetWs?.stock ?? 0),
+          );
+    const stockError = targetWs ? fieldErrors?.stockByWarehouse?.[targetWs.warehouseId] : undefined;
+    const isRowDirty = Boolean(edit || rawInputs);
+    const currencyStep = getCurrencyStep();
+    const currencySymbol = getCurrencySymbol();
 
     return html`
       <uui-table-row
-        class="clickable ${isRowDirty ? "inline-dirty-row" : ""}"
+        class="clickable ${isRowDirty ? "inline-dirty-row" : ""} ${rowError ? "inline-error-row" : ""}"
         tabindex="0"
         @click=${(e: Event) => this._handleVariantRowClick(e, variant)}
         @keydown=${(e: KeyboardEvent) => this._handleVariantRowKeydown(e, variant)}>
@@ -3290,6 +3592,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           <div class="variant-name-cell">
             <a href=${variantHref} class="variant-link">${variantDisplayName}</a>
             ${optionDescription ? html`<span class="variant-options-text">${optionDescription}</span>` : nothing}
+            ${rowError ? html`<span class="inline-row-error" role="alert">${rowError}</span>` : nothing}
           </div>
         </uui-table-cell>
         <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
@@ -3306,40 +3609,52 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               `
             : variant.sku || "-"}
         </uui-table-cell>
-        <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+        <uui-table-cell class="numeric-col" @click=${(e: Event) => e.stopPropagation()}>
           ${canWriteCatalog
             ? html`
-                <uui-input
-                  class="inline-grid-input inline-num-input"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  label=${localizeTerm(this, "merchelloCommon_price", "Price")}
-                  .value=${String(priceValue)}
-                  @change=${(e: Event) =>
-                    this._setInlineVariantField(variant, "price", (e.target as HTMLInputElement).value)}>
-                </uui-input>
+                <div class="inline-field-wrap">
+                  <uui-input
+                    class="inline-grid-input inline-num-input"
+                    type="number"
+                    min="0"
+                    step=${currencyStep}
+                    ?error=${Boolean(fieldErrors?.price)}
+                    error-message=${fieldErrors?.price ?? ""}
+                    label=${localizeTerm(this, "merchelloCommon_price", "Price")}
+                    .value=${priceDisplayValue}
+                    @input=${(e: Event) =>
+                      this._setInlineVariantField(variant, "price", (e.target as HTMLInputElement).value)}>
+                    <span slot="prepend" class="inline-currency-prefix">${currencySymbol}</span>
+                  </uui-input>
+                  ${fieldErrors?.price ? html`<span class="inline-field-error" role="alert">${fieldErrors.price}</span>` : nothing}
+                </div>
               `
             : formatCurrency(variant.price)}
         </uui-table-cell>
-        <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+        <uui-table-cell class="numeric-col" @click=${(e: Event) => e.stopPropagation()}>
           ${canWriteCatalog && !this._formData.isDigitalProduct && targetWs && targetWs.trackStock
             ? html`
-                <div class="inline-stock-cell">
-                  <uui-input
-                    class="inline-grid-input inline-stock-input"
-                    type="number"
-                    min="0"
-                    label=${localizeTerm(this, "merchelloProducts_stock", "Stock")}
-                    .value=${String(stockValue)}
-                    @change=${(e: Event) =>
-                      this._setInlineVariantField(variant, "stock", (e.target as HTMLInputElement).value)}>
-                  </uui-input>
-                  ${targetWs.reservedStock > 0
-                    ? html`<span class="inline-stock-hint">
-                        ${localizeTerm(this, "merchelloProducts_reservedCount", "%0% reserved", targetWs.reservedStock)}
-                      </span>`
-                    : nothing}
+                <div class="inline-field-wrap">
+                  <div class="inline-stock-cell">
+                    <uui-input
+                      class="inline-grid-input inline-stock-input"
+                      type="number"
+                      min="0"
+                      step="1"
+                      ?error=${Boolean(stockError)}
+                      error-message=${stockError ?? ""}
+                      label=${localizeTerm(this, "merchelloProducts_stock", "Stock")}
+                      .value=${stockDisplayValue}
+                      @input=${(e: Event) =>
+                        this._setInlineVariantField(variant, "stock", (e.target as HTMLInputElement).value)}>
+                    </uui-input>
+                    ${targetWs.reservedStock > 0
+                      ? html`<span class="inline-stock-hint">
+                          ${localizeTerm(this, "merchelloProducts_reservedCount", "%0% reserved", targetWs.reservedStock)}
+                        </span>`
+                      : nothing}
+                  </div>
+                  ${stockError ? html`<span class="inline-field-error" role="alert">${stockError}</span>` : nothing}
                 </div>
               `
             : html`
@@ -4492,6 +4807,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     badgeStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -5151,6 +5467,40 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         font-size: 0.75rem;
         color: var(--uui-color-text-alt);
         white-space: nowrap;
+      }
+
+      .inline-field-wrap {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 2px;
+      }
+
+      .inline-currency-prefix {
+        padding-inline-start: var(--uui-size-space-2);
+        color: var(--uui-color-text-alt);
+        font-size: 0.8125rem;
+        font-weight: 600;
+      }
+
+      .inline-field-error,
+      .inline-row-error {
+        font-size: 0.75rem;
+        color: var(--uui-color-danger-standalone, #b91c1c);
+        white-space: normal;
+      }
+
+      .inline-error-row {
+        background: color-mix(in srgb, var(--uui-color-danger) 6%, var(--uui-color-surface));
+      }
+
+      .tag-feedback {
+        font-size: 0.75rem;
+        color: var(--merchello-color-warning-status-background, #8a6500);
+      }
+
+      .readonly-empty {
+        color: var(--uui-color-text-alt);
       }
 
     `,

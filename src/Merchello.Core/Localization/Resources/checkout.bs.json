@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Razlog otkazivanja (opcionalno)",
   "account.showingReturnsOf": "Prikazano {0} od {1} povrata",
   "account.loadMoreReturns": "Učitaj više povrata",
-  "account.returnStepperAriaLabel": "Napredak povrata za {0}"
+  "account.returnStepperAriaLabel": "Napredak povrata za {0}",
+  "account.statusAwaitingStock": "Čeka zalihe",
+  "checkout.availableOnBackorder": "Dostupno za naknadnu narudžbu",
+  "checkout.backorder": "Naknadna narudžba",
+  "checkout.backorderExpected": "Naknadna narudžba — Očekivano {0}",
+  "checkout.backorderOrderNotice": "Jedna ili više stavki u vašoj narudžbi su na naknadnoj narudžbi ili prednarudžbi i bit će poslane čim zalihe stignu.",
+  "checkout.backorderShipsWhenArrives": "Naknadna narudžba — Šalje se po prispijeću zaliha",
+  "checkout.emailAwaitingStockNotice": "Jedna ili više stavki u vašoj narudžbi su na naknadnoj narudžbi ili prednarudžbi i trenutno čekaju zalihe. Poslat ćemo vašu narudžbu čim zalihe stignu.",
+  "checkout.preOrder": "Prednarudžba",
+  "checkout.preOrderExpected": "Prednarudžba — Očekivano {0}",
+  "widget.backorderCta": "Naknadna narudžba",
+  "widget.inStock": "Na zalihi",
+  "widget.notAvailableInCountry": "Nije dostupno u {0}",
+  "widget.onlyAvailable": "Samo {0} dostupno",
+  "widget.preOrderCta": "Prednarudžba"
 }

@@ -39,6 +39,9 @@ export interface MiniCartItem {
   formattedDisplayLineTotalWithAddons?: string | null;
   formattedLineTotal?: string | null;
   imageUrl?: string | null;
+  isBackorder?: boolean;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
 }
 
 export interface MiniCartAppliedDiscount {
@@ -270,6 +273,35 @@ export class MerchelloMiniCartElement extends LitElement {
 
   private _t(key: string, fallback: string, ...args: Array<string | number>): string {
     return formatWidgetString(this._strings, key, fallback, ...args);
+  }
+
+  private _formatUtcReleaseDate(iso?: string | null): string {
+    if (!iso) return "";
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return "";
+    try {
+      return parsed.toLocaleDateString(this._resolveCulture() || undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      });
+    } catch {
+      return parsed.toISOString().slice(0, 10);
+    }
+  }
+
+  private _getBackorderLabel(item: MiniCartItem): string {
+    if (!item.isPreOrder && !item.isBackorder) return "";
+    const formattedDate = this._formatUtcReleaseDate(item.expectedReleaseDateUtc);
+    if (item.isPreOrder) {
+      return formattedDate
+        ? this._t("checkout.preOrderExpected", "Pre-Order — Expected {0}", formattedDate)
+        : this._t("checkout.preOrder", "Pre-Order");
+    }
+    return formattedDate
+      ? this._t("checkout.backorderExpected", "Backorder — Expected {0}", formattedDate)
+      : this._t("checkout.availableOnBackorder", "Available on Backorder");
   }
 
   private async _ensureLocalizationLoaded(): Promise<void> {
@@ -786,6 +818,12 @@ export class MerchelloMiniCartElement extends LitElement {
                                     <div class="item-info">
                                       <div class="item-details">
                                         <strong>${title}</strong>
+                                        ${(() => {
+                                          const backorderLabel = this._getBackorderLabel(item);
+                                          return backorderLabel
+                                            ? html`<div class="item-backorder-badge" role="note">${backorderLabel}</div>`
+                                            : nothing;
+                                        })()}
                                         ${item.selectedOptions && item.selectedOptions.length > 0
                                           ? html`<div class="item-meta">${item.selectedOptions.map((o) => `${o.optionName ?? ""}: ${o.valueName ?? ""}`).join(" • ")}</div>`
                                           : nothing}
@@ -1047,6 +1085,18 @@ export class MerchelloMiniCartElement extends LitElement {
       margin-top: 2px;
       overflow-wrap: anywhere;
       word-break: break-word;
+    }
+    .item-backorder-badge {
+      display: inline-flex;
+      align-items: center;
+      margin-top: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #8a6500;
+      color: #ffffff;
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.3;
     }
     .qty-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     .qty-row button {

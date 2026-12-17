@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Localization.Services;
 using Merchello.Core.Shared.Extensions;
 
 namespace Merchello.Core.Accounting.Extensions;
@@ -99,24 +100,100 @@ public static class LineItemDisplayExtensions
     }
 
     /// <summary>
+    /// Returns true if the line item ExtendedData flags this item as backordered.
+    /// </summary>
+    public static bool GetIsBackorder(this LineItem lineItem) =>
+        ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsBackorder);
+
+    /// <summary>
+    /// Returns true if the line item ExtendedData flags this item as a pre-order.
+    /// </summary>
+    public static bool GetIsPreOrder(this LineItem lineItem) =>
+        ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsPreOrder);
+
+    /// <summary>
+    /// Returns the UTC expected release date from line item ExtendedData, if set.
+    /// </summary>
+    public static DateTime? GetExpectedReleaseDateUtc(this LineItem lineItem) =>
+        ReadExtendedUtcDate(lineItem.ExtendedData, Constants.ExtendedDataKeys.ExpectedReleaseDateUtc);
+
+    /// <summary>
     /// Formats a customer-facing backorder or pre-order note (including expected release date when set)
     /// from line item <see cref="LineItem.ExtendedData"/>. Returns null if the line item is neither backordered nor a pre-order.
     /// </summary>
-    public static string? GetBackorderOrPreOrderNote(this LineItem lineItem)
+    public static string? GetBackorderOrPreOrderNote(this LineItem lineItem) =>
+        lineItem.GetBackorderOrPreOrderNote(culture: null, localizedStrings: null);
+
+    /// <summary>
+    /// Formats a localized, culture-aware customer-facing backorder or pre-order note
+    /// from line item <see cref="LineItem.ExtendedData"/>.
+    /// </summary>
+    public static string? GetBackorderOrPreOrderNote(
+        this LineItem lineItem,
+        CultureInfo? culture,
+        IReadOnlyDictionary<string, string>? localizedStrings = null)
     {
-        var isPreOrder = ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsPreOrder);
-        var isBackorder = ReadExtendedBool(lineItem.ExtendedData, Constants.ExtendedDataKeys.IsBackorder);
-        var releaseDate = ReadExtendedUtcDate(lineItem.ExtendedData, Constants.ExtendedDataKeys.ExpectedReleaseDateUtc);
+        var isPreOrder = lineItem.GetIsPreOrder();
+        var isBackorder = lineItem.GetIsBackorder();
+        var releaseDate = lineItem.GetExpectedReleaseDateUtc();
 
         if (!isPreOrder && !isBackorder)
         {
             return null;
         }
 
-        var label = isPreOrder ? "Pre-Order" : "Backorder";
-        return releaseDate.HasValue
-            ? $"{label} — Expected {releaseDate.Value.ToString("MMM d, yyyy", CultureInfo.InvariantCulture)}"
-            : (isPreOrder ? "Pre-Order" : "Backorder — Ships when stock arrives");
+        var effectiveCulture = culture ?? CultureInfo.InvariantCulture;
+        var strings = localizedStrings ??
+            (culture != null && !culture.Equals(CultureInfo.InvariantCulture)
+                ? CheckoutLocalizationService.GetEmbeddedStringsForCulture(culture.Name)
+                : null);
+
+        string Lookup(string key, string fallback) =>
+            strings != null && strings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val)
+                ? val
+                : fallback;
+
+        var formattedDate = releaseDate.HasValue
+            ? FormatUtcReleaseDate(releaseDate.Value, effectiveCulture)
+            : null;
+
+        if (isPreOrder)
+        {
+            return formattedDate != null
+                ? string.Format(effectiveCulture, Lookup("checkout.preOrderExpected", "Pre-Order — Expected {0}"), formattedDate)
+                : Lookup("checkout.preOrder", "Pre-Order");
+        }
+
+        return formattedDate != null
+            ? string.Format(effectiveCulture, Lookup("checkout.backorderExpected", "Backorder — Expected {0}"), formattedDate)
+            : Lookup("checkout.backorderShipsWhenArrives", "Backorder — Ships when stock arrives");
+    }
+
+    internal static string FormatUtcReleaseDate(DateTime utcDate, CultureInfo culture)
+    {
+        var utc = utcDate.Kind == DateTimeKind.Utc ? utcDate : DateTime.SpecifyKind(utcDate, DateTimeKind.Utc);
+        var isEnglishOrInvariant = culture.Equals(CultureInfo.InvariantCulture) ||
+            string.Equals(culture.TwoLetterISOLanguageName, "en", StringComparison.OrdinalIgnoreCase);
+        return isEnglishOrInvariant
+            ? utc.ToString("MMM d, yyyy", culture)
+            : utc.ToString("d", culture);
+    }
+
+    internal static CultureInfo ResolveCultureOrInvariant(string? cultureName)
+    {
+        if (string.IsNullOrWhiteSpace(cultureName))
+        {
+            return CultureInfo.InvariantCulture;
+        }
+
+        try
+        {
+            return CultureInfo.GetCultureInfo(cultureName.Trim().Replace('_', '-'));
+        }
+        catch (CultureNotFoundException)
+        {
+            return CultureInfo.InvariantCulture;
+        }
     }
 
     private static bool ReadExtendedBool(Dictionary<string, object>? extendedData, string key)

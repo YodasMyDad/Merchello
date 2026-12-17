@@ -312,6 +312,8 @@ public class MjmlHelper : IMjmlHelper
             .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom)
             .ToList();
 
+        var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+
         if (parentLineItems.Count > 0)
         {
             sb.AppendLine("<mj-section padding=\"0 20px\">");
@@ -339,7 +341,7 @@ public class MjmlHelper : IMjmlHelper
                 }
 
                 var options = item.GetSelectedOptions();
-                var backorderNote = item.GetBackorderOrPreOrderNote();
+                var backorderNote = item.GetBackorderOrPreOrderNote(invoiceCulture);
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
                 sb.AppendLine("        <td style=\"padding: 10px 0;\">");
@@ -506,7 +508,7 @@ public class MjmlHelper : IMjmlHelper
             }
 
             var options = item.GetSelectedOptions();
-            var backorderNote = item.GetBackorderOrPreOrderNote();
+            var backorderNote = item.GetBackorderOrPreOrderNote(CultureInfo.CurrentUICulture);
 
             sb.AppendLine("  <tr style=\"border-bottom: 1px solid #ecedee;\">");
             sb.AppendLine("    <td style=\"padding: 10px 0;\">");

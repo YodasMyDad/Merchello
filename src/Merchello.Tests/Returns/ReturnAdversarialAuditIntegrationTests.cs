@@ -1829,7 +1829,17 @@ public class ReturnAdversarialAuditIntegrationTests : IClassFixture<ServiceTestF
         session.SelectedShippingOptions = groups.Groups.ToDictionary(g => g.GroupId, _ => $"so:{shippingOption.Id}");
         var backorderInvRes = await invoiceService.CreateOrderFromBasketAsync(basket, session);
         backorderInvRes.Success.ShouldBeTrue(string.Join("; ", backorderInvRes.Messages.Select(m => m.Message)));
-        var backorderOrder = backorderInvRes.ResultObject!.Orders!.Single();
+        var backorderInvoice = backorderInvRes.ResultObject!;
+        var paymentService = _fixture.GetService<IPaymentService>();
+        var backorderPayRes = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+        {
+            InvoiceId = backorderInvoice.Id,
+            ProviderAlias = "manual",
+            TransactionId = "txn-rma-bo-2",
+            Amount = backorderInvoice.Total
+        });
+        backorderPayRes.Success.ShouldBeTrue(string.Join("; ", backorderPayRes.Messages.Select(m => m.Message)));
+        var backorderOrder = backorderInvoice.Orders!.Single();
         backorderOrder.Status.ShouldBe(OrderStatus.AwaitingStock);
 
         // Buyer 1 returns & restocks 1 unit -> StockAdjustedNotification promotes Order 2 to ReadyToFulfill!

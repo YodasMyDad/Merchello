@@ -588,7 +588,12 @@
     "stockSetFailed": "Не вдалося встановити залишок",
     "stockSetHeadline": "Запаси оновлено",
     "stockSetMessage": "Для «%0%» встановлено залишок %1%.",
-    "transferQuantityLabel": "Кількість для переміщення"
+    "transferQuantityLabel": "Кількість для переміщення",
+    "belowReservedWarning": "Новий залишок (%0%) менший за поточну кількість зарезервованих одиниць (%1%).",
+    "enableTracking": "Увімкнути облік",
+    "noMatchingInventoryHeadline": "Відповідних записів залишків не знайдено",
+    "noMatchingMovementsHeadline": "Відповідних рухів залишків не знайдено",
+    "stockPreview": "Результат: У наявності %0% → %1% · Доступно %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Постачальник",

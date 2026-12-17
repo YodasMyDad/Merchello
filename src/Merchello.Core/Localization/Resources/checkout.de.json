@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Stornierungsgrund (optional)",
   "account.showingReturnsOf": "{0} von {1} Rückgaben angezeigt",
   "account.loadMoreReturns": "Weitere Rückgaben laden",
-  "account.returnStepperAriaLabel": "Rückgabefortschritt für {0}"
+  "account.returnStepperAriaLabel": "Rückgabefortschritt für {0}",
+  "account.statusAwaitingStock": "Wartet auf Bestand",
+  "checkout.availableOnBackorder": "Nachbestellbar",
+  "checkout.backorder": "Nachbestellung",
+  "checkout.backorderExpected": "Nachbestellung — Erwartet {0}",
+  "checkout.backorderOrderNotice": "Ein oder mehrere Artikel Ihrer Bestellung sind Nachbestellungen oder Vorbestellungen und werden versandt, sobald der Bestand eintrifft.",
+  "checkout.backorderShipsWhenArrives": "Nachbestellung — Versand bei Wareneingang",
+  "checkout.emailAwaitingStockNotice": "Ein oder mehrere Artikel Ihrer Bestellung sind Nachbestellungen oder Vorbestellungen und warten derzeit auf Wareneingang. Wir versenden Ihre Bestellung, sobald der Bestand verfügbar ist.",
+  "checkout.preOrder": "Vorbestellung",
+  "checkout.preOrderExpected": "Vorbestellung — Erwartet {0}",
+  "widget.backorderCta": "Nachbestellen",
+  "widget.inStock": "Auf Lager",
+  "widget.notAvailableInCountry": "Nicht verfügbar in {0}",
+  "widget.onlyAvailable": "Nur noch {0} verfügbar",
+  "widget.preOrderCta": "Vorbestellen"
 }

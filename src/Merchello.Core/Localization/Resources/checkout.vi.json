@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Lý do hủy (tùy chọn)",
   "account.showingReturnsOf": "Đang hiển thị {0} trong tổng số {1} yêu cầu trả hàng",
   "account.loadMoreReturns": "Tải thêm yêu cầu trả hàng",
-  "account.returnStepperAriaLabel": "Tiến độ trả hàng cho {0}"
+  "account.returnStepperAriaLabel": "Tiến độ trả hàng cho {0}",
+  "account.statusAwaitingStock": "Đang chờ hàng",
+  "checkout.availableOnBackorder": "Có thể đặt hàng trước",
+  "checkout.backorder": "Đặt hàng trước",
+  "checkout.backorderExpected": "Đặt hàng trước — Dự kiến {0}",
+  "checkout.backorderOrderNotice": "Một hoặc nhiều sản phẩm trong đơn hàng của bạn đang ở trạng thái đặt hàng trước và sẽ được giao ngay khi có hàng.",
+  "checkout.backorderShipsWhenArrives": "Đặt hàng trước — Giao ngay khi có hàng",
+  "checkout.emailAwaitingStockNotice": "Một hoặc nhiều sản phẩm trong đơn hàng của bạn đang ở trạng thái đặt hàng trước và đang chờ nhập kho. Chúng tôi sẽ giao đơn hàng ngay khi hàng về.",
+  "checkout.preOrder": "Đặt trước",
+  "checkout.preOrderExpected": "Đặt trước — Dự kiến {0}",
+  "widget.backorderCta": "Đặt hàng trước",
+  "widget.inStock": "Còn hàng",
+  "widget.notAvailableInCountry": "Không khả dụng tại {0}",
+  "widget.onlyAvailable": "Chỉ còn {0} sản phẩm",
+  "widget.preOrderCta": "Đặt trước"
 }

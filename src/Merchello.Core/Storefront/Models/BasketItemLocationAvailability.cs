@@ -17,4 +17,13 @@ public record BasketItemLocationAvailability(
     bool HasStock,
 
     /// <summary>User-friendly status message</summary>
-    string StatusMessage);
+    string StatusMessage,
+
+    /// <summary>True when this line item relies on backorder capacity rather than immediate on-hand stock</summary>
+    bool IsBackorder = false,
+
+    /// <summary>True when the variant is marked as a pre-order item</summary>
+    bool IsPreOrder = false,
+
+    /// <summary>Optional expected release / ship date (UTC) for pre-order or backordered items</summary>
+    DateTime? ExpectedReleaseDateUtc = null);

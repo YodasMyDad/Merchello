@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Reden voor annulering (optioneel)",
   "account.showingReturnsOf": "{0} van {1} retourzendingen weergegeven",
   "account.loadMoreReturns": "Meer retourzendingen laden",
-  "account.returnStepperAriaLabel": "Retourvoortgang voor {0}"
+  "account.returnStepperAriaLabel": "Retourvoortgang voor {0}",
+  "account.statusAwaitingStock": "Wacht op voorraad",
+  "checkout.availableOnBackorder": "Beschikbaar via nabestelling",
+  "checkout.backorder": "Nabestelling",
+  "checkout.backorderExpected": "Nabestelling — Verwacht {0}",
+  "checkout.backorderOrderNotice": "Een of meer artikelen in je bestelling staan in nabestelling of pre-order en worden verzonden zodra de voorraad binnen is.",
+  "checkout.backorderShipsWhenArrives": "Nabestelling — Verzending zodra op voorraad",
+  "checkout.emailAwaitingStockNotice": "Een of meer artikelen in je bestelling staan in nabestelling of pre-order en wachten momenteel op voorraad. We verzenden je bestelling zodra de voorraad binnen is.",
+  "checkout.preOrder": "Pre-order",
+  "checkout.preOrderExpected": "Pre-order — Verwacht {0}",
+  "widget.backorderCta": "Nabestellen",
+  "widget.inStock": "Op voorraad",
+  "widget.notAvailableInCountry": "Niet beschikbaar in {0}",
+  "widget.onlyAvailable": "Nog maar {0} beschikbaar",
+  "widget.preOrderCta": "Pre-order plaatsen"
 }

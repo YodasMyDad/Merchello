@@ -160,7 +160,8 @@ public class ProductsApiController(
                 CopyCollections = cloneRequest.CopyCollections,
                 CopyTags = cloneRequest.CopyTags,
                 CopyFilters = cloneRequest.CopyFilters,
-                CopyPackages = cloneRequest.CopyPackages
+                CopyPackages = cloneRequest.CopyPackages,
+                ActorName = ResolveActorName()
             },
             ct);
 
@@ -168,6 +169,12 @@ public class ProductsApiController(
 
         var detail = await productService.GetProductRootWithDetails(result.ResultObject!.Id, ct);
         return CreatedAtAction(nameof(GetProductDetail), new { id = result.ResultObject!.Id }, detail);
+    }
+
+    private string? ResolveActorName()
+    {
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        return currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
     }
 
     /// <summary>

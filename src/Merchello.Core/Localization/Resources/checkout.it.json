@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Motivo dell'annullamento (facoltativo)",
   "account.showingReturnsOf": "Visualizzazione di {0} di {1} resi",
   "account.loadMoreReturns": "Carica altri resi",
-  "account.returnStepperAriaLabel": "Avanzamento reso per {0}"
+  "account.returnStepperAriaLabel": "Avanzamento reso per {0}",
+  "account.statusAwaitingStock": "In attesa di stock",
+  "checkout.availableOnBackorder": "Disponibile su ordinazione",
+  "checkout.backorder": "Riordino",
+  "checkout.backorderExpected": "Riordino — Previsto {0}",
+  "checkout.backorderOrderNotice": "Uno o più articoli nel tuo ordine sono in riordino o preordine e verranno spediti appena lo stock sarà disponibile.",
+  "checkout.backorderShipsWhenArrives": "Riordino — Spedizione all'arrivo dello stock",
+  "checkout.emailAwaitingStockNotice": "Uno o più articoli nel tuo ordine sono in riordino o preordine e attualmente in attesa di stock. Spediremo il tuo ordine appena la merce arriverà.",
+  "checkout.preOrder": "Preordine",
+  "checkout.preOrderExpected": "Preordine — Previsto {0}",
+  "widget.backorderCta": "Ordina su riordino",
+  "widget.inStock": "Disponibile",
+  "widget.notAvailableInCountry": "Non disponibile in {0}",
+  "widget.onlyAvailable": "Solo {0} disponibili",
+  "widget.preOrderCta": "Preordina"
 }

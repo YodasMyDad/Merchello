@@ -588,7 +588,12 @@
     "stockSetFailed": "Postavljanje zalihe nije uspjelo",
     "stockSetHeadline": "Zaliha ažurirana",
     "stockSetMessage": "Zaliha za %0% postavljena je na %1%.",
-    "transferQuantityLabel": "Količina za prijenos"
+    "transferQuantityLabel": "Količina za prijenos",
+    "belowReservedWarning": "Novo stanje na zalihi (%0%) niže je od trenutno rezerviranih jedinica (%1%).",
+    "enableTracking": "Omogući praćenje",
+    "noMatchingInventoryHeadline": "Nema odgovarajućih zapisa zaliha",
+    "noMatchingMovementsHeadline": "Nema odgovarajućih kretanja zaliha",
+    "stockPreview": "Rezultat: Na stanju %0% → %1% · Dostupno %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Dobavljač",

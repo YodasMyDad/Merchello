@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "İptal nedeni (isteğe bağlı)",
   "account.showingReturnsOf": "{1} iadeden {0} tanesi gösteriliyor",
   "account.loadMoreReturns": "Daha fazla iade yükle",
-  "account.returnStepperAriaLabel": "{0} için iade ilerlemesi"
+  "account.returnStepperAriaLabel": "{0} için iade ilerlemesi",
+  "account.statusAwaitingStock": "Stok Bekleniyor",
+  "checkout.availableOnBackorder": "Ön Siparişle Mevcut",
+  "checkout.backorder": "Stoksuz Sipariş",
+  "checkout.backorderExpected": "Stoksuz Sipariş — Tahmini {0}",
+  "checkout.backorderOrderNotice": "Siparişinizdeki bir veya daha fazla ürün stoksuz sipariş veya ön sipariş kapsamındadır ve stok gelir gelmez kargoya verilecektir.",
+  "checkout.backorderShipsWhenArrives": "Stoksuz Sipariş — Stok gelince kargolanır",
+  "checkout.emailAwaitingStockNotice": "Siparişinizdeki bir veya daha fazla ürün stoksuz sipariş veya ön sipariş kapsamındadır ve şu anda stok beklemektedir. Stok ulaşır ulaşmaz siparişinizi kargoya vereceğiz.",
+  "checkout.preOrder": "Ön Sipariş",
+  "checkout.preOrderExpected": "Ön Sipariş — Tahmini {0}",
+  "widget.backorderCta": "Stoksuz Sipariş Ver",
+  "widget.inStock": "Stokta",
+  "widget.notAvailableInCountry": "{0} için mevcut değil",
+  "widget.onlyAvailable": "Yalnızca {0} adet mevcut",
+  "widget.preOrderCta": "Ön Sipariş Ver"
 }

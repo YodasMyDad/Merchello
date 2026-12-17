@@ -78,6 +78,7 @@ public class ProductService(
         var stockAdjusted = false;
         var stockBeforeAdjustment = 0;
         var stockAfterAdjustment = 0;
+        var disabledTrackStock = false;
         var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
         if (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(parameters.WarehouseId))
         {
@@ -92,6 +93,10 @@ public class ProductService(
             return result;
         }
 
+        var stockLock = InventoryService.GetStockLock(parameters.VariantId, parameters.WarehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
             result = new CrudResult<bool>();
@@ -100,6 +105,7 @@ public class ProductService(
             stockAdjusted = false;
             stockBeforeAdjustment = 0;
             stockAfterAdjustment = 0;
+            disabledTrackStock = false;
 
             try
             {
@@ -177,11 +183,16 @@ public class ProductService(
                             }
 
                             var oldStock = productWarehouse.Stock;
+                            var oldTrackStock = productWarehouse.TrackStock;
                             var oldAvailable = oldStock - productWarehouse.ReservedStock;
 
                             productWarehouse.Stock = parameters.Stock;
                             productWarehouse.ReorderPoint = parameters.ReorderPoint;
                             productWarehouse.TrackStock = parameters.TrackStock;
+                            if (oldTrackStock && !parameters.TrackStock)
+                            {
+                                disabledTrackStock = true;
+                            }
                             if (parameters.AllowBackorder.HasValue)
                             {
                                 productWarehouse.AllowBackorder = parameters.AllowBackorder.Value;
@@ -304,8 +315,13 @@ public class ProductService(
                 return result;
             }
         }
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
-        if (result.Success && stockAdjusted)
+        if (result.Success && (stockAdjusted || disabledTrackStock))
         {
             await notificationPublisher.PublishAsync(
                 new StockAdjustedNotification(
@@ -313,8 +329,11 @@ public class ProductService(
                     parameters.WarehouseId,
                     stockBeforeAdjustment,
                     stockAfterAdjustment,
-                    "Variant stock updated"),
-                cancellationToken);
+                    stockAdjusted ? "Variant stock updated" : "Stock tracking disabled")
+                {
+                    TrackStockDisabled = disabledTrackStock
+                },
+                CancellationToken.None);
         }
 
         // After scope disposes, check if we need to reassign default
@@ -2038,12 +2057,20 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        bool saved;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        const int maxTagRetryAttempts = 3;
+        bool saved = false;
+        for (var tagAttempt = 1; tagAttempt <= maxTagRetryAttempts; tagAttempt++)
         {
-            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            result = new CrudResult<ProductRoot>();
+            productRoot = null;
+            saved = false;
+            try
             {
-                var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+                        var taxGroup = await db.TaxGroups.FindAsync([request.TaxGroupId], cancellationToken);
             if (taxGroup == null)
             {
                 result.AddErrorMessage("Tax group not found");
@@ -2288,6 +2315,18 @@ public class ProductService(
                 scope.Complete();
             }
         }
+                break;
+            }
+            catch (DbUpdateException ex) when (tagAttempt < maxTagRetryAttempts &&
+                                                ProductCatalogOpsService.IsProductTagUniqueConstraintViolation(ex))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrent ProductTag creation conflict while creating product root. Retry {Attempt}/{MaxAttempts}.",
+                    tagAttempt,
+                    maxTagRetryAttempts);
+            }
+        }
 
         if (!saved || !result.Success)
         {
@@ -2363,13 +2402,21 @@ public class ProductService(
             runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
         }
 
-        bool saved;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        const int maxUpdateTagRetryAttempts = 3;
+        bool saved = false;
+        for (var tagAttempt = 1; tagAttempt <= maxUpdateTagRetryAttempts; tagAttempt++)
         {
-            saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            result = new CrudResult<ProductRoot>();
+            productRoot = null;
+            saved = false;
+            try
             {
-                productRoot = await db.RootProducts
-                .Include(pr => pr.Collections)
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    saved = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+                        productRoot = await db.RootProducts
+                        .Include(pr => pr.Collections)
                 .Include(pr => pr.ProductRootTags)
                     .ThenInclude(prt => prt.ProductTag)
                 .Include(pr => pr.ProductRootWarehouses)
@@ -2708,6 +2755,19 @@ public class ProductService(
                 scope.Complete();
             }
         }
+                break;
+            }
+            catch (DbUpdateException ex) when (tagAttempt < maxUpdateTagRetryAttempts &&
+                                                ProductCatalogOpsService.IsProductTagUniqueConstraintViolation(ex))
+            {
+                logger.LogWarning(
+                    ex,
+                    "Concurrent ProductTag creation conflict while updating product root {ProductRootId}. Retry {Attempt}/{MaxAttempts}.",
+                    productRootId,
+                    tagAttempt,
+                    maxUpdateTagRetryAttempts);
+            }
+        }
 
         if (!saved || !result.Success)
         {
@@ -2858,22 +2918,37 @@ public class ProductService(
 
         const int maxRetryAttempts = 3;
 
+        var variantStockLocks = request.WarehouseStock is { Count: > 0 }
+            ? InventoryService.GetSortedStockLocks(
+                request.WarehouseStock.Select(ws => (variantId, ws.WarehouseId)))
+            : [];
+
         for (var attempt = 1; attempt <= maxRetryAttempts; attempt++)
         {
             var result = new CrudResult<Product>();
             Product? variant = null;
             var shouldCheckDefaultReassignment = false;
             var stockAdjustments = new List<(Guid WarehouseId, int PreviousStock, int NewStock)>();
+            var disabledTrackStockWarehouses = new List<Guid>();
 
             try
             {
                 bool saveCompleted;
-                using (var scope = efCoreScopeProvider.CreateScope())
+                var acquiredLocks = 0;
+                try
                 {
-                    saveCompleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    foreach (var sem in variantStockLocks)
                     {
-                        variant = await db.Products
-                            .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
+                        await sem.WaitAsync(cancellationToken);
+                        acquiredLocks++;
+                    }
+
+                    using (var scope = efCoreScopeProvider.CreateScope())
+                    {
+                        saveCompleted = await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+                        {
+                            variant = await db.Products
+                                .FirstOrDefaultAsync(p => p.ProductRootId == productRootId && p.Id == variantId, cancellationToken);
 
                     if (variant == null)
                     {
@@ -3014,10 +3089,15 @@ public class ProductService(
                             if (existingStocks.TryGetValue(stockRequest.WarehouseId, out var existingStock))
                             {
                                 var previousStock = existingStock.Stock;
+                                var previousTrackStock = existingStock.TrackStock;
                                 existingStock.Stock = stockRequest.Stock;
                                 existingStock.ReorderPoint = stockRequest.ReorderPoint;
                                 existingStock.ReorderQuantity = stockRequest.ReorderQuantity;
                                 existingStock.TrackStock = stockRequest.TrackStock;
+                                if (previousTrackStock && !stockRequest.TrackStock)
+                                {
+                                    disabledTrackStockWarehouses.Add(stockRequest.WarehouseId);
+                                }
                                 if (stockRequest.AllowBackorder.HasValue)
                                 {
                                     existingStock.AllowBackorder = stockRequest.AllowBackorder.Value;
@@ -3090,6 +3170,14 @@ public class ProductService(
                     {
                         scope.Complete();
                     }
+                    }
+                }
+                finally
+                {
+                    for (var i = acquiredLocks - 1; i >= 0; i--)
+                    {
+                        variantStockLocks[i].Release();
+                    }
                 }
 
                 if (!saveCompleted || !result.Success)
@@ -3097,16 +3185,42 @@ public class ProductService(
                     return result;
                 }
 
+                var disabledTrackStockSet = disabledTrackStockWarehouses.ToHashSet();
+                var notifiedWarehouses = new HashSet<Guid>();
                 foreach (var adj in stockAdjustments)
                 {
+                    notifiedWarehouses.Add(adj.WarehouseId);
                     await notificationPublisher.PublishAsync(
                         new StockAdjustedNotification(
                             variantId,
                             adj.WarehouseId,
                             adj.PreviousStock,
                             adj.NewStock,
-                            "Variant stock updated"),
-                        cancellationToken);
+                            "Variant stock updated")
+                        {
+                            TrackStockDisabled = disabledTrackStockSet.Contains(adj.WarehouseId)
+                        },
+                        CancellationToken.None);
+                }
+
+                foreach (var whId in disabledTrackStockSet)
+                {
+                    if (!notifiedWarehouses.Add(whId))
+                    {
+                        continue;
+                    }
+
+                    await notificationPublisher.PublishAsync(
+                        new StockAdjustedNotification(
+                            variantId,
+                            whId,
+                            0,
+                            0,
+                            "Stock tracking disabled")
+                        {
+                            TrackStockDisabled = true
+                        },
+                        CancellationToken.None);
                 }
 
                 if (shouldCheckDefaultReassignment)

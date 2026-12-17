@@ -406,6 +406,9 @@
     "approved": "Schváleno",
     "rejected": "Zamítnuto",
     "received": "Přijato",
-    "untracked": "Nesledováno"
+    "untracked": "Nesledováno",
+    "awaitingStock": "Čeká na naskladnění",
+    "backordered": "Doobjednáno",
+    "backorderOpen": "Doobjednávka povolena"
   }
 }

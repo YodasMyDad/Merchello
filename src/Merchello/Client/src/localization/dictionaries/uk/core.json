@@ -406,6 +406,9 @@
     "approved": "Схвалено",
     "rejected": "Відхилено",
     "received": "Отримано",
-    "untracked": "Без обліку"
+    "untracked": "Без обліку",
+    "awaitingStock": "Очікує надходження",
+    "backordered": "Під замовлення",
+    "backorderOpen": "Дозамовлення відкрито"
   }
 }

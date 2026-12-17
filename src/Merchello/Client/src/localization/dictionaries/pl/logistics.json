@@ -588,7 +588,12 @@
     "stockSetFailed": "Nie udało się ustawić stanu magazynowego",
     "stockSetHeadline": "Zaktualizowano stan magazynowy",
     "stockSetMessage": "Ustawiono stan %0% na %1%.",
-    "transferQuantityLabel": "Ilość do przeniesienia"
+    "transferQuantityLabel": "Ilość do przeniesienia",
+    "belowReservedWarning": "Nowy stan magazynowy (%0%) jest niższy niż liczba zarezerwowanych sztuk (%1%).",
+    "enableTracking": "Włącz śledzenie",
+    "noMatchingInventoryHeadline": "Brak pasujących rekordów magazynowych",
+    "noMatchingMovementsHeadline": "Brak pasujących ruchów magazynowych",
+    "stockPreview": "Wynik: Stan %0% → %1% · Dostępne %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Dostawca",

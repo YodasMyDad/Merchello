@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Powód anulowania (opcjonalnie)",
   "account.showingReturnsOf": "Wyświetlono {0} z {1} zwrotów",
   "account.loadMoreReturns": "Wczytaj więcej zwrotów",
-  "account.returnStepperAriaLabel": "Postęp zwrotu {0}"
+  "account.returnStepperAriaLabel": "Postęp zwrotu {0}",
+  "account.statusAwaitingStock": "Oczekuje na zapas",
+  "checkout.availableOnBackorder": "Dostępne na zamówienie",
+  "checkout.backorder": "Zamówienie oczekujące",
+  "checkout.backorderExpected": "Zamówienie oczekujące — Przewidywana data: {0}",
+  "checkout.backorderOrderNotice": "Co najmniej jeden produkt w zamówieniu jest w zamówieniu oczekującym lub przedsprzedaży i zostanie wysłany po uzupełnieniu zapasów.",
+  "checkout.backorderShipsWhenArrives": "Zamówienie oczekujące — Wysyłka po dostawie zapasów",
+  "checkout.emailAwaitingStockNotice": "Co najmniej jeden produkt w zamówieniu jest w zamówieniu oczekującym lub przedsprzedaży i oczekuje na dostawę. Wyślemy zamówienie, gdy tylko towar dotrze do magazynu.",
+  "checkout.preOrder": "Przedsprzedaż",
+  "checkout.preOrderExpected": "Przedsprzedaż — Przewidywana data: {0}",
+  "widget.backorderCta": "Zamów z dostawą późniejszą",
+  "widget.inStock": "W magazynie",
+  "widget.notAvailableInCountry": "Niedostępne w {0}",
+  "widget.onlyAvailable": "Dostępne tylko {0}",
+  "widget.preOrderCta": "Zamów w przedsprzedaży"
 }

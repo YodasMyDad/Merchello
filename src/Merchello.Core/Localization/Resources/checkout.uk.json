@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Причина скасування (необов'язково)",
   "account.showingReturnsOf": "Показано {0} з {1} повернень",
   "account.loadMoreReturns": "Завантажити ще повернення",
-  "account.returnStepperAriaLabel": "Перебіг повернення для {0}"
+  "account.returnStepperAriaLabel": "Перебіг повернення для {0}",
+  "account.statusAwaitingStock": "Очікує надходження",
+  "checkout.availableOnBackorder": "Доступно під замовлення",
+  "checkout.backorder": "Під замовлення",
+  "checkout.backorderExpected": "Під замовлення — Очікується {0}",
+  "checkout.backorderOrderNotice": "Один або кілька товарів у вашому замовленні оформлені під замовлення чи за передзамовленням і будуть відправлені щойно надійдуть на склад.",
+  "checkout.backorderShipsWhenArrives": "Під замовлення — Відправка після надходження на склад",
+  "checkout.emailAwaitingStockNotice": "Один або кілька товарів у вашому замовленні оформлені під замовлення чи за передзамовленням і наразі очікують на склад. Ми відправимо ваше замовлення щойно надійде товар.",
+  "checkout.preOrder": "Передзамовлення",
+  "checkout.preOrderExpected": "Передзамовлення — Очікується {0}",
+  "widget.backorderCta": "Замовити під замовлення",
+  "widget.inStock": "У наявності",
+  "widget.notAvailableInCountry": "Недоступно в {0}",
+  "widget.onlyAvailable": "Доступно лише {0}",
+  "widget.preOrderCta": "Передзамовити"
 }

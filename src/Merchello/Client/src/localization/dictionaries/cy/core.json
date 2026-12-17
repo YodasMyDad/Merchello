@@ -406,6 +406,9 @@
     "approved": "Wedi'i gymeradwyo",
     "rejected": "Wedi'i wrthod",
     "received": "Wedi'i dderbyn",
-    "untracked": "Heb ei Olrhain"
+    "untracked": "Heb ei Olrhain",
+    "awaitingStock": "Yn disgwyl stoc",
+    "backordered": "Ar ôl-archeb",
+    "backorderOpen": "Ôl-archeb ar agor"
   }
 }

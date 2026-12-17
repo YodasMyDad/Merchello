@@ -1,7 +1,9 @@
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Email.Models
+@using Merchello.Core.Localization.Services.Interfaces
 @using Merchello.Core.Notifications.Invoice
 @using Merchello.Email.Extensions
+@inject ICheckoutLocalizationService CheckoutLocalizationService
 @model EmailModel<InvoiceSavedNotification>
 @{
     var invoice = Model.Notification.Invoice;
@@ -10,6 +12,10 @@
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
     var hasAwaitingStockOrder = invoice.Orders?.Any(o => o.Status == OrderStatus.AwaitingStock) == true;
+    var localizedStrings = await CheckoutLocalizationService.GetLocalizedStringsAsync(invoice.Culture);
+    var awaitingStockNotice = localizedStrings.TryGetValue("checkout.emailAwaitingStockNotice", out var locNotice) && !string.IsNullOrWhiteSpace(locNotice)
+        ? locNotice
+        : "One or more items in your order are on backorder or pre-order and are currently awaiting stock. We will automatically move your order to fulfilment as soon as stock arrives.";
 }
 
 @Html.Mjml().EmailStart(
@@ -34,7 +40,7 @@
     @if (hasAwaitingStockOrder)
     {
       <mj-text color="#8a6500" font-size="13px">
-        One or more items in your order are on backorder or pre-order and are currently awaiting stock. We will automatically move your order to fulfilment as soon as stock arrives.
+        @awaitingStockNotice
       </mj-text>
     }
   </mj-column>

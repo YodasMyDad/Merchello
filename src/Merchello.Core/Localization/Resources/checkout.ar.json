@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "سبب الإلغاء (اختياري)",
   "account.showingReturnsOf": "عرض {0} من أصل {1} مرتجع",
   "account.loadMoreReturns": "تحميل المزيد من المرتجعات",
-  "account.returnStepperAriaLabel": "تقدم طلب الإرجاع {0}"
+  "account.returnStepperAriaLabel": "تقدم طلب الإرجاع {0}",
+  "account.statusAwaitingStock": "بانتظار المخزون",
+  "checkout.availableOnBackorder": "متاح للطلب المسبق",
+  "checkout.backorder": "طلب مسبق",
+  "checkout.backorderExpected": "طلب مسبق — متوقع في {0}",
+  "checkout.backorderOrderNotice": "عنصر واحد أو أكثر في طلبك قيد الطلب المسبق وسيتم شحنه فور وصول المخزون.",
+  "checkout.backorderShipsWhenArrives": "طلب مسبق — يُشحن عند توفر المخزون",
+  "checkout.emailAwaitingStockNotice": "عنصر واحد أو أكثر في طلبك قيد الطلب المسبق وبانتظار المخزون حالياً. سنقوم بشحن طلبك فور وصول المخزون.",
+  "checkout.preOrder": "حجز مسبق",
+  "checkout.preOrderExpected": "حجز مسبق — متوقع في {0}",
+  "widget.backorderCta": "اطلب مسبقاً",
+  "widget.inStock": "متوفر في المخزون",
+  "widget.notAvailableInCountry": "غير متاح في {0}",
+  "widget.onlyAvailable": "متوفر {0} فقط",
+  "widget.preOrderCta": "احجز مسبقاً"
 }

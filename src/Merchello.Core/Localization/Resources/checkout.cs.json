@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Důvod zrušení (volitelné)",
   "account.showingReturnsOf": "Zobrazeno {0} z {1} vrácení",
   "account.loadMoreReturns": "Načíst další vrácení",
-  "account.returnStepperAriaLabel": "Průběh vrácení pro {0}"
+  "account.returnStepperAriaLabel": "Průběh vrácení pro {0}",
+  "account.statusAwaitingStock": "Čeká na naskladnění",
+  "checkout.availableOnBackorder": "K dispozici na doobjednání",
+  "checkout.backorder": "Doobjednávka",
+  "checkout.backorderExpected": "Doobjednávka — Očekáváno {0}",
+  "checkout.backorderOrderNotice": "Jedna nebo více položek vaší objednávky je na doobjednání nebo v předobjednávce a bude odeslána, jakmile dorazí na sklad.",
+  "checkout.backorderShipsWhenArrives": "Doobjednávka — Odesíláme po naskladnění",
+  "checkout.emailAwaitingStockNotice": "Jedna nebo více položek vaší objednávky je na doobjednání nebo v předobjednávce a aktuálně čeká na naskladnění. Objednávku odešleme ihned po doplnění zásob.",
+  "checkout.preOrder": "Předobjednávka",
+  "checkout.preOrderExpected": "Předobjednávka — Očekáváno {0}",
+  "widget.backorderCta": "Doobjednat",
+  "widget.inStock": "Skladem",
+  "widget.notAvailableInCountry": "Nedostupné v {0}",
+  "widget.onlyAvailable": "K dispozici pouze {0}",
+  "widget.preOrderCta": "Předobjednat"
 }

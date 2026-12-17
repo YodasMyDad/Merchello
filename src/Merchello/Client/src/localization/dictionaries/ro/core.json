@@ -406,6 +406,9 @@
     "approved": "Aprobat",
     "rejected": "Respins",
     "received": "Recepționat",
-    "untracked": "Neurmărit"
+    "untracked": "Neurmărit",
+    "awaitingStock": "În așteptarea stocului",
+    "backordered": "În comandă în așteptare",
+    "backorderOpen": "Comandă în așteptare deschisă"
   }
 }

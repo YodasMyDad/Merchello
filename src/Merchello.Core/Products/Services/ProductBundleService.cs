@@ -402,13 +402,29 @@ public class ProductBundleService(
         IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations,
         CancellationToken ct = default)
     {
+        var capacity = await CalculateBundleStockCapacityAsync(
+            bundleProductId,
+            warehouseId,
+            alreadyAllocatedComponentStock,
+            releasableComponentReservations,
+            ct);
+        return capacity.ImmediateAvailable;
+    }
+
+    public async Task<BundleStockCapacity> CalculateBundleStockCapacityAsync(
+        Guid bundleProductId,
+        Guid warehouseId,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? alreadyAllocatedComponentStock = null,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableComponentReservations = null,
+        CancellationToken ct = default)
+    {
         using var scope = efCoreScopeProvider.CreateScope();
-        var available = await scope.ExecuteWithContextAsync(async db =>
+        var capacity = await scope.ExecuteWithContextAsync(async db =>
         {
             var leafQuantities = await ResolveLeafComponentQuantitiesAsync(db, bundleProductId, 1, ct);
             if (leafQuantities.Count == 0)
             {
-                return 0;
+                return new BundleStockCapacity(0, false, 0);
             }
 
             var compIds = leafQuantities.Keys.ToList();
@@ -417,12 +433,15 @@ public class ProductBundleService(
                 .Where(pw => pw.WarehouseId == warehouseId && compIds.Contains(pw.ProductId))
                 .ToDictionaryAsync(pw => pw.ProductId, ct);
 
-            var floorMin = int.MaxValue;
+            var immediateFloor = int.MaxValue;
+            int? maxOrderableFloor = null;
+            var anyTrackedAllowsBackorder = false;
+
             foreach (var (compId, requiredPerBundle) in leafQuantities)
             {
                 if (!stockRows.TryGetValue(compId, out var pw))
                 {
-                    return 0;
+                    return new BundleStockCapacity(0, false, 0);
                 }
 
                 if (!pw.TrackStock)
@@ -430,6 +449,7 @@ public class ProductBundleService(
                     continue;
                 }
 
+                var req = Math.Max(1, requiredPerBundle);
                 var releasableOffset = releasableComponentReservations != null &&
                     releasableComponentReservations.TryGetValue((compId, warehouseId), out var rel)
                     ? Math.Max(0, rel)
@@ -439,18 +459,47 @@ public class ProductBundleService(
                     alreadyAllocatedComponentStock.TryGetValue((compId, warehouseId), out var allocated)
                     ? Math.Max(0, allocated)
                     : 0;
+
                 var compAvail = Math.Max(0, pw.Stock - effectiveReserved - alreadyAllocated);
-                var kitsPossible = compAvail / Math.Max(1, requiredPerBundle);
-                if (kitsPossible < floorMin)
+                var kitsImmediate = compAvail / req;
+                if (kitsImmediate < immediateFloor)
                 {
-                    floorMin = kitsPossible;
+                    immediateFloor = kitsImmediate;
+                }
+
+                if (!pw.AllowBackorder)
+                {
+                    maxOrderableFloor = maxOrderableFloor.HasValue
+                        ? Math.Min(maxOrderableFloor.Value, kitsImmediate)
+                        : kitsImmediate;
+                }
+                else
+                {
+                    anyTrackedAllowsBackorder = true;
+                    if (pw.BackorderLimit.HasValue)
+                    {
+                        var reservable = (long)pw.Stock + pw.BackorderLimit.Value - effectiveReserved - alreadyAllocated;
+                        var kitsWithBackorder = reservable <= 0
+                            ? 0
+                            : (int)Math.Min(int.MaxValue, reservable / req);
+                        maxOrderableFloor = maxOrderableFloor.HasValue
+                            ? Math.Min(maxOrderableFloor.Value, kitsWithBackorder)
+                            : kitsWithBackorder;
+                    }
                 }
             }
 
-            return floorMin;
+            if (immediateFloor == int.MaxValue)
+            {
+                return new BundleStockCapacity(int.MaxValue, false, null);
+            }
+
+            var allowsBackorder = anyTrackedAllowsBackorder &&
+                (!maxOrderableFloor.HasValue || maxOrderableFloor.Value > immediateFloor);
+            return new BundleStockCapacity(immediateFloor, allowsBackorder, maxOrderableFloor);
         });
         scope.Complete();
-        return available;
+        return capacity ?? new BundleStockCapacity(0, false, 0);
     }
 
     public async Task<decimal> CalculateBundleCogsAsync(Guid bundleProductId, CancellationToken ct = default)

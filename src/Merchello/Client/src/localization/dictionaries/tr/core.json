@@ -406,6 +406,9 @@
     "approved": "Onaylandı",
     "rejected": "Reddedildi",
     "received": "Teslim Alındı",
-    "untracked": "Takip edilmiyor"
+    "untracked": "Takip edilmiyor",
+    "awaitingStock": "Stok Bekleniyor",
+    "backordered": "Ön Siparişte",
+    "backorderOpen": "Stoksuz Sipariş Açık"
   }
 }

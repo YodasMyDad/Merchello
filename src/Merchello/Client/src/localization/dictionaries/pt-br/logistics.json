@@ -588,7 +588,12 @@
     "stockSetFailed": "Falha ao definir o estoque",
     "stockSetHeadline": "Estoque atualizado",
     "stockSetMessage": "Estoque de %0% definido para %1%.",
-    "transferQuantityLabel": "Quantidade a transferir"
+    "transferQuantityLabel": "Quantidade a transferir",
+    "belowReservedWarning": "O novo estoque físico (%0%) é inferior às unidades atualmente reservadas (%1%).",
+    "enableTracking": "Ativar controle",
+    "noMatchingInventoryHeadline": "Nenhum registro de estoque correspondente",
+    "noMatchingMovementsHeadline": "Nenhuma movimentação de estoque correspondente",
+    "stockPreview": "Resultado: Em estoque %0% → %1% · Disponível %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Fornecedor",

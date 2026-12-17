@@ -2995,6 +2995,16 @@ public class InvoiceService(
                 return;
             }
 
+            if (parameters.ExpectedCurrentStatus.HasValue && precheckOrder.Status != parameters.ExpectedCurrentStatus.Value)
+            {
+                result.Messages.Add(new ResultMessage
+                {
+                    Message = $"Order status changed concurrently (expected {parameters.ExpectedCurrentStatus.Value}, actual {precheckOrder.Status})",
+                    ResultMessageType = ResultMessageType.Warning
+                });
+                return;
+            }
+
             var precheckCanTransition = await statusHandler.CanTransitionAsync(precheckOrder, parameters.NewStatus, cancellationToken);
             if (!precheckCanTransition)
             {
@@ -3042,6 +3052,16 @@ public class InvoiceService(
                         {
                             Message = $"Order {parameters.OrderId} not found",
                             ResultMessageType = ResultMessageType.Error
+                        });
+                        return false;
+                    }
+
+                    if (parameters.ExpectedCurrentStatus.HasValue && order.Status != parameters.ExpectedCurrentStatus.Value)
+                    {
+                        result.Messages.Add(new ResultMessage
+                        {
+                            Message = $"Order status changed concurrently (expected {parameters.ExpectedCurrentStatus.Value}, actual {order.Status})",
+                            ResultMessageType = ResultMessageType.Warning
                         });
                         return false;
                     }

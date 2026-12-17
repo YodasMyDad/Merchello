@@ -704,7 +704,11 @@ public class StorefrontCatalogService(
                 pr.Products.Any(p =>
                     p.AvailableForPurchase && p.CanPurchase &&
                     (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                     p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock))));
+                     p.ProductWarehouses.Any(pw =>
+                         pw.TrackStock &&
+                         (pw.Stock > pw.ReservedStock ||
+                          (pw.AllowBackorder &&
+                           (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
         }
 
         if (allowedWarehouseList.Count == 0)
@@ -718,7 +722,12 @@ public class StorefrontCatalogService(
                 p.AvailableForPurchase && p.CanPurchase &&
                 p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId)) &&
                 (!p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && pw.TrackStock) ||
-                 p.ProductWarehouses.Any(pw => allowedWarehouseList.Contains(pw.WarehouseId) && pw.TrackStock && pw.Stock > pw.ReservedStock))));
+                 p.ProductWarehouses.Any(pw =>
+                     allowedWarehouseList.Contains(pw.WarehouseId) &&
+                     pw.TrackStock &&
+                     (pw.Stock > pw.ReservedStock ||
+                      (pw.AllowBackorder &&
+                       (!pw.BackorderLimit.HasValue || (pw.Stock + pw.BackorderLimit.Value) > pw.ReservedStock)))))));
     }
 
     private static async Task<(
@@ -860,6 +869,8 @@ public class StorefrontCatalogService(
                     .AsNoTracking()
                     .Include(pr => pr.ProductType)
                     .Include(pr => pr.Collections)
+                    .Include(pr => pr.ProductRootTags)
+                        .ThenInclude(prt => prt.ProductTag)
                     .Include(pr => pr.ProductRootWarehouses)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
@@ -1900,16 +1911,35 @@ public class StorefrontCatalogService(
             : root.RootUrl;
 
         var inStock = root.IsDigitalProduct;
-        if (!inStock)
+        var allowsBackorder = false;
+        var isBackorderAvailable = false;
+        var isPreOrder = false;
+        DateTime? earliestReleaseDateUtc = null;
+
+        foreach (var variant in root.Products)
         {
-            foreach (var variant in root.Products)
+            var (variantInStock, _, variantAllowsBackorder, variantBackorderAvailable) =
+                await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
+            if (variantInStock)
             {
-                var (variantInStock, _, _, _) = await ComputeVariantStockAsync(root, variant, allowedWarehouseIds, ct);
-                if (variantInStock)
-                {
-                    inStock = true;
-                    break;
-                }
+                inStock = true;
+            }
+            if (variantAllowsBackorder)
+            {
+                allowsBackorder = true;
+            }
+            if (variantBackorderAvailable)
+            {
+                isBackorderAvailable = true;
+            }
+            if (variant.IsPreOrder)
+            {
+                isPreOrder = true;
+            }
+            if (variant.ExpectedReleaseDateUtc.HasValue &&
+                (!earliestReleaseDateUtc.HasValue || variant.ExpectedReleaseDateUtc.Value < earliestReleaseDateUtc.Value))
+            {
+                earliestReleaseDateUtc = variant.ExpectedReleaseDateUtc.Value;
             }
         }
 
@@ -1935,6 +1965,10 @@ public class StorefrontCatalogService(
             CurrencySymbol = summaryCurrency.Symbol,
             PricesIncludeTax = pricesIncludeTax,
             InStock = inStock,
+            AllowsBackorder = allowsBackorder,
+            IsBackorderAvailable = !inStock && isBackorderAvailable,
+            IsPreOrder = isPreOrder,
+            EarliestExpectedReleaseDateUtc = earliestReleaseDateUtc,
             IsDigitalProduct = root.IsDigitalProduct,
             IsSubscriptionProduct = root.IsSubscriptionProduct,
             IsBundle = root.Products.Any(p => p.IsBundle),
@@ -1992,19 +2026,35 @@ public class StorefrontCatalogService(
 
             var totalBundleStock = 0;
             var hasUnlimited = false;
+            var bundleAllowsBackorder = false;
+            var bundleBackorderHasCapacity = false;
             foreach (var whId in warehouseIds)
             {
-                var avail = await productBundleService.CalculateBundleAvailableStockAsync(variant.Id, whId, ct);
-                if (avail == int.MaxValue)
+                var capacity = await productBundleService.CalculateBundleStockCapacityAsync(variant.Id, whId, ct: ct);
+                if (capacity.ImmediateAvailable == int.MaxValue)
                 {
                     hasUnlimited = true;
                     break;
                 }
 
-                totalBundleStock += Math.Max(0, avail);
+                totalBundleStock += Math.Max(0, capacity.ImmediateAvailable);
+                if (capacity.AllowsBackorder)
+                {
+                    bundleAllowsBackorder = true;
+                    if (!capacity.MaxOrderableQuantity.HasValue || capacity.MaxOrderableQuantity.Value > 0)
+                    {
+                        bundleBackorderHasCapacity = true;
+                    }
+                }
             }
 
-            return hasUnlimited ? (true, null, false, false) : (totalBundleStock > 0, totalBundleStock, false, false);
+            if (hasUnlimited)
+            {
+                return (true, null, false, false);
+            }
+
+            var bundleInStock = totalBundleStock > 0;
+            return (bundleInStock, totalBundleStock, bundleAllowsBackorder, !bundleInStock && bundleBackorderHasCapacity);
         }
 
         var scopedWarehouses = allowedWarehouseIds == null

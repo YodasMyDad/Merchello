@@ -588,7 +588,12 @@
     "stockSetFailed": "קביעת המלאי נכשלה",
     "stockSetHeadline": "המלאי עודכן",
     "stockSetMessage": "המלאי של %0% נקבע ל-%1%.",
-    "transferQuantityLabel": "כמות להעברה"
+    "transferQuantityLabel": "כמות להעברה",
+    "belowReservedWarning": "המלאי הפיזי החדש (%0%) נמוך מהיחידות השמורות כרגע (%1%).",
+    "enableTracking": "הפעל מעקב",
+    "noMatchingInventoryHeadline": "אין רשומות מלאי תואמות",
+    "noMatchingMovementsHeadline": "אין תנועות מלאי תואמות",
+    "stockPreview": "תוצאה: במלאי %0% → %1% · זמין %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "ספק",

@@ -406,6 +406,9 @@
     "approved": "Approvato",
     "rejected": "Rifiutato",
     "received": "Ricevuto",
-    "untracked": "Non tracciato"
+    "untracked": "Non tracciato",
+    "awaitingStock": "In attesa di stock",
+    "backordered": "In riordino",
+    "backorderOpen": "Riordino aperto"
   }
 }

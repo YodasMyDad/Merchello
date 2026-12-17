@@ -195,7 +195,7 @@ export interface WarehouseInventoryItemDto {
 export interface CrossLocationInventoryParams {
   warehouseId?: string;
   search?: string;
-  stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock" | "backordered" | "untracked";
+  stockStatus?: "all" | "in-stock" | "low-stock" | "out-of-stock" | "backorder-open" | "backordered" | "untracked";
   lowStockOnly?: boolean;
   page?: number;
   pageSize?: number;
@@ -212,6 +212,7 @@ export interface WarehouseInventoryPageDto {
 export interface InventoryMovementDto {
   id: string;
   productId: string;
+  productRootId?: string | null;
   productName?: string | null;
   sku?: string | null;
   warehouseId: string;

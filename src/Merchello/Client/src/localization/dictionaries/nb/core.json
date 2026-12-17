@@ -406,6 +406,9 @@
     "approved": "Godkjent",
     "rejected": "Avvist",
     "received": "Mottatt",
-    "untracked": "Ikke sporet"
+    "untracked": "Ikke sporet",
+    "awaitingStock": "Avventer lager",
+    "backordered": "I restordre",
+    "backorderOpen": "Restordre åpen"
   }
 }

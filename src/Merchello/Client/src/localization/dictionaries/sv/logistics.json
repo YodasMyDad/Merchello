@@ -588,7 +588,12 @@
     "stockSetFailed": "Det gick inte att ange lagersaldo",
     "stockSetHeadline": "Lagersaldo uppdaterat",
     "stockSetMessage": "Angav lagersaldo för %0% till %1%.",
-    "transferQuantityLabel": "Antal att överföra"
+    "transferQuantityLabel": "Antal att överföra",
+    "belowReservedWarning": "Nytt lagersaldo (%0%) är lägre än för närvarande reserverade enheter (%1%).",
+    "enableTracking": "Aktivera spårning",
+    "noMatchingInventoryHeadline": "Inga matchande lagerposter",
+    "noMatchingMovementsHeadline": "Inga matchande lagerrörelser",
+    "stockPreview": "Resultat: I lager %0% → %1% · Tillgängligt %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverantör",

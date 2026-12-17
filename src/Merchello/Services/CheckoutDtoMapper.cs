@@ -46,6 +46,38 @@ public class CheckoutDtoMapper(
     {
         var dto = MapBasketToDto(basket, displayContext);
         await PopulateLineItemImagesAsync(dto.LineItems, ct);
+
+        // Enrich checkout line items with live backorder / pre-order disclosure before payment
+        if (basket.LineItems.Any(li => li.ProductId.HasValue))
+        {
+            var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : null;
+            var regionCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountyState?.RegionCode)
+                ? basket.ShippingAddress.CountyState.RegionCode
+                : null;
+
+            var availability = await storefrontContext.GetBasketAvailabilityAsync(
+                basket.LineItems,
+                countryCode,
+                regionCode,
+                ct);
+
+            if (availability?.Items is { Count: > 0 })
+            {
+                var availByLineId = availability.Items.ToDictionary(i => i.LineItemId);
+                foreach (var lineDto in dto.LineItems)
+                {
+                    if (availByLineId.TryGetValue(lineDto.Id, out var itemAvail))
+                    {
+                        lineDto.IsBackorder = itemAvail.IsBackorder || lineDto.IsBackorder;
+                        lineDto.IsPreOrder = itemAvail.IsPreOrder || lineDto.IsPreOrder;
+                        lineDto.ExpectedReleaseDateUtc ??= itemAvail.ExpectedReleaseDateUtc;
+                    }
+                }
+            }
+        }
+
         return dto;
     }
 
@@ -242,7 +274,10 @@ public class CheckoutDtoMapper(
                     IsSubscription = isSubscription,
                     SubscriptionBillingInterval = subInterval,
                     SubscriptionBillingIntervalCount = subIntervalCount,
-                    SubscriptionTrialDays = subTrialDays
+                    SubscriptionTrialDays = subTrialDays,
+                    IsBackorder = li.GetIsBackorder(),
+                    IsPreOrder = li.GetIsPreOrder(),
+                    ExpectedReleaseDateUtc = li.GetExpectedReleaseDateUtc()
                 };
             })
             .ToList();

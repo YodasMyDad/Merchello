@@ -588,7 +588,12 @@
     "stockSetFailed": "Methodd gosod stoc",
     "stockSetHeadline": "Stoc wedi'i ddiweddaru",
     "stockSetMessage": "Gosodwyd stoc %0% i %1%.",
-    "transferQuantityLabel": "Nifer i'w Drosglwyddo"
+    "transferQuantityLabel": "Nifer i'w Drosglwyddo",
+    "belowReservedWarning": "Mae'r stoc newydd wrth law (%0%) yn is na'r unedau sydd wedi'u cadw ar hyn o bryd (%1%).",
+    "enableTracking": "Galluogi olrhain",
+    "noMatchingInventoryHeadline": "Dim cofnodion stoc sy'n cyfateb",
+    "noMatchingMovementsHeadline": "Dim symudiadau stoc sy'n cyfateb",
+    "stockPreview": "Canlyniad: Wrth law %0% → %1% · Ar gael %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Cyflenwr",

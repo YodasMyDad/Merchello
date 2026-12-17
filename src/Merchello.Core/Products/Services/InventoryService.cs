@@ -36,9 +36,17 @@ public class InventoryService(
     internal static SemaphoreSlim GetStockLock(Guid productId, Guid warehouseId) =>
         StockLocks[GetStockLockIndex(productId, warehouseId)];
 
-    private static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
+    internal static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<Guid> productIds, Guid warehouseId) =>
         productIds
             .Select(pid => GetStockLockIndex(pid, warehouseId))
+            .Distinct()
+            .OrderBy(idx => idx)
+            .Select(idx => StockLocks[idx])
+            .ToList();
+
+    internal static List<SemaphoreSlim> GetSortedStockLocks(IEnumerable<(Guid ProductId, Guid WarehouseId)> keys) =>
+        keys
+            .Select(k => GetStockLockIndex(k.ProductId, k.WarehouseId))
             .Distinct()
             .OrderBy(idx => idx)
             .Select(idx => StockLocks[idx])

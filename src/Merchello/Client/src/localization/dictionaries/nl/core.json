@@ -406,6 +406,9 @@
     "approved": "Goedgekeurd",
     "rejected": "Afgewezen",
     "received": "Ontvangen",
-    "untracked": "Niet bijgehouden"
+    "untracked": "Niet bijgehouden",
+    "awaitingStock": "Wacht op voorraad",
+    "backordered": "In nabestelling",
+    "backorderOpen": "Nabestelling open"
   }
 }

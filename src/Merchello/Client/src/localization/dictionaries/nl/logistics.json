@@ -588,7 +588,12 @@
     "stockSetFailed": "Kan voorraad niet instellen",
     "stockSetHeadline": "Voorraad bijgewerkt",
     "stockSetMessage": "Voorraad van %0% ingesteld op %1%.",
-    "transferQuantityLabel": "Aantal overboeken"
+    "transferQuantityLabel": "Aantal overboeken",
+    "belowReservedWarning": "De nieuwe voorraad (%0%) is lager dan het aantal gereserveerde eenheden (%1%).",
+    "enableTracking": "Voorraadbeheer inschakelen",
+    "noMatchingInventoryHeadline": "Geen overeenkomende voorraadrecords",
+    "noMatchingMovementsHeadline": "Geen overeenkomende voorraadmutaties",
+    "stockPreview": "Resultaat: Voorraad %0% → %1% · Beschikbaar %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverancier",

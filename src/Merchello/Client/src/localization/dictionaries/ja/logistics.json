@@ -588,7 +588,12 @@
     "stockSetFailed": "在庫の設定に失敗しました",
     "stockSetHeadline": "在庫を更新しました",
     "stockSetMessage": "%0% の在庫を %1% に設定しました。",
-    "transferQuantityLabel": "移動数量"
+    "transferQuantityLabel": "移動数量",
+    "belowReservedWarning": "新しい実在庫（%0%）が現在の引当数（%1%）を下回っています。",
+    "enableTracking": "在庫管理を有効にする",
+    "noMatchingInventoryHeadline": "一致する在庫レコードがありません",
+    "noMatchingMovementsHeadline": "一致する在庫移動履歴がありません",
+    "stockPreview": "結果: 実在庫 %0% → %1% · 販売可能 %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "仕入先",

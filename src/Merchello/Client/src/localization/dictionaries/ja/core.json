@@ -406,6 +406,9 @@
     "approved": "承認済み",
     "rejected": "却下済み",
     "received": "受領済み",
-    "untracked": "未追跡"
+    "untracked": "未追跡",
+    "awaitingStock": "入荷待ち",
+    "backordered": "取り寄せ中",
+    "backorderOpen": "取り寄せ可"
   }
 }

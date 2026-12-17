@@ -39,7 +39,7 @@ describe("Phase 8: variant-stock-display backorder controls", () => {
     document.body.innerHTML = "";
   });
 
-  it("emits allowBackorder and backorderLimit changes in Simple Mode", async () => {
+  it("emits allowBackorder/backorderLimit changes via DOM events, enforces min=1, and uses accessible warning badge", async () => {
     vi.spyOn(storeSettingsModule, "isSimpleMode").mockReturnValue(true);
 
     const el = document.createElement(
@@ -72,25 +72,54 @@ describe("Phase 8: variant-stock-display backorder controls", () => {
     document.body.appendChild(el);
     await el.updateComplete;
 
-    expect(el.shadowRoot?.textContent).toContain("3 backordered");
+    // High-contrast badge replaces low-contrast <uui-tag color="warning"> (P2-05)
+    expect(el.shadowRoot?.querySelector('uui-tag[color="warning"]')).toBeNull();
+    expect(el.shadowRoot?.querySelector(".badge.badge-warning")?.textContent).toContain("3 backordered");
 
-    const access = el as unknown as {
-      _handleAllowBackorderChange(warehouseId: string, allow: boolean): void;
-      _handleBackorderLimitChange(warehouseId: string, value: string): void;
+    const limitInput = el.shadowRoot?.querySelector('uui-input[label="Backorder Limit"]') as HTMLElement & {
+      value: string;
     };
+    expect(limitInput.getAttribute("min")).toBe("1");
 
-    access._handleAllowBackorderChange("wh-1", false);
-    access._handleBackorderLimitChange("wh-1", "25");
-    access._handleBackorderLimitChange("wh-1", "");
+    // 0 or non-integer must show inline validation error and NOT emit change
+    limitInput.value = "0";
+    limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".field-error")?.textContent).toContain("1 or greater");
+    expect(received).toEqual([]);
+
+    limitInput.value = "2.5";
+    limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".field-error")).toBeTruthy();
+    expect(received).toEqual([]);
+
+    // Valid limit clears error and emits
+    limitInput.value = "25";
+    limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector(".field-error")).toBeNull();
+
+    // Blank clears limit
+    limitInput.value = "";
+    limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await el.updateComplete;
+
+    // Toggle backorders off via DOM event
+    const allowToggle = el.shadowRoot?.querySelector('uui-toggle[label="Allow Backorders"]') as HTMLElement & {
+      checked: boolean;
+    };
+    allowToggle.checked = false;
+    allowToggle.dispatchEvent(new Event("change", { bubbles: true }));
 
     expect(received).toEqual([
-      { warehouseId: "wh-1", allowBackorder: false },
       { warehouseId: "wh-1", backorderLimit: 25, clearBackorderLimit: false },
       { warehouseId: "wh-1", backorderLimit: null, clearBackorderLimit: true },
+      { warehouseId: "wh-1", allowBackorder: false },
     ]);
   });
 
-  it("renders backorder columns and pill in Enterprise multi-warehouse table", async () => {
+  it("renders backorder columns with min=1 limit input in Enterprise multi-warehouse table", async () => {
     vi.spyOn(storeSettingsModule, "isSimpleMode").mockReturnValue(false);
 
     const el = document.createElement(
@@ -122,5 +151,7 @@ describe("Phase 8: variant-stock-display backorder controls", () => {
     expect(text).toContain("Allow Backorders");
     expect(text).toContain("Backorder Limit");
     expect(text).toContain("4 backordered");
+    const limitInput = el.shadowRoot?.querySelector('uui-input[label="Backorder limit for UK Hub"]');
+    expect(limitInput?.getAttribute("min")).toBe("1");
   });
 });

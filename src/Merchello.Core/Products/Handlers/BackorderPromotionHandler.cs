@@ -1,5 +1,9 @@
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -7,19 +11,23 @@ using Umbraco.Cms.Core.Events;
 namespace Merchello.Core.Products.Handlers;
 
 /// <summary>
-/// Automatically promotes <see cref="Accounting.Models.OrderStatus.AwaitingStock"/> orders
-/// in FIFO order when tracked stock is replenished or existing reservations are released.
+/// Automatically promotes <see cref="OrderStatus.AwaitingStock"/> orders in FIFO order when
+/// tracked stock is replenished, existing reservations are released, or payment settles on an
+/// order whose stock arrived before payment completed.
 /// </summary>
 [NotificationHandlerPriority(1500)]
 public class BackorderPromotionHandler(
     IBackorderPromotionService backorderPromotionService,
-    ILogger<BackorderPromotionHandler> logger)
+    ILogger<BackorderPromotionHandler> logger,
+    IInvoiceService? invoiceService = null)
     : INotificationAsyncHandler<StockAdjustedNotification>,
-      INotificationAsyncHandler<StockReleasedNotification>
+      INotificationAsyncHandler<StockReleasedNotification>,
+      INotificationAsyncHandler<PaymentCreatedNotification>,
+      INotificationAsyncHandler<PaymentCapturedNotification>
 {
     public async Task HandleAsync(StockAdjustedNotification notification, CancellationToken cancellationToken)
     {
-        if (notification.NewStock <= notification.PreviousStock)
+        if (notification.NewStock <= notification.PreviousStock && !notification.TrackStockDisabled)
         {
             return;
         }
@@ -64,6 +72,52 @@ public class BackorderPromotionHandler(
                 "Error promoting awaiting-stock orders after reservation release for product {ProductId} at warehouse {WarehouseId}.",
                 notification.ProductId,
                 notification.WarehouseId);
+        }
+    }
+
+    public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
+        HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    public Task HandleAsync(PaymentCapturedNotification notification, CancellationToken cancellationToken) =>
+        HandlePaymentSettledAsync(notification.Payment, cancellationToken);
+
+    private async Task HandlePaymentSettledAsync(Payment payment, CancellationToken cancellationToken)
+    {
+        if (invoiceService == null || !payment.PaymentSuccess || payment.PaymentType != PaymentType.Payment)
+        {
+            return;
+        }
+
+        try
+        {
+            var invoice = await invoiceService.GetInvoiceAsync(payment.InvoiceId, cancellationToken);
+            if (invoice?.Orders == null || invoice.Orders.Count == 0)
+            {
+                return;
+            }
+
+            var awaitingWarehouseIds = invoice.Orders
+                .Where(o => o.Status == OrderStatus.AwaitingStock && o.WarehouseId != Guid.Empty)
+                .Select(o => o.WarehouseId)
+                .Distinct()
+                .ToList();
+
+            foreach (var warehouseId in awaitingWarehouseIds)
+            {
+                await backorderPromotionService.PromoteAwaitingStockOrdersAsync(
+                    Guid.Empty,
+                    warehouseId,
+                    cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Side-effect handler: never rethrow and break payment processing
+            logger.LogError(
+                ex,
+                "Error promoting awaiting-stock orders after payment {PaymentId} for invoice {InvoiceId}.",
+                payment.Id,
+                payment.InvoiceId);
         }
     }
 }

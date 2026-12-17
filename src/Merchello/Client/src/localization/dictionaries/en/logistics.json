@@ -588,7 +588,12 @@
     "stockSetFailed": "Failed to set stock",
     "stockSetHeadline": "Stock updated",
     "stockSetMessage": "Set %0% stock to %1%.",
-    "transferQuantityLabel": "Transfer Quantity"
+    "transferQuantityLabel": "Transfer Quantity",
+    "belowReservedWarning": "New on-hand stock (%0%) is below currently reserved units (%1%).",
+    "enableTracking": "Enable tracking",
+    "noMatchingInventoryHeadline": "No matching inventory records",
+    "noMatchingMovementsHeadline": "No matching stock movements",
+    "stockPreview": "Result: On hand %0% → %1% · Available %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Supplier",

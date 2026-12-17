@@ -406,6 +406,9 @@
     "approved": "Одобрен",
     "rejected": "Отклонён",
     "received": "Получен",
-    "untracked": "Без учёта"
+    "untracked": "Без учёта",
+    "awaitingStock": "Ожидает поступления",
+    "backordered": "Под заказ",
+    "backorderOpen": "Предзаказ открыт"
   }
 }

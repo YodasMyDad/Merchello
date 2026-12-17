@@ -111,6 +111,11 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
         !this._isSaving &&
         Boolean(this._variant) &&
         this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite),
+      isDirty: () => this._hasUnsavedChanges(),
+      sameWorkspacePrefix: () =>
+        this._product?.id && this._variant?.id
+          ? `edit/products/${this._product.id}/variant/${this._variant.id}/tab/`
+          : undefined,
     });
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloProductsWorkspaceContext;
@@ -354,6 +359,24 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
     this._formData = { ...this._formData, url: this._getStringFromPropertyValue(values.url) };
+  }
+
+  private _hasUnsavedChanges(): boolean {
+    if (!this._variant || this._isSaving) return false;
+
+    if (JSON.stringify(this._formData) !== JSON.stringify(this._variant)) {
+      return true;
+    }
+
+    const sortedAssigned = [...this._assignedFilterIds].sort();
+    const sortedOriginal = [...this._originalAssignedFilterIds].sort();
+    if (JSON.stringify(sortedAssigned) !== JSON.stringify(sortedOriginal)) {
+      return true;
+    }
+
+    const originalExcluded = [...(this._variant.excludedShippingOptionIds ?? [])].sort();
+    const currentExcluded = [...this._variantExcludedOptionIds].sort();
+    return JSON.stringify(currentExcluded) !== JSON.stringify(originalExcluded);
   }
 
   private async _handleSave(): Promise<void> {

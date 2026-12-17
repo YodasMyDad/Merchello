@@ -406,6 +406,9 @@
     "approved": "已批准",
     "rejected": "已拒绝",
     "received": "已收货",
-    "untracked": "不跟踪"
+    "untracked": "不跟踪",
+    "awaitingStock": "等待补货",
+    "backordered": "已缺货预订",
+    "backorderOpen": "开放缺货预订"
   }
 }

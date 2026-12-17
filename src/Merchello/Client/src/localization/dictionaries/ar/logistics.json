@@ -588,7 +588,12 @@
     "stockSetFailed": "فشل تعيين المخزون",
     "stockSetHeadline": "تم تحديث المخزون",
     "stockSetMessage": "تم تعيين مخزون %0% إلى %1%.",
-    "transferQuantityLabel": "كمية النقل"
+    "transferQuantityLabel": "كمية النقل",
+    "belowReservedWarning": "المخزون الجديد المتوفر (%0%) أقل من الوحدات المحجوزة حالياً (%1%).",
+    "enableTracking": "تفعيل التتبع",
+    "noMatchingInventoryHeadline": "لا توجد سجلات مخزون مطابقة",
+    "noMatchingMovementsHeadline": "لا توجد حركات مخزون مطابقة",
+    "stockPreview": "النتيجة: المتوفر %0% → %1% · المتاح %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "المورد",

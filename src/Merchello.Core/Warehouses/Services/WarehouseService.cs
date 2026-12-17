@@ -9,6 +9,7 @@ using Merchello.Core.Notifications.Inventory;
 using Merchello.Core.Notifications.Warehouse;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -219,12 +220,13 @@ public class WarehouseService(
         {
             if (isExplodedBundle)
             {
-                var bundleFloorStock = await productBundleService!.CalculateBundleAvailableStockAsync(
+                var bundleCapacity = await productBundleService!.CalculateBundleStockCapacityAsync(
                     product.Id,
                     warehouse.Id,
                     parameters.AlreadyAllocatedStock,
                     parameters.ReleasableReservations,
                     cancellationToken);
+                var bundleFloorStock = bundleCapacity.ImmediateAvailable;
 
                 if (bundleFloorStock == int.MaxValue)
                 {
@@ -253,6 +255,15 @@ public class WarehouseService(
                         Warehouse = warehouse,
                         AvailableStock = effectiveBundleAvail
                     };
+                }
+
+                // Track backorder-capable warehouses for exploded bundles when all required tracked
+                // components permit backordering within remaining backorder capacity.
+                if (bundleCapacity.AllowsBackorder &&
+                    (!bundleCapacity.MaxOrderableQuantity.HasValue ||
+                     (bundleCapacity.MaxOrderableQuantity.Value - bundleAlreadyAllocated) >= quantity))
+                {
+                    backorderCapableWarehouses.Add(warehouse);
                 }
 
                 continue;
@@ -1533,6 +1544,10 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var stockLock = InventoryService.GetStockLock(productId, warehouseId);
+        await stockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
             result = new CrudResult<bool>();
@@ -1718,6 +1733,11 @@ public class WarehouseService(
                 return result;
             }
         }
+        }
+        finally
+        {
+            stockLock.Release();
+        }
 
         if (result.Success && stockChanged)
         {
@@ -1781,6 +1801,10 @@ public class WarehouseService(
         int? effectiveReorderPoint = null;
         string? productName = null;
 
+        var adjustStockLock = InventoryService.GetStockLock(parameters.ProductId, parameters.WarehouseId);
+        await adjustStockLock.WaitAsync(cancellationToken);
+        try
+        {
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
             result = new CrudResult<bool>();
@@ -1908,6 +1932,11 @@ public class WarehouseService(
                 return result;
             }
         }
+        }
+        finally
+        {
+            adjustStockLock.Release();
+        }
 
         if (result.Success && result.ResultObject)
         {
@@ -1996,6 +2025,17 @@ public class WarehouseService(
         var fromTracked = false;
         int? fromReorderPoint = null;
         string? productName = null;
+
+        var transferStockLocks = InventoryService.GetSortedStockLocks(
+            [(productId, fromWarehouseId), (productId, toWarehouseId)]);
+        var acquiredTransferLocks = 0;
+        try
+        {
+        foreach (var sem in transferStockLocks)
+        {
+            await sem.WaitAsync(cancellationToken);
+            acquiredTransferLocks++;
+        }
 
         for (var attempt = 1; attempt <= MaxConcurrencyRetries; attempt++)
         {
@@ -2174,6 +2214,14 @@ public class WarehouseService(
                 result = new CrudResult<bool>();
                 result.AddErrorMessage("Stock was modified concurrently. Please try again.");
                 return result;
+            }
+        }
+        }
+        finally
+        {
+            for (var i = acquiredTransferLocks - 1; i >= 0; i--)
+            {
+                transferStockLocks[i].Release();
             }
         }
 
@@ -3037,11 +3085,23 @@ public class WarehouseService(
             }
             else if (statusFilter == "out-of-stock")
             {
-                query = query.Where(pw => pw.TrackStock && (pw.Stock - pw.ReservedStock) <= 0);
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    !pw.AllowBackorder &&
+                    pw.ReservedStock <= pw.Stock &&
+                    (pw.Stock - pw.ReservedStock) <= 0);
             }
             else if (statusFilter == "backordered")
             {
-                query = query.Where(pw => pw.TrackStock && (pw.ReservedStock > pw.Stock || pw.AllowBackorder));
+                query = query.Where(pw => pw.TrackStock && pw.ReservedStock > pw.Stock);
+            }
+            else if (statusFilter == "backorder-open")
+            {
+                query = query.Where(pw =>
+                    pw.TrackStock &&
+                    pw.AllowBackorder &&
+                    pw.ReservedStock <= pw.Stock &&
+                    (pw.Stock - pw.ReservedStock) <= 0);
             }
             else if (statusFilter == "in-stock")
             {
@@ -3116,7 +3176,7 @@ public class WarehouseService(
                 }
                 else if (isOutOfStock)
                 {
-                    stockStatus = "OutOfStock";
+                    stockStatus = r.AllowBackorder ? "BackorderOpen" : "OutOfStock";
                     stockStatusLabel = r.AllowBackorder ? "Backorder Open" : "Out of Stock";
                     stockStatusCssClass = r.AllowBackorder ? "warning" : "danger";
                 }
@@ -3147,7 +3207,7 @@ public class WarehouseService(
                     TrackStock = r.TrackStock,
                     ReorderPoint = r.ReorderPoint,
                     ReorderQuantity = r.ReorderQuantity,
-                    IsLowStock = isLowStock || (r.TrackStock && available <= effectiveThreshold),
+                    IsLowStock = isLowStock,
                     AllowBackorder = r.AllowBackorder,
                     BackorderLimit = r.BackorderLimit,
                     BackorderedQuantity = backorderedQty,
@@ -3263,6 +3323,7 @@ public class WarehouseService(
                 {
                     Id = m.Id,
                     ProductId = m.ProductId,
+                    ProductRootId = m.Product != null ? m.Product.ProductRootId : (Guid?)null,
                     ProductName = m.Product != null ? m.Product.Name : null,
                     Sku = m.Product != null ? m.Product.Sku : null,
                     WarehouseId = m.WarehouseId,

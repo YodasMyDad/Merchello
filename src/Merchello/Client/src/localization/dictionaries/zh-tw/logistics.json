@@ -588,7 +588,12 @@
     "stockSetFailed": "無法設定庫存",
     "stockSetHeadline": "已更新庫存",
     "stockSetMessage": "已將 %0% 的庫存設為 %1%。",
-    "transferQuantityLabel": "調撥數量"
+    "transferQuantityLabel": "調撥數量",
+    "belowReservedWarning": "新的現貨庫存（%0%）低於目前已預留數量（%1%）。",
+    "enableTracking": "啟用庫存追蹤",
+    "noMatchingInventoryHeadline": "找不到相符的庫存記錄",
+    "noMatchingMovementsHeadline": "找不到相符的庫存異動記錄",
+    "stockPreview": "結果：現貨 %0% → %1% · 可用 %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "供應商",

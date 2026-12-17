@@ -588,7 +588,12 @@
     "stockSetFailed": "Nu s-a putut seta stocul",
     "stockSetHeadline": "Stoc actualizat",
     "stockSetMessage": "Stocul pentru %0% a fost setat la %1%.",
-    "transferQuantityLabel": "Cantitate de transferat"
+    "transferQuantityLabel": "Cantitate de transferat",
+    "belowReservedWarning": "Noul stoc fizic (%0%) este sub unitățile rezervate în prezent (%1%).",
+    "enableTracking": "Activează urmărirea",
+    "noMatchingInventoryHeadline": "Nu există înregistrări de inventar potrivite",
+    "noMatchingMovementsHeadline": "Nu există mișcări de stoc potrivite",
+    "stockPreview": "Rezultat: În stoc %0% → %1% · Disponibil %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Furnizor",

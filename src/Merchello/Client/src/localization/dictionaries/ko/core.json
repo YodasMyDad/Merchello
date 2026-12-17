@@ -406,6 +406,9 @@
     "approved": "승인됨",
     "rejected": "거절됨",
     "received": "수령됨",
-    "untracked": "미추적"
+    "untracked": "미추적",
+    "awaitingStock": "입고 대기 중",
+    "backordered": "예약 주문됨",
+    "backorderOpen": "예약 주문 가능"
   }
 }

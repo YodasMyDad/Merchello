@@ -588,7 +588,12 @@
     "stockSetFailed": "Échec de la définition du stock",
     "stockSetHeadline": "Stock mis à jour",
     "stockSetMessage": "Stock de %0% défini sur %1%.",
-    "transferQuantityLabel": "Quantité à transférer"
+    "transferQuantityLabel": "Quantité à transférer",
+    "belowReservedWarning": "Le nouveau stock physique (%0%) est inférieur aux unités actuellement réservées (%1%).",
+    "enableTracking": "Activer le suivi",
+    "noMatchingInventoryHeadline": "Aucun enregistrement d'inventaire correspondant",
+    "noMatchingMovementsHeadline": "Aucun mouvement de stock correspondant",
+    "stockPreview": "Résultat : En stock %0% → %1% · Disponible %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Fournisseur",

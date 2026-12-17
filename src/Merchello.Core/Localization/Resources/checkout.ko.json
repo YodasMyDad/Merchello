@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "취소 사유 (선택 사항)",
   "account.showingReturnsOf": "총 {1}건 중 {0}건의 반품 표시 중",
   "account.loadMoreReturns": "반품 더 보기",
-  "account.returnStepperAriaLabel": "{0} 반품 진행 상태"
+  "account.returnStepperAriaLabel": "{0} 반품 진행 상태",
+  "account.statusAwaitingStock": "입고 대기 중",
+  "checkout.availableOnBackorder": "예약 주문 가능",
+  "checkout.backorder": "예약 주문",
+  "checkout.backorderExpected": "예약 주문 — 예정일 {0}",
+  "checkout.backorderOrderNotice": "주문에 예약 주문 또는 사전 주문 상품이 포함되어 있으며 재고가 입고되는 즉시 발송됩니다.",
+  "checkout.backorderShipsWhenArrives": "예약 주문 — 입고 시 발송",
+  "checkout.emailAwaitingStockNotice": "주문에 예약 주문 또는 사전 주문 상품이 포함되어 현재 입고 대기 중입니다. 재고가 입고되는 즉시 발송해 드리겠습니다.",
+  "checkout.preOrder": "사전 주문",
+  "checkout.preOrderExpected": "사전 주문 — 예정일 {0}",
+  "widget.backorderCta": "예약 주문",
+  "widget.inStock": "재고 있음",
+  "widget.notAvailableInCountry": "{0}에서는 구매할 수 없습니다",
+  "widget.onlyAvailable": "{0}개만 남음",
+  "widget.preOrderCta": "사전 주문"
 }

@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "キャンセル理由（任意）",
   "account.showingReturnsOf": "{1}件中{0}件の返品を表示中",
   "account.loadMoreReturns": "さらに返品を読み込む",
-  "account.returnStepperAriaLabel": "{0} の返品進捗"
+  "account.returnStepperAriaLabel": "{0} の返品進捗",
+  "account.statusAwaitingStock": "入荷待ち",
+  "checkout.availableOnBackorder": "取り寄せ注文可能",
+  "checkout.backorder": "取り寄せ",
+  "checkout.backorderExpected": "取り寄せ — 入荷予定 {0}",
+  "checkout.backorderOrderNotice": "ご注文には取り寄せまたは予約商品が含まれています。在庫が入荷次第発送いたします。",
+  "checkout.backorderShipsWhenArrives": "取り寄せ — 入荷次第発送",
+  "checkout.emailAwaitingStockNotice": "ご注文には取り寄せまたは予約商品が含まれており、現在入荷待ちです。在庫が到着次第発送いたします。",
+  "checkout.preOrder": "予約販売",
+  "checkout.preOrderExpected": "予約販売 — 発売予定 {0}",
+  "widget.backorderCta": "取り寄せ注文",
+  "widget.inStock": "在庫あり",
+  "widget.notAvailableInCountry": "{0}ではご利用いただけません",
+  "widget.onlyAvailable": "残り{0}点",
+  "widget.preOrderCta": "予約する"
 }

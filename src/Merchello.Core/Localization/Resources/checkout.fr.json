@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Motif d'annulation (facultatif)",
   "account.showingReturnsOf": "Affichage de {0} sur {1} retours",
   "account.loadMoreReturns": "Charger plus de retours",
-  "account.returnStepperAriaLabel": "Avancement du retour {0}"
+  "account.returnStepperAriaLabel": "Avancement du retour {0}",
+  "account.statusAwaitingStock": "En attente de stock",
+  "checkout.availableOnBackorder": "Disponible en commande différée",
+  "checkout.backorder": "Commande différée",
+  "checkout.backorderExpected": "Commande différée — Prévu le {0}",
+  "checkout.backorderOrderNotice": "Un ou plusieurs articles de votre commande sont en commande différée ou précommande et seront expédiés dès réception du stock.",
+  "checkout.backorderShipsWhenArrives": "Commande différée — Expédié dès réapprovisionnement",
+  "checkout.emailAwaitingStockNotice": "Un ou plusieurs articles de votre commande sont en commande différée ou précommande et en attente de stock. Nous expédierons votre commande dès que le stock sera disponible.",
+  "checkout.preOrder": "Précommande",
+  "checkout.preOrderExpected": "Précommande — Prévu le {0}",
+  "widget.backorderCta": "Commander en différé",
+  "widget.inStock": "En stock",
+  "widget.notAvailableInCountry": "Non disponible en {0}",
+  "widget.onlyAvailable": "Seulement {0} disponible(s)",
+  "widget.preOrderCta": "Précommander"
 }

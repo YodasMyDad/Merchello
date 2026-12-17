@@ -414,6 +414,21 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   `
                 : nothing}
 
+              ${productItems.some((i) => i.isBackorder || i.isPreOrder)
+                ? html`
+                    <div
+                      class="rounded-lg border px-3 py-2 text-xs font-medium"
+                      style="background-color: #fef3c7; border-color: #d97706; color: #78350f;"
+                      role="note"
+                    >
+                      ${this.engine.t(
+                        "checkout.backorderOrderNotice",
+                        "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives.",
+                      )}
+                    </div>
+                  `
+                : nothing}
+
               ${b.displayPricesIncTax && b.taxIncludedMessage
                 ? html`<p class="text-xs text-gray-500 text-end">${b.taxIncludedMessage}</p>`
                 : nothing}
@@ -466,6 +481,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             ${item.isAutoAdded
               ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">${this.engine.t("checkout.optionalAddOn", "Optional add-on")}</span>`
               : nothing}
+            ${this._renderBackorderBadge(item)}
           </div>
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(
@@ -507,6 +523,43 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
 
         <div class="text-sm font-medium text-gray-900 flex-shrink-0">${linePrice}</div>
       </div>
+    `;
+  }
+
+  private _formatUtcReleaseDate(iso?: string | null): string | null {
+    if (!iso) return null;
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return null;
+    try {
+      return new Intl.DateTimeFormat(this.engine.state.culture || undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(parsed);
+    } catch {
+      return parsed.toISOString().slice(0, 10);
+    }
+  }
+
+  private _renderBackorderBadge(item: CheckoutLineItemDto): TemplateResult | typeof nothing {
+    if (!item.isPreOrder && !item.isBackorder) return nothing;
+    const formattedDate = this._formatUtcReleaseDate(item.expectedReleaseDateUtc);
+    const label = item.isPreOrder
+      ? formattedDate
+        ? this.engine.t("checkout.preOrderExpected", "Pre-Order — Expected {0}", formattedDate)
+        : this.engine.t("checkout.preOrder", "Pre-Order")
+      : formattedDate
+        ? this.engine.t("checkout.backorderExpected", "Backorder — Expected {0}", formattedDate)
+        : this.engine.t("checkout.availableOnBackorder", "Available on Backorder");
+
+    return html`
+      <span
+        class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
+        style="background-color: #8a6500; color: #ffffff;"
+      >
+        ${label}
+      </span>
     `;
   }
 

@@ -211,6 +211,9 @@ public class StorefrontDtoMapper(
 
         var appliedDiscountEntries = new List<(Guid GroupKey, Guid Id, string Name, string? Code, decimal Amount, bool IsAutomatic)>();
 
+        var availabilityByLineId = availability?.Items.ToDictionary(i => i.LineItemId)
+            ?? [];
+
         var items = basket.LineItems.Select(li =>
         {
             var storeUnitPrice = li.Amount;
@@ -319,6 +322,11 @@ public class StorefrontDtoMapper(
                 ? parsedTrialDays
                 : null;
 
+            availabilityByLineId.TryGetValue(li.Id, out var lineAvail);
+            var isBackorder = lineAvail?.IsBackorder ?? li.GetIsBackorder();
+            var isPreOrder = lineAvail?.IsPreOrder ?? li.GetIsPreOrder();
+            var expectedReleaseUtc = lineAvail?.ExpectedReleaseDateUtc ?? li.GetExpectedReleaseDateUtc();
+
             return new StorefrontLineItemDto
             {
                 Id = li.Id,
@@ -355,7 +363,10 @@ public class StorefrontDtoMapper(
                 IsSubscription = isSubscription,
                 SubscriptionBillingInterval = subInterval,
                 SubscriptionBillingIntervalCount = subIntervalCount,
-                SubscriptionTrialDays = subTrialDays
+                SubscriptionTrialDays = subTrialDays,
+                IsBackorder = isBackorder,
+                IsPreOrder = isPreOrder,
+                ExpectedReleaseDateUtc = expectedReleaseUtc
             };
         }).ToList();
 
@@ -365,7 +376,10 @@ public class StorefrontDtoMapper(
             {
                 CanShipToLocation = i.CanShipToLocation,
                 HasStock = i.HasStock,
-                Message = i.StatusMessage
+                Message = i.StatusMessage,
+                IsBackorder = i.IsBackorder,
+                IsPreOrder = i.IsPreOrder,
+                ExpectedReleaseDateUtc = i.ExpectedReleaseDateUtc
             }) ?? [];
 
         var appliedDiscounts = appliedDiscountEntries
@@ -521,7 +535,9 @@ public class StorefrontDtoMapper(
             ShowStockLevels = availability.ShowStockLevels,
             IsBackorder = availability.IsBackorder,
             IsPreOrder = availability.IsPreOrder,
-            ExpectedReleaseDateUtc = availability.ExpectedReleaseDateUtc
+            ExpectedReleaseDateUtc = availability.ExpectedReleaseDateUtc,
+            AllowBackorder = availability.AllowBackorder,
+            MaxOrderableQuantity = availability.MaxOrderableQuantity
         };
     }
 
@@ -536,7 +552,10 @@ public class StorefrontDtoMapper(
                 ProductId = item.ProductId,
                 CanShipToLocation = item.CanShipToLocation,
                 HasStock = item.HasStock,
-                Message = item.StatusMessage
+                Message = item.StatusMessage,
+                IsBackorder = item.IsBackorder,
+                IsPreOrder = item.IsPreOrder,
+                ExpectedReleaseDateUtc = item.ExpectedReleaseDateUtc
             }).ToList()
         };
     }

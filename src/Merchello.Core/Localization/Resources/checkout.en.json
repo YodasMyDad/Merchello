@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Cancellation reason (optional)",
   "account.showingReturnsOf": "Showing {0} of {1} returns",
   "account.loadMoreReturns": "Load more returns",
-  "account.returnStepperAriaLabel": "Return progress for {0}"
+  "account.returnStepperAriaLabel": "Return progress for {0}",
+  "account.statusAwaitingStock": "Awaiting Stock",
+  "checkout.availableOnBackorder": "Available on Backorder",
+  "checkout.backorder": "Backorder",
+  "checkout.backorderExpected": "Backorder — Expected {0}",
+  "checkout.backorderOrderNotice": "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives.",
+  "checkout.backorderShipsWhenArrives": "Backorder — Ships when stock arrives",
+  "checkout.emailAwaitingStockNotice": "One or more items in your order are on backorder or pre-order and are currently awaiting stock. We will ship your order as soon as inventory arrives.",
+  "checkout.preOrder": "Pre-Order",
+  "checkout.preOrderExpected": "Pre-Order — Expected {0}",
+  "widget.backorderCta": "Backorder",
+  "widget.inStock": "In stock",
+  "widget.notAvailableInCountry": "Not available in {0}",
+  "widget.onlyAvailable": "Only {0} available",
+  "widget.preOrderCta": "Pre-Order"
 }

@@ -118,6 +118,16 @@ export function registerProductPage(Alpine) {
         trackedUpsellKeys: new Set(),
         upsellRequestId: 0,
         activeSlideIndex: 0,
+        localizedStrings: {
+            preOrder: config.localizedStrings?.preOrder || "Pre-Order",
+            availableOnBackorder: config.localizedStrings?.availableOnBackorder || "Available on Backorder",
+            preOrderCta: config.localizedStrings?.preOrderCta || "Pre-Order",
+            backorderCta: config.localizedStrings?.backorderCta || "Backorder",
+            addToCart: config.localizedStrings?.addToCart || "Add to Basket",
+            inStock: config.localizedStrings?.inStock || "In Stock",
+            outOfStock: config.localizedStrings?.outOfStock || "Out of Stock",
+            doesNotShipToCountry: config.localizedStrings?.doesNotShipToCountry || "Not available in your location"
+        },
         statusAnnouncement: "",
 
         mainSwiper: null,
@@ -258,6 +268,23 @@ export function registerProductPage(Alpine) {
             return this.currentVariant?.isBackorder || false;
         },
 
+        get allowBackorder() {
+            return Boolean(this.currentVariant?.allowBackorder || this.currentVariant?.isBackorder);
+        },
+
+        get maxOrderableQuantity() {
+            const raw = this.currentVariant?.maxOrderableQuantity;
+            if (raw === null || raw === undefined) return null;
+            const parsed = Number(raw);
+            return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : null;
+        },
+
+        get isEffectiveBackorder() {
+            if (this.isBackorder) return true;
+            const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
+            return this.trackStock && this.allowBackorder && qty > this.stockCount;
+        },
+
         get isPreOrder() {
             return this.currentVariant?.isPreOrder || false;
         },
@@ -271,9 +298,9 @@ export function registerProductPage(Alpine) {
         },
 
         get addToCartCtaLabel() {
-            if (this.isPreOrder) return "Pre-Order";
-            if (this.isBackorder) return "Backorder";
-            return "Add to Basket";
+            if (this.isPreOrder) return this.localizedStrings.preOrderCta;
+            if (this.isEffectiveBackorder) return this.localizedStrings.backorderCta;
+            return this.localizedStrings.addToCart;
         },
 
         get images() {
@@ -371,7 +398,7 @@ export function registerProductPage(Alpine) {
 
         isTierAvailable(tier) {
             if (!tier || !this.inStock) return false;
-            if (this.trackStock && !this.isBackorder && tier.minQuantity > this.stockCount) {
+            if (this.trackStock && !this.allowBackorder && tier.minQuantity > this.stockCount) {
                 return false;
             }
             return tier.minQuantity <= this.maxQuantity;
@@ -392,7 +419,11 @@ export function registerProductPage(Alpine) {
         get maxQuantity() {
             const highestTierQty = this.priceTiers.reduce((max, t) => Math.max(max, Number(t.minQuantity) || 0), 0);
             const ceiling = Math.max(1, Number(this.maxLineItemQuantity) || 10000, highestTierQty);
-            if (!this.trackStock || this.isBackorder) return ceiling;
+            if (!this.trackStock) return ceiling;
+            if (this.allowBackorder) {
+                if (this.maxOrderableQuantity == null) return ceiling;
+                return Math.max(1, Math.min(this.maxOrderableQuantity, ceiling));
+            }
             return Math.max(1, Math.min(this.stockCount, ceiling));
         },
 
@@ -886,10 +917,12 @@ export function registerProductPage(Alpine) {
                 }
 
                 const stockLabel = !this.canShipToLocation
-                    ? "Not available in your location"
+                    ? this.localizedStrings.doesNotShipToCountry
                     : this.inStock
-                        ? "In stock"
-                        : "Out of stock";
+                        ? (this.isPreOrder || this.isBackorder)
+                            ? (this.availabilityMessage || (this.isPreOrder ? this.localizedStrings.preOrder : this.localizedStrings.availableOnBackorder))
+                            : this.localizedStrings.inStock
+                        : this.localizedStrings.outOfStock;
                 this.statusAnnouncement = `${variant.name || "Variant"} selected, ${this.formattedDisplayTotalPrice}, ${stockLabel}`;
 
                 this.$nextTick(() => {

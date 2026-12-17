@@ -1682,4 +1682,72 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(el.currentPage).toBe(3);
     expect(el.shadowRoot?.textContent).toContain("Item Page 3");
   });
+
+  it("merchello-mini-cart renders localized Backorder and Pre-Order badges with UTC release dates", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/localization")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              culture: "en",
+              strings: {
+                "checkout.preOrderExpected": "Pre-Order — Expected {0}",
+                "checkout.availableOnBackorder": "Available on Backorder",
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/basket")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: "li-1",
+                  name: "Collector Vinyl",
+                  sku: "LP-01",
+                  quantity: 1,
+                  formattedDisplayLineTotal: "$35.00",
+                  isBackorder: true,
+                  isPreOrder: true,
+                  expectedReleaseDateUtc: "2027-06-01T00:00:00Z",
+                },
+                {
+                  id: "li-2",
+                  name: "Backordered Mug",
+                  sku: "MUG-01",
+                  quantity: 2,
+                  formattedDisplayLineTotal: "$24.00",
+                  isBackorder: true,
+                  isPreOrder: false,
+                  expectedReleaseDateUtc: null,
+                },
+              ],
+              itemCount: 3,
+              formattedDisplayTotal: "$59.00",
+              isEmpty: false,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const el = document.createElement("merchello-mini-cart") as MerchelloMiniCartElement;
+    document.body.appendChild(el);
+    await new Promise((r) => setTimeout(r, 10));
+    await el.open();
+    await el.updateComplete;
+
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("Pre-Order — Expected");
+    expect(text).toContain("2027");
+    expect(text).not.toContain("May 31");
+    expect(text).toContain("Available on Backorder");
+  });
 });

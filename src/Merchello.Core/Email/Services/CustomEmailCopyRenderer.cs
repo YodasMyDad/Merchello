@@ -353,6 +353,8 @@ public class CustomEmailCopyRenderer(
             .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
             .ToList();
 
+        var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
+
         if (parentItems.Count > 0)
         {
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
@@ -375,7 +377,7 @@ public class CustomEmailCopyRenderer(
                     displayName = item.Name ?? item.Sku ?? "Item";
                 }
                 var options = item.GetSelectedOptions();
-                var backorderNote = item.GetBackorderOrPreOrderNote();
+                var backorderNote = item.GetBackorderOrPreOrderNote(invoiceCulture);
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
                 sb.AppendLine("        <td style=\"padding: 8px 0;\">");

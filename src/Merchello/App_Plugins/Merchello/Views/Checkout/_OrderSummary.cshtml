@@ -1,6 +1,8 @@
 @using Merchello.Models
+@using Merchello.Core.Accounting.Extensions
 @using Merchello.Core.Accounting.Models
 @using Merchello.Core.Checkout.Dtos
+@using System.Globalization
 @using System.Linq
 @inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
@@ -31,6 +33,26 @@
             return T("checkout.uploadedFile", "Uploaded file");
         }
         return rawValue;
+    }
+
+    string FormatBackorderBadge(CheckoutLineItemDto lineItem)
+    {
+        if (!lineItem.IsPreOrder && !lineItem.IsBackorder) return string.Empty;
+        var effectiveCulture = !string.IsNullOrWhiteSpace(model?.Culture)
+            ? LineItemDisplayExtensions.ResolveCultureOrInvariant(model.Culture)
+            : CultureInfo.CurrentUICulture;
+        var formattedDate = lineItem.ExpectedReleaseDateUtc.HasValue
+            ? LineItemDisplayExtensions.FormatUtcReleaseDate(lineItem.ExpectedReleaseDateUtc.Value, effectiveCulture)
+            : null;
+        if (lineItem.IsPreOrder)
+        {
+            return formattedDate != null
+                ? string.Format(effectiveCulture, T("checkout.preOrderExpected", "Pre-Order — Expected {0}"), formattedDate)
+                : T("checkout.preOrder", "Pre-Order");
+        }
+        return formattedDate != null
+            ? string.Format(effectiveCulture, T("checkout.backorderExpected", "Backorder — Expected {0}"), formattedDate)
+            : T("checkout.availableOnBackorder", "Available on Backorder");
     }
 
     var displayDiscount = confirmation?.DisplayDiscount ?? 0m;
@@ -95,6 +117,13 @@
 
                             <div class="flex-1 min-w-0">
                                 <p class="text-sm font-medium text-gray-900 leading-tight">@item.ProductRootName</p>
+                                @{ var backorderBadge = FormatBackorderBadge(item); }
+                                @if (!string.IsNullOrEmpty(backorderBadge))
+                                {
+                                    <p class="mt-1">
+                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold" style="background-color: #8a6500; color: #ffffff;">@backorderBadge</span>
+                                    </p>
+                                }
                                 @if (item.SelectedOptions.Count > 0)
                                 {
                                     @foreach (var opt in item.SelectedOptions)

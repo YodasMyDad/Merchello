@@ -588,7 +588,12 @@
     "stockSetFailed": "Impossibile impostare la giacenza",
     "stockSetHeadline": "Giacenza aggiornata",
     "stockSetMessage": "Giacenza di %0% impostata a %1%.",
-    "transferQuantityLabel": "Quantità da trasferire"
+    "transferQuantityLabel": "Quantità da trasferire",
+    "belowReservedWarning": "La nuova giacenza (%0%) è inferiore alle unità attualmente riservate (%1%).",
+    "enableTracking": "Attiva tracciamento",
+    "noMatchingInventoryHeadline": "Nessun record di inventario corrispondente",
+    "noMatchingMovementsHeadline": "Nessun movimento di magazzino corrispondente",
+    "stockPreview": "Risultato: Giacenza %0% → %1% · Disponibile %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Fornitore",

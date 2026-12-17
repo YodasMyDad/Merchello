@@ -588,7 +588,12 @@
     "stockSetFailed": "Bestand konnte nicht festgelegt werden",
     "stockSetHeadline": "Bestand aktualisiert",
     "stockSetMessage": "Bestand von %0% auf %1% festgelegt.",
-    "transferQuantityLabel": "Umlagerungsmenge"
+    "transferQuantityLabel": "Umlagerungsmenge",
+    "belowReservedWarning": "Der neue Lagerbestand (%0%) liegt unter den aktuell reservierten Einheiten (%1%).",
+    "enableTracking": "Bestandsverfolgung aktivieren",
+    "noMatchingInventoryHeadline": "Keine passenden Bestandsdatensätze",
+    "noMatchingMovementsHeadline": "Keine passenden Bestandsbewegungen",
+    "stockPreview": "Ergebnis: Bestand %0% → %1% · Verfügbar %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Lieferant",

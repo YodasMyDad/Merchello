@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Fulfilment.Models;
@@ -839,24 +840,72 @@ public class FulfilmentSyncService(
                             }
 
                             // Apply update based on sync mode.
-                            // Providers report absolute available quantities; preserve local ReservedStock invariant (Stock = Available + Reserved).
+                            // Providers report absolute available quantities. Only preserve local in-flight
+                            // reservations that are backed by physical stock and NOT on unsubmitted AwaitingStock
+                            // backorders; never add unbacked backorder deficits onto Stock or floor Stock at ReservedStock.
+                            var awaitingOrderLines = await db.LineItems
+                                .AsNoTracking()
+                                .Where(li =>
+                                    li.LineItemType == LineItemType.Product &&
+                                    li.ProductId.HasValue &&
+                                    li.Quantity > 0 &&
+                                    li.Order != null &&
+                                    li.Order.WarehouseId == warehouseId &&
+                                    li.Order.Status == OrderStatus.AwaitingStock &&
+                                    li.Order.Invoice != null &&
+                                    !li.Order.Invoice.IsCancelled &&
+                                    !li.Order.Invoice.IsDeleted)
+                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
+                                .ToListAsync(cancellationToken);
+
+                            var awaitingReserved = 0;
+                            Dictionary<Guid, List<ProductBundleComponent>>? bundleCache = null;
+                            foreach (var line in awaitingOrderLines)
+                            {
+                                if (line.ProductId == productId)
+                                {
+                                    awaitingReserved += line.Quantity;
+                                }
+                                else
+                                {
+                                    bundleCache ??= [];
+                                    if (!bundleCache.TryGetValue(line.ProductId, out var comps))
+                                    {
+                                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
+                                        bundleCache[line.ProductId] = comps;
+                                    }
+
+                                    foreach (var comp in comps)
+                                    {
+                                        if (comp.ComponentProductId == productId)
+                                        {
+                                            awaitingReserved += comp.Quantity * line.Quantity;
+                                        }
+                                    }
+                                }
+                            }
+
                             var stockBefore = productWarehouse.Stock;
+                            var reportedAvailable = Math.Max(0, level.AvailableQuantity);
+                            var nonAwaitingReserved = Math.Max(0, productWarehouse.ReservedStock - awaitingReserved);
+                            var physicalInFlightReserved = Math.Min(Math.Max(0, stockBefore), nonAwaitingReserved);
+
                             switch (syncMode)
                             {
                                 case InventorySyncMode.Full:
-                                    var fullTargetStock = Math.Max(productWarehouse.ReservedStock, level.AvailableQuantity + productWarehouse.ReservedStock);
-                                    productWarehouse.Stock = fullTargetStock;
-                                    logger.LogDebug("Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, reserved {Reserved})",
-                                        level.Sku, productWarehouse.Stock, level.AvailableQuantity, productWarehouse.ReservedStock);
+                                    productWarehouse.Stock = Math.Max(0, reportedAvailable + physicalInFlightReserved);
+                                    logger.LogDebug(
+                                        "Full sync: Set stock for SKU {Sku} to {Stock} (available {Available}, physicalReserved {PhysicalReserved}, awaitingReserved {AwaitingReserved}, totalReserved {Reserved})",
+                                        level.Sku, productWarehouse.Stock, reportedAvailable, physicalInFlightReserved, awaitingReserved, productWarehouse.ReservedStock);
                                     break;
 
                                 case InventorySyncMode.Delta:
-                                    var currentAvailable = productWarehouse.Stock - productWarehouse.ReservedStock;
-                                    var adjustment = level.AvailableQuantity - currentAvailable;
+                                    var currentAvailable = Math.Max(0, stockBefore - physicalInFlightReserved);
+                                    var adjustment = reportedAvailable - currentAvailable;
 
                                     if (adjustment != 0)
                                     {
-                                        productWarehouse.Stock = Math.Max(productWarehouse.ReservedStock, productWarehouse.Stock + adjustment);
+                                        productWarehouse.Stock = Math.Max(0, stockBefore + adjustment);
                                         logger.LogDebug("Delta sync: Adjusted stock for SKU {Sku} by {Adjustment} to {Stock}",
                                             level.Sku, adjustment, productWarehouse.Stock);
                                     }

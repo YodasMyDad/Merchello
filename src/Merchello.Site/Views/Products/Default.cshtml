@@ -236,6 +236,17 @@
         includesTax = includesTax,
         taxRate = effectiveTaxRate,
         incTaxRateTemplate = incTaxRateTemplate,
+        localizedStrings = new
+        {
+            preOrder = localizedStrings.GetValueOrDefault("checkout.preOrder", "Pre-Order"),
+            availableOnBackorder = localizedStrings.GetValueOrDefault("checkout.availableOnBackorder", "Available on Backorder"),
+            preOrderCta = localizedStrings.GetValueOrDefault("widget.preOrderCta", "Pre-Order"),
+            backorderCta = localizedStrings.GetValueOrDefault("widget.backorderCta", "Backorder"),
+            addToCart = localizedStrings.GetValueOrDefault("widget.addToCart", "Add to Basket"),
+            inStock = localizedStrings.GetValueOrDefault("widget.inStock", "In Stock"),
+            outOfStock = localizedStrings.GetValueOrDefault("widget.outOfStock", "Out of Stock"),
+            doesNotShipToCountry = localizedStrings.GetValueOrDefault("widget.doesNotShipToCountry", "Does not ship to your selected country")
+        },
         variants = viewModel.AllVariants.Select(v =>
         {
             var avail = variantAvailability.GetValueOrDefault(v.Id);
@@ -297,6 +308,8 @@
                 totalStock = avail?.AvailableStock ?? 0,
                 showStockLevels = avail?.ShowStockLevels ?? false,
                 isBackorder = avail?.IsBackorder ?? false,
+                allowBackorder = avail?.AllowBackorder ?? false,
+                maxOrderableQuantity = avail?.MaxOrderableQuantity,
                 isPreOrder = avail?.IsPreOrder ?? v.IsPreOrder,
                 expectedReleaseDateUtc = (avail?.ExpectedReleaseDateUtc ?? v.ExpectedReleaseDateUtc)?.ToString("o"),
                 availabilityMessage = avail?.StatusMessage ?? "",
@@ -613,6 +626,7 @@
                 ["SelectedPriceTiers"] = selectedPriceTiers,
                 ["SelectedBundleComponents"] = selectedBundleComponents,
                 ["IncTaxRateTemplate"] = incTaxRateTemplate,
+                ["LocalizedStrings"] = localizedStrings,
                 ["Usps"] = usps
             })
     </div>

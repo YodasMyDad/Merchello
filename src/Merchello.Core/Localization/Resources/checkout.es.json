@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Motivo de cancelación (opcional)",
   "account.showingReturnsOf": "Mostrando {0} de {1} devoluciones",
   "account.loadMoreReturns": "Cargar más devoluciones",
-  "account.returnStepperAriaLabel": "Progreso de la devolución {0}"
+  "account.returnStepperAriaLabel": "Progreso de la devolución {0}",
+  "account.statusAwaitingStock": "Esperando stock",
+  "checkout.availableOnBackorder": "Disponible bajo pedido",
+  "checkout.backorder": "Pedido pendiente",
+  "checkout.backorderExpected": "Pedido pendiente — Previsto {0}",
+  "checkout.backorderOrderNotice": "Uno o más artículos de tu pedido están en pedido pendiente o reserva y se enviarán en cuanto llegue el stock.",
+  "checkout.backorderShipsWhenArrives": "Pedido pendiente — Se envía al llegar el stock",
+  "checkout.emailAwaitingStockNotice": "Uno o más artículos de tu pedido están en pedido pendiente o reserva y esperan stock actualmente. Enviaremos tu pedido en cuanto recibamos inventario.",
+  "checkout.preOrder": "Reserva anticipada",
+  "checkout.preOrderExpected": "Reserva anticipada — Previsto {0}",
+  "widget.backorderCta": "Pedir bajo reserva",
+  "widget.inStock": "En stock",
+  "widget.notAvailableInCountry": "No disponible en {0}",
+  "widget.onlyAvailable": "Solo {0} disponibles",
+  "widget.preOrderCta": "Reservar ahora"
 }

@@ -406,6 +406,9 @@
     "approved": "Odobreno",
     "rejected": "Odbijeno",
     "received": "Zaprimljeno",
-    "untracked": "Ne prati se"
+    "untracked": "Ne prati se",
+    "awaitingStock": "Čeka zalihe",
+    "backordered": "Na naknadnoj narudžbi",
+    "backorderOpen": "Naknadna narudžba otvorena"
   }
 }

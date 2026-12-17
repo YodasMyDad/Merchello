@@ -23,6 +23,10 @@ public class CatalogProductSummaryDto
     public string CurrencySymbol { get; set; } = string.Empty;
     public bool PricesIncludeTax { get; set; }
     public bool InStock { get; set; }
+    public bool AllowsBackorder { get; set; }
+    public bool IsBackorderAvailable { get; set; }
+    public bool IsPreOrder { get; set; }
+    public DateTime? EarliestExpectedReleaseDateUtc { get; set; }
     public bool IsDigitalProduct { get; set; }
     public bool IsSubscriptionProduct { get; set; }
     public bool IsBundle { get; set; }

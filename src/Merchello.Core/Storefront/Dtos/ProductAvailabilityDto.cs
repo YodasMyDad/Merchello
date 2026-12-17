@@ -13,4 +13,6 @@ public class ProductAvailabilityDto
     public bool IsBackorder { get; set; }
     public bool IsPreOrder { get; set; }
     public DateTime? ExpectedReleaseDateUtc { get; set; }
+    public bool AllowBackorder { get; set; }
+    public int? MaxOrderableQuantity { get; set; }
 }

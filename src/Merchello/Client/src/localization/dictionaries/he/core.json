@@ -406,6 +406,9 @@
     "approved": "אושר",
     "rejected": "נדחה",
     "received": "התקבל",
-    "untracked": "ללא מעקב"
+    "untracked": "ללא מעקב",
+    "awaitingStock": "ממתין למלאי",
+    "backordered": "בהזמנה מראש",
+    "backorderOpen": "הזמנה חסרה פתוחה"
   }
 }

@@ -1,5 +1,6 @@
 import { UmbContextBase } from "@umbraco-cms/backoffice/class-api";
 import { UmbEntityContext } from "@umbraco-cms/backoffice/entity";
+import { UmbStringState } from "@umbraco-cms/backoffice/observable-api";
 import type { UmbRoutableWorkspaceContext } from "@umbraco-cms/backoffice/workspace";
 import {
   UMB_WORKSPACE_CONTEXT,
@@ -19,6 +20,8 @@ export class MerchelloInventoryWorkspaceContext
   readonly routes: UmbWorkspaceRouteManager;
 
   #entityContext = new UmbEntityContext(this);
+  #unique = new UmbStringState<string | undefined>("inventory");
+  readonly unique = this.#unique.asObservable();
 
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
@@ -35,11 +38,15 @@ export class MerchelloInventoryWorkspaceContext
         component: () =>
           import("@inventory/components/inventory-workspace-editor.element.js"),
         setup: (_component, _info) => {
-          // Static workspace
+          this.#unique.setValue("inventory");
         },
       },
       {
         path: "",
+        redirectTo: "edit/inventory",
+      },
+      {
+        path: "**",
         redirectTo: "edit/inventory",
       },
     ]);

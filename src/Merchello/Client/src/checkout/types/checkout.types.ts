@@ -62,6 +62,9 @@ export interface CheckoutLineItemDto {
   subscriptionBillingInterval?: string | null;
   subscriptionBillingIntervalCount?: number | null;
   subscriptionTrialDays?: number | null;
+  isBackorder?: boolean;
+  isPreOrder?: boolean;
+  expectedReleaseDateUtc?: string | null;
 }
 
 export interface AppliedDiscountDto {

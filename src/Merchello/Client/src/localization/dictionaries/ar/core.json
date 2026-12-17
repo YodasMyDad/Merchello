@@ -406,6 +406,9 @@
     "approved": "موافق عليه",
     "rejected": "مرفوض",
     "received": "تم الاستلام",
-    "untracked": "غير متتبع"
+    "untracked": "غير متتبع",
+    "awaitingStock": "بانتظار المخزون",
+    "backordered": "طلب مسبق",
+    "backorderOpen": "الطلب المسبق متاح"
   }
 }

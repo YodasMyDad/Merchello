@@ -26,4 +26,10 @@ public record ProductLocationAvailability(
     bool IsPreOrder = false,
 
     /// <summary>Optional expected release / ship date (UTC) for pre-order or backordered variants</summary>
-    DateTime? ExpectedReleaseDateUtc = null);
+    DateTime? ExpectedReleaseDateUtc = null,
+
+    /// <summary>True when at least one eligible warehouse permits backordering for this variant</summary>
+    bool AllowBackorder = false,
+
+    /// <summary>Maximum quantity orderable (combining on-hand stock and backorder capacity); null indicates unlimited</summary>
+    int? MaxOrderableQuantity = null);

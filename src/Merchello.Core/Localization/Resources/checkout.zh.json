@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "取消原因（可选）",
   "account.showingReturnsOf": "显示 {0} / {1} 条退货记录",
   "account.loadMoreReturns": "加载更多退货记录",
-  "account.returnStepperAriaLabel": "{0} 的退货进度"
+  "account.returnStepperAriaLabel": "{0} 的退货进度",
+  "account.statusAwaitingStock": "等待补货",
+  "checkout.availableOnBackorder": "支持缺货预订",
+  "checkout.backorder": "缺货预订",
+  "checkout.backorderExpected": "缺货预订 — 预计 {0}",
+  "checkout.backorderOrderNotice": "您订单中的一件或多件商品处于缺货预订或预售状态，到货后将尽快为您发货。",
+  "checkout.backorderShipsWhenArrives": "缺货预订 — 到货后发货",
+  "checkout.emailAwaitingStockNotice": "您订单中的一件或多件商品处于缺货预订或预售状态，目前正在等待补货。库存到达后我们将立即为您发货。",
+  "checkout.preOrder": "预售",
+  "checkout.preOrderExpected": "预售 — 预计 {0}",
+  "widget.backorderCta": "缺货预订",
+  "widget.inStock": "有货",
+  "widget.notAvailableInCountry": "不支持配送至 {0}",
+  "widget.onlyAvailable": "仅剩 {0} 件可用",
+  "widget.preOrderCta": "立即预订"
 }

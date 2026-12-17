@@ -11,4 +11,5 @@ public class CloneProductParameters
     public bool CopyTags { get; init; } = true;
     public bool CopyFilters { get; init; } = true;
     public bool CopyPackages { get; init; } = true;
+    public string? ActorName { get; init; }
 }

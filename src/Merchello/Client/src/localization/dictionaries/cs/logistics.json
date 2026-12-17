@@ -588,7 +588,12 @@
     "stockSetFailed": "Nepodařilo se nastavit stav skladu",
     "stockSetHeadline": "Stav skladu aktualizován",
     "stockSetMessage": "Stav skladu pro %0% nastaven na %1%.",
-    "transferQuantityLabel": "Převáděné množství"
+    "transferQuantityLabel": "Převáděné množství",
+    "belowReservedWarning": "Nový stav zásob (%0%) je nižší než aktuálně rezervované kusy (%1%).",
+    "enableTracking": "Povolit sledování",
+    "noMatchingInventoryHeadline": "Žádné odpovídající záznamy zásob",
+    "noMatchingMovementsHeadline": "Žádné odpovídající pohyby zásob",
+    "stockPreview": "Výsledek: Skladem %0% → %1% · Dostupné %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Dodavatel",

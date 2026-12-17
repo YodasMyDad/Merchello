@@ -588,7 +588,12 @@
     "stockSetFailed": "Error al establecer el stock",
     "stockSetHeadline": "Stock actualizado",
     "stockSetMessage": "Stock de %0% establecido en %1%.",
-    "transferQuantityLabel": "Cantidad a transferir"
+    "transferQuantityLabel": "Cantidad a transferir",
+    "belowReservedWarning": "El nuevo stock físico (%0%) es inferior a las unidades reservadas actualmente (%1%).",
+    "enableTracking": "Activar seguimiento",
+    "noMatchingInventoryHeadline": "No hay registros de inventario coincidentes",
+    "noMatchingMovementsHeadline": "No hay movimientos de stock coincidentes",
+    "stockPreview": "Resultado: Físico %0% → %1% · Disponible %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Proveedor",

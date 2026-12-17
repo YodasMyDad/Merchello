@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "סיבת הביטול (אופציונלי)",
   "account.showingReturnsOf": "מציג {0} מתוך {1} החזרות",
   "account.loadMoreReturns": "טען עוד החזרות",
-  "account.returnStepperAriaLabel": "התקדמות ההחזרה עבור {0}"
+  "account.returnStepperAriaLabel": "התקדמות ההחזרה עבור {0}",
+  "account.statusAwaitingStock": "ממתין למלאי",
+  "checkout.availableOnBackorder": "זמין להזמנה מראש",
+  "checkout.backorder": "הזמנה בהמתנה",
+  "checkout.backorderExpected": "הזמנה בהמתנה — צפוי ב-{0}",
+  "checkout.backorderOrderNotice": "פריט אחד או יותר בהזמנתך נמצא בהזמנה בהמתנה או בהזמנה מוקדמת ויישלח ברגע שהמלאי יגיע.",
+  "checkout.backorderShipsWhenArrives": "הזמנה בהמתנה — יישלח כשהמלאי יגיע",
+  "checkout.emailAwaitingStockNotice": "פריט אחד או יותר בהזמנתך נמצא בהזמנה בהמתנה או בהזמנה מוקדמת וממתין כרגע למלאי. נשלח את הזמנתך ברגע שהמלאי יגיע.",
+  "checkout.preOrder": "הזמנה מוקדמת",
+  "checkout.preOrderExpected": "הזמנה מוקדמת — צפוי ב-{0}",
+  "widget.backorderCta": "הזמן בהמתנה",
+  "widget.inStock": "במלאי",
+  "widget.notAvailableInCountry": "לא זמין ב-{0}",
+  "widget.onlyAvailable": "רק {0} זמינים",
+  "widget.preOrderCta": "הזמנה מוקדמת"
 }

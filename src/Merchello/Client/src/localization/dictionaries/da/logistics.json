@@ -588,7 +588,12 @@
     "stockSetFailed": "Kunne ikke angive lager",
     "stockSetHeadline": "Lager opdateret",
     "stockSetMessage": "Satte lageret for %0% til %1%.",
-    "transferQuantityLabel": "Overførselsantal"
+    "transferQuantityLabel": "Overførselsantal",
+    "belowReservedWarning": "Ny lagerbeholdning (%0%) er lavere end aktuelt reserverede enheder (%1%).",
+    "enableTracking": "Aktivér sporing",
+    "noMatchingInventoryHeadline": "Ingen matchende lagerposter",
+    "noMatchingMovementsHeadline": "Ingen matchende lagerbevægelser",
+    "stockPreview": "Resultat: På lager %0% → %1% · Tilgængelig %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

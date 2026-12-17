@@ -406,6 +406,9 @@
     "approved": "Godkänd",
     "rejected": "Avvisad",
     "received": "Mottagen",
-    "untracked": "Ej spårad"
+    "untracked": "Ej spårad",
+    "awaitingStock": "Inväntar lager",
+    "backordered": "Restnoterad",
+    "backorderOpen": "Restorder öppen"
   }
 }

@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Motivo do cancelamento (opcional)",
   "account.showingReturnsOf": "Exibindo {0} de {1} devoluções",
   "account.loadMoreReturns": "Carregar mais devoluções",
-  "account.returnStepperAriaLabel": "Progresso da devolução {0}"
+  "account.returnStepperAriaLabel": "Progresso da devolução {0}",
+  "account.statusAwaitingStock": "Aguardando estoque",
+  "checkout.availableOnBackorder": "Disponível sob encomenda",
+  "checkout.backorder": "Sob encomenda",
+  "checkout.backorderExpected": "Sob encomenda — Previsão {0}",
+  "checkout.backorderOrderNotice": "Um ou mais itens do seu pedido estão sob encomenda ou em pré-venda e serão enviados assim que o estoque chegar.",
+  "checkout.backorderShipsWhenArrives": "Sob encomenda — Envio assim que houver estoque",
+  "checkout.emailAwaitingStockNotice": "Um ou mais itens do seu pedido estão sob encomenda ou em pré-venda e aguardando estoque no momento. Enviaremos seu pedido assim que o estoque chegar.",
+  "checkout.preOrder": "Pré-venda",
+  "checkout.preOrderExpected": "Pré-venda — Previsão {0}",
+  "widget.backorderCta": "Encomendar",
+  "widget.inStock": "Em estoque",
+  "widget.notAvailableInCountry": "Indisponível em {0}",
+  "widget.onlyAvailable": "Apenas {0} disponível(is)",
+  "widget.preOrderCta": "Comprar na pré-venda"
 }

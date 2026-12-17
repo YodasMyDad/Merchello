@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "取消原因（選填）",
   "account.showingReturnsOf": "顯示 {0} / {1} 筆退貨紀錄",
   "account.loadMoreReturns": "載入更多退貨紀錄",
-  "account.returnStepperAriaLabel": "{0} 的退貨進度"
+  "account.returnStepperAriaLabel": "{0} 的退貨進度",
+  "account.statusAwaitingStock": "等待補貨",
+  "checkout.availableOnBackorder": "支援缺貨預訂",
+  "checkout.backorder": "缺貨預訂",
+  "checkout.backorderExpected": "缺貨預訂 — 預計 {0}",
+  "checkout.backorderOrderNotice": "您訂單中的一項或多項商品屬於缺貨預訂或預購，到貨後將盡快為您出貨。",
+  "checkout.backorderShipsWhenArrives": "缺貨預訂 — 到貨後出貨",
+  "checkout.emailAwaitingStockNotice": "您訂單中的一項或多項商品屬於缺貨預訂或預購，目前正在等待補貨。庫存到貨後我們將立即為您出貨。",
+  "checkout.preOrder": "預購",
+  "checkout.preOrderExpected": "預購 — 預計 {0}",
+  "widget.backorderCta": "缺貨預訂",
+  "widget.inStock": "有貨",
+  "widget.notAvailableInCountry": "不支援配送至 {0}",
+  "widget.onlyAvailable": "僅剩 {0} 件可用",
+  "widget.preOrderCta": "立即預購"
 }

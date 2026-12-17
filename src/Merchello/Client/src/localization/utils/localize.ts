@@ -243,6 +243,9 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   completed: "merchelloStatus_completed",
   complete: "merchelloStatus_completed",
   "on hold": "merchelloStatus_onHold",
+  "awaiting stock": "merchelloStatus_awaitingStock",
+  "awaiting-stock": "merchelloStatus_awaitingStock",
+  awaiting: "merchelloStatus_awaitingStock",
   cancelled: "merchelloStatus_cancelled",
   canceled: "merchelloStatus_cancelled",
   // Entity / lifecycle statuses
@@ -272,6 +275,10 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   "in stock": "merchelloStatus_inStock",
   "low stock": "merchelloStatus_lowStock",
   "out of stock": "merchelloStatus_outOfStock",
+  "backorder open": "merchelloStatus_backorderOpen",
+  "backorder-open": "merchelloStatus_backorderOpen",
+  backordered: "merchelloStatus_backordered",
+  untracked: "merchelloStatus_untracked",
   "past due": "merchelloStatus_pastDue",
   trialing: "merchelloStatus_trialing",
   // Return (RMA) statuses

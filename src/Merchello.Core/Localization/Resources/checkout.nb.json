@@ -838,5 +838,19 @@
   "account.cancelReturnReasonLabel": "Årsak til kansellering (valgfritt)",
   "account.showingReturnsOf": "Viser {0} av {1} returer",
   "account.loadMoreReturns": "Last inn flere returer",
-  "account.returnStepperAriaLabel": "Returfremdrift for {0}"
+  "account.returnStepperAriaLabel": "Returfremdrift for {0}",
+  "account.statusAwaitingStock": "Avventer lager",
+  "checkout.availableOnBackorder": "Tilgjengelig i restordre",
+  "checkout.backorder": "Restordre",
+  "checkout.backorderExpected": "Restordre — Forventet {0}",
+  "checkout.backorderOrderNotice": "En eller flere varer i bestillingen er i restordre eller forhåndsbestilling og sendes så snart varen er på lager.",
+  "checkout.backorderShipsWhenArrives": "Restordre — Sendes når varen er på lager",
+  "checkout.emailAwaitingStockNotice": "En eller flere varer i bestillingen er i restordre eller forhåndsbestilling og avventer lager. Vi sender bestillingen så snart lagerbeholdningen er på plass.",
+  "checkout.preOrder": "Forhåndsbestilling",
+  "checkout.preOrderExpected": "Forhåndsbestilling — Forventet {0}",
+  "widget.backorderCta": "Bestill i restordre",
+  "widget.inStock": "På lager",
+  "widget.notAvailableInCountry": "Ikke tilgjengelig i {0}",
+  "widget.onlyAvailable": "Kun {0} tilgjengelig",
+  "widget.preOrderCta": "Forhåndsbestill"
 }

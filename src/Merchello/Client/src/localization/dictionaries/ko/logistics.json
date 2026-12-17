@@ -588,7 +588,12 @@
     "stockSetFailed": "재고 설정 실패",
     "stockSetHeadline": "재고 업데이트됨",
     "stockSetMessage": "%0% 재고를 %1%(으)로 설정했습니다.",
-    "transferQuantityLabel": "이동 수량"
+    "transferQuantityLabel": "이동 수량",
+    "belowReservedWarning": "새 보유 재고(%0%)가 현재 예약된 수량(%1%)보다 적습니다.",
+    "enableTracking": "재고 추적 사용",
+    "noMatchingInventoryHeadline": "일치하는 재고 기록이 없습니다",
+    "noMatchingMovementsHeadline": "일치하는 재고 이동 내역이 없습니다",
+    "stockPreview": "결과: 보유 %0% → %1% · 가용 %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "공급업체",

@@ -588,7 +588,12 @@
     "stockSetFailed": "Không thể đặt tồn kho",
     "stockSetHeadline": "Đã cập nhật tồn kho",
     "stockSetMessage": "Đã đặt tồn kho của %0% thành %1%.",
-    "transferQuantityLabel": "Số lượng chuyển"
+    "transferQuantityLabel": "Số lượng chuyển",
+    "belowReservedWarning": "Tồn kho mới (%0%) thấp hơn số lượng đang được giữ chỗ (%1%).",
+    "enableTracking": "Bật theo dõi",
+    "noMatchingInventoryHeadline": "Không có bản ghi tồn kho phù hợp",
+    "noMatchingMovementsHeadline": "Không có biến động tồn kho phù hợp",
+    "stockPreview": "Kết quả: Tồn kho %0% → %1% · Khả dụng %2% → %3%"
   },
   "merchelloSuppliers": {
     "supplier": "Nhà cung cấp",
