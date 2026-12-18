@@ -271,10 +271,14 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         // Startup & Umbraco Security Handlers
         // =====================================================
-        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
-        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
+        // Umbraco runs the UmbracoApplicationStartedNotification handlers one after another, in this order,
+        // while the site is already serving requests. The backoffice access handlers come first: they only
+        // use Umbraco's own services, and every Merchello backoffice API answers 403 until they have run,
+        // so the migration, seeding and backfills below must never be able to hold them up.
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureBuiltInPaymentProvidersHandler>();
         builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();
         builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();

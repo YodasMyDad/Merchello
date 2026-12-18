@@ -3,7 +3,9 @@ using Merchello.AI.DependencyInjection;
 using Merchello.AI.EntityAdapters;
 using Merchello.AI.Security;
 using Merchello.Authorization;
+using Merchello.Composers;
 using Merchello.Controllers;
+using Merchello.Core.Data.Handlers;
 using Merchello.Presence;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -15,6 +17,8 @@ using Shouldly;
 using Umbraco.AI.Core.EntityAdapter;
 using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.DependencyInjection;
+using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Routing;
 using Umbraco.Cms.Web.Common.Filters;
 using Xunit;
@@ -112,30 +116,7 @@ public class StartupAndOpenApiTests
     [Fact]
     public void S14_02_StartupAddMerchello_SingletonRegistrations_HaveZeroCaptiveScopedDependencies()
     {
-        var services = new ServiceCollection();
-        var config = new ConfigurationBuilder().Build();
-        var cacheRefreshers = new CacheRefresherCollectionBuilder();
-        var contentFinders = new ContentFinderCollectionBuilder();
-        contentFinders.Append<ContentFinderByUrl>();
-
-        var builder = new Mock<IUmbracoBuilder>();
-        builder.SetupGet(b => b.Services).Returns(services);
-        builder.SetupGet(b => b.Config).Returns(config);
-        builder.Setup(b => b.WithCollectionBuilder<CacheRefresherCollectionBuilder>()).Returns(cacheRefreshers);
-        builder.Setup(b => b.WithCollectionBuilder<ContentFinderCollectionBuilder>()).Returns(contentFinders);
-
-        var previousAssemblies = Merchello.Core.Shared.Reflection.AssemblyManager.Assemblies.ToList();
-        try
-        {
-            builder.Object.AddMerchello();
-        }
-        finally
-        {
-            if (previousAssemblies.Count > 0)
-            {
-                Merchello.Core.Shared.Reflection.AssemblyManager.SetAssemblies(previousAssemblies);
-            }
-        }
+        var services = AddMerchelloToNewServiceCollection();
 
         var scopedServiceTypes = services
             .Where(d => d.Lifetime == ServiceLifetime.Scoped)
@@ -172,5 +153,55 @@ public class StartupAndOpenApiTests
         }
 
         captiveViolations.ShouldBeEmpty(string.Join(Environment.NewLine, captiveViolations));
+    }
+    [Fact]
+    public void StartupAddMerchello_RunsBackofficeAccessHandlersBeforeAnyOtherStartupWork()
+    {
+        var services = AddMerchelloToNewServiceCollection();
+
+        // Umbraco runs these handlers one after another in registration order while the site is already
+        // serving requests. Every Merchello backoffice API answers 403 until the Administrators group has
+        // the section, so the grant must not queue behind the migration, seeding or backfills.
+        var startedHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStartedNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        startedHandlers.ShouldContain(typeof(RunMerchMigration));
+        startedHandlers.Take(2).ShouldBe(
+        [
+            typeof(EnsureAdminSectionAccessHandler),
+            typeof(EnsureMerchelloPermissionsHandler)
+        ]);
+    }
+
+    private static ServiceCollection AddMerchelloToNewServiceCollection()
+    {
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
+        var cacheRefreshers = new CacheRefresherCollectionBuilder();
+        var contentFinders = new ContentFinderCollectionBuilder();
+        contentFinders.Append<ContentFinderByUrl>();
+
+        var builder = new Mock<IUmbracoBuilder>();
+        builder.SetupGet(b => b.Services).Returns(services);
+        builder.SetupGet(b => b.Config).Returns(config);
+        builder.Setup(b => b.WithCollectionBuilder<CacheRefresherCollectionBuilder>()).Returns(cacheRefreshers);
+        builder.Setup(b => b.WithCollectionBuilder<ContentFinderCollectionBuilder>()).Returns(contentFinders);
+
+        var previousAssemblies = Merchello.Core.Shared.Reflection.AssemblyManager.Assemblies.ToList();
+        try
+        {
+            builder.Object.AddMerchello();
+        }
+        finally
+        {
+            if (previousAssemblies.Count > 0)
+            {
+                Merchello.Core.Shared.Reflection.AssemblyManager.SetAssemblies(previousAssemblies);
+            }
+        }
+
+        return services;
     }
 }
