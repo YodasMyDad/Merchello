@@ -1731,8 +1731,22 @@ export class CheckoutEngine extends EventTarget {
       const selections = extractShippingSelections(groups, {});
       const deliveryDates = extractDeliveryDates(groups, {}, selections);
       const prevShippingCountry = this._state.shippingAddress.countryCode.toUpperCase();
+      // The delivery form is the freshest copy of what the shopper typed: company, city or phone are not saved
+      // on their own, so the server's stashed address can be older. Only adopt the restored address when the
+      // form holds nothing, which is the reload-in-pickup case.
+      const currentShipping = this._state.shippingAddress;
+      const hasTypedDeliveryAddress = [
+        currentShipping.name,
+        currentShipping.company,
+        currentShipping.addressOne,
+        currentShipping.addressTwo,
+        currentShipping.townCity,
+        currentShipping.postalCode,
+        currentShipping.phone,
+      ].some((value) => Boolean(value?.trim()));
       const hasRestoredShippingAddress =
         nextMode === "ship" &&
+        !hasTypedDeliveryAddress &&
         Boolean(
           response.shippingAddress &&
             (response.shippingAddress.addressOne ||

@@ -540,4 +540,53 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(engine.state.shippingAddress.townCity).toBe("Bristol");
     expect(engine.state.billingSameAsShipping).toBe(true);
   });
+
+  it("keeps what the shopper typed in the delivery form on Ship -> Pickup -> Ship instead of the server's older copy", async () => {
+    const api = new CheckoutApiClient();
+    const payload = makePayload();
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: payload.state.shippingGroups,
+    } as Awaited<ReturnType<CheckoutApiClient["initialize"]>>);
+
+    // Company, city and phone are not saved on their own, so the server never saw them.
+    engine.updateAddressField("shipping", "company", "Acme Ltd");
+    engine.updateAddressField("shipping", "townCity", "Leeds");
+    engine.updateAddressField("shipping", "phone", "07700900123");
+
+    const setModeSpy = vi.spyOn(api, "setFulfillmentMode");
+    setModeSpy.mockResolvedValueOnce({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: [],
+      fulfillmentMode: "pickup",
+      hasPickupLocations: true,
+      selectedPickupWarehouseId: "wh-soho",
+      pickupLocations: [PICKUP_AVAILABLE, PICKUP_OOS],
+    } as Awaited<ReturnType<CheckoutApiClient["setFulfillmentMode"]>>);
+    await engine.setFulfillmentMode("pickup");
+    expect(engine.isLocalPickup).toBe(true);
+
+    // The stash the server restores only holds the country it knew about.
+    setModeSpy.mockResolvedValueOnce({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: payload.state.shippingGroups,
+      fulfillmentMode: "ship",
+      hasPickupLocations: true,
+      selectedPickupWarehouseId: null,
+      pickupLocations: [PICKUP_AVAILABLE, PICKUP_OOS],
+      shippingAddress: { countryCode: "GB" },
+      shippingSameAsBilling: true,
+    } as Awaited<ReturnType<CheckoutApiClient["setFulfillmentMode"]>>);
+    await engine.setFulfillmentMode("ship");
+
+    expect(engine.isLocalPickup).toBe(false);
+    expect(engine.state.shippingAddress.company).toBe("Acme Ltd");
+    expect(engine.state.shippingAddress.townCity).toBe("Leeds");
+    expect(engine.state.shippingAddress.phone).toBe("07700900123");
+    expect(engine.state.billingSameAsShipping).toBe(true);
+  });
 });

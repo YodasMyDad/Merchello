@@ -17,6 +17,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
@@ -27,6 +28,7 @@ using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Xunit;
@@ -492,6 +494,63 @@ public class Phase15LocalPickupTests : IClassFixture<ServiceTestFixture>
         session.ShippingAddress.AddressOne.ShouldBe("12 River Road");
         session.ShippingSameAsBilling.ShouldBeTrue();
         session.StashedShippingAddress.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task ShipMode_WithNoShopperAddressAnywhere_FallsBackToTheStoreDefaultShippingCountry()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var warehouse = builder.CreateWarehouse("Berlin Depot", "DE");
+        builder.AddServiceRegion(warehouse, "DE");
+        var flatOption = builder.CreateShippingOption("Standard DE", warehouse, fixedCost: 6m);
+
+        var taxGroup = builder.CreateTaxGroup("VAT", 19m);
+        var productRoot = builder.CreateProductRoot("Desk Lamp", taxGroup);
+        var product = builder.CreateProduct("Desk Lamp - Black", productRoot, price: 40m);
+        product.CanPurchase = true;
+        builder.AddWarehouseToProductRoot(productRoot, warehouse);
+        builder.CreateProductWarehouse(product, warehouse, stock: 10);
+        product.ShippingOptions.Add(flatOption);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // No stashed address, no billing country and no basket shipping country: only the store default is left.
+        var basket = builder.CreateBasket(currencyCode: "EUR", currencySymbol: "€");
+        basket.LineItems.Add(builder.CreateBasketLineItem(product, quantity: 1));
+        basket.BillingAddress = new Address();
+        basket.ShippingAddress = new Address();
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+
+        var session = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = new Address(),
+            ShippingAddress = new Address()
+        };
+
+        var settings = _fixture.GetService<IOptions<MerchelloSettings>>().Value;
+        var previousDefaultShippingCountry = settings.DefaultShippingCountry;
+        try
+        {
+            // Neither "GB" nor "US": the country must come from the setting, not be guessed from the store currency.
+            settings.DefaultShippingCountry = "DE";
+
+            var result = await _checkoutService.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
+            {
+                Basket = basket,
+                Session = session,
+                FulfillmentMode = "ship"
+            });
+
+            result.Success.ShouldBeTrue();
+            result.ResultObject!.Basket.ShippingAddress.CountryCode.ShouldBe("DE");
+            session.ShippingAddress.CountryCode.ShouldBe("DE");
+            result.ResultObject.GroupingResult.Groups.ShouldNotBeEmpty();
+        }
+        finally
+        {
+            settings.DefaultShippingCountry = previousDefaultShippingCountry;
+        }
     }
 
     [Fact]

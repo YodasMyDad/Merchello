@@ -4421,9 +4421,12 @@ public class CheckoutService(
                     }
                     else
                     {
+                        // Nothing of the shopper's to restore: keep the basket's country, else the store's default.
                         var fallbackCountry = !string.IsNullOrWhiteSpace(updatedBasket.ShippingAddress.CountryCode)
                             ? updatedBasket.ShippingAddress.CountryCode
-                            : (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode is "GBP" ? "GB" : "US";
+                            : (await GetEffectiveSettingsAsync(cancellationToken)).DefaultShippingCountry is { Length: > 0 } defaultShippingCountry
+                                ? defaultShippingCountry
+                                : Constants.FallbackCountryCode;
                         nextShippingAddress = new Address
                         {
                             CountryCode = fallbackCountry,
