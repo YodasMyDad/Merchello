@@ -6,20 +6,26 @@ using Merchello.Authorization;
 using Merchello.Composers;
 using Merchello.Controllers;
 using Merchello.Core.Data.Handlers;
+using Merchello.Core.Payments.Handlers;
+using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Shared.Services;
 using Merchello.Presence;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Shouldly;
 using Umbraco.AI.Core.EntityAdapter;
+using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Cache;
 using Umbraco.Cms.Core.DependencyInjection;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Routing;
+using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Web.Common.Filters;
 using Xunit;
 
@@ -159,9 +165,21 @@ public class StartupAndOpenApiTests
     {
         var services = AddMerchelloToNewServiceCollection();
 
-        // Umbraco runs these handlers one after another in registration order while the site is already
-        // serving requests. Every Merchello backoffice API answers 403 until the Administrators group has
-        // the section, so the grant must not queue behind the migration, seeding or backfills.
+        // Primary startup pass runs on UmbracoApplicationStartingNotification before Kestrel accepts traffic,
+        // and UmbracoApplicationStartedNotification acts as a retry pass for any incomplete step.
+        // Backoffice access handlers must run first in both queues.
+        var startingHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStartingNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        startingHandlers.ShouldContain(typeof(RunMerchMigration));
+        startingHandlers.Take(2).ShouldBe(
+        [
+            typeof(EnsureAdminSectionAccessHandler),
+            typeof(EnsureMerchelloPermissionsHandler)
+        ]);
+
         var startedHandlers = services
             .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStartedNotification>))
             .Select(d => d.ImplementationType)
@@ -173,6 +191,81 @@ public class StartupAndOpenApiTests
             typeof(EnsureAdminSectionAccessHandler),
             typeof(EnsureMerchelloPermissionsHandler)
         ]);
+
+        var stoppingHandlers = services
+            .Where(d => d.ServiceType == typeof(INotificationAsyncHandler<UmbracoApplicationStoppingNotification>))
+            .Select(d => d.ImplementationType)
+            .ToList();
+
+        stoppingHandlers.ShouldContain(typeof(ResetMerchelloStartupStateHandler));
+    }
+
+    [Fact]
+    public async Task StartupStepGuard_WhenStepHangsPastTimeout_UnblocksAndAllowsSubsequentStepsToRun()
+    {
+        var logger = new Mock<ILogger>();
+        var nextStepRan = false;
+
+        // Simulate an Umbraco service call that ignores CancellationToken and hangs indefinitely.
+        var hungResult = await StartupStepGuard.ExecuteAsync(
+            "SimulatedHungStep",
+            async _ =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                return true;
+            },
+            logger.Object,
+            CancellationToken.None,
+            timeout: TimeSpan.FromMilliseconds(80));
+
+        var nextResult = await StartupStepGuard.ExecuteAsync(
+            "SubsequentStep",
+            _ =>
+            {
+                nextStepRan = true;
+                return Task.FromResult(true);
+            },
+            logger.Object,
+            CancellationToken.None,
+            timeout: TimeSpan.FromSeconds(5));
+
+        hungResult.ShouldBeFalse();
+        nextResult.ShouldBeTrue();
+        nextStepRan.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task EnsureBuiltInPaymentProvidersHandler_SkipsWhenMigrationFailed_AndRunsWhenRetrySucceeds()
+    {
+        var providerManager = new Mock<IPaymentProviderManager>();
+        providerManager.Setup(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(providerManager.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var runtimeState = new Mock<IRuntimeState>();
+        runtimeState.SetupGet(x => x.Level).Returns(RuntimeLevel.Run);
+
+        var startupState = new MerchelloStartupState();
+        startupState.MarkMigrationFailed();
+
+        var handler = new EnsureBuiltInPaymentProvidersHandler(
+            provider,
+            new Mock<ILogger<EnsureBuiltInPaymentProvidersHandler>>().Object,
+            runtimeState.Object,
+            startupState);
+
+        await handler.HandleAsync(new UmbracoApplicationStartingNotification(RuntimeLevel.Run, false), CancellationToken.None);
+        providerManager.Verify(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()), Times.Never);
+        startupState.IsStepCompleted(EnsureBuiltInPaymentProvidersHandler.StepName).ShouldBeFalse();
+
+        // Once the retry migration succeeds, the Started pass runs this step cleanly.
+        startupState.MarkMigrationSucceeded();
+        await handler.HandleAsync(new UmbracoApplicationStartedNotification(false), CancellationToken.None);
+        providerManager.Verify(x => x.EnsureBuiltInProvidersAsync(It.IsAny<CancellationToken>()), Times.Once);
+        startupState.IsStepCompleted(EnsureBuiltInPaymentProvidersHandler.StepName).ShouldBeTrue();
     }
 
     private static ServiceCollection AddMerchelloToNewServiceCollection()

@@ -18,7 +18,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | Priority | Handler | Subscribed Notifications / Role |
 | ---: | --- | --- |
 | 100–500 | *(custom validation)* | Reserved for blocking/validation handlers |
-| 1000 | *(default / startup)* | Business logic + startup/security/cache (`EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `MerchelloUserGroupPrivilegeGuardHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`, `MerchelloProviderCacheInvalidationHandler`) |
+| 1000 | *(default / startup)* | Business logic + startup/security/cache (`UmbracoApplicationStartingNotification` primary + `UmbracoApplicationStartedNotification` retry-only: `EnsureAdminSectionAccessHandler`, `EnsureMerchelloPermissionsHandler`, `RunMerchMigration`, `EnsureBuiltInPaymentProvidersHandler`, `InitializeMerchelloDataTypesHandler`, `LogStoreConfigurationDiagnosticsHandler`; `UmbracoApplicationStoppingNotification`: `ResetMerchelloStartupStateHandler`; `MerchelloUserGroupPrivilegeGuardHandler`, `MerchelloProviderCacheInvalidationHandler`) |
 | 1500 | `DigitalProductPaymentHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification` (download links, auto-completes digital-only orders) |
 | 1500 | `AbandonedCheckoutConversionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (deletes never-abandoned `Active` rows; converts abandoned checkout & expires siblings) |
 | 1500 | `DraftOrderCheckoutCompletionHandler` | `PaymentCreatedNotification`, `PaymentCapturedNotification`, `InvoiceSavedNotification` (completes `DraftOrder` & revokes payment link token) |
