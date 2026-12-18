@@ -20,8 +20,11 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Core.Warehouses.Models;
+using Merchello.Core.Warehouses.Services.Interfaces;
 using Microsoft.Extensions.Options;
 
 namespace Merchello.Core.Checkout.Services;
@@ -41,7 +44,9 @@ public class OrderConfirmationService(
     IProductService? productService = null,
     IMediaUrlResolver? mediaUrlResolver = null,
     ISubscriptionService? subscriptionService = null,
-    ICustomerService? customerService = null) : IOrderConfirmationService
+    ICustomerService? customerService = null,
+    IOrderStatusLookupService? orderStatusLookupService = null,
+    IWarehouseService? warehouseService = null) : IOrderConfirmationService
 {
     private readonly MerchelloSettings _settings = settings.Value;
 
@@ -194,7 +199,27 @@ public class OrderConfirmationService(
             ? (await invoiceService.GetShippingOptionNamesAsync(shippingOptionIds, cancellationToken)) ?? new Dictionary<Guid, string>()
             : new Dictionary<Guid, string>();
 
+        var pickupWarehouseIds = invoice.Orders?
+            .Where(o => o.FulfillmentType == ShipmentType.LocalPickup && o.WarehouseId != Guid.Empty)
+            .Select(o => o.WarehouseId)
+            .Distinct()
+            .ToList() ?? [];
+
+        Dictionary<Guid, Warehouse> pickupWarehouses = [];
+        if (pickupWarehouseIds.Count > 0 && warehouseService != null)
+        {
+            foreach (var whId in pickupWarehouseIds)
+            {
+                var wh = await warehouseService.GetWarehouseByIdAsync(whId, cancellationToken);
+                if (wh != null)
+                {
+                    pickupWarehouses[whId] = wh;
+                }
+            }
+        }
+
         List<ShipmentSummaryDto> shipments = [];
+        var isLocalPickupInvoice = false;
         if (invoice.Orders != null)
         {
             foreach (var order in invoice.Orders)
@@ -208,17 +233,35 @@ public class OrderConfirmationService(
                     continue;
                 }
 
+                var isPickup = order.FulfillmentType == ShipmentType.LocalPickup;
+                if (isPickup)
+                {
+                    isLocalPickupInvoice = true;
+                }
+
+                pickupWarehouses.TryGetValue(order.WarehouseId, out var pickupWh);
+
                 var methodName = !string.IsNullOrWhiteSpace(order.ShippingServiceName)
                     ? order.ShippingServiceName
-                    : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
-                        ? name
-                        : "Shipping";
+                    : isPickup
+                        ? (pickupWh?.Name != null ? $"Local Pickup — {pickupWh.Name}" : "Local Pickup")
+                        : shippingOptionNames.TryGetValue(order.ShippingOptionId, out var name)
+                            ? name
+                            : "Shipping";
 
                 shipments.Add(new ShipmentSummaryDto
                 {
                     ShippingMethodName = methodName,
+                    DeliveryEstimate = isPickup ? pickupWh?.ExpectedReadyTimeLabel : null,
                     Cost = order.ShippingCost,
-                    FormattedCost = currencyService.FormatAmount(order.ShippingCost, currencyCode)
+                    FormattedCost = currencyService.FormatAmount(order.ShippingCost, currencyCode),
+                    IsLocalPickup = isPickup,
+                    PickupWarehouseName = isPickup ? pickupWh?.Name : null,
+                    PickupAddressSummary = isPickup && pickupWh != null
+                        ? OrderStatusLookupService.FormatAddressOneLine(pickupWh.Address)
+                        : null,
+                    PickupInstructions = isPickup ? pickupWh?.PickupInstructions : null,
+                    ExpectedReadyTimeLabel = isPickup ? pickupWh?.ExpectedReadyTimeLabel : null
                 });
             }
         }
@@ -329,6 +372,15 @@ public class OrderConfirmationService(
             };
         }
 
+        string? orderStatusUrl = null;
+        if (orderStatusLookupService != null && !invoice.IsDeleted)
+        {
+            orderStatusUrl = await orderStatusLookupService.BuildOrderStatusUrlAsync(
+                invoice,
+                effectiveSettings.Store.WebsiteUrl,
+                cancellationToken);
+        }
+
         return new OrderConfirmationDto
         {
             InvoiceId = invoice.Id,
@@ -393,7 +445,9 @@ public class OrderConfirmationService(
             CustomerNote = invoice.CustomerNote,
             DeliveryInstructions = invoice.DeliveryInstructions,
             IsGift = invoice.IsGift,
-            GiftMessage = invoice.GiftMessage
+            GiftMessage = invoice.GiftMessage,
+            OrderStatusUrl = orderStatusUrl,
+            IsLocalPickup = isLocalPickupInvoice
         };
     }
 

@@ -66,7 +66,8 @@ public class StorefrontApiController(
     IPublishedMediaCache? mediaCache = null,
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
-    ICustomerService? customerService = null) : ControllerBase
+    ICustomerService? customerService = null,
+    IPendingDiscountCodeService? pendingDiscountCodeService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -197,6 +198,26 @@ public class StorefrontApiController(
                 result = AddProductWithAddonsResult.Successful(
                     discountResult.ResultObject,
                     result.ProductLineItem,
+                    result.AddonLineItems);
+            }
+        }
+
+        // Auto-apply any pending shareable discount code captured via /discount/{code} or ?discount=
+        if (result.Basket != null && pendingDiscountCodeService != null)
+        {
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(result.Basket.ShippingAddress?.CountryCode)
+                ? result.Basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+            var discountedBasket = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                result.Basket,
+                countryCode,
+                ct);
+            if (discountedBasket != null)
+            {
+                result = AddProductWithAddonsResult.Successful(
+                    discountedBasket,
+                    result.ProductLineItem!,
                     result.AddonLineItems);
             }
         }
@@ -407,6 +428,22 @@ public class StorefrontApiController(
         await checkoutService.UpdateLineItemQuantity(request.LineItemId, request.Quantity, null, ct);
 
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket != null && pendingDiscountCodeService != null && basket.Errors.Count == 0)
+        {
+            var location = await storefrontContext.GetShippingLocationAsync(ct);
+            var countryCode = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : location?.CountryCode;
+            var discountedBasket = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                basket,
+                countryCode,
+                ct);
+            if (discountedBasket != null)
+            {
+                basket = discountedBasket;
+            }
+        }
+
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storeCurrencySymbol = await GetStoreCurrencySymbolAsync(ct);
         var basketError = basket?.Errors.FirstOrDefault(e => e.RelatedLineItemId == request.LineItemId)

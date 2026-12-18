@@ -71,7 +71,8 @@ public partial class CheckoutValidator(
                 }
             }
 
-            if (!request.ShippingSameAsBilling &&
+            if (!request.IsLocalPickup &&
+                !request.ShippingSameAsBilling &&
                 request.ShippingAddress != null &&
                 !string.IsNullOrWhiteSpace(request.ShippingAddress.CountryCode) &&
                 string.IsNullOrWhiteSpace(request.ShippingAddress.RegionCode) &&
@@ -119,8 +120,8 @@ public partial class CheckoutValidator(
             }
         }
 
-        // Shipping address validation (if not same as billing)
-        if (!request.ShippingSameAsBilling)
+        // Shipping address validation (if not same as billing and not local pickup)
+        if (!request.IsLocalPickup && !request.ShippingSameAsBilling)
         {
             if (request.ShippingAddress == null)
             {

@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "退款政策",
   "checkout.saveOrderNotesError": "無法儲存訂單備註。",
   "checkout.shippingPolicy": "配送政策",
-  "checkout.thisOrderIsAGift": "此訂單為禮品"
+  "checkout.thisOrderIsAGift": "此訂單為禮品",
+  "checkout.deliveryMethod": "配送方式",
+  "checkout.shipToAddress": "宅配寄送",
+  "checkout.pickUpInStore": "門市取貨",
+  "checkout.pickupLocation": "取貨地點",
+  "checkout.updating": "正在更新...",
+  "checkout.pickupFree": "免費",
+  "checkout.pickupUnavailable": "缺貨",
+  "checkout.pickupWaitForEmail": "訂單備妥後，我們將立即發送電子郵件通知您。",
+  "checkout.haveGiftCardPin": "有禮品卡 PIN 碼？",
+  "checkout.hideGiftCardPin": "隱藏禮品卡 PIN 碼",
+  "checkout.pickupModeSelected": "已選擇門市取貨，訂單總計已更新。",
+  "checkout.shipModeSelected": "已選擇宅配寄送，訂單總計已更新。",
+  "checkout.promoCodeInvalid": "無效或不適用的折扣碼或禮品卡代碼。"
 }

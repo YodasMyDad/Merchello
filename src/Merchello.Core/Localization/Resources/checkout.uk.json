@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Політика повернення",
   "checkout.saveOrderNotesError": "Не вдалося зберегти примітки до замовлення.",
   "checkout.shippingPolicy": "Політика доставки",
-  "checkout.thisOrderIsAGift": "Це замовлення є подарунком"
+  "checkout.thisOrderIsAGift": "Це замовлення є подарунком",
+  "checkout.deliveryMethod": "Спосіб отримання",
+  "checkout.shipToAddress": "Доставка",
+  "checkout.pickUpInStore": "Забрати в магазині",
+  "checkout.pickupLocation": "Пункт видачі",
+  "checkout.updating": "Оновлення...",
+  "checkout.pickupFree": "Безкоштовно",
+  "checkout.pickupUnavailable": "Немає в наявності",
+  "checkout.pickupWaitForEmail": "Ми надішлемо вам листа, щойно ваше замовлення буде готове до отримання.",
+  "checkout.haveGiftCardPin": "Маєте PIN-код подарункової картки?",
+  "checkout.hideGiftCardPin": "Приховати PIN-код подарункової картки",
+  "checkout.pickupModeSelected": "Обрано самовивіз. Підсумки замовлення оновлено.",
+  "checkout.shipModeSelected": "Обрано доставку. Підсумки замовлення оновлено.",
+  "checkout.promoCodeInvalid": "Недійсний або незастосовний код знижки чи подарункової картки."
 }

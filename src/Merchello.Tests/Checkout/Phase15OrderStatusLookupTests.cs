@@ -1,0 +1,294 @@
+using System.Net;
+using Merchello.Controllers;
+using Merchello.Core;
+using Merchello.Core.Accounting.Models;
+using Merchello.Core.Checkout.Dtos;
+using Merchello.Core.Checkout.Services;
+using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Core.Customers.Services.Interfaces;
+using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Data;
+using Merchello.Core.Email.Handlers;
+using Merchello.Core.Email.Models;
+using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.RateLimiting;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Models;
+using Merchello.Tests.TestInfrastructure;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Moq;
+using Shouldly;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
+using Xunit;
+
+namespace Merchello.Tests.Checkout;
+
+/// <summary>
+/// Integration tests for Phase 15 Persistent Guest Order Status (<c>/checkout/order-status/{token}</c>),
+/// Guest Order Lookup (<c>/checkout/order-lookup</c>), lazy DB signing secret persistence,
+/// GDPR erasure invalidation, non-oracle lookup parity, and <c>{{orderStatusUrl}}</c> email enrichment.
+/// </summary>
+[Collection("Integration Tests")]
+public class Phase15OrderStatusLookupTests : IClassFixture<ServiceTestFixture>
+{
+    private readonly ServiceTestFixture _fixture;
+    private readonly IOrderStatusLookupService _orderStatusLookupService;
+    private readonly ICustomerPrivacyService _customerPrivacyService;
+
+    public Phase15OrderStatusLookupTests(ServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetDatabase();
+        _fixture.ResetMocks();
+        _orderStatusLookupService = fixture.GetService<IOrderStatusLookupService>();
+        _customerPrivacyService = fixture.GetService<ICustomerPrivacyService>();
+    }
+
+    [Fact]
+    public async Task GenerateAndVerifyOrderStatusToken_LazilyPersistsStoreSecret_RejectsTampering_AndInvalidatesOnGdprErasure()
+    {
+        // Arrange: Ensure default store starts with NULL OrderStatusSigningSecret (legacy/upgraded DB state)
+        var store = await _fixture.DbContext.MerchelloStores.FirstOrDefaultAsync();
+        if (store == null)
+        {
+            store = new MerchelloStore
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Default Store",
+                StoreKey = "default",
+                IsDefault = true,
+                OrderStatusSigningSecret = null
+            };
+            _fixture.DbContext.MerchelloStores.Add(store);
+            await _fixture.DbContext.SaveChangesAsync();
+        }
+        else
+        {
+            store.OrderStatusSigningSecret = null;
+            await _fixture.DbContext.SaveChangesAsync();
+        }
+
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer(email: "guest@example.com", firstName: "Jane", lastName: "Guest");
+        var warehouse = builder.CreateWarehouse("London Hub", "GB");
+        var shippingOption = builder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
+        var taxGroup = builder.CreateTaxGroup("VAT", 20m);
+        var productRoot = builder.CreateProductRoot("Ceramic Mug", taxGroup);
+        var product = builder.CreateProduct("Blue Mug", productRoot, price: 25m);
+        var invoice = builder.CreateInvoice(customerEmail: "guest@example.com", total: 35m, customer: customer);
+        invoice.InvoiceNumber = "INV-15001";
+        invoice.StoreId = null; // Legacy/default-store row (also validates upgrade compatibility)
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
+        builder.CreateLineItem(order, product, quantity: 1, amount: 25m, taxRate: 20m);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Act: Use a service instance with no config secrets so lazy DB secret persistence on MerchelloStore is exercised
+        var dbSecretLookupService = new OrderStatusLookupService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            _fixture.GetService<IPaymentService>(),
+            _fixture.GetService<ICurrencyService>(),
+            Options.Create(new MerchelloSettings()),
+            NullLogger<OrderStatusLookupService>.Instance,
+            _fixture.GetService<IMerchelloStoreSettingsService>(),
+            _fixture.GetService<IStoreContext>());
+
+        var token = await dbSecretLookupService.GenerateOrderStatusTokenAsync(invoice);
+        token.ShouldStartWith($"v1.{invoice.Id:N}.");
+
+        // Verify lazy DB persistence of signing secret on MerchelloStore (survives restarts)
+        _fixture.DbContext.ChangeTracker.Clear();
+        var persistedStore = await _fixture.DbContext.MerchelloStores.SingleAsync(s => s.Id == store.Id);
+        persistedStore.OrderStatusSigningSecret.ShouldNotBeNullOrWhiteSpace();
+        persistedStore.OrderStatusSigningSecret!.Length.ShouldBeGreaterThanOrEqualTo(32);
+
+        // Token resolves full order status view
+        var view = await dbSecretLookupService.GetOrderStatusByTokenAsync(token);
+        view.ShouldNotBeNull();
+        view!.InvoiceId.ShouldBe(invoice.Id);
+        view.InvoiceNumber.ShouldBe("INV-15001");
+        view.CustomerEmail.ShouldBe("guest@example.com");
+        view.LineItems.Count.ShouldBe(1);
+        view.OrderStatusUrl.ShouldNotBeNull();
+        view.OrderStatusUrl!.ShouldContain($"/checkout/order-status/{token}");
+
+        // Tampered signature rejected
+        var tamperedToken = token[..^4] + (token.EndsWith("AAAA") ? "BBBB" : "AAAA");
+        (await dbSecretLookupService.GetOrderStatusByTokenAsync(tamperedToken)).ShouldBeNull();
+        (await dbSecretLookupService.GetOrderStatusByTokenAsync("invalid-format")).ShouldBeNull();
+
+        // GDPR Right to Erasure automatically invalidates the persistent order status token
+        var eraseResult = await _customerPrivacyService.EraseCustomerAsync(new EraseCustomerParameters
+        {
+            CustomerId = customer.Id,
+            Reason = "Customer requested GDPR erasure",
+            ConfirmationEmail = "guest@example.com",
+            AllowEraseWithOpenOrders = true
+        });
+        eraseResult.Success.ShouldBeTrue();
+
+        _fixture.DbContext.ChangeTracker.Clear();
+        (await dbSecretLookupService.GetOrderStatusByTokenAsync(token)).ShouldBeNull();
+        var (lookupAfterErase, _, _) = await dbSecretLookupService.LookupOrderAsync("INV-15001", "guest@example.com");
+        lookupAfterErase.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task LookupOrderAsync_MatchesHashPrefixCaseInsensitively_AndControllerHasZeroOracleAndRateLimits()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer(email: "buyer@example.com", firstName: "Alex", lastName: "Buyer");
+        var warehouse = builder.CreateWarehouse("Main Warehouse", "GB");
+        var shippingOption = builder.CreateShippingOption("Standard", warehouse, fixedCost: 4m);
+        var invoice = builder.CreateInvoice(customerEmail: "buyer@example.com", total: 44m, customer: customer);
+        invoice.InvoiceNumber = "INV-15002";
+        builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Processing);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // Service accepts leading '#' and case-insensitive order number + email
+        var (found, token, url) = await _orderStatusLookupService.LookupOrderAsync("  #inv-15002 ", "  BUYER@example.com ");
+        found.ShouldNotBeNull();
+        found!.InvoiceId.ShouldBe(invoice.Id);
+        token.ShouldNotBeNullOrWhiteSpace();
+        url.ShouldNotBeNullOrWhiteSpace();
+
+        // Wrong email vs unknown order return identical null results
+        var wrongEmail = await _orderStatusLookupService.LookupOrderAsync("INV-15002", "other@example.com");
+        var unknownOrder = await _orderStatusLookupService.LookupOrderAsync("INV-99999", "buyer@example.com");
+        wrongEmail.Order.ShouldBeNull();
+        unknownOrder.Order.ShouldBeNull();
+
+        // Controller: zero existence oracle + PRG redirect + EnableCheckout=false 404 + rate limiting
+        var settingsMock = new Mock<IMerchelloStoreSettingsService>();
+        settingsMock
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings());
+
+        var controller = new OrderStatusController(
+            _orderStatusLookupService,
+            settingsMock.Object,
+            new AtomicRateLimiter(),
+            NullLogger<OrderStatusController>.Instance,
+            Options.Create(new MerchelloSettings { EnableCheckout = true }))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.HttpContext.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.70");
+
+        var wrongEmailView = (await controller.LookupSubmit("INV-15002", "wrong@example.com"))
+            .ShouldBeOfType<ViewResult>().Model.ShouldBeOfType<OrderLookupViewModel>();
+        var unknownOrderView = (await controller.LookupSubmit("INV-99999", "buyer@example.com"))
+            .ShouldBeOfType<ViewResult>().Model.ShouldBeOfType<OrderLookupViewModel>();
+
+        wrongEmailView.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        wrongEmailView.ErrorMessage.ShouldBe(unknownOrderView.ErrorMessage);
+        controller.Response.Headers["Cache-Control"].ToString().ShouldContain("no-store");
+        controller.Response.Headers["Referrer-Policy"].ToString().ShouldBe("no-referrer");
+        controller.Response.Headers["X-Robots-Tag"].ToString().ShouldContain("noindex");
+
+        // Valid match -> PRG redirect to signed order-status URL
+        var successResult = await controller.LookupSubmit("#INV-15002", "buyer@example.com");
+        var redirect = successResult.ShouldBeOfType<RedirectResult>();
+        redirect.Url.ShouldContain("/checkout/order-status/v1.");
+
+        // Rate limiting triggers 429 after 5 attempts on the same order
+        for (var i = 0; i < 4; i++)
+        {
+            await controller.LookupSubmit("INV-15002", "wrong@example.com");
+        }
+
+        var rateLimited = (await controller.LookupSubmit("INV-15002", "wrong@example.com"))
+            .ShouldBeOfType<ViewResult>().Model.ShouldBeOfType<OrderLookupViewModel>();
+        rateLimited.IsRateLimited.ShouldBeTrue();
+        controller.Response.StatusCode.ShouldBe(StatusCodes.Status429TooManyRequests);
+
+        // EnableCheckout = false -> returns 404 NotFound
+        var disabledController = new OrderStatusController(
+            _orderStatusLookupService,
+            settingsMock.Object,
+            new AtomicRateLimiter(),
+            NullLogger<OrderStatusController>.Instance,
+            Options.Create(new MerchelloSettings { EnableCheckout = false }))
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        (await disabledController.LookupForm()).ShouldBeOfType<NotFoundResult>();
+        (await disabledController.Status(token!)).ShouldBeOfType<NotFoundResult>();
+    }
+
+    [Fact]
+    public async Task OrderStatusEmailEnrichmentHandler_AndEmailTokenResolver_PopulatePersistentOrderStatusUrl()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer(email: "emailtest@example.com");
+        var warehouse = builder.CreateWarehouse("Email Hub", "GB");
+        var shippingOption = builder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var invoice = builder.CreateInvoice(customerEmail: "emailtest@example.com", total: 50m, customer: customer);
+        invoice.InvoiceNumber = "INV-15003";
+        var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.ReadyToFulfill);
+        order.Invoice = invoice;
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Merchello = new MerchelloSettings
+                {
+                    Store = new StoreSettings { WebsiteUrl = "https://shop.example.com" }
+                }
+            });
+
+        var handler = new OrderStatusEmailEnrichmentHandler(
+            _orderStatusLookupService,
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            storeSettingsMock.Object,
+            _fixture.GetService<IStoreContext>(),
+            NullLogger<OrderStatusEmailEnrichmentHandler>.Instance);
+
+        var notification = new OrderCreatedNotification(order);
+        await handler.HandleAsync(notification, CancellationToken.None);
+
+        notification.State.TryGetValue(Constants.NotificationStateKeys.OrderStatusUrl, out var enrichedObj).ShouldBeTrue();
+        var enrichedUrl = enrichedObj as string;
+        enrichedUrl.ShouldNotBeNullOrWhiteSpace();
+        enrichedUrl!.ShouldStartWith("https://shop.example.com/checkout/order-status/v1.");
+
+        // Token resolver resolves {{orderStatusUrl}} and {{notification.orderStatusUrl}}
+        var tokenResolver = _fixture.GetService<IEmailTokenResolver>();
+        var emailModel = new EmailModel<OrderCreatedNotification>
+        {
+            Notification = notification,
+            Store = new EmailStoreContext { WebsiteUrl = "https://shop.example.com" },
+            Configuration = new EmailConfiguration()
+        };
+
+        tokenResolver.ResolveTokens("Track here: {{orderStatusUrl}}", emailModel)
+            .ShouldBe($"Track here: {enrichedUrl}");
+        tokenResolver.ResolveTokens("Alt: {{notification.orderStatusUrl}}", emailModel)
+            .ShouldBe($"Alt: {enrichedUrl}");
+
+        // Fallback when notification state has no OrderStatusUrl points to /checkout/order-lookup (never broken /account)
+        var unenrichedNotification = new OrderCreatedNotification(order);
+        var fallbackModel = new EmailModel<OrderCreatedNotification>
+        {
+            Notification = unenrichedNotification,
+            Store = new EmailStoreContext { WebsiteUrl = "https://shop.example.com" },
+            Configuration = new EmailConfiguration()
+        };
+        tokenResolver.ResolveTokens("{{orderStatusUrl}}", fallbackModel)
+            .ShouldBe("https://shop.example.com/checkout/order-lookup");
+    }
+}

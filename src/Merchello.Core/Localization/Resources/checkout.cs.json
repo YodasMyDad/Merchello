@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Zásady vracení peněz",
   "checkout.saveOrderNotesError": "Nepodařilo se uložit poznámky k objednávce.",
   "checkout.shippingPolicy": "Zásady dopravy",
-  "checkout.thisOrderIsAGift": "Tato objednávka je dárek"
+  "checkout.thisOrderIsAGift": "Tato objednávka je dárek",
+  "checkout.deliveryMethod": "Způsob doručení",
+  "checkout.shipToAddress": "Doručení na adresu",
+  "checkout.pickUpInStore": "Vyzvednout na prodejně",
+  "checkout.pickupLocation": "Místo vyzvednutí",
+  "checkout.updating": "Aktualizace...",
+  "checkout.pickupFree": "Zdarma",
+  "checkout.pickupUnavailable": "Vyprodáno",
+  "checkout.pickupWaitForEmail": "Jakmile bude vaše objednávka připravena k vyzvednutí, pošleme vám e-mail.",
+  "checkout.haveGiftCardPin": "Máte PIN dárkové karty?",
+  "checkout.hideGiftCardPin": "Skrýt PIN dárkové karty",
+  "checkout.pickupModeSelected": "Vybrán osobní odběr. Součty objednávky byly aktualizovány.",
+  "checkout.shipModeSelected": "Vybráno doručení na adresu. Součty objednávky byly aktualizovány.",
+  "checkout.promoCodeInvalid": "Neplatný nebo nepoužitelný slevový kód či kód dárkové karty."
 }

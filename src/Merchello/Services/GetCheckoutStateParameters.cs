@@ -40,6 +40,11 @@ public class GetCheckoutStateParameters
     public List<ShippingGroupDto>? PrecomputedShippingGroups { get; set; }
 
     /// <summary>
+    /// Optional precomputed Click &amp; Collect pickup locations from page initialization.
+    /// </summary>
+    public List<CheckoutShippingOptionDto>? PrecomputedPickupLocations { get; set; }
+
+    /// <summary>
     /// Optional precomputed express checkout config from page initialization.
     /// </summary>
     public ExpressCheckoutConfigDto? PrecomputedExpressConfig { get; set; }

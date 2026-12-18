@@ -346,7 +346,14 @@
     "yes": "예",
     "yesterdayAt": "어제 %0%",
     "discard": "버리기",
-    "errorOccurred": "오류가 발생했습니다."
+    "errorOccurred": "오류가 발생했습니다.",
+    "sunday": "일요일",
+    "monday": "월요일",
+    "tuesday": "화요일",
+    "wednesday": "수요일",
+    "thursday": "목요일",
+    "friday": "금요일",
+    "saturday": "토요일"
   },
   "merchelloStatus": {
     "paid": "결제 완료",
@@ -410,6 +417,8 @@
     "untracked": "미추적",
     "awaitingStock": "입고 대기 중",
     "backordered": "예약 주문됨",
-    "backorderOpen": "예약 주문 가능"
+    "backorderOpen": "예약 주문 가능",
+    "readyForPickup": "픽업 준비 완료",
+    "pickedUp": "픽업 완료"
   }
 }

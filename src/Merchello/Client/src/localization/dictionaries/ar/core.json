@@ -346,7 +346,14 @@
     "yes": "نعم",
     "yesterdayAt": "أمس الساعة %0%",
     "discard": "تجاهل",
-    "errorOccurred": "حدث خطأ."
+    "errorOccurred": "حدث خطأ.",
+    "sunday": "الأحد",
+    "monday": "الاثنين",
+    "tuesday": "الثلاثاء",
+    "wednesday": "الأربعاء",
+    "thursday": "الخميس",
+    "friday": "الجمعة",
+    "saturday": "السبت"
   },
   "merchelloStatus": {
     "paid": "مدفوع",
@@ -410,6 +417,8 @@
     "untracked": "غير متتبع",
     "awaitingStock": "بانتظار المخزون",
     "backordered": "طلب مسبق",
-    "backorderOpen": "الطلب المسبق متاح"
+    "backorderOpen": "الطلب المسبق متاح",
+    "readyForPickup": "جاهز للاستلام",
+    "pickedUp": "تم الاستلام"
   }
 }

@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Política de reembolso",
   "checkout.saveOrderNotesError": "Não foi possível guardar as notas da encomenda.",
   "checkout.shippingPolicy": "Política de envio",
-  "checkout.thisOrderIsAGift": "Esta encomenda é uma oferta"
+  "checkout.thisOrderIsAGift": "Esta encomenda é uma oferta",
+  "checkout.deliveryMethod": "Método de entrega",
+  "checkout.shipToAddress": "Envio",
+  "checkout.pickUpInStore": "Levantar na loja",
+  "checkout.pickupLocation": "Local de levantamento",
+  "checkout.updating": "A atualizar...",
+  "checkout.pickupFree": "Grátis",
+  "checkout.pickupUnavailable": "Esgotado",
+  "checkout.pickupWaitForEmail": "Enviaremos um e-mail assim que a sua encomenda estiver pronta para levantamento.",
+  "checkout.haveGiftCardPin": "Tem um PIN de cartão-presente?",
+  "checkout.hideGiftCardPin": "Ocultar PIN do cartão-presente",
+  "checkout.pickupModeSelected": "Levantamento local selecionado. Totais da encomenda atualizados.",
+  "checkout.shipModeSelected": "Entrega por envio selecionada. Totais da encomenda atualizados.",
+  "checkout.promoCodeInvalid": "Código de desconto ou de cartão-presente inválido ou inaplicável."
 }

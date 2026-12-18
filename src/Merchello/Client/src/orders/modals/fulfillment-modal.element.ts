@@ -36,6 +36,7 @@ interface OrderTrackingInfo {
   trackingNumber: string;
   trackingUrl: string;
   markAsShipped: boolean;
+  markAsReadyForPickup: boolean;
 }
 
 @customElement("merchello-fulfillment-modal")
@@ -122,6 +123,7 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
             trackingNumber: "",
             trackingUrl: "",
             markAsShipped: false,
+            markAsReadyForPickup: Boolean(order.isLocalPickup),
           });
           newExpanded.add(order.orderId);
 
@@ -349,13 +351,18 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
         lineItems[lineItemId] = clamped;
       }
 
-      const request: CreateShipmentDto = {
-        lineItems,
-        carrier: trackingInfo?.carrier.trim() || undefined,
-        trackingNumber: trackingInfo?.trackingNumber.trim() || undefined,
-        trackingUrl: trackingInfo?.trackingUrl.trim() || undefined,
-        markAsShipped: trackingInfo?.markAsShipped ?? false,
-      };
+      const request: CreateShipmentDto = order.isLocalPickup
+        ? {
+            lineItems,
+            markAsReadyForPickup: trackingInfo?.markAsReadyForPickup ?? true,
+          }
+        : {
+            lineItems,
+            carrier: trackingInfo?.carrier.trim() || undefined,
+            trackingNumber: trackingInfo?.trackingNumber.trim() || undefined,
+            trackingUrl: trackingInfo?.trackingUrl.trim() || undefined,
+            markAsShipped: trackingInfo?.markAsShipped ?? false,
+          };
 
       const { error } = await MerchelloApi.createShipment(order.orderId, request);
 
@@ -598,7 +605,38 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                 </div>
 
                 ${selectedCount > 0
-                  ? html`
+                  ? order.isLocalPickup
+                    ? html`
+                        <div class="tracking-section">
+                          <h4>${localizeTerm(this, "merchelloOrders_localPickupHeading", "Click & Collect (Local Pickup)")}</h4>
+                          ${order.pickupAddressSummary
+                            ? html`<p class="pickup-summary-note">${order.pickupAddressSummary}</p>`
+                            : nothing}
+                          <div class="ship-now-option">
+                            <uui-checkbox
+                              label=${localizeTerm(
+                                this,
+                                "merchelloOrders_markAsReadyForPickupImmediately",
+                                "Mark as ready for pickup immediately (notifies customer)",
+                              )}
+                              ?checked=${trackingInfo?.markAsReadyForPickup ?? true}
+                              @change=${(e: Event) =>
+                                this._updateOrderTracking(
+                                  order.orderId,
+                                  "markAsReadyForPickup",
+                                  (e.target as HTMLInputElement).checked,
+                                )}
+                            >
+                              ${localizeTerm(
+                                this,
+                                "merchelloOrders_markAsReadyForPickupImmediately",
+                                "Mark as ready for pickup immediately (notifies customer)",
+                              )}
+                            </uui-checkbox>
+                          </div>
+                        </div>
+                      `
+                    : html`
                       <div class="tracking-section">
                         <h4>${localizeTerm(this, "merchelloOrders_trackingInfoOptionalHeading", "Tracking Information (optional)")}</h4>
                         <div class="tracking-fields">

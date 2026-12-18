@@ -148,6 +148,16 @@ public class CheckoutSession
     public string? GiftMessage { get; set; }
 
     /// <summary>
+    /// Active fulfillment mode for checkout ("ship" or "pickup"). Defaults to "ship".
+    /// </summary>
+    public string FulfillmentMode { get; set; } = "ship";
+
+    /// <summary>
+    /// Selected pickup warehouse ID when <see cref="FulfillmentMode"/> is "pickup".
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
+    /// <summary>
     /// Sums applied gift card amounts in the session, optionally excluding a specific card ID.
     /// </summary>
     public decimal GetAppliedGiftCardsTotal(Guid? excludeGiftCardId = null) =>

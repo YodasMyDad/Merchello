@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Chính sách hoàn tiền",
   "checkout.saveOrderNotesError": "Không thể lưu ghi chú đơn hàng.",
   "checkout.shippingPolicy": "Chính sách vận chuyển",
-  "checkout.thisOrderIsAGift": "Đơn hàng này là quà tặng"
+  "checkout.thisOrderIsAGift": "Đơn hàng này là quà tặng",
+  "checkout.deliveryMethod": "Phương thức giao hàng",
+  "checkout.shipToAddress": "Giao hàng",
+  "checkout.pickUpInStore": "Nhận tại cửa hàng",
+  "checkout.pickupLocation": "Địa điểm nhận hàng",
+  "checkout.updating": "Đang cập nhật...",
+  "checkout.pickupFree": "Miễn phí",
+  "checkout.pickupUnavailable": "Hết hàng",
+  "checkout.pickupWaitForEmail": "Chúng tôi sẽ gửi email cho bạn ngay khi đơn hàng sẵn sàng để nhận.",
+  "checkout.haveGiftCardPin": "Bạn có mã PIN thẻ quà tặng?",
+  "checkout.hideGiftCardPin": "Ẩn mã PIN thẻ quà tặng",
+  "checkout.pickupModeSelected": "Đã chọn nhận tại cửa hàng. Tổng đơn hàng đã được cập nhật.",
+  "checkout.shipModeSelected": "Đã chọn giao hàng. Tổng đơn hàng đã được cập nhật.",
+  "checkout.promoCodeInvalid": "Mã giảm giá hoặc thẻ quà tặng không hợp lệ hoặc không áp dụng được."
 }

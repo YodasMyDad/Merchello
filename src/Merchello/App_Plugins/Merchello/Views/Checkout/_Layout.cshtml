@@ -61,7 +61,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>@(store.Name ?? T("checkout.title", "Checkout")) - @T($"checkout.step.{Model.Step}", Model.Step.ToString())</title>
+    <title>@(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.title", "Checkout")) - @T($"checkout.step.{Model.Step}", Model.Step.ToString())</title>
 
     @if (!string.IsNullOrWhiteSpace(Model.StoreKey))
     {

@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "환불 정책",
   "checkout.saveOrderNotesError": "주문 메모를 저장할 수 없습니다.",
   "checkout.shippingPolicy": "배송 정책",
-  "checkout.thisOrderIsAGift": "이 주문은 선물입니다"
+  "checkout.thisOrderIsAGift": "이 주문은 선물입니다",
+  "checkout.deliveryMethod": "배송 방법",
+  "checkout.shipToAddress": "배송",
+  "checkout.pickUpInStore": "매장에서 픽업",
+  "checkout.pickupLocation": "픽업 장소",
+  "checkout.updating": "업데이트 중...",
+  "checkout.pickupFree": "무료",
+  "checkout.pickupUnavailable": "품절",
+  "checkout.pickupWaitForEmail": "주문이 픽업 준비가 완료되는 대로 이메일을 보내드리겠습니다.",
+  "checkout.haveGiftCardPin": "기프트 카드 PIN이 있으신가요?",
+  "checkout.hideGiftCardPin": "기프트 카드 PIN 숨기기",
+  "checkout.pickupModeSelected": "매장 픽업이 선택되었습니다. 주문 합계가 업데이트되었습니다.",
+  "checkout.shipModeSelected": "배송이 선택되었습니다. 주문 합계가 업데이트되었습니다.",
+  "checkout.promoCodeInvalid": "유효하지 않거나 적용할 수 없는 할인 또는 기프트 카드 코드입니다."
 }

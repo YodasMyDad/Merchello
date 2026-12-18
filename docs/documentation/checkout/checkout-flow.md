@@ -77,7 +77,10 @@ When `EnableCheckout` is `true` (default), `CheckoutContentFinder` runs after Um
 |-----|------|------|
 | `/checkout`, `/checkout/information`, `/checkout/shipping`, `/checkout/payment` | `Information`, `Shipping`, `Payment` | `SinglePage.cshtml` |
 | `/checkout/post-purchase/{invoiceId}` *(or `/checkout/postpurchase/{invoiceId}`)* | `PostPurchase` | `PostPurchase.cshtml` |
-| `/checkout/confirmation/{invoiceId}` | `Confirmation` | `Confirmation.cshtml` |
+| `/checkout/confirmation/{invoiceId}` | `Confirmation` | `Confirmation.cshtml` (includes persistent bookmarkable `/checkout/order-status/{token}` link) |
+| `/checkout/order-status/{token}` | Guest Order Status (`OrderStatusController`; HMAC-signed persistent URL; `404` when `EnableCheckout: false`) | `OrderStatus.cshtml` |
+| `/checkout/order-lookup` | Guest Order Lookup (`OrderStatusController`; rate-limited Order # + Email form; `404` when `EnableCheckout: false`) | `OrderLookup.cshtml` |
+| `/discount/{code}` *(or `?discount=CODE`)* | Shareable Discount Link (`DiscountLinkController` & `DiscountLinkMiddleware`; persists signed pending cookie and redirects safely) | Redirects to safe local path |
 | `/checkout/return` | `PaymentReturn` | `Return.cshtml` |
 | `/checkout/cancel` | `PaymentCancelled` | `Cancel.cshtml` |
 | `/checkout/recover/{token}` | Abandoned-cart restore | Redirects to `/checkout/information` |
@@ -108,7 +111,8 @@ Sources: [CheckoutSession.cs](https://github.com/YodasMyDad/Merchello/blob/main/
 | `BasketId` | `Guid` | Basket owning this checkout session |
 | `BillingAddress`, `ShippingAddress` | `Address` | Captured checkout addresses |
 | `ShippingSameAsBilling` | `bool` | Defaults to **`true`**; whether shipping mirrors billing |
-| `SelectedShippingOptions` | `Dictionary<Guid, string>` | GroupId (or WarehouseId) → selection key (`so:{guid}` or `dyn:{provider}:{serviceCode}`) |
+| `SelectedShippingOptions` | `Dictionary<Guid, string>` | GroupId (or WarehouseId) → selection key (`so:{guid}`, `dyn:{provider}:{serviceCode}`, or `pickup:{warehouseId}`) |
+| `FulfillmentMode`, `SelectedPickupWarehouseId` | `string` / `Guid?` | `"ship"` (default) or `"pickup"` for Click & Collect local pickup and selected pickup warehouse |
 | `QuotedShippingCosts` | `Dictionary<Guid, QuotedShippingCost>` | GroupId → server-recorded quote (`Cost`, `QuotedAt`, `SelectionKey`, `BasketFingerprint`, `RatesIncludeTax`) |
 | `SelectedDeliveryDates` | `Dictionary<Guid, DateTime>` | Optional per-group requested delivery dates |
 | `CurrentStep` | `CheckoutStep` | Current progress (default `CheckoutStep.Information`) |

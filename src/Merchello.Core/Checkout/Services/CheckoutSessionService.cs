@@ -132,11 +132,33 @@ public class CheckoutSessionService(
 
         // Determine new shipping address (always clone to prevent EF Core owned-entity reference sharing)
         var newBillingAddress = CloneAddress(parameters.Billing);
-        var newShippingAddress = parameters.SameAsBilling
-            ? CloneAddress(parameters.Billing)
-            : CloneAddress(parameters.Shipping ?? parameters.Billing);
+        var preservePickup = parameters.PreservePickupShippingAddress &&
+            string.Equals(checkoutSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) &&
+            checkoutSession.SelectedPickupWarehouseId.HasValue;
 
-        // If shipping country changed, clear shipping selections and quotes as they may no longer be valid
+        var newShippingAddress = preservePickup
+            ? CloneAddress(checkoutSession.ShippingAddress)
+            : parameters.SameAsBilling
+                ? CloneAddress(parameters.Billing)
+                : CloneAddress(parameters.Shipping ?? parameters.Billing);
+
+        if (preservePickup)
+        {
+            if (!string.IsNullOrWhiteSpace(newBillingAddress.Name))
+            {
+                newShippingAddress.Name = newBillingAddress.Name;
+            }
+            if (!string.IsNullOrWhiteSpace(newBillingAddress.Email))
+            {
+                newShippingAddress.Email = newBillingAddress.Email;
+            }
+            if (!string.IsNullOrWhiteSpace(newBillingAddress.Phone))
+            {
+                newShippingAddress.Phone = newBillingAddress.Phone;
+            }
+        }
+
+        // If shipping country changed (outside preserved pickup), clear shipping selections and quotes as they may no longer be valid
         var oldShippingCountry = checkoutSession.ShippingAddress.CountryCode;
         var newShippingCountry = newShippingAddress.CountryCode;
         var oldShippingRegion = checkoutSession.ShippingAddress.CountyState?.RegionCode;
@@ -144,9 +166,10 @@ public class CheckoutSessionService(
         var oldShippingPostal = checkoutSession.ShippingAddress.PostalCode;
         var newShippingPostal = newShippingAddress.PostalCode;
 
-        if (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase))
+        if (!preservePickup &&
+            (!string.Equals(oldShippingCountry, newShippingCountry, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(oldShippingRegion, newShippingRegion, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(oldShippingPostal, newShippingPostal, StringComparison.OrdinalIgnoreCase)))
         {
             checkoutSession.SelectedShippingOptions.Clear();
             checkoutSession.SelectedDeliveryDates.Clear();
@@ -155,7 +178,7 @@ public class CheckoutSessionService(
 
         checkoutSession.BillingAddress = newBillingAddress;
         checkoutSession.ShippingAddress = newShippingAddress;
-        checkoutSession.ShippingSameAsBilling = parameters.SameAsBilling;
+        checkoutSession.ShippingSameAsBilling = preservePickup ? false : parameters.SameAsBilling;
         if (!parameters.PreserveExistingMarketingPreference)
         {
             checkoutSession.AcceptsMarketing = parameters.AcceptsMarketing;
@@ -378,6 +401,8 @@ public class CheckoutSessionService(
                     DeliveryInstructions = state.DeliveryInstructions,
                     IsGift = state.IsGift,
                     GiftMessage = state.GiftMessage,
+                    FulfillmentMode = string.Equals(state.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ? "pickup" : "ship",
+                    SelectedPickupWarehouseId = state.SelectedPickupWarehouseId,
                     SelectedShippingOptions = new Dictionary<Guid, string>(state.SelectedShippingOptions),
                     SelectedDeliveryDates = new Dictionary<Guid, DateTime>(state.SelectedDeliveryDates),
                     QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(state.QuotedShippingCosts),
@@ -441,6 +466,8 @@ public class CheckoutSessionService(
         state.DeliveryInstructions = checkoutSession.DeliveryInstructions;
         state.IsGift = checkoutSession.IsGift;
         state.GiftMessage = checkoutSession.GiftMessage;
+        state.FulfillmentMode = checkoutSession.FulfillmentMode;
+        state.SelectedPickupWarehouseId = checkoutSession.SelectedPickupWarehouseId;
         state.SelectedShippingOptions = new Dictionary<Guid, string>(checkoutSession.SelectedShippingOptions);
         state.SelectedDeliveryDates = new Dictionary<Guid, DateTime>(checkoutSession.SelectedDeliveryDates);
         state.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(checkoutSession.QuotedShippingCosts);
@@ -522,6 +549,8 @@ public class CheckoutSessionService(
         DeliveryInstructions = source.DeliveryInstructions,
         IsGift = source.IsGift,
         GiftMessage = source.GiftMessage,
+        FulfillmentMode = source.FulfillmentMode,
+        SelectedPickupWarehouseId = source.SelectedPickupWarehouseId,
         AppliedGiftCards = source.AppliedGiftCards.Select(g => new AppliedGiftCardSessionItem
         {
             GiftCardId = g.GiftCardId,
@@ -585,6 +614,47 @@ public class CheckoutSessionService(
         session.DeliveryInstructions = string.IsNullOrWhiteSpace(deliveryInstructions) ? null : deliveryInstructions.Trim();
         session.IsGift = isGift;
         session.GiftMessage = isGift && !string.IsNullOrWhiteSpace(giftMessage) ? giftMessage.Trim() : null;
+        await SaveSessionAsync(basketId, session, ct);
+    }
+
+    public async Task SaveFulfillmentModeAsync(
+        Guid basketId,
+        string fulfillmentMode,
+        Guid? pickupWarehouseId,
+        Address? effectiveShippingAddress = null,
+        CancellationToken ct = default)
+    {
+        var session = await GetSessionAsync(basketId, ct);
+        var normalizedMode = string.Equals(fulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase)
+            ? "pickup"
+            : "ship";
+        var normalizedWarehouseId = normalizedMode == "pickup" && pickupWarehouseId.HasValue && pickupWarehouseId.Value != Guid.Empty
+            ? pickupWarehouseId
+            : null;
+
+        var modeChanged = !string.Equals(session.FulfillmentMode, normalizedMode, StringComparison.OrdinalIgnoreCase) ||
+            session.SelectedPickupWarehouseId != normalizedWarehouseId;
+
+        session.FulfillmentMode = normalizedMode;
+        session.SelectedPickupWarehouseId = normalizedWarehouseId;
+
+        if (normalizedMode == "pickup")
+        {
+            session.ShippingSameAsBilling = false;
+        }
+
+        if (effectiveShippingAddress != null)
+        {
+            session.ShippingAddress = CloneAddress(effectiveShippingAddress);
+        }
+
+        if (modeChanged)
+        {
+            session.SelectedShippingOptions.Clear();
+            session.SelectedDeliveryDates.Clear();
+            session.QuotedShippingCosts.Clear();
+        }
+
         await SaveSessionAsync(basketId, session, ct);
     }
 }

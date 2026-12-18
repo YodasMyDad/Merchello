@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "İade Politikası",
   "checkout.saveOrderNotesError": "Sipariş notları kaydedilemedi.",
   "checkout.shippingPolicy": "Kargo Politikası",
-  "checkout.thisOrderIsAGift": "Bu sipariş bir hediyedir"
+  "checkout.thisOrderIsAGift": "Bu sipariş bir hediyedir",
+  "checkout.deliveryMethod": "Teslimat yöntemi",
+  "checkout.shipToAddress": "Kargo",
+  "checkout.pickUpInStore": "Mağazadan teslim al",
+  "checkout.pickupLocation": "Teslim alma konumu",
+  "checkout.updating": "Güncelleniyor...",
+  "checkout.pickupFree": "Ücretsiz",
+  "checkout.pickupUnavailable": "Stokta yok",
+  "checkout.pickupWaitForEmail": "Siparişiniz teslim alınmaya hazır olur olmaz size bir e-posta göndereceğiz.",
+  "checkout.haveGiftCardPin": "Hediye kartı PIN kodunuz var mı?",
+  "checkout.hideGiftCardPin": "Hediye kartı PIN kodunu gizle",
+  "checkout.pickupModeSelected": "Mağazadan teslim seçildi. Sipariş toplamları güncellendi.",
+  "checkout.shipModeSelected": "Kargo teslimatı seçildi. Sipariş toplamları güncellendi.",
+  "checkout.promoCodeInvalid": "Geçersiz veya uygulanamayan indirim ya da hediye kartı kodu."
 }

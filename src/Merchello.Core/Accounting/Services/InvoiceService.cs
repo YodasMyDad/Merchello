@@ -506,7 +506,9 @@ public class InvoiceService(
                     Basket = basket,
                     ShippingAddress = checkoutSession.ShippingAddress,
                     SelectedShippingOptions = checkoutSession.SelectedShippingOptions,
-                    ReleasableReservations = releasableReservations
+                    ReleasableReservations = releasableReservations,
+                    FulfillmentMode = checkoutSession.FulfillmentMode,
+                    SelectedPickupWarehouseId = checkoutSession.SelectedPickupWarehouseId
                 },
                 cancellationToken)
             : new ShippingSelectionResult
@@ -1083,8 +1085,16 @@ public class InvoiceService(
                 // Determine which shipping option was selected for this group (uses same auto-select fallback as pre-discount calculation)
                 var selectionKey = ResolveShippingSelectionKey(group, checkoutSession);
 
-                // Parse the SelectionKey to determine if flat-rate or dynamic
-                if (!Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out var shippingOptionId, out var providerKey, out var serviceCode))
+                var isLocalPickupSelection = Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(
+                    selectionKey,
+                    out var pickupWarehouseId);
+
+                Guid? shippingOptionId = null;
+                string? providerKey = null;
+                string? serviceCode = null;
+
+                if (!isLocalPickupSelection &&
+                    !Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out shippingOptionId, out providerKey, out serviceCode))
                 {
                     logger.LogWarning(
                         "No shipping options available for warehouse group {GroupId} (Warehouse: {WarehouseId})",
@@ -1108,6 +1118,7 @@ public class InvoiceService(
                 // Variables for order creation
                 decimal baseShippingCost;
                 Guid orderShippingOptionId;
+                var orderFulfillmentType = ShipmentType.Parcel;
                 string? orderProviderKey = null;
                 string? orderServiceCode = null;
                 string? orderServiceName = null;
@@ -1115,7 +1126,64 @@ public class InvoiceService(
                 DateTime? quotedAt = null;
                 bool? isDeliveryDateGuaranteed = null;
 
-                if (shippingOptionId.HasValue)
+                if (isLocalPickupSelection)
+                {
+                    var matchedPickupOption = group.AvailableShippingOptions.FirstOrDefault(o =>
+                        o.IsLocalPickup &&
+                        o.IsAvailable &&
+                        o.PickupWarehouseId == pickupWarehouseId &&
+                        string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+
+                    var pickupWarehouse = await db.Warehouses
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(w => w.Id == pickupWarehouseId, cancellationToken);
+
+                    if (matchedPickupOption == null || pickupWarehouse == null || !pickupWarehouse.AllowLocalPickup)
+                    {
+                        logger.LogWarning(
+                            "Local pickup warehouse {WarehouseId} is not available for group {GroupId}",
+                            pickupWarehouseId, group.GroupId);
+                        result.AddErrorMessage("Selected pickup location is no longer available. Please choose another location or shipping method.");
+                        return (null, [], []);
+                    }
+
+                    orderFulfillmentType = ShipmentType.LocalPickup;
+                    orderShippingOptionId = Guid.Empty;
+                    orderProviderKey = Constants.Shipping.LocalPickupProviderKey;
+                    orderServiceCode = pickupWarehouseId.ToString("N");
+                    orderServiceName = string.IsNullOrWhiteSpace(pickupWarehouse.Name)
+                        ? "Local Pickup"
+                        : $"Local Pickup — {pickupWarehouse.Name}";
+                    baseShippingCost = 0m;
+                    quotedShippingCost = 0m;
+                    quotedAt = DateTime.UtcNow;
+
+                    // Ensure invoice shipping address reflects the pickup store address while preserving customer contact info
+                    if (pickupWarehouse.Address != null)
+                    {
+                        newInvoice.ShippingAddress = new Address
+                        {
+                            Name = !string.IsNullOrWhiteSpace(checkoutSession.BillingAddress.Name)
+                                ? checkoutSession.BillingAddress.Name
+                                : pickupWarehouse.Name,
+                            Company = pickupWarehouse.Name,
+                            AddressOne = pickupWarehouse.Address.AddressOne,
+                            AddressTwo = pickupWarehouse.Address.AddressTwo,
+                            TownCity = pickupWarehouse.Address.TownCity,
+                            CountyState = new CountyState
+                            {
+                                Name = pickupWarehouse.Address.CountyState?.Name,
+                                RegionCode = pickupWarehouse.Address.CountyState?.RegionCode
+                            },
+                            PostalCode = pickupWarehouse.Address.PostalCode,
+                            Country = pickupWarehouse.Address.Country,
+                            CountryCode = pickupWarehouse.Address.CountryCode,
+                            Email = checkoutSession.BillingAddress.Email ?? newInvoice.ShippingAddress.Email,
+                            Phone = checkoutSession.BillingAddress.Phone ?? pickupWarehouse.Address.Phone
+                        };
+                    }
+                }
+                else if (shippingOptionId.HasValue)
                 {
                     // Flat-rate ShippingOption selection
                     if (!shippingOptions.TryGetValue(shippingOptionId.Value, out var shippingOption))
@@ -1256,9 +1324,10 @@ public class InvoiceService(
 
                 var order = orderFactory.Create(
                     newInvoice.Id,
-                    group.WarehouseId,
+                    isLocalPickupSelection ? pickupWarehouseId : group.WarehouseId,
                     orderShippingOptionId,
                     totalShippingCost);
+                order.FulfillmentType = orderFulfillmentType;
                 order.CustomPropertiesJson = basket.CustomPropertiesJson;
                 order.ProtectedExtendedDataJson = basket.ProtectedExtendedDataJson;
 
@@ -2865,7 +2934,8 @@ public class InvoiceService(
 
         // If we have a valid selection key, return it
         if (!string.IsNullOrEmpty(selectionKey) &&
-            Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out _, out _, out _))
+            (Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(selectionKey, out _) ||
+             Shipping.Extensions.SelectionKeyExtensions.TryParse(selectionKey, out _, out _, out _)))
         {
             return selectionKey;
         }
@@ -2878,7 +2948,8 @@ public class InvoiceService(
             .FirstOrDefault();
 
         if (autoSelected != null &&
-            Shipping.Extensions.SelectionKeyExtensions.TryParse(autoSelected, out _, out _, out _))
+            (Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(autoSelected, out _) ||
+             Shipping.Extensions.SelectionKeyExtensions.TryParse(autoSelected, out _, out _, out _)))
         {
             logger.LogInformation(
                 "Auto-selected shipping {SelectionKey} for warehouse group {GroupId} (Warehouse: {WarehouseId}) - original selection was missing or invalid",

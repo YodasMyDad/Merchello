@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Återbetalningspolicy",
   "checkout.saveOrderNotesError": "Kunde inte spara ordernoteringar.",
   "checkout.shippingPolicy": "Fraktpolicy",
-  "checkout.thisOrderIsAGift": "Denna order är en gåva"
+  "checkout.thisOrderIsAGift": "Denna order är en gåva",
+  "checkout.deliveryMethod": "Leveranssätt",
+  "checkout.shipToAddress": "Skicka",
+  "checkout.pickUpInStore": "Hämta i butik",
+  "checkout.pickupLocation": "Upphämtningsplats",
+  "checkout.updating": "Uppdaterar...",
+  "checkout.pickupFree": "Gratis",
+  "checkout.pickupUnavailable": "Slut i lager",
+  "checkout.pickupWaitForEmail": "Vi skickar ett e-postmeddelande så snart din beställning är klar för upphämtning.",
+  "checkout.haveGiftCardPin": "Har du en PIN-kod för presentkort?",
+  "checkout.hideGiftCardPin": "Dölj PIN-kod för presentkort",
+  "checkout.pickupModeSelected": "Upphämtning i butik vald. Ordersummor har uppdaterats.",
+  "checkout.shipModeSelected": "Leverans vald. Ordersummor har uppdaterats.",
+  "checkout.promoCodeInvalid": "Ogiltig eller ej tillämplig rabatt- eller presentkortskod."
 }

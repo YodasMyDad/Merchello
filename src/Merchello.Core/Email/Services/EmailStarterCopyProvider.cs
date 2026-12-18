@@ -17,8 +17,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Order #{{order.invoice.invoiceNumber}} Confirmed",
                 BodyContent = "<p>Hi {{order.invoice.billingAddress.name | there}},</p><p>Thank you for your order! We have received it and will begin preparing your items shortly. You will receive another email as soon as your order ships.</p>",
-                CtaLabelExpression = "View Your Order",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "If you have any questions about your order, simply reply to this email or contact {{store.email}}.",
                 IncludeOrderSummary = true
             },
@@ -27,8 +27,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Order #{{invoice.invoiceNumber}} Confirmed",
                 BodyContent = "<p>Hi {{invoice.billingAddress.name | there}},</p><p>Thank you for your order! We have received it and will begin preparing your items shortly. You will receive another email as soon as your order ships.</p>",
-                CtaLabelExpression = "View Your Order",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "If you have any questions about your order, simply reply to this email or contact {{store.email}}.",
                 IncludeOrderSummary = true
             },
@@ -37,8 +37,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Invoice #{{payment.invoice.invoiceNumber}} Paid",
                 BodyContent = "<p>Hi {{payment.invoice.billingAddress.name | there}},</p><p>Thank you! Your invoice <strong>#{{payment.invoice.invoiceNumber}}</strong> has been paid in full.</p>",
-                CtaLabelExpression = "View Receipt",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "Please keep this confirmation for your records.",
                 IncludeOrderSummary = true
             },
@@ -47,8 +47,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Payment Reminder — Invoice #{{invoice.invoiceNumber}}",
                 BodyContent = "<p>Hi {{invoice.billingAddress.name | there}},</p><p>This is a friendly reminder regarding invoice <strong>#{{invoice.invoiceNumber}}</strong> with a remaining balance due.</p>",
-                CtaLabelExpression = "View Invoice",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "If you have already sent payment, please disregard this notice or contact {{store.email}}.",
                 IncludeOrderSummary = true
             },
@@ -57,8 +57,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Update on Order #{{order.invoice.invoiceNumber}}",
                 BodyContent = "<p>Hi {{order.invoice.billingAddress.name | there}},</p><p>The status of your order has been updated to <strong>{{newStatus}}</strong>.</p>",
-                CtaLabelExpression = "View Order Details",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "Questions about your order? Contact us at {{store.email}}.",
                 IncludeOrderSummary = true
             },
@@ -67,8 +67,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Update on Order #{{order.invoice.invoiceNumber}}",
                 BodyContent = "<p>Hi {{order.invoice.billingAddress.name | there}},</p><p>The stage of your order has been updated to <strong>{{newStatus.name | Updated}}</strong>.</p>",
-                CtaLabelExpression = "View Order Details",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "Questions about your order? Contact us at {{store.email}}.",
                 IncludeOrderSummary = true
             },
@@ -85,8 +85,8 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Payment Received",
                 BodyContent = "<p>Hi {{payment.invoice.billingAddress.name | there}},</p><p>Thank you! We have received your payment for order <strong>#{{payment.invoice.invoiceNumber}}</strong>.</p>",
-                CtaLabelExpression = "View Order Receipt",
-                CtaUrlExpression = "{{store.websiteUrl}}/account",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "Please keep this receipt for your records.",
                 IncludeOrderSummary = true
             },
@@ -113,9 +113,29 @@ public static class EmailStarterCopyProvider
                 Topic = safeTopic,
                 HeadingExpression = "Your Order Has Been Delivered",
                 BodyContent = "<p>Hi {{shipment.address.name | there}},</p><p>Your package for order <strong>#{{shipment.order.invoice.invoiceNumber}}</strong> has been delivered. We hope you love it!</p>",
-                CtaLabelExpression = "Visit {{store.name}}",
-                CtaUrlExpression = "{{store.websiteUrl}}",
+                CtaLabelExpression = "View Order Status",
+                CtaUrlExpression = "{{orderStatusUrl}}",
                 FooterCopyExpression = "If anything isn't quite right with your delivery, please reply to this email.",
+                IncludeOrderSummary = true
+            },
+            Constants.EmailTopics.ShipmentReadyForPickup => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "Your Order Is Ready for Pickup!",
+                BodyContent = "<p>Hi {{shipment.order.invoice.billingAddress.name | there}},</p><p>Great news — your order <strong>#{{shipment.order.invoice.invoiceNumber}}</strong> is packed and ready to collect from <strong>{{shipment.warehouse.name | our store}}</strong>.</p><p>Please bring your order confirmation email when you come to collect your items.</p>",
+                CtaLabelExpression = "View Pickup Details",
+                CtaUrlExpression = "{{orderStatusUrl}}",
+                FooterCopyExpression = "Have questions about collecting your order? Contact us at {{store.email}}.",
+                IncludeOrderSummary = true
+            },
+            Constants.EmailTopics.ShipmentPickedUp => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "Your Order Has Been Picked Up",
+                BodyContent = "<p>Hi {{shipment.order.invoice.billingAddress.name | there}},</p><p>Thank you for collecting your order <strong>#{{shipment.order.invoice.invoiceNumber}}</strong> from <strong>{{shipment.warehouse.name | our store}}</strong>. We hope you enjoy your purchase!</p>",
+                CtaLabelExpression = "View Order Receipt",
+                CtaUrlExpression = "{{orderStatusUrl}}",
+                FooterCopyExpression = "If anything isn't quite right with your order, please reply to this email.",
                 IncludeOrderSummary = true
             },
             Constants.EmailTopics.CustomerCreated => new EmailStarterCopyDto

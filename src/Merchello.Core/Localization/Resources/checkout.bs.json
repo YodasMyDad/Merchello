@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Politika povrata",
   "checkout.saveOrderNotesError": "Nije moguće sačuvati napomene narudžbe.",
   "checkout.shippingPolicy": "Politika dostave",
-  "checkout.thisOrderIsAGift": "Ova narudžba je poklon"
+  "checkout.thisOrderIsAGift": "Ova narudžba je poklon",
+  "checkout.deliveryMethod": "Način dostave",
+  "checkout.shipToAddress": "Dostava",
+  "checkout.pickUpInStore": "Preuzimanje u trgovini",
+  "checkout.pickupLocation": "Lokacija preuzimanja",
+  "checkout.updating": "Ažuriranje...",
+  "checkout.pickupFree": "Besplatno",
+  "checkout.pickupUnavailable": "Nema na zalihi",
+  "checkout.pickupWaitForEmail": "Poslat ćemo vam e-poruku čim vaša narudžba bude spremna za preuzimanje.",
+  "checkout.haveGiftCardPin": "Imate PIN poklon kartice?",
+  "checkout.hideGiftCardPin": "Sakrij PIN poklon kartice",
+  "checkout.pickupModeSelected": "Odabrano je lokalno preuzimanje. Ukupni iznosi narudžbe su ažurirani.",
+  "checkout.shipModeSelected": "Odabrana je dostava. Ukupni iznosi narudžbe su ažurirani.",
+  "checkout.promoCodeInvalid": "Nevažeći ili neprimjenjiv kod za popust ili poklon karticu."
 }

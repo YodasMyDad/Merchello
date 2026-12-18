@@ -1,5 +1,6 @@
 ﻿using Merchello.Core.Accounting.Models;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -23,6 +24,7 @@ public class OrderDbMapping : IEntityTypeConfiguration<Order>
         builder.Property(x => x.WarehouseId).IsRequired();
         builder.Property(x => x.ShippingOptionId).IsRequired();
         builder.Property(x => x.ShippingProviderKey).HasMaxLength(100);
+        builder.Property(x => x.FulfillmentType).HasDefaultValue(ShipmentType.Parcel);
         builder.Property(x => x.ShippingServiceCode).HasMaxLength(100);
         builder.Property(x => x.ShippingServiceName).HasMaxLength(255);
         builder.Property(x => x.ShippingServiceCategory).IsRequired(false);

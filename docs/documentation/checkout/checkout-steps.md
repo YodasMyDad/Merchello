@@ -60,7 +60,7 @@ var valid  = checkoutValidator.IsValidEmail("customer@example.com");
 
 ### Country, Region & Address Lookup Endpoints
 
-Shipping lists are restricted to warehouse service regions; billing lists return all locality catalog entries. Address lookup delegates to `IAddressLookupService` ([Custom Address Lookup Providers](../extending/creating-address-lookup-providers.md)).
+Shipping lists are restricted to warehouse service regions; billing lists return all locality catalog entries. Address lookup delegates to `IAddressLookupService` ([Custom Address Lookup Providers](../extending/creating-address-lookup-providers.md)) and ships with two built-in providers under **Merchello → Providers → Address Lookup**: **Google Places** (`google-places`, global coverage powered by Google Places API (New) with optional language, country allowlist, and street-address restriction) and **getAddress.io** (`getaddress`, UK postcode lookup).
 
 | Method | Endpoint | Rate Limit | Response / Payload |
 |--------|----------|------------|--------------------|
@@ -100,7 +100,14 @@ An empty `ShippingAddress.CountryCode` fails with `"Shipping address must have a
 | **Product opt-out** | Product shipping restrictions (`AllowList`/`ExcludeList`) | `ProductRoot.AllowExternalCarrierShipping = false` skips dynamic options for the whole group |
 
 !!! warning "Selection Key Contract"
-    Never invent custom key formats: `SelectionKeyExtensions.TryParse` parses `so:{guid}` and `dyn:{provider}:{serviceCode}` across validation, order creation, and fulfilment routing.
+    Never invent custom key formats: `SelectionKeyExtensions.TryParse` parses `so:{guid}`, `dyn:{provider}:{serviceCode}`, and `pickup:{warehouseId}` across validation, order creation, and fulfilment routing.
+
+### Click & Collect (Local Pickup)
+
+When at least one warehouse assigned to the active store enables **Allow local pickup** ([Warehouses & Suppliers](../store-configuration/warehouses.md)), checkout automatically displays a **Ship** vs **Pick up in store** delivery toggle:
+
+- **Switch fulfillment mode (`POST /api/merchello/checkout/fulfillment-mode`):** Pass `{ "fulfillmentMode": "pickup", "pickupWarehouseId": "<guid>" }` (or `"ship"`) to switch modes. Pickup mode selects `pickup:{warehouseId}` at `$0` shipping, calculates tax using the pickup warehouse's jurisdiction, hides the shipping address form, courier methods, delivery instructions, and express wallets, and requires the customer's billing address directly.
+- **Order creation & 3PL guard:** Orders created with `pickup:{warehouseId}` record `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`, and the store's pickup address on the invoice, and are automatically excluded from 3PL fulfilment submission (ShipBob / Supplier Direct).
 
 ### Saving Selections, Delivery Dates & Quote Protection
 
@@ -128,6 +135,7 @@ At order creation (`InvoiceService`), `SelectionKeyExtensions.TryParse` writes s
 |---------------|----------------|
 | `so:{guid}` | `ShippingProviderKey = option.ProviderKey` (typically `"flat-rate"`), `ShippingServiceCode` from option |
 | `dyn:{provider}:{serviceCode}` | `ShippingProviderKey = {provider}`, `ShippingServiceCode = {serviceCode}` |
+| `pickup:{warehouseId}` | `Order.FulfillmentType = ShipmentType.LocalPickup`, `ShippingProviderKey = "local-pickup"`, `$0` shipping |
 | *(Digital-only order)* | `ShippingProviderKey = "digital"`, `ShippingServiceCode = "digital"`, `ShippingServiceName = "Digital delivery"` |
 
 Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `QuotedShippingCost`, and `QuotedAt` to drive fulfilment service mapping (`category → default provider method → raw service code`).
@@ -142,8 +150,10 @@ Physical orders also store `ShippingServiceName`, `ShippingServiceCategory`, `Qu
 | **Automatic discounts** | Basket meets rules | Re-evaluated automatically whenever basket, address, or shipping changes |
 | **Google auto-discounts** | Google Shopping promotion cookie | Linked to a specific SKU on add-to-basket (replaces any prior Google auto-discount on that SKU) |
 
-### Discount Endpoints
+### Shareable Discount Links & Unified Promo Input
 
+- **Shareable links:** Share `/discount/{code}` (optionally with `?redirect=/shop`) or append `?discount={code}` to any storefront URL. Merchello stores the code in a Data Protection-signed, store-scoped `HttpOnly` cookie, validates local-only redirects (blocking open redirects), strips `?discount=` via a clean redirect, and automatically applies the code as soon as the shopper's basket qualifies.
+- **Unified checkout promo endpoint (`POST /api/merchello/checkout/promo-code/apply`):** Accepts `{ "code": "...", "pin": null }`, tries discount codes first, and falls back to gift cards when enabled (`appliedType: "discount" | "gift_card"`), honoring the **Hide gift card input when unused** setting in Store Settings.
 - **`POST /api/merchello/checkout/discount/apply`** (`{ "code": "SAVE10" }`):
   - `200 OK` (`ApplyDiscountResponseDto`): `{ "success": true, "message": "Discount applied successfully.", "basket": { ... }, "discountDelta": 5.00, "warnings": [] }` (`discountDelta` is the absolute change in `displayDiscount`, `>= 0`).
   - `400 Bad Request`: invalid/expired code, minimum purchase not met, usage limit reached, or customer ineligible.

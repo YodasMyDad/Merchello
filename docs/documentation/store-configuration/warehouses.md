@@ -34,6 +34,8 @@ Source: [Warehouse.cs](https://github.com/YodasMyDad/Merchello/blob/main/src/Mer
 | `ProviderConfigs` | JSON-stored `WarehouseProviderConfig` list (markups, transit-day overrides, service exclusions for dynamic carriers). |
 | `SupplierId` | Optional owning [supplier](#suppliers). |
 | `FulfilmentProviderConfigurationId` | Optional fulfilment provider override (overrides the supplier's default). |
+| `AllowLocalPickup` | Opt-in Click & Collect (local pickup) flag (defaults to `false`). |
+| `ExpectedReadyTimeLabel`, `PickupInstructions`, `PickupOperatingHours` | Customer-facing preparation estimate (e.g. `"Usually ready in 2 hours"`), pickup instructions, and Mon–Sun collection hours shown in checkout, order status pages, and pickup emails. |
 
 ### Service Regions
 

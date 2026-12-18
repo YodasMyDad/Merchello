@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Polityka zwrotów",
   "checkout.saveOrderNotesError": "Nie udało się zapisać uwag do zamówienia.",
   "checkout.shippingPolicy": "Polityka wysyłki",
-  "checkout.thisOrderIsAGift": "To zamówienie jest prezentem"
+  "checkout.thisOrderIsAGift": "To zamówienie jest prezentem",
+  "checkout.deliveryMethod": "Metoda dostawy",
+  "checkout.shipToAddress": "Wysyłka",
+  "checkout.pickUpInStore": "Odbiór w sklepie",
+  "checkout.pickupLocation": "Punkt odbioru",
+  "checkout.updating": "Aktualizowanie...",
+  "checkout.pickupFree": "Bezpłatnie",
+  "checkout.pickupUnavailable": "Brak w magazynie",
+  "checkout.pickupWaitForEmail": "Wyślemy Ci e-mail, gdy tylko zamówienie będzie gotowe do odbioru.",
+  "checkout.haveGiftCardPin": "Masz kod PIN do karty podarunkowej?",
+  "checkout.hideGiftCardPin": "Ukryj PIN karty podarunkowej",
+  "checkout.pickupModeSelected": "Wybrano odbiór osobisty. Podsumowanie zamówienia zostało zaktualizowane.",
+  "checkout.shipModeSelected": "Wybrano dostawę przesyłką. Podsumowanie zamówienia zostało zaktualizowane.",
+  "checkout.promoCodeInvalid": "Nieprawidłowy lub niemający zastosowania kod rabatowy albo karty podarunkowej."
 }

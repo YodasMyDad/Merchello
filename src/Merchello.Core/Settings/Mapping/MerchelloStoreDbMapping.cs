@@ -103,6 +103,7 @@ public class MerchelloStoreDbMapping : IEntityTypeConfiguration<MerchelloStore>
             .HasDefaultValue(5)
             .ValueGeneratedNever();
         builder.Property(x => x.HeadlessCatalogRequireApiKey).HasDefaultValue(false);
+        builder.Property(x => x.OrderStatusSigningSecret).HasMaxLength(200);
 
         builder.Property(x => x.StoreName)
             .IsRequired()

@@ -177,7 +177,9 @@ public class CheckoutContentFinder(
         if (second.Equals("reset-password", StringComparison.OrdinalIgnoreCase) ||
             second.Equals("draft", StringComparison.OrdinalIgnoreCase) ||
             second.Equals("refund-policy", StringComparison.OrdinalIgnoreCase) ||
-            second.Equals("shipping-policy", StringComparison.OrdinalIgnoreCase))
+            second.Equals("shipping-policy", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("order-status", StringComparison.OrdinalIgnoreCase) ||
+            second.Equals("order-lookup", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

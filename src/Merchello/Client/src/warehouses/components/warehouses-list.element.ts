@@ -202,24 +202,31 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
           <a href=${getWarehouseDetailHref(warehouse.id)} class="warehouse-link">
             <span class="warehouse-name">${warehouseLabel}</span>
             ${warehouse.code ? html`<span class="warehouse-code">${warehouse.code}</span>` : nothing}
+            ${warehouse.allowLocalPickup
+              ? html`<span class="badge badge-positive">${localizeTerm(this, "merchelloWarehouses_pickupBadge", "Pickup")}</span>`
+              : nothing}
           </a>
         </uui-table-cell>
         <uui-table-cell>${warehouse.supplierName || "-"}</uui-table-cell>
         <uui-table-cell>
           <span class="count-cell">
-            ${this._renderWarningBadge(
-              warehouse.serviceRegionCount,
-              localizeTerm(this, "merchelloWarehouses_noRegionsTooltip", "No shipping regions configured"),
-            )}
+            ${warehouse.allowLocalPickup
+              ? nothing
+              : this._renderWarningBadge(
+                  warehouse.serviceRegionCount,
+                  localizeTerm(this, "merchelloWarehouses_noRegionsTooltip", "No shipping regions configured"),
+                )}
             <span>${warehouse.serviceRegionCount}</span>
           </span>
         </uui-table-cell>
         <uui-table-cell>
           <span class="count-cell">
-            ${this._renderWarningBadge(
-              warehouse.shippingOptionCount,
-              localizeTerm(this, "merchelloWarehouses_noOptionsTooltip", "No shipping methods configured"),
-            )}
+            ${warehouse.allowLocalPickup
+              ? nothing
+              : this._renderWarningBadge(
+                  warehouse.shippingOptionCount,
+                  localizeTerm(this, "merchelloWarehouses_noOptionsTooltip", "No shipping methods configured"),
+                )}
             <span>${warehouse.shippingOptionCount}</span>
           </span>
         </uui-table-cell>
@@ -363,6 +370,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
       .warehouse-link {
         display: flex;
         flex-direction: column;
+        align-items: flex-start;
         gap: var(--uui-size-space-1);
         text-decoration: none;
         color: inherit;

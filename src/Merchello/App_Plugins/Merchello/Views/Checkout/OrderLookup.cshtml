@@ -1,0 +1,179 @@
+@model Merchello.Models.OrderLookupViewModel
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Shared.Models
+@using Merchello.Extensions
+@using Merchello.Models
+@{
+    Layout = null;
+    var settings = Model.CheckoutSettings ?? new CheckoutSettings();
+    var store = Model.StoreSettings ?? new StoreSettings();
+
+    string T(string key, string fallback) =>
+        Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+
+    var pageTitle = T("checkout.orderLookupTitle", "Track your order");
+    var htmlDir = Model.IsRightToLeft ? "rtl" : "ltr";
+
+    var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
+    var headingFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.HeadingFontFamily);
+    var bodyFontFamily = CheckoutCssHelper.SanitizeFontFamily(settings.BodyFontFamily);
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(settings.PrimaryColor, "#000000");
+    var accentColor = CheckoutCssHelper.SanitizeColor(settings.AccentColor, "#0066FF");
+    var errorColor = CheckoutCssHelper.SanitizeColor(settings.ErrorColor, "#DC2626");
+    var backgroundColor = CheckoutCssHelper.SanitizeColor(settings.BackgroundColor, "#FFFFFF");
+    var textColor = CheckoutCssHelper.SanitizeColor(settings.TextColor, "#111827");
+    var headerBgColor = !string.IsNullOrWhiteSpace(settings.HeaderBackgroundColor)
+        ? CheckoutCssHelper.SanitizeColor(settings.HeaderBackgroundColor, "#FFFFFF")
+        : null;
+    var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
+    var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
+
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
+    var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
+    var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
+
+    var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
+    var lookupAction = $"{checkoutBaseTrimmed}/order-lookup";
+}
+<!DOCTYPE html>
+<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>@pageTitle - @(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.title", "Checkout"))</title>
+    <link rel="stylesheet" href="/App_Plugins/Merchello/css/checkout.css?v=@assetVersion" />
+    <style>
+        :root {
+            --color-primary: @primaryColor;
+            --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
+            --color-accent: @accentColor;
+            --color-accent-rgb: @accentRgb;
+            --color-error: @errorColor;
+            --color-error-rgb: @errorRgb;
+            --checkout-bg: @backgroundColor;
+            --checkout-text: @textColor;
+            --checkout-text-muted: color-mix(in srgb, @textColor 68%, @backgroundColor);
+            --checkout-surface: @backgroundColor;
+            --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
+            --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
+            --checkout-header-bg: @(headerBgColor ?? backgroundColor);
+            --checkout-header-text: @headerTextColor;
+            --font-heading: @headingFontFamily, system-ui, sans-serif;
+            --font-body: @bodyFontFamily, system-ui, sans-serif;
+        }
+        body { background-color: var(--checkout-bg); color: var(--checkout-text); }
+        .checkout-header {
+            background-color: var(--checkout-header-bg);
+            border-color: var(--checkout-border);
+            color: var(--checkout-header-text);
+            @if (!string.IsNullOrEmpty(headerBgImageUrl))
+            {
+                <text>background-image: url('@headerBgImageUrl'); background-size: cover; background-position: center;</text>
+            }
+        }
+        .checkout-footer {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text-muted);
+        }
+    </style>
+</head>
+<body class="font-body antialiased min-h-screen flex flex-col">
+    <header class="checkout-header border-b">
+        <div class="max-w-3xl mx-auto px-4 lg:px-8 py-4 flex items-center justify-between gap-4">
+            <div class="flex items-center">
+                @if (!string.IsNullOrEmpty(store.LogoUrl))
+                {
+                    <a href="@Model.StoreHomeUrl" class="block">
+                        <img src="@store.LogoUrl"
+                             alt="@(store.Name ?? T("checkout.store", "Store"))"
+                             style="max-width: @(settings.LogoMaxWidth)px;"
+                             class="h-auto" />
+                    </a>
+                }
+                else if (!string.IsNullOrEmpty(store.Name))
+                {
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80">
+                        @store.Name
+                    </a>
+                }
+            </div>
+            <a href="@Model.StoreHomeUrl" class="text-sm font-medium hover:underline">
+                &larr; @T("checkout.continueShopping", "Continue shopping")
+            </a>
+        </div>
+    </header>
+
+    <main class="flex-1 py-12 px-4 lg:px-8">
+        <div class="max-w-md mx-auto">
+            <div class="mb-8 text-center">
+                <h1 class="font-heading text-2xl lg:text-3xl font-semibold text-gray-900 mb-2">
+                    @pageTitle
+                </h1>
+                <p class="text-sm text-gray-600">
+                    @T("checkout.orderLookupDescription", "Enter your order number and the email address used at checkout to view live order and tracking status.")
+                </p>
+            </div>
+
+            <div class="rounded-xl border border-gray-200 bg-surface p-6 shadow-sm">
+                @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                {
+                    <div role="alert" class="checkout-notice checkout-notice--error mb-5">
+                        <p class="text-sm">@Model.ErrorMessage</p>
+                    </div>
+                }
+
+                <form method="post" action="@lookupAction" class="space-y-4" novalidate>
+                    @Html.AntiForgeryToken()
+
+                    <div>
+                        <label for="order-lookup-number" class="block text-sm font-medium text-gray-800 mb-1.5">
+                            @T("checkout.orderNumberField", "Order number")
+                        </label>
+                        <input id="order-lookup-number"
+                               name="orderNumber"
+                               type="text"
+                               value="@Model.OrderNumber"
+                               required
+                               autocomplete="off"
+                               placeholder="@T("checkout.orderNumberPlaceholder", "e.g. INV-0001")"
+                               class="w-full rounded-lg border border-gray-300 bg-surface px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+                    </div>
+
+                    <div>
+                        <label for="order-lookup-email" class="block text-sm font-medium text-gray-800 mb-1.5">
+                            @T("checkout.emailAddress", "Email address")
+                        </label>
+                        <input id="order-lookup-email"
+                               name="email"
+                               type="email"
+                               value="@Model.Email"
+                               required
+                               autocomplete="email"
+                               placeholder="@T("checkout.emailPlaceholder", "you@example.com")"
+                               class="w-full rounded-lg border border-gray-300 bg-surface px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+                    </div>
+
+                    <button type="submit"
+                            class="w-full px-6 py-3 checkout-button-primary font-medium rounded-lg hover:opacity-90 focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all">
+                        @T("checkout.findOrderButton", "View order status")
+                    </button>
+                </form>
+            </div>
+        </div>
+    </main>
+
+    <footer class="checkout-footer border-t">
+        <div class="max-w-3xl mx-auto px-4 lg:px-8 py-6 text-center text-xs opacity-80">
+            @if (!string.IsNullOrEmpty(store.Name))
+            {
+                <p>&copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")</p>
+            }
+        </div>
+    </footer>
+</body>
+</html>

@@ -1,5 +1,13 @@
 import type { AddressDto } from "@shared/types/index.js";
 
+export interface WarehousePickupHoursEntryDto {
+  /** Day of week (0 = Sunday .. 6 = Saturday) */
+  dayOfWeek: number;
+  isOpen: boolean;
+  openTime?: string | null;
+  closeTime?: string | null;
+}
+
 // Warehouse List DTO
 export interface WarehouseListDto {
   id: string;
@@ -9,6 +17,7 @@ export interface WarehouseListDto {
   supplierId?: string;
   serviceRegionCount: number;
   shippingOptionCount: number;
+  allowLocalPickup?: boolean;
   addressSummary?: string;
   dateUpdated: string;
 }
@@ -27,6 +36,10 @@ export interface WarehouseDetailDto {
   address: AddressDto;
   serviceRegions: ServiceRegionDto[];
   shippingOptionCount: number;
+  allowLocalPickup?: boolean;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
+  pickupOperatingHours?: WarehousePickupHoursEntryDto[];
   dateCreated: string;
   dateUpdated: string;
 }
@@ -48,6 +61,10 @@ export interface CreateWarehouseDto {
   /** Optional fulfilment provider override for this warehouse */
   fulfilmentProviderConfigurationId?: string;
   address?: AddressDto;
+  allowLocalPickup?: boolean;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
+  pickupOperatingHours?: WarehousePickupHoursEntryDto[];
 }
 
 export interface UpdateWarehouseDto {
@@ -60,6 +77,10 @@ export interface UpdateWarehouseDto {
   /** If true, clears the fulfilment provider override */
   shouldClearFulfilmentProviderId?: boolean;
   address?: AddressDto;
+  allowLocalPickup?: boolean;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
+  pickupOperatingHours?: WarehousePickupHoursEntryDto[];
 }
 
 export interface CreateServiceRegionDto {

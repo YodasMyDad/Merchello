@@ -5,6 +5,11 @@ using System.Text.RegularExpressions;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Notifications.Invoice;
+using Merchello.Core.Notifications.Order;
+using Merchello.Core.Notifications.Payment;
+using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Shared.Helpers;
 
 namespace Merchello.Core.Email.Services;
 
@@ -58,6 +63,22 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
         var parts = path.Split('.');
         if (parts.Length == 0)
             return null;
+
+        // Support top-level {{orderStatusUrl}} or {{notification.orderStatusUrl}} for persistent signed order status links
+        if ((parts.Length == 1 && string.Equals(parts[0], "orderStatusUrl", StringComparison.OrdinalIgnoreCase)) ||
+            (parts.Length == 2 &&
+             string.Equals(parts[0], "notification", StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(parts[1], "orderStatusUrl", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!string.IsNullOrWhiteSpace(model.OrderStatusUrl))
+            {
+                return model.OrderStatusUrl;
+            }
+
+            return !string.IsNullOrWhiteSpace(model.Store.WebsiteUrl)
+                ? StoreUrlHelper.BuildStorefrontUrl(model.Store.WebsiteUrl, "/checkout/order-lookup")
+                : "/checkout/order-lookup";
+        }
 
         object? current = parts[0].ToLowerInvariant() switch
         {
@@ -115,9 +136,33 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
             // Add notification tokens
             tokens.AddRange(GetTokensFromType(type, "", 0, []));
 
+            // Advertise persistent signed orderStatusUrl for order/invoice/payment/shipment topics
+            if (SupportsOrderStatusUrlToken(type))
+            {
+                tokens.Add(new TokenInfo
+                {
+                    Path = "orderStatusUrl",
+                    DisplayName = "Order Status URL",
+                    Description = "Persistent signed link where customers can track order status and shipments without logging in.",
+                    DataType = "string"
+                });
+            }
+
             return tokens.AsReadOnly();
         });
     }
+
+    private static bool SupportsOrderStatusUrlToken(Type notificationType) =>
+        notificationType == typeof(InvoiceSavedNotification) ||
+        notificationType == typeof(InvoiceCancelledNotification) ||
+        notificationType == typeof(OrderCreatedNotification) ||
+        notificationType == typeof(OrderStatusChangedNotification) ||
+        notificationType == typeof(PaymentCreatedNotification) ||
+        notificationType == typeof(PaymentCapturedNotification) ||
+        notificationType == typeof(PaymentRefundedNotification) ||
+        notificationType == typeof(ShipmentCreatedNotification) ||
+        notificationType == typeof(ShipmentStatusChangedNotification) ||
+        notificationType == typeof(ShipmentSavedNotification);
 
     private static List<TokenInfo> GetTokensFromType(Type type, string prefix, int depth, HashSet<Type> visitedTypes)
     {

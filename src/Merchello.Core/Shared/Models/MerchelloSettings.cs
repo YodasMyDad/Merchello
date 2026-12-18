@@ -234,6 +234,13 @@ public class MerchelloSettings
     public string DownloadTokenSecret { get; set; } = string.Empty;
 
     /// <summary>
+    /// Optional secret key for HMAC-signing persistent guest order status URLs (<c>/checkout/order-status/{token}</c>).
+    /// Must be at least 32 characters if configured. When omitted, Merchello automatically uses a persistent
+    /// store-scoped signing key stored in the database so order status links work across restarts and clusters.
+    /// </summary>
+    public string OrderStatusTokenSecret { get; set; } = string.Empty;
+
+    /// <summary>
     /// Default number of days download links remain valid. 0 = never expires.
     /// Products can override this per-product.
     /// </summary>

@@ -500,9 +500,12 @@ public class CustomEmailCopyRenderer(
 
         if (shipment.Address != null)
         {
+            var addressTitle = shipment.ShipmentType == Shipping.Models.ShipmentType.LocalPickup
+                ? "Pickup Location"
+                : "Delivery Address";
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column>");
-            AppendAddressBlock(sb, "Delivery Address", shipment.Address);
+            AppendAddressBlock(sb, addressTitle, shipment.Address);
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");
         }

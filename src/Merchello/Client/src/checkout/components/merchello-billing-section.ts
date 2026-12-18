@@ -31,7 +31,7 @@ export class MerchelloBillingSectionElement extends LightDomElement {
           </h2>
         </div>
 
-        ${s.requiresShipping
+        ${s.requiresShipping && !this.engine.isLocalPickup
           ? html`
               <label class="checkout-check">
                 <input

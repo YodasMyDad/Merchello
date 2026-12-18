@@ -1568,6 +1568,7 @@ public class CustomerPrivacyService(
 
                         // Shipment.Address is a JSON column — assign a fresh Address via AddressFactory so EF tracks change
                         shipment.Address = BuildScrubbedJsonAddress(shipment.Address);
+                        shipment.PickedUpBy = null;
                         if (shipment.ExtendedData is { Count: > 0 })
                         {
                             shipment.ExtendedData = ScrubPiiExtendedData(shipment.ExtendedData, historicalEmails, originalFullName);

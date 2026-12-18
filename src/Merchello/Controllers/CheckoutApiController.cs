@@ -21,6 +21,10 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
+using Merchello.Core.Discounts.Services.Interfaces;
+using Merchello.Core.GiftCards.Dtos;
+using Merchello.Core.GiftCards.Services.Interfaces;
+using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -83,7 +87,11 @@ public class CheckoutApiController(
     IMediaUrlResolver? mediaUrlResolver = null,
     ICustomerAddressService? customerAddressService = null,
     ICheckoutPaymentGuardService? guardService = null,
-    IStoreContext? storeContext = null) : ControllerBase
+    IStoreContext? storeContext = null,
+    IPendingDiscountCodeService? pendingDiscountCodeService = null,
+    IGiftCardService? giftCardService = null,
+    IDiscountService? discountService = null,
+    IOrderStatusLookupService? orderStatusLookupService = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -113,6 +121,8 @@ public class CheckoutApiController(
         "Recoveryunsubscribe",
         "Layout",
         "Ordersummary",
+        "Orderlookup",
+        "Orderstatus",
         "Addressform",
         "Expresscheckout",
         "Viewimports"
@@ -147,6 +157,112 @@ public class CheckoutApiController(
         }, ct);
 
         return Ok(state);
+    }
+
+    /// <summary>
+    /// Persistent HMAC-signed guest order status API endpoint for headless storefronts.
+    /// Does not require the 24-hour confirmation cookie or a logged-in member session.
+    /// </summary>
+    [HttpGet("order-status/{token}")]
+    [ProducesResponseType<OrderStatusViewDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> GetGuestOrderStatus(string token, CancellationToken ct = default)
+    {
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Expires"] = "0";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        if (orderStatusLookupService == null)
+        {
+            return NotFound();
+        }
+
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var limit = rateLimiter.TryAcquire($"order-status:{clientIp}", 60, TimeSpan.FromMinutes(1));
+        if (!limit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Too many requests. Please wait a minute and try again." });
+        }
+
+        var status = await orderStatusLookupService.GetOrderStatusByTokenAsync(token, cancellationToken: ct);
+        if (status == null)
+        {
+            return NotFound();
+        }
+
+        return Ok(status);
+    }
+
+    /// <summary>
+    /// Rate-limited Guest Order Lookup API endpoint (Order # + Email) for headless storefronts.
+    /// Returns identical responses for unknown orders and mismatched emails (no existence oracle).
+    /// </summary>
+    [HttpPost("order-lookup")]
+    [ProducesResponseType<OrderLookupResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<OrderLookupResponseDto>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<OrderLookupResponseDto>(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> LookupGuestOrder([FromBody] OrderLookupRequestDto request, CancellationToken ct = default)
+    {
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Expires"] = "0";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        var trimmedOrder = (request.OrderNumber ?? string.Empty).Trim();
+        var trimmedEmail = (request.Email ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmedOrder) || string.IsNullOrWhiteSpace(trimmedEmail))
+        {
+            return BadRequest(new OrderLookupResponseDto
+            {
+                Found = false,
+                Message = "Order number and email address are required."
+            });
+        }
+
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var normalizedOrderKey = trimmedOrder.TrimStart('#').Trim().ToUpperInvariant();
+        var ipLimit = rateLimiter.TryAcquire($"order-lookup-ip:{clientIp}", 15, TimeSpan.FromMinutes(15));
+        var orderLimit = rateLimiter.TryAcquire($"order-lookup:{clientIp}:{normalizedOrderKey}", 5, TimeSpan.FromMinutes(15));
+        if (!ipLimit.IsAllowed || !orderLimit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new OrderLookupResponseDto
+            {
+                Found = false,
+                Message = "Too many lookup attempts. Please wait a few minutes and try again."
+            });
+        }
+
+        if (orderStatusLookupService == null)
+        {
+            return Ok(new OrderLookupResponseDto
+            {
+                Found = false,
+                Message = "We couldn't find an order matching that order number and email address."
+            });
+        }
+
+        var (order, _, statusUrl) = await orderStatusLookupService.LookupOrderAsync(
+            trimmedOrder,
+            trimmedEmail,
+            cancellationToken: ct);
+
+        if (order == null)
+        {
+            return Ok(new OrderLookupResponseDto
+            {
+                Found = false,
+                Message = "We couldn't find an order matching that order number and email address."
+            });
+        }
+
+        return Ok(new OrderLookupResponseDto
+        {
+            Found = true,
+            OrderStatusUrl = statusUrl,
+            Order = order
+        });
     }
 
     /// <summary>
@@ -485,6 +601,25 @@ public class CheckoutApiController(
             });
         }
 
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket == null)
+        {
+            return BadRequest(new SaveAddressesResponseDto
+            {
+                Success = false,
+                Message = "No basket found. Please add items to your cart first."
+            });
+        }
+
+        // Honor active session pickup mode even if a headless client omits IsLocalPickup
+        var addressSession = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        if (!request.IsLocalPickup &&
+            string.Equals(addressSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) &&
+            addressSession.SelectedPickupWarehouseId.HasValue)
+        {
+            request.IsLocalPickup = true;
+        }
+
         // Validation (async to avoid sync-over-async settings reads and validate required regions) (H28, M32)
         var errors = await checkoutValidator.ValidateAddressRequestAsync(request, ct);
         if (errors.Count > 0)
@@ -494,16 +629,6 @@ public class CheckoutApiController(
                 Success = false,
                 Message = "Validation failed.",
                 Errors = errors
-            });
-        }
-
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
-        if (basket == null)
-        {
-            return BadRequest(new SaveAddressesResponseDto
-            {
-                Success = false,
-                Message = "No basket found. Please add items to your cart first."
             });
         }
 
@@ -833,6 +958,318 @@ public class CheckoutApiController(
     }
 
     /// <summary>
+    /// Unified checkout promo endpoint that cleanly accepts either a promotional discount code
+    /// or a gift card code (with optional PIN), respecting HideGiftCardInputWhenUnused.
+    /// </summary>
+    [HttpPost("promo-code/apply")]
+    [ProducesResponseType<ApplyPromoCodeResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApplyPromoCodeResponseDto>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApplyPromoCodeResponseDto>(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> ApplyPromoCode([FromBody] ApplyPromoCodeRequestDto request, CancellationToken ct)
+    {
+        var code = request.Code?.Trim();
+        var pin = string.IsNullOrWhiteSpace(request.Pin) ? null : request.Pin.Trim();
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "Please enter a discount or gift card code."
+            });
+        }
+
+        var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+        var ipRateLimit = rateLimiter.TryAcquire($"discount-code-ip:{clientIp}", 15, TimeSpan.FromMinutes(1));
+        if (!ipRateLimit.IsAllowed)
+        {
+            logger.LogWarning("Unified promo code IP rate limit exceeded for IP {ClientIp}", clientIp);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "Too many code attempts. Please try again later."
+            });
+        }
+
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "No items in basket."
+            });
+        }
+
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal))
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
+            });
+        }
+
+        var runtimeCheckout = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout
+            : new CheckoutSettings();
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var hasActiveGiftCards = !runtimeCheckout.HideGiftCardInputWhenUnused ||
+                                 (giftCardService != null && await giftCardService.HasActiveGiftCardsAsync(ct));
+        var allowGiftCards = giftCardService != null &&
+                             (!runtimeCheckout.HideGiftCardInputWhenUnused || hasActiveGiftCards || session.AppliedGiftCards.Count > 0);
+        var allowCodeDiscounts = discountService == null || await discountService.HasActiveCodeDiscountsAsync(ct);
+
+        // If a PIN was supplied (or only gift cards are enabled), apply directly as a gift card.
+        if (allowGiftCards && (!string.IsNullOrEmpty(pin) || !allowCodeDiscounts))
+        {
+            return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct);
+        }
+
+        // Try promotional discount code first.
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
+
+        const int maxConcurrencyRetries = 3;
+        Core.Shared.Models.CrudResult<Core.Checkout.Models.Basket> discountResult = new();
+        Core.Checkout.Models.Basket? updatedBasket = null;
+        var currentBasket = basket;
+
+        for (var attempt = 0; attempt < maxConcurrencyRetries; attempt++)
+        {
+            if (attempt > 0)
+            {
+                currentBasket = await checkoutService.GetBasketByIdAsync(
+                    new GetBasketByIdParameters { BasketId = basket.Id }, ct);
+                if (currentBasket == null)
+                {
+                    return BadRequest(new ApplyPromoCodeResponseDto
+                    {
+                        Success = false,
+                        Message = "No items in basket."
+                    });
+                }
+            }
+
+            discountResult = await checkoutDiscountService.ApplyDiscountCodeAsync(
+                currentBasket,
+                code,
+                currentBasket.ShippingAddress?.CountryCode,
+                ct);
+
+            if (!discountResult.Success)
+            {
+                break;
+            }
+
+            updatedBasket = discountResult.ResultObject;
+            if (updatedBasket == null)
+            {
+                break;
+            }
+
+            try
+            {
+                await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = updatedBasket }, ct);
+                checkoutSessionService.CacheBasket(updatedBasket);
+                break;
+            }
+            catch (Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException) when (attempt < maxConcurrencyRetries - 1)
+            {
+                logger.LogWarning(
+                    "Basket {BasketId} modified concurrently while applying unified promo code {Code} (attempt {Attempt}).",
+                    basket.Id, code, attempt + 1);
+            }
+        }
+
+        if (discountResult.Success && updatedBasket != null)
+        {
+            var basketDto = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct);
+            var warnings = discountResult.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList();
+
+            return Ok(new ApplyPromoCodeResponseDto
+            {
+                Success = true,
+                AppliedType = "discount",
+                Message = "Discount applied successfully.",
+                Basket = basketDto,
+                DiscountDelta = Math.Abs((basketDto?.DisplayDiscount ?? 0m) - displayDiscountBefore),
+                Warnings = warnings
+            });
+        }
+
+        var discountError = discountResult.Messages
+            .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
+            ?? "Invalid discount code.";
+
+        if (discountError.Contains("Too many discount code attempts", StringComparison.OrdinalIgnoreCase))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = discountError
+            });
+        }
+
+        // Only fall back to gift card when the discount code wasn't found (do NOT swallow real discount rule errors
+        // like minimum spend, already applied, or ineligible items) AND gift cards are enabled.
+        if (allowGiftCards && IsDiscountCodeNotFoundError(discountError))
+        {
+            return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct);
+        }
+
+        return BadRequest(new ApplyPromoCodeResponseDto
+        {
+            Success = false,
+            Message = discountError
+        });
+    }
+
+    private async Task<IActionResult> TryApplyGiftCardUnifiedAsync(
+        Core.Checkout.Models.Basket basket,
+        CheckoutSession session,
+        string code,
+        string? pin,
+        string clientIp,
+        bool bothEnabled,
+        CancellationToken ct)
+    {
+        var gcRateLimit = rateLimiter.TryAcquire($"giftcard:{clientIp}", 10, TimeSpan.FromMinutes(1));
+        if (!gcRateLimit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "Too many code attempts. Please wait a minute and try again."
+            });
+        }
+
+        if (basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard))
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "Gift cards cannot be used to purchase other gift cards."
+            });
+        }
+
+        var check = await giftCardService!.CheckBalanceAsync(code, pin, ct);
+        if (!check.IsValid || !check.GiftCardId.HasValue)
+        {
+            // Preserve anti-enumeration: never distinguish missing gift card vs missing PIN.
+            var genericMessage = bothEnabled && string.IsNullOrEmpty(pin)
+                ? "Code is invalid or expired. If using a PIN-protected gift card, enter the PIN and try again."
+                : check.ErrorMessage ?? "Invalid gift card code.";
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = genericMessage
+            });
+        }
+
+        var displayCtx = await storefrontContext.GetDisplayContextAsync(ct);
+        var presentmentCurrency = displayCtx.CurrencyCode;
+        if (!string.Equals(check.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = $"Gift card currency ({check.CurrencyCode}) does not match checkout currency ({presentmentCurrency})."
+            });
+        }
+
+        var displayTotal = basket.GetDisplayAmounts(displayCtx, currencyService).Total;
+        var appliedList = session.AppliedGiftCards
+            .Where(g => g.GiftCardId != check.GiftCardId.Value &&
+                        string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var alreadyApplied = CheckoutGiftCardHelper.SumEffectiveCap(appliedList);
+        var remainingBeforeThisCard = Math.Max(0m, currencyService.Round(displayTotal - alreadyApplied, presentmentCurrency));
+        if (remainingBeforeThisCard <= 0m)
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "Your order total is already fully covered."
+            });
+        }
+
+        var appliedAmount = currencyService.Round(Math.Min(check.CurrentBalance, remainingBeforeThisCard), presentmentCurrency);
+        appliedList.Add(new AppliedGiftCardSessionItem
+        {
+            GiftCardId = check.GiftCardId.Value,
+            Code = code.ToUpperInvariant(),
+            Pin = pin,
+            MaskedCode = check.MaskedCode ?? giftCardService.MaskCode(code),
+            CurrencyCode = check.CurrencyCode ?? presentmentCurrency,
+            AppliedAmount = appliedAmount,
+            AvailableBalance = check.CurrentBalance,
+            MaxApplyAmount = null
+        });
+
+        await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, appliedList, ct);
+
+        var mapped = new List<AppliedGiftCardDto>(appliedList.Count);
+        decimal displayGcTotal = 0m;
+        var remainingDisplay = Math.Max(0m, displayTotal);
+        foreach (var item in appliedList)
+        {
+            if (!string.Equals(item.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var cardCap = item.MaxApplyAmount is > 0m
+                ? Math.Min(item.MaxApplyAmount.Value, item.AvailableBalance > 0m ? item.AvailableBalance : item.MaxApplyAmount.Value)
+                : (item.AvailableBalance > 0m ? item.AvailableBalance : item.AppliedAmount);
+            var effective = currencyService.Round(Math.Min(Math.Max(0m, cardCap), remainingDisplay), presentmentCurrency);
+            remainingDisplay = Math.Max(0m, currencyService.Round(remainingDisplay - effective, presentmentCurrency));
+            displayGcTotal = currencyService.Round(displayGcTotal + effective, presentmentCurrency);
+
+            var dispAvail = currencyService.Round(item.AvailableBalance, presentmentCurrency);
+            mapped.Add(new AppliedGiftCardDto
+            {
+                GiftCardId = item.GiftCardId,
+                MaskedCode = item.MaskedCode,
+                CurrencyCode = item.CurrencyCode,
+                AppliedAmount = effective,
+                FormattedAppliedAmount = currencyService.FormatWithSymbol(effective, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+                AvailableBalance = dispAvail,
+                FormattedAvailableBalance = currencyService.FormatWithSymbol(dispAvail, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces)
+            });
+        }
+
+        var displayRemaining = Math.Max(0m, currencyService.Round(displayTotal - displayGcTotal, presentmentCurrency));
+        var gcResult = new GiftCardCheckoutResultDto
+        {
+            Success = true,
+            AppliedGiftCards = mapped,
+            GiftCardTotal = displayGcTotal,
+            FormattedGiftCardTotal = currencyService.FormatWithSymbol(displayGcTotal, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+            RemainingBalanceDue = displayRemaining,
+            FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemaining, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+            IsFullyCoveredByGiftCards = mapped.Count > 0 && displayRemaining <= 0m
+        };
+
+        return Ok(new ApplyPromoCodeResponseDto
+        {
+            Success = true,
+            AppliedType = "gift_card",
+            Message = "Gift card applied successfully.",
+            GiftCardResult = gcResult
+        });
+    }
+
+    private static bool IsDiscountCodeNotFoundError(string errorMessage) =>
+        errorMessage.Contains("invalid discount code", StringComparison.OrdinalIgnoreCase) ||
+        errorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Initialize single-page checkout with pre-selected country/state.
     /// Auto-calculates shipping and selects the cheapest option for each group.
     /// Used for single-page checkout and express checkout flows.
@@ -931,6 +1368,10 @@ public class CheckoutApiController(
                     errorResult.Basket.EffectiveShippingTaxRate)
                 : [];
 
+            var errorPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+                errorResult?.GroupingResult?.AvailablePickupLocations,
+                errorDisplayContext) ?? [];
+
             return UnprocessableEntity(new InitializeCheckoutResponseDto
             {
                 Success = false,
@@ -938,6 +1379,8 @@ public class CheckoutApiController(
                 Basket = errorBasketDto,
                 ShippingGroups = partialGroups,
                 CurrencyDecimalPlaces = errorDisplayContext.DecimalPlaces,
+                HasPickupLocations = errorPickupLocations.Count > 0,
+                PickupLocations = errorPickupLocations,
                 Errors = result.Messages
                     .Where(m => m.ResultMessageType == ResultMessageType.Error)
                     .Select((m, i) => new { Key = $"error{i}", Value = m.Message ?? "Unknown error" })
@@ -956,6 +1399,10 @@ public class CheckoutApiController(
             initResult.AutoSelectedShippingOptions,
             displayContext,
             initResult.Basket.EffectiveShippingTaxRate);
+        var initPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+            initResult.GroupingResult.AvailablePickupLocations,
+            displayContext) ?? [];
+        var initSession = await checkoutSessionService.GetSessionAsync(initResult.Basket.Id, ct);
 
         // Use basket's effective shipping tax rate for combined total when context rate is null (proportional mode)
         var effectiveContext = displayContext.ShippingTaxRate.HasValue
@@ -977,6 +1424,127 @@ public class CheckoutApiController(
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
             ShippingAutoSelected = initResult.ShippingAutoSelected,
             CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+            FulfillmentMode = string.Equals(initSession?.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ? "pickup" : "ship",
+            HasPickupLocations = initPickupLocations.Count > 0,
+            SelectedPickupWarehouseId = initSession?.SelectedPickupWarehouseId,
+            PickupLocations = initPickupLocations,
+            Warnings = result.Messages
+                .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
+                .Select(m => m.Message!)
+                .Distinct()
+                .ToList()
+        });
+    }
+
+    /// <summary>
+    /// Switch checkout fulfillment mode between standard parcel shipping ("ship") and
+    /// Click &amp; Collect local pickup ("pickup"), optionally selecting a specific pickup warehouse.
+    /// </summary>
+    [HttpPost("fulfillment-mode")]
+    [ProducesResponseType<InitializeCheckoutResponseDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<InitializeCheckoutResponseDto>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<InitializeCheckoutResponseDto>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> SetFulfillmentMode(
+        [FromBody] SetFulfillmentModeRequestDto request,
+        CancellationToken ct = default)
+    {
+        if (!TryAcquireCheckoutFlowRateLimit("fulfillment-mode"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = "Too many requests. Please wait a moment and try again."
+            });
+        }
+
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return BadRequest(new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = "No items in basket."
+            });
+        }
+
+        var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
+        var result = await checkoutService.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
+        {
+            Basket = basket,
+            Session = session,
+            FulfillmentMode = request?.FulfillmentMode ?? "ship",
+            PickupWarehouseId = request?.PickupWarehouseId
+        }, ct);
+
+        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var payload = result.ResultObject;
+        var mappedPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+            payload?.GroupingResult?.AvailablePickupLocations,
+            displayContext) ?? [];
+
+        if (!result.Success)
+        {
+            var errorMessage = result.Messages
+                .FirstOrDefault(m => m.ResultMessageType == ResultMessageType.Error)?.Message
+                ?? "Unable to update delivery method.";
+
+            var errorBasketDto = payload?.Basket != null
+                ? await checkoutDtoMapper.MapBasketToDtoAsync(payload.Basket, displayContext, ct)
+                : null;
+            var partialGroups = payload?.GroupingResult?.Groups.Count > 0 && payload.Basket != null
+                ? checkoutDtoMapper.MapOrderGroupsToDto(
+                    payload.GroupingResult,
+                    payload.AutoSelectedShippingOptions,
+                    displayContext,
+                    payload.Basket.EffectiveShippingTaxRate)
+                : [];
+
+            return UnprocessableEntity(new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = errorMessage,
+                Basket = errorBasketDto,
+                ShippingGroups = partialGroups,
+                CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+                FulfillmentMode = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ? "pickup" : "ship",
+                HasPickupLocations = mappedPickupLocations.Count > 0,
+                SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
+                PickupLocations = mappedPickupLocations,
+                Errors = result.Messages
+                    .Where(m => m.ResultMessageType == ResultMessageType.Error)
+                    .Select((m, i) => new { Key = $"error{i}", Value = m.Message ?? "Unknown error" })
+                    .ToDictionary(x => x.Key, x => x.Value)
+            });
+        }
+
+        var updatedBasket = payload!.Basket;
+        var shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
+            payload.GroupingResult,
+            payload.AutoSelectedShippingOptions,
+            displayContext,
+            updatedBasket.EffectiveShippingTaxRate);
+
+        var effectiveContext = displayContext.ShippingTaxRate.HasValue
+            ? displayContext
+            : displayContext with { ShippingTaxRate = updatedBasket.EffectiveShippingTaxRate };
+        var displayCombinedShippingTotal = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
+            payload.CombinedShippingTotal,
+            effectiveContext,
+            currencyService);
+
+        return Ok(new InitializeCheckoutResponseDto
+        {
+            Success = true,
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct),
+            ShippingGroups = shippingGroups,
+            CombinedShippingTotal = displayCombinedShippingTotal,
+            FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
+            ShippingAutoSelected = payload.ShippingAutoSelected,
+            CurrencyDecimalPlaces = displayContext.DecimalPlaces,
+            FulfillmentMode = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ? "pickup" : "ship",
+            HasPickupLocations = mappedPickupLocations.Count > 0,
+            SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
+            PickupLocations = mappedPickupLocations,
             Warnings = result.Messages
                 .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
                 .Select(m => m.Message!)
@@ -1197,6 +1765,17 @@ public class CheckoutApiController(
             });
         }
 
+        // Capture removed discount code so we can clear any matching pending shareable discount cookie.
+        var removedCode = basket.LineItems
+            .Where(li => li.LineItemType == LineItemType.Discount &&
+                         li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.DiscountId, out var rawId) &&
+                         Guid.TryParse(rawId.UnwrapJsonElement()?.ToString(), out var parsedId) &&
+                         parsedId == discountId)
+            .Select(li => li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.DiscountCode, out var rawCode)
+                ? rawCode.UnwrapJsonElement()?.ToString()?.Trim()
+                : null)
+            .FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+
         // Capture display-currency discount before the operation for analytics delta
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var displayDiscountBefore = checkoutDtoMapper.MapBasketToDto(basket, displayContext).DisplayDiscount;
@@ -1259,6 +1838,13 @@ public class CheckoutApiController(
                     "Basket {BasketId} was modified concurrently while removing discount {DiscountId} (attempt {Attempt}). Reloading.",
                     basket.Id, discountId, attempt + 1);
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(removedCode) &&
+            pendingDiscountCodeService != null &&
+            string.Equals(pendingDiscountCodeService.GetPendingCode(), removedCode, StringComparison.OrdinalIgnoreCase))
+        {
+            pendingDiscountCodeService.ClearPendingCode();
         }
 
         logger.LogInformation("Discount {DiscountId} removed from basket {BasketId}", discountId, basket.Id);

@@ -49,4 +49,10 @@ public class SaveSessionAddressesParameters
     /// Optional audit source for marketing consent (e.g., "checkout", "express_checkout", "ucp").
     /// </summary>
     public string? MarketingConsentSource { get; init; }
+
+    /// <summary>
+    /// When true and the checkout session is in local pickup mode, preserves the session's
+    /// pickup warehouse shipping address and pickup selection while syncing customer contact fields.
+    /// </summary>
+    public bool PreservePickupShippingAddress { get; init; }
 }

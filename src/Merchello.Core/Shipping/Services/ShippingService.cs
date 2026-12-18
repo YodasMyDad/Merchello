@@ -17,6 +17,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shipping.Dtos;
+using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
@@ -369,8 +370,10 @@ public class ShippingService(
         var basket = parameters.Basket;
         var shippingAddress = parameters.ShippingAddress;
         var selectedShippingOptions = parameters.SelectedShippingOptions ?? [];
+        var isPickupMode = string.Equals(parameters.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ||
+            selectedShippingOptions.Values.Any(SelectionKeyExtensions.IsLocalPickup);
 
-        if (string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
+        if (!isPickupMode && string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
         {
             logger.LogWarning("Shipping address must have a valid country code");
             return new ShippingSelectionResult
@@ -382,6 +385,8 @@ public class ShippingService(
                 Total = basket.Total
             };
         }
+
+        var allowedWarehouseIds = await GetActiveStoreAllowedWarehouseIdsAsync(cancellationToken);
 
         var productIds = basket.LineItems
             .Where(li => li.ProductId.HasValue)
@@ -433,7 +438,7 @@ public class ShippingService(
                 }
                 else
                 {
-                    // Default strategy only needs warehouses referenced by products in the basket.
+                    // Default strategy needs warehouses referenced by products in the basket plus store-allowed local pickup warehouses.
                     var warehouseIds = loadedProducts.Values
                         .SelectMany(p => p.ProductRoot?.ProductRootWarehouses ?? [])
                         .Select(prw => prw.WarehouseId)
@@ -441,13 +446,24 @@ public class ShippingService(
                         .Distinct()
                         .ToList();
 
-                    loadedWarehouses = warehouseIds.Count == 0
-                        ? []
-                        : await db.Warehouses
-                            .AsNoTracking()
-                            .Include(w => w.ShippingOptions)
-                            .Where(w => warehouseIds.Contains(w.Id))
+                    var warehouseQuery = db.Warehouses
+                        .AsNoTracking()
+                        .Include(w => w.ShippingOptions)
+                        .AsQueryable();
+
+                    if (allowedWarehouseIds != null)
+                    {
+                        var allowedPickupIds = allowedWarehouseIds;
+                        loadedWarehouses = await warehouseQuery
+                            .Where(w => warehouseIds.Contains(w.Id) || (w.AllowLocalPickup && allowedPickupIds.Contains(w.Id)))
                             .ToDictionaryAsync(w => w.Id, cancellationToken);
+                    }
+                    else
+                    {
+                        loadedWarehouses = await warehouseQuery
+                            .Where(w => warehouseIds.Contains(w.Id) || w.AllowLocalPickup)
+                            .ToDictionaryAsync(w => w.Id, cancellationToken);
+                    }
                 }
 
                 return (loadedProducts, loadedWarehouses);
@@ -456,6 +472,20 @@ public class ShippingService(
         }
 
         // Build the grouping context
+        var extendedData = new Dictionary<string, object>();
+        if (!string.IsNullOrWhiteSpace(parameters.FulfillmentMode))
+        {
+            extendedData[Constants.Shipping.FulfillmentModeContextKey] = parameters.FulfillmentMode;
+        }
+        if (parameters.SelectedPickupWarehouseId.HasValue)
+        {
+            extendedData[Constants.Shipping.SelectedPickupWarehouseIdContextKey] = parameters.SelectedPickupWarehouseId.Value;
+        }
+        if (allowedWarehouseIds != null)
+        {
+            extendedData[Constants.Shipping.AllowedWarehouseIdsContextKey] = allowedWarehouseIds;
+        }
+
         var context = new OrderGroupingContext
         {
             Basket = basket,
@@ -466,7 +496,8 @@ public class ShippingService(
             Products = products,
             Warehouses = warehouses,
             SelectedShippingOptions = selectedShippingOptions,
-            ReleasableReservations = parameters.ReleasableReservations
+            ReleasableReservations = parameters.ReleasableReservations,
+            ExtendedData = extendedData
         };
 
         // Get the configured strategy and execute grouping
@@ -524,6 +555,7 @@ public class ShippingService(
         return new ShippingSelectionResult
         {
             WarehouseGroups = warehouseGroups,
+            AvailablePickupLocations = groupingResult.AvailablePickupLocations,
             Errors = groupingResult.Errors,
             StockErrors = groupingResult.StockErrors,
             SubTotal = groupingResult.SubTotal,

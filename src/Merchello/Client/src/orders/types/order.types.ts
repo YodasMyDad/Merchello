@@ -477,6 +477,11 @@ export interface FulfillmentOrderDto {
   statusCssClass: string;
   lineItems: LineItemDto[];
   shipments: ShipmentDto[];
+  fulfillmentType?: ShipmentType;
+  isLocalPickup?: boolean;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
   deliveryMethod: string;
   shippingCost: number;
   /** Whether this individual order can still be manually fulfilled */
@@ -704,6 +709,8 @@ export interface LineItemDto {
 
 export interface ShipmentDto {
   id: string;
+  shipmentType?: ShipmentType;
+  isLocalPickup?: boolean;
   status: number;
   statusLabel: string;
   statusCssClass: string;
@@ -712,6 +719,10 @@ export interface ShipmentDto {
   carrier: string | null;
   shippedDate: string | null;
   actualDeliveryDate: string | null;
+  readyForPickupDate?: string | null;
+  pickedUpDate?: string | null;
+  pickedUpBy?: string | null;
+  pickupConfirmedByUser?: string | null;
 }
 
 export interface InvoiceNoteDto {
@@ -920,6 +931,12 @@ export const MERCHELLO_ORDERS_ENTITY_TYPE = "merchello-orders";
 // Fulfillment Types
 // ============================================
 
+/** Shipment fulfillment type enum matching backend */
+export enum ShipmentType {
+  Parcel = 0,
+  LocalPickup = 10,
+}
+
 /** Request to create a new shipment */
 export interface CreateShipmentDto {
   /** Line items to include in shipment. Key: LineItemId, Value: Quantity */
@@ -930,8 +947,10 @@ export interface CreateShipmentDto {
   trackingNumber?: string;
   /** URL to track the shipment */
   trackingUrl?: string;
-  /** When true, immediately marks the created shipment as Shipped. */
+  /** When true, immediately marks the created shipment as Shipped (or ReadyForPickup for local pickup). */
   markAsShipped?: boolean;
+  /** When true on a local pickup order, immediately marks the created shipment as ReadyForPickup. */
+  markAsReadyForPickup?: boolean;
 }
 
 /** Request to update shipment tracking info */
@@ -947,7 +966,9 @@ export interface UpdateShipmentDto {
 export enum ShipmentStatus {
   Preparing = 0,
   Shipped = 10,
+  ReadyForPickup = 15,
   Delivered = 20,
+  PickedUp = 25,
   Cancelled = 30,
 }
 
@@ -957,6 +978,7 @@ export interface UpdateShipmentStatusDto {
   carrier?: string;
   trackingNumber?: string;
   trackingUrl?: string;
+  pickedUpBy?: string;
 }
 
 /** Result returned when explicitly releasing an order to Supplier Direct fulfilment. */
@@ -1003,6 +1025,11 @@ export interface OrderFulfillmentDto {
   statusLabel?: string;
   statusCssClass?: string;
   isCancelled?: boolean;
+  fulfillmentType?: ShipmentType;
+  isLocalPickup?: boolean;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
   deliveryMethod: string;
   fulfilmentProviderKey?: string | null;
   fulfilmentProviderName?: string | null;
@@ -1038,7 +1065,11 @@ export interface ShipmentDetailDto {
   invoiceNumber?: string | null;
   /** Current status of the shipment */
   status: ShipmentStatus;
-  /** Human-readable status label (e.g., "Preparing", "Shipped") */
+  /** Whether this shipment is a standard parcel or local pickup */
+  shipmentType?: ShipmentType;
+  /** True when this shipment is Click & Collect local pickup */
+  isLocalPickup?: boolean;
+  /** Human-readable status label (e.g., "Preparing", "Shipped", "Ready for Pickup", "Picked Up") */
   statusLabel: string;
   /** CSS class for status badge styling */
   statusCssClass: string;
@@ -1049,11 +1080,19 @@ export interface ShipmentDetailDto {
   /** Date the shipment was handed to the carrier */
   shippedDate: string | null;
   actualDeliveryDate: string | null;
+  readyForPickupDate?: string | null;
+  pickedUpDate?: string | null;
+  pickedUpBy?: string | null;
+  pickupConfirmedByUser?: string | null;
   lineItems: ShipmentLineItemDto[];
-  /** Whether the shipment can be marked as shipped (status is Preparing) */
+  /** Whether the shipment can be marked as shipped (parcel shipment in Preparing status) */
   canMarkAsShipped: boolean;
-  /** Whether the shipment can be marked as delivered (status is Shipped) */
+  /** Whether the shipment can be marked as delivered (parcel shipment in Shipped status) */
   canMarkAsDelivered: boolean;
+  /** Whether a local pickup shipment can be marked ready for pickup */
+  canMarkAsReadyForPickup?: boolean;
+  /** Whether a local pickup shipment can be confirmed as picked up */
+  canMarkAsPickedUp?: boolean;
   /** Whether the shipment can be cancelled (not in terminal state) */
   canCancel: boolean;
 }

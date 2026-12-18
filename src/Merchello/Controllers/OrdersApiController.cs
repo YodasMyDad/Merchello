@@ -867,6 +867,11 @@ public class OrdersApiController(
         }
 
         var parameters = ordersRequestMapper.MapUpdateShipmentStatusParameters(shipmentId, request);
+        if (request.NewStatus == ShipmentStatus.PickedUp)
+        {
+            var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
+            parameters.PickupConfirmedByUser = currentUser?.Name ?? currentUser?.Username;
+        }
 
         var result = await shipmentService.UpdateShipmentStatusAsync(parameters, ct);
 

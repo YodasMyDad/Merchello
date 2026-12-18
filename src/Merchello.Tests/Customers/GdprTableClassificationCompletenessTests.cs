@@ -307,7 +307,7 @@ public class GdprTableClassificationCompletenessTests
         ["Returns"] = "ApprovedBy CancellationReason Carrier ConcurrencyStamp CurrencyCode CustomerNotes ExtendedData RejectionReason RmaNumber StaffNotes TrackingNumber",
         ["ReviewInvitations"] = "CustomerEmail CustomerName ExternalReferenceId LastError ProductItemsJson ProviderAlias TokenHash",
         ["SavedPaymentMethods"] = "BillingEmail BillingName CardBrand ConsentIpAddress DisplayLabel ExtendedData Last4 MethodType ProviderAlias ProviderCustomerId ProviderMethodId",
-        ["Shipments"] = "Address Carrier ExtendedData LineItems ProviderShipmentId TrackingNumber TrackingUrl",
+        ["Shipments"] = "Address Carrier ExtendedData LineItems PickedUpBy PickupConfirmedByUser ProviderShipmentId TrackingNumber TrackingUrl",
         ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId",
         ["UpsellRules"] = "Description DisplayStylesJson EligibilityRulesJson Heading Message Name RecommendationRulesJson Timezone TriggerRulesJson"
     };

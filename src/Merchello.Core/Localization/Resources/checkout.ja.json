@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "返金ポリシー",
   "checkout.saveOrderNotesError": "注文メモを保存できませんでした。",
   "checkout.shippingPolicy": "配送ポリシー",
-  "checkout.thisOrderIsAGift": "この注文はギフトです"
+  "checkout.thisOrderIsAGift": "この注文はギフトです",
+  "checkout.deliveryMethod": "受け取り方法",
+  "checkout.shipToAddress": "配送",
+  "checkout.pickUpInStore": "店舗で受け取る",
+  "checkout.pickupLocation": "受取店舗",
+  "checkout.updating": "更新中...",
+  "checkout.pickupFree": "無料",
+  "checkout.pickupUnavailable": "在庫切れ",
+  "checkout.pickupWaitForEmail": "ご注文の受取準備が整い次第、メールでお知らせします。",
+  "checkout.haveGiftCardPin": "ギフトカードのPINをお持ちですか？",
+  "checkout.hideGiftCardPin": "ギフトカードPINを非表示",
+  "checkout.pickupModeSelected": "店舗受取が選択されました。注文合計が更新されました。",
+  "checkout.shipModeSelected": "配送が選択されました。注文合計が更新されました。",
+  "checkout.promoCodeInvalid": "無効または適用できない割引コードまたはギフトカードコードです。"
 }

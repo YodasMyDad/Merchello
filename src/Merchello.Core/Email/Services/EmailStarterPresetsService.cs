@@ -94,6 +94,20 @@ public class EmailStarterPresetsService(
             SubjectExpression: "Your Order #{{shipment.order.invoice.invoiceNumber}} Has Been Delivered",
             Description: "Confirms delivery when a shipment is marked delivered."),
         new(
+            Name: "Ready for Pickup",
+            Topic: Constants.EmailTopics.ShipmentReadyForPickup,
+            TemplatePath: "ShipmentReadyForPickup.cshtml",
+            ToExpression: "{{shipment.order.invoice.billingAddress.email}}",
+            SubjectExpression: "Your Order #{{shipment.order.invoice.invoiceNumber}} Is Ready for Pickup",
+            Description: "Notifies the customer when a Click & Collect order is ready to collect in store."),
+        new(
+            Name: "Order Picked Up",
+            Topic: Constants.EmailTopics.ShipmentPickedUp,
+            TemplatePath: "ShipmentPickedUp.cshtml",
+            ToExpression: "{{shipment.order.invoice.billingAddress.email}}",
+            SubjectExpression: "Thanks for Picking Up Your Order #{{shipment.order.invoice.invoiceNumber}}",
+            Description: "Confirms that a Click & Collect order has been collected."),
+        new(
             Name: "Shipment Cancelled",
             Topic: Constants.EmailTopics.ShipmentCancelled,
             TemplatePath: "ShipmentCancelled.cshtml",

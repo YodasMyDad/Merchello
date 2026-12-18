@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Refunderingspolitik",
   "checkout.saveOrderNotesError": "Kunne ikke gemme ordrenoter.",
   "checkout.shippingPolicy": "Leveringspolitik",
-  "checkout.thisOrderIsAGift": "Denne ordre er en gave"
+  "checkout.thisOrderIsAGift": "Denne ordre er en gave",
+  "checkout.deliveryMethod": "Leveringsmetode",
+  "checkout.shipToAddress": "Levering",
+  "checkout.pickUpInStore": "Afhent i butik",
+  "checkout.pickupLocation": "Afhentningssted",
+  "checkout.updating": "Opdaterer...",
+  "checkout.pickupFree": "Gratis",
+  "checkout.pickupUnavailable": "Udsolgt",
+  "checkout.pickupWaitForEmail": "Vi sender dig en e-mail, så snart din ordre er klar til afhentning.",
+  "checkout.haveGiftCardPin": "Har du en PIN-kode til gavekort?",
+  "checkout.hideGiftCardPin": "Skjul PIN-kode til gavekort",
+  "checkout.pickupModeSelected": "Lokal afhentning valgt. Ordretotaler opdateret.",
+  "checkout.shipModeSelected": "Levering valgt. Ordretotaler opdateret.",
+  "checkout.promoCodeInvalid": "Ugyldig eller ikke-anvendelig rabat- eller gavekortkode."
 }

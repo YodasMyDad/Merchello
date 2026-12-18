@@ -203,6 +203,7 @@ internal static partial class MerchelloBuilderExtensions
                     app.UseRateLimiter();
                     app.UseMiddleware<MerchelloStoreContextMiddleware>();
                     app.UseGoogleAutoDiscount();
+                    app.UseDiscountLinks();
                     app.UseAgentAuthentication();
                 },
                 endpoints: app => app.UseEndpoints(endpoints => endpoints.MapMerchelloHubs()))));

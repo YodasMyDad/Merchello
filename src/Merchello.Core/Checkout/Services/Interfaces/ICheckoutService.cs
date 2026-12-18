@@ -227,6 +227,17 @@ public interface ICheckoutService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Switches checkout fulfillment mode between standard parcel shipping ("ship") and
+    /// Click &amp; Collect local pickup ("pickup"), updating effective shipping destination,
+    /// recalculating tax/totals, and refreshing shipping options.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task<CrudResult<InitializeCheckoutResult>> SetFulfillmentModeAsync(
+        SetFulfillmentModeParameters parameters,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new CrudResult<InitializeCheckoutResult>());
+
+    /// <summary>
     /// Checks if the basket contains any digital products.
     /// Used to enforce account creation for digital product purchases.
     /// </summary>

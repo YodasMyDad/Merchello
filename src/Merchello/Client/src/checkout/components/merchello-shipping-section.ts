@@ -15,6 +15,11 @@ export class MerchelloShippingSectionElement extends LightDomElement {
     if (!this.engine) return nothing;
     const s = this.engine.state;
 
+    // Local pickup selection and location details render inline inside the Delivery section.
+    if (this.engine.isLocalPickup) {
+      return nothing;
+    }
+
     const stockErrors = s.basket.errors.filter((e) => e.isStockError);
     const shippingErrors = s.basket.errors.filter((e) => e.isShippingError && !e.isStockError);
     const scopedError = this.engine.generalErrorScope === "shipping" ? s.generalError : "";

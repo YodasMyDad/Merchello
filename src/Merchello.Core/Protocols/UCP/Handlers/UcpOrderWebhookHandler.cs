@@ -114,11 +114,12 @@ public class UcpOrderWebhookHandler(
             var eventType = shipment.Status switch
             {
                 ShipmentStatus.Preparing => "order.processing",
-                ShipmentStatus.Delivered => "order.delivered",
+                ShipmentStatus.ReadyForPickup => "order.processing",
+                ShipmentStatus.Delivered or ShipmentStatus.PickedUp => "order.delivered",
                 _ => "order.shipped"
             };
 
-            if (shipment.Status == ShipmentStatus.Delivered)
+            if (shipment.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
             {
                 if (IsShipmentDeliveredAlreadyNotified(shipment.Id))
                 {
@@ -154,7 +155,8 @@ public class UcpOrderWebhookHandler(
             var eventType = notification.NewStatus switch
             {
                 ShipmentStatus.Shipped => "order.shipped",
-                ShipmentStatus.Delivered => "order.delivered",
+                ShipmentStatus.ReadyForPickup => "order.processing",
+                ShipmentStatus.Delivered or ShipmentStatus.PickedUp => "order.delivered",
                 ShipmentStatus.Cancelled => "order.canceled",
                 _ => null
             };
@@ -164,7 +166,8 @@ public class UcpOrderWebhookHandler(
                 return;
             }
 
-            if (notification.NewStatus == ShipmentStatus.Delivered &&
+            var isTerminalDelivery = notification.NewStatus is ShipmentStatus.Delivered or ShipmentStatus.PickedUp;
+            if (isTerminalDelivery &&
                 IsShipmentDeliveredAlreadyNotified(shipment.Id))
             {
                 return;
@@ -183,7 +186,7 @@ public class UcpOrderWebhookHandler(
             }
 
             var sent = await SendOrderWebhookAsync(invoice, eventType, ct);
-            if (sent && notification.NewStatus == ShipmentStatus.Delivered)
+            if (sent && isTerminalDelivery)
             {
                 MarkShipmentDeliveredNotified(shipment.Id);
             }

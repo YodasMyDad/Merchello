@@ -118,6 +118,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       config.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
       this.engine.hasSubscriptionItems ||
+      this.engine.isLocalPickup ||
       (this.engine.isAccountRequired && !s.isLoggedIn) ||
       requiresTermsAcceptance
     );
@@ -315,7 +316,8 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       !s.expressConfig ||
       s.expressConfig.amount <= 0 ||
       s.isFullyCoveredByGiftCards ||
-      this.engine.hasSubscriptionItems
+      this.engine.hasSubscriptionItems ||
+      this.engine.isLocalPickup
     ) {
       return nothing;
     }

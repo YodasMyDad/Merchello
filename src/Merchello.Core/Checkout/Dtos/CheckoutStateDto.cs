@@ -290,4 +290,24 @@ public class CheckoutStateDto
     /// Whether DB-backed Shipping Policy rich text content is configured (for modal rendering).
     /// </summary>
     public bool HasShippingPolicyContent { get; set; }
+
+    /// <summary>
+    /// Active checkout fulfillment mode ("ship" or "pickup").
+    /// </summary>
+    public string FulfillmentMode { get; set; } = "ship";
+
+    /// <summary>
+    /// True when at least one store-allowed Click &amp; Collect pickup location exists for physical items.
+    /// </summary>
+    public bool HasPickupLocations { get; set; }
+
+    /// <summary>
+    /// Selected pickup warehouse ID when <see cref="FulfillmentMode"/> is "pickup".
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Store-allowed Click &amp; Collect pickup locations (both available and out-of-stock).
+    /// </summary>
+    public List<CheckoutShippingOptionDto> PickupLocations { get; set; } = [];
 }

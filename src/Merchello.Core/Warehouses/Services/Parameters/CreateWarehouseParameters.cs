@@ -29,5 +29,10 @@ public class CreateWarehouseParameters
     /// Shipping options to add to the warehouse
     /// </summary>
     public List<ShippingOptionConfig>? ShippingOptions { get; set; }
+
+    public bool AllowLocalPickup { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
+    public List<WarehousePickupHoursEntry>? PickupOperatingHours { get; set; }
 }
 

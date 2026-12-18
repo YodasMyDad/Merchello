@@ -8,16 +8,18 @@ Shipments track physical fulfilment of an order: picking, packing, carrier hando
 
 ## Shipment Lifecycle
 
-[`ShipmentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Models/ShipmentStatus.cs) moves through four states validated by [`ShipmentStatusExtensions.CanTransitionTo()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/ShipmentStatusExtensions.cs):
+[`ShipmentStatus`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Models/ShipmentStatus.cs) supports both **Parcel** (`ShipmentType.Parcel = 0`) and **Click & Collect Local Pickup** (`ShipmentType.LocalPickup = 1`) lifecycles validated by [`ShipmentStatusExtensions.CanTransitionTo()`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Shipping/Extensions/ShipmentStatusExtensions.cs):
 
-| Status | Value | Allowed Next States | Notes |
-| ------ | ----- | ------------------- | ----- |
-| `Preparing` | `0` | `Shipped`, `Cancelled` | Created; warehouse is picking/packing |
-| `Shipped` | `10` | `Delivered`, `Cancelled` | Handed to carrier; sets `ShippedDate` |
-| `Delivered` | `20` | *(terminal)* | Delivered to customer; sets `ActualDeliveryDate` |
-| `Cancelled` | `30` | *(terminal)* | Shipment cancelled |
+| Status | Value | Applies To | Allowed Next States | Notes |
+| ------ | ----- | ---------- | ------------------- | ----- |
+| `Preparing` | `0` | Parcel & Pickup | Parcel: `Shipped`, `Cancelled` · Pickup: `ReadyForPickup`, `Cancelled` | Created; staff picking/packing |
+| `Shipped` | `10` | Parcel | `Delivered`, `Cancelled` | Handed to carrier; sets `ShippedDate` |
+| `ReadyForPickup` | `15` | Pickup | `PickedUp`, `Cancelled` | Packed & awaiting in-store collection; sets `ReadyForPickupDate`, fires `shipment.ready_for_pickup` email, keeps order in `Processing` |
+| `Delivered` | `20` | Parcel | *(terminal)* | Delivered to customer; sets `ActualDeliveryDate` |
+| `PickedUp` | `25` | Pickup | *(terminal)* | Collected in store; sets `PickedUpDate`, `ActualDeliveryDate`, optional `PickedUpBy` (scrubbed on GDPR erasure), and `PickupConfirmedByUser`; fires `shipment.picked_up` email and completes the order |
+| `Cancelled` | `30` | Parcel & Pickup | *(terminal)* | Shipment cancelled |
 
-You cannot jump directly from `Preparing` to `Delivered`, and terminal states (`Delivered`, `Cancelled`) cannot transition further.
+You cannot jump directly from `Preparing` to `Delivered` or `PickedUp`, parcel shipments cannot transition to pickup states (and vice versa), and terminal states (`Delivered`, `PickedUp`, `Cancelled`) cannot transition further. For pickup orders, passing `MarkAsReadyForPickup = true` on `CreateShipmentParameters` creates the shipment directly in `ReadyForPickup` and strips carrier/tracking fields.
 
 ## Creating Shipments
 

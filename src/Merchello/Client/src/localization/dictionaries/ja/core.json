@@ -346,7 +346,14 @@
     "yes": "はい",
     "yesterdayAt": "昨日 %0%",
     "discard": "破棄",
-    "errorOccurred": "エラーが発生しました。"
+    "errorOccurred": "エラーが発生しました。",
+    "sunday": "日曜日",
+    "monday": "月曜日",
+    "tuesday": "火曜日",
+    "wednesday": "水曜日",
+    "thursday": "木曜日",
+    "friday": "金曜日",
+    "saturday": "土曜日"
   },
   "merchelloStatus": {
     "paid": "支払い済み",
@@ -410,6 +417,8 @@
     "untracked": "未追跡",
     "awaitingStock": "入荷待ち",
     "backordered": "取り寄せ中",
-    "backorderOpen": "取り寄せ可"
+    "backorderOpen": "取り寄せ可",
+    "readyForPickup": "受取準備完了",
+    "pickedUp": "受取済み"
   }
 }

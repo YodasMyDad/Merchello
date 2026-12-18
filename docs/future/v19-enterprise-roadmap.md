@@ -22,7 +22,7 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 | **Wave 2** | Catalog | Automated / Smart Collections (§2.3) | **Shipped in `2.x` (Phase 9):** Rich `ProductCollection` (`Slug`, `Description`, `ImageMediaKey`, SEO, `DefaultSortOrder`, `CollectionType`, `RuleMatchMode`, `RulesJson`, `LastEvaluatedAtUtc`), explicit `ProductRootCollection` (`SortOrder` Featured ordering + `IsAutomatic`), `ISmartCollectionService` + `CollectionRuleEvaluator` (9 fields × 6 operators), `SmartCollectionSyncNotificationHandler` (1600), `SmartCollectionReconciliationJob`, `EnsureProductCollectionSlugBackfillHandler`, full Backoffice Collection Detail Workspace (rules builder, live preview, drag/keyboard Featured reorder), headless `/collections/{slug}` & `<merchello-product-grid show-collection-header>` |
 | **Wave 2** | Inventory | Extended Inventory States (`Incoming`/`Unavailable`) & Cycle Counts (§3.2) | `Stock`, `ReservedStock`, `InventoryMovement` live |
 | **Wave 2** | Inventory | Purchase Orders / Inbound Supplier Replenishment (§3.3) | `Supplier`, `ReorderPoint`, `ReorderQuantity` exist |
-| **Wave 2** | Inventory | Local Pickup (BOPIS) & Local Delivery (§3.4) | Parcel flat-rate & live carriers only |
+| **Wave 2** | Inventory | Local Pickup (BOPIS) & Local Delivery (§3.4) | Click & Collect Local Pickup shipped in `2.x` Phase 15; local delivery slots intentionally omitted |
 | **Wave 2** | Fulfilment | In-House Carrier Labels, CN22/CN23 Customs & Carrier Tracking Sync (§4.3) | `IShippingProvider` quotes rates only |
 | **Wave 2** | Discounts | First-Order Eligibility & Channel/Market Scoping (§5.1) | Customer/segment/rule eligibility live |
 | **Wave 2** | Credits | Native Store Credit Wallet with FIFO Expiring Grants (§5.2) | Gift cards (`GiftCardType.StoreCredit`) live (`P2`) |
@@ -88,9 +88,9 @@ Implemented via companion services `IFinancialReportingService` & `IReportExport
 - Add `PurchaseOrder` (`PoNumber`, `SupplierId`, `DestinationWarehouseId`, `Status`: `Draft|Ordered|PartiallyReceived|Received|Cancelled`, `CurrencyCode`, `PaymentTerms`, `ExpectedArrivalUtc`, `ShippingCost`, `CustomsCost`, `Notes`) & `PurchaseOrderLineItem` (`ProductId`, `SupplierSku`, `QuantityOrdered/Received/Rejected`, `UnitCost`, `TaxRate`, `LandedUnitCost`).
 - `Draft → Ordered` increments `IncomingStock` and optionally emails PO PDF; receiving decrements `IncomingStock`, increments `Stock`, logs `InventoryMovement` (`PurchaseOrderReceived`), optionally updates `Product.CostOfGoods`, and triggers FIFO backorder promotion (§3.1). Add 1-click Low-Stock Reorder Suggestions grouped by Supplier + Warehouse.
 
-### 3.4 Local Pickup (BOPIS) & Local Delivery
-- Extend `Warehouse` with `AllowLocalPickup`, `PickupInstructions`, `ExpectedReadyTimeLabel`, `PickupOperatingHoursJson`, `AllowLocalDelivery`, `LocalDeliveryRadiusKm`/`PostalCodes`, `LocalDeliveryFee`, `LocalDeliveryMinOrderAmount`, delivery slot windows.
-- Expose via `IShippingService.GetShippingOptionsForBasket()` using keys `pickup:{warehouseId}` and `local:{warehouseId}` (validating stock at chosen location). Add `ShipmentType` (`Parcel|LocalPickup|LocalDelivery`) + `ReadyForPickup`/`PickedUp` statuses, email topic, and staff pickup confirmation.
+### 3.4 Local Pickup (BOPIS) & Local Delivery *(Local Pickup shipped in `2.x` Phase 15)*
+- **Shipped (`AddLocalPickupAndOrderStatusSecret`):** Extended `Warehouse` with `AllowLocalPickup`, `PickupInstructions`, `ExpectedReadyTimeLabel`, and `PickupOperatingHoursJson`; exposed `pickup:{warehouseId}` via `IShippingService.GetShippingOptionsForBasket()` / `DefaultOrderGroupingStrategy` with stock/backorder/multi-store validation; added `Order.FulfillmentType` & `Shipment.ShipmentType` (`Parcel | LocalPickup`), 3PL submission guard, `ShipmentStatus.{ReadyForPickup,PickedUp}`, `shipment.ready_for_pickup` / `shipment.picked_up` MJML emails & starter presets, Checkout Ship-vs-Pickup selector with local warehouse tax jurisdiction, and Backoffice staff pickup confirmation UI.
+- *Intentionally omitted to stay lean:* Local delivery radius/time-slot scheduling (`AllowLocalDelivery`, `local:{warehouseId}`).
 
 ### 4.3 In-House Carrier Labels, Customs & Tracking Sync
 - Non-breaking companion interfaces on shipping providers:

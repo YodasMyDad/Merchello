@@ -346,7 +346,14 @@
     "yes": "Sim",
     "yesterdayAt": "Ontem às %0%",
     "discard": "Descartar",
-    "errorOccurred": "Ocorreu um erro."
+    "errorOccurred": "Ocorreu um erro.",
+    "sunday": "Domingo",
+    "monday": "Segunda-feira",
+    "tuesday": "Terça-feira",
+    "wednesday": "Quarta-feira",
+    "thursday": "Quinta-feira",
+    "friday": "Sexta-feira",
+    "saturday": "Sábado"
   },
   "merchelloStatus": {
     "paid": "Pago",
@@ -410,6 +417,8 @@
     "untracked": "Não controlado",
     "awaitingStock": "Aguardando estoque",
     "backordered": "Em encomenda",
-    "backorderOpen": "Encomenda aberta"
+    "backorderOpen": "Encomenda aberta",
+    "readyForPickup": "Pronto para retirada",
+    "pickedUp": "Retirado"
   }
 }

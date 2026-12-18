@@ -1,7 +1,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { CheckoutEngine } from "../engine/checkout-engine.js";
-import type { CheckoutInitialPayload, UpsellSuggestionDto } from "../types/checkout.types.js";
+import type { CheckoutInitialPayload, CheckoutShippingOptionDto, UpsellSuggestionDto, WarehousePickupHoursEntryDto } from "../types/checkout.types.js";
 import { findMatchingSavedAddressId } from "../utils/saved-addresses.js";
 import { buildUpsellElementStyle, isValidRedirectUrl } from "../utils/security.js";
 import { noticeIcons, renderSelectField } from "./form-fields.js";
@@ -294,8 +294,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
           ${showInterstitial
             ? this._renderInterstitialUpsells(s.upsells.interstitial)
             : html`
-                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total orders) -->
-                ${!this.engine.isZeroTotalOrder
+                <!-- 1. Express Checkout (Apple Pay, Google Pay, PayPal, Link — hidden for zero-total or local pickup orders) -->
+                ${!this.engine.isZeroTotalOrder && !this.engine.isLocalPickup
                   ? html`<merchello-express-checkout .engine=${this.engine}></merchello-express-checkout>`
                   : nothing}
 
@@ -306,8 +306,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   <!-- 2. Contact & Account -->
                   <merchello-contact-section .engine=${this.engine}></merchello-contact-section>
 
-                  <!-- 3. Delivery Address (Shopify Delivery-first). With nothing to deliver, the billing address
-                       takes its place: tax, the total and the payment form are all built from it. -->
+                  <!-- 3. Delivery (Ship vs Pick up in store when pickup locations exist) -->
                   ${s.requiresShipping
                     ? html`
                         <section class="checkout-section" aria-labelledby="checkout-delivery-heading">
@@ -316,41 +315,91 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               ${this.engine.t("checkout.delivery", "Delivery")}
                             </h2>
                           </div>
-                          ${s.isLoggedIn && !this.engine.isGuestOnlyMode && s.savedAddresses.length > 0
+
+                          ${s.hasPickupLocations
                             ? html`
-                                <div class="mb-3.5">
-                                  ${renderSelectField({
-                                    id: "checkout-saved-shipping-address",
-                                    label: this.engine.t("checkout.useSavedAddress", "Use a saved address"),
-                                    value: savedShippingAddressId,
-                                    onChange: (e: Event) => {
-                                      const selectEl = e.target as HTMLSelectElement;
-                                      const val = selectEl.value;
-                                      if (val) {
-                                        void this.engine!.applySavedAddress("shipping", val);
-                                      } else {
-                                        selectEl.value = savedShippingAddressId;
-                                      }
-                                    },
-                                    options: [
-                                      html`<option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>`,
-                                      ...s.savedAddresses.map(
-                                        (addr) => html`
-                                          <option value=${addr.id} ?selected=${addr.id === savedShippingAddressId}>
-                                            ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
-                                          </option>
-                                        `,
-                                      ),
-                                    ],
-                                  })}
+                                <div
+                                  class="checkout-choice-group mb-5"
+                                  role="radiogroup"
+                                  aria-label=${this.engine.t("checkout.deliveryMethod", "Delivery method")}
+                                >
+                                  <label class="checkout-choice ${!this.engine.isLocalPickup ? "checkout-choice--selected" : ""}">
+                                    <input
+                                      id="checkout-fulfillment-ship"
+                                      type="radio"
+                                      name="checkout-fulfillment-mode"
+                                      value="ship"
+                                      .checked=${!this.engine.isLocalPickup}
+                                      ?disabled=${s.isUpdatingFulfillmentMode}
+                                      @change=${() => void this.engine!.setFulfillmentMode("ship")}
+                                    />
+                                    <span class="flex-1 flex items-center justify-between gap-2 text-[0.9375rem] font-medium text-gray-900">
+                                      <span>${this.engine.t("checkout.shipToAddress", "Ship")}</span>
+                                      <svg class="w-5 h-5 text-gray-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 16.5v-9A1.5 1.5 0 014.5 6h9A1.5 1.5 0 0115 7.5V16.5m0 0h4.5a1.5 1.5 0 001.5-1.5v-3.172a1.5 1.5 0 00-.44-1.06l-2.328-2.329A1.5 1.5 0 0017.172 8H15m0 8.5a2 2 0 11-4 0m4 0H9m0 0a2 2 0 11-4 0m4 0H5"></path>
+                                      </svg>
+                                    </span>
+                                  </label>
+                                  <label class="checkout-choice ${this.engine.isLocalPickup ? "checkout-choice--selected" : ""}">
+                                    <input
+                                      id="checkout-fulfillment-pickup"
+                                      type="radio"
+                                      name="checkout-fulfillment-mode"
+                                      value="pickup"
+                                      .checked=${this.engine.isLocalPickup}
+                                      ?disabled=${s.isUpdatingFulfillmentMode}
+                                      @change=${() => void this.engine!.setFulfillmentMode("pickup")}
+                                    />
+                                    <span class="flex-1 flex items-center justify-between gap-2 text-[0.9375rem] font-medium text-gray-900">
+                                      <span>${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
+                                      <svg class="w-5 h-5 text-gray-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9.75L4.5 4.5h15L21 9.75M3 9.75v9.75A1.5 1.5 0 004.5 21h15a1.5 1.5 0 001.5-1.5V9.75M3 9.75h18M9 21v-6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 15v6"></path>
+                                      </svg>
+                                    </span>
+                                  </label>
                                 </div>
                               `
                             : nothing}
-                          <merchello-address-form
-                            .engine=${this.engine}
-                            addressType="shipping"
-                            ?requirePhone=${s.billingSameAsShipping && s.isBillingPhoneRequired}
-                          ></merchello-address-form>
+
+                          ${this.engine.isLocalPickup
+                            ? this._renderPickupLocations(s.pickupLocations)
+                            : html`
+                                ${s.isLoggedIn && !this.engine.isGuestOnlyMode && s.savedAddresses.length > 0
+                                  ? html`
+                                      <div class="mb-3.5">
+                                        ${renderSelectField({
+                                          id: "checkout-saved-shipping-address",
+                                          label: this.engine.t("checkout.useSavedAddress", "Use a saved address"),
+                                          value: savedShippingAddressId,
+                                          onChange: (e: Event) => {
+                                            const selectEl = e.target as HTMLSelectElement;
+                                            const val = selectEl.value;
+                                            if (val) {
+                                              void this.engine!.applySavedAddress("shipping", val);
+                                            } else {
+                                              selectEl.value = savedShippingAddressId;
+                                            }
+                                          },
+                                          options: [
+                                            html`<option value="">${this.engine.t("checkout.selectSavedAddress", "Select a saved address...")}</option>`,
+                                            ...s.savedAddresses.map(
+                                              (addr) => html`
+                                                <option value=${addr.id} ?selected=${addr.id === savedShippingAddressId}>
+                                                  ${addr.label || addr.name || addr.addressOne || this.engine!.t("checkout.savedAddress", "Saved address")} — ${[addr.addressOne, addr.townCity, addr.postalCode].filter(Boolean).join(", ")}
+                                                </option>
+                                              `,
+                                            ),
+                                          ],
+                                        })}
+                                      </div>
+                                    `
+                                  : nothing}
+                                <merchello-address-form
+                                  .engine=${this.engine}
+                                  addressType="shipping"
+                                  ?requirePhone=${s.billingSameAsShipping && s.isBillingPhoneRequired}
+                                ></merchello-address-form>
+                              `}
                         </section>
                       `
                     : html`<merchello-billing-section .engine=${this.engine}></merchello-billing-section>`}
@@ -383,6 +432,112 @@ export class MerchelloCheckoutElement extends LightDomElement {
       <merchello-terms-modal .engine=${this.engine}></merchello-terms-modal>
       <merchello-forgot-password-modal .engine=${this.engine}></merchello-forgot-password-modal>
     `;
+  }
+
+  private _renderPickupLocations(locations: CheckoutShippingOptionDto[]): TemplateResult {
+    const s = this.engine!.state;
+    const selectedId = s.selectedPickupWarehouseId;
+    const pickupErrors = s.basket.errors.filter((e) => e.isShippingError || e.isStockError);
+
+    return html`
+      <div class="space-y-3" data-pickup-locations>
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold text-gray-900">
+            ${this.engine!.t("checkout.pickupLocation", "Pickup location")}
+          </h3>
+          ${s.isUpdatingFulfillmentMode
+            ? html`<span class="text-xs text-gray-500">${this.engine!.t("checkout.updating", "Updating...")}</span>`
+            : nothing}
+        </div>
+
+        ${s.shippingError
+          ? html`
+              <div role="alert" data-checkout-error-anchor tabindex="-1" class="checkout-notice checkout-notice--error">
+                ${noticeIcons.error}
+                <p class="font-medium">${s.shippingError}</p>
+              </div>
+            `
+          : nothing}
+
+        ${pickupErrors.length > 0
+          ? html`
+              <div role="alert" data-checkout-error-anchor tabindex="-1" class="checkout-notice checkout-notice--warning">
+                ${noticeIcons.warning}
+                <ul class="list-disc ps-4 space-y-0.5 text-[0.8125rem]">
+                  ${pickupErrors.map((err) => html`<li>${err.message}</li>`)}
+                </ul>
+              </div>
+            `
+          : nothing}
+
+        <div class="checkout-choice-group" role="radiogroup" aria-label=${this.engine!.t("checkout.pickupLocation", "Pickup location")}>
+          ${locations.map((loc) => {
+            const warehouseId = loc.pickupWarehouseId ?? "";
+            const isAvailable = loc.isAvailable !== false;
+            const isSelected = Boolean(warehouseId && selectedId === warehouseId && isAvailable);
+            const openHours = this._formatPickupHours(loc.pickupOperatingHours);
+
+            return html`
+              <label
+                class="checkout-choice items-start ${isSelected ? "checkout-choice--selected" : ""} ${!isAvailable ? "opacity-60 cursor-not-allowed" : ""}"
+                data-pickup-location=${warehouseId}
+              >
+                <input
+                  type="radio"
+                  name="checkout-pickup-location"
+                  value=${warehouseId}
+                  class="mt-1"
+                  .checked=${isSelected}
+                  ?disabled=${!isAvailable || s.isUpdatingFulfillmentMode}
+                  @change=${() => void this.engine!.selectPickupLocation(warehouseId)}
+                />
+                <div class="flex-1 min-w-0 space-y-1">
+                  <div class="flex items-baseline justify-between gap-3">
+                    <span class="text-[0.9375rem] font-medium text-gray-900">${loc.name}</span>
+                    <span class="text-[0.875rem] font-semibold flex-shrink-0 ${isAvailable ? "text-emerald-700" : "text-gray-500"}">
+                      ${isAvailable
+                        ? this.engine!.t("checkout.pickupFree", "Free")
+                        : this.engine!.t("checkout.pickupUnavailable", "Out of stock")}
+                    </span>
+                  </div>
+                  ${loc.pickupAddressSummary
+                    ? html`<p class="text-[0.8125rem] text-gray-600">${loc.pickupAddressSummary}</p>`
+                    : nothing}
+                  ${isAvailable && loc.expectedReadyTimeLabel
+                    ? html`<p class="text-[0.8125rem] font-medium text-gray-700">${loc.expectedReadyTimeLabel}</p>`
+                    : nothing}
+                  ${!isAvailable && loc.unavailableReason
+                    ? html`<p class="text-[0.8125rem] text-red-700">${loc.unavailableReason}</p>`
+                    : nothing}
+                  ${isSelected && loc.pickupInstructions
+                    ? html`<p class="text-[0.8125rem] text-gray-600 pt-1">${loc.pickupInstructions}</p>`
+                    : nothing}
+                  ${isSelected && openHours.length > 0
+                    ? html`
+                        <div class="text-[0.75rem] text-gray-500 pt-1 space-y-0.5">
+                          ${openHours.map((line) => html`<div>${line}</div>`)}
+                        </div>
+                      `
+                    : nothing}
+                </div>
+              </label>
+            `;
+          })}
+        </div>
+
+        <p class="text-[0.8125rem] text-gray-600">
+          ${this.engine!.t("checkout.pickupWaitForEmail", "We'll send you an email as soon as your order is ready for pickup.")}
+        </p>
+      </div>
+    `;
+  }
+
+  private _formatPickupHours(hours?: WarehousePickupHoursEntryDto[] | null): string[] {
+    if (!hours || hours.length === 0) return [];
+    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return hours
+      .filter((h) => h.isOpen && h.openTime && h.closeTime)
+      .map((h) => `${dayNames[h.dayOfWeek] ?? ""}: ${h.openTime}–${h.closeTime}`);
   }
 
   private _renderInterstitialUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult {

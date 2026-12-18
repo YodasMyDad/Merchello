@@ -183,6 +183,13 @@ export interface ShippingGroupLineItemDto {
   formattedAmount: string;
 }
 
+export interface WarehousePickupHoursEntryDto {
+  dayOfWeek: number;
+  isOpen: boolean;
+  openTime?: string | null;
+  closeTime?: string | null;
+}
+
 export interface CheckoutShippingOptionDto {
   id: string;
   name: string;
@@ -205,6 +212,14 @@ export interface CheckoutShippingOptionDto {
   nextDayCutOffTime?: string | null;
   allowedDaysOfWeek?: string | null;
   isDeliveryDateGuaranteed: boolean;
+  isLocalPickup?: boolean;
+  pickupWarehouseId?: string | null;
+  pickupAddressSummary?: string | null;
+  pickupInstructions?: string | null;
+  expectedReadyTimeLabel?: string | null;
+  pickupOperatingHours?: WarehousePickupHoursEntryDto[] | null;
+  isAvailable?: boolean;
+  unavailableReason?: string | null;
 }
 
 export interface ShippingGroupDto {
@@ -567,6 +582,10 @@ export interface CheckoutStateDto {
   shippingPolicyUrl?: string | null;
   hasRefundPolicyContent?: boolean;
   hasShippingPolicyContent?: boolean;
+  fulfillmentMode?: "ship" | "pickup" | string;
+  hasPickupLocations?: boolean;
+  selectedPickupWarehouseId?: string | null;
+  pickupLocations?: CheckoutShippingOptionDto[];
 }
 
 export interface CheckoutInitialPayload {
@@ -615,6 +634,11 @@ export interface CheckoutEngineState {
   shippingGroups: ShippingGroupDto[];
   shippingSelections: Record<string, string>;
   deliveryDates: Record<string, string>;
+  fulfillmentMode: "ship" | "pickup";
+  hasPickupLocations: boolean;
+  selectedPickupWarehouseId: string | null;
+  pickupLocations: CheckoutShippingOptionDto[];
+  isUpdatingFulfillmentMode: boolean;
   isShippingLoading: boolean;
   showSlowShippingMessage: boolean;
   shippingError: string | null;
@@ -688,6 +712,7 @@ export interface CheckoutEngineState {
   // Gift Cards (Split-Tender)
   giftCardCodeInput: string;
   giftCardPinInput: string;
+  showGiftCardPinInput: boolean;
   isApplyingGiftCard: boolean;
   removingGiftCardId: string | null;
   giftCardError: string;

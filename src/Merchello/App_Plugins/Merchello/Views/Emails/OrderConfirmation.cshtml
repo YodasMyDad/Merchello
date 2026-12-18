@@ -11,6 +11,10 @@
         ? invoice.BillingAddress.Name
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var orderStatusUrl = !string.IsNullOrWhiteSpace(Model.OrderStatusUrl)
+        ? Model.OrderStatusUrl
+        : (!string.IsNullOrWhiteSpace(storeUrl) ? $"{storeUrl}/checkout/order-lookup" : null);
+    var isLocalPickup = invoice.Orders?.Any(o => o.FulfillmentType == Merchello.Core.Shipping.Models.ShipmentType.LocalPickup) == true;
     var hasAwaitingStockOrder = invoice.Orders?.Any(o => o.Status == OrderStatus.AwaitingStock) == true;
     var localizedStrings = await CheckoutLocalizationService.GetLocalizedStringsAsync(invoice.Culture);
     var awaitingStockNotice = localizedStrings.TryGetValue("checkout.emailAwaitingStockNotice", out var locNotice) && !string.IsNullOrWhiteSpace(locNotice)
@@ -29,8 +33,14 @@
     @Html.Mjml().Heading("Order Confirmed")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      Thank you for your order! We've received it and will begin processing it shortly.
-      You'll receive another email when your order ships.
+      @if (isLocalPickup)
+      {
+        <text>Thank you for your order! We've received it and will send you an email as soon as it is ready for pickup.</text>
+      }
+      else
+      {
+        <text>Thank you for your order! We've received it and will begin processing it shortly. You'll receive another email when your order ships.</text>
+      }
     </mj-text>
     @Html.Mjml().Text($"Order #{invoice.InvoiceNumber}", bold: true)
     @if (!string.IsNullOrWhiteSpace(invoice.PurchaseOrder))
@@ -80,7 +90,7 @@
   @if (invoice.ShippingAddress != null)
   {
   <mj-column>
-    @Html.Mjml().AddressBlock(invoice.ShippingAddress, "Shipping Address")
+    @Html.Mjml().AddressBlock(invoice.ShippingAddress, isLocalPickup ? "Pickup Location" : "Shipping Address")
   </mj-column>
   }
   @if (invoice.BillingAddress != null)
@@ -92,11 +102,11 @@
 </mj-section>
 }
 
-@if (!string.IsNullOrWhiteSpace(storeUrl))
+@if (!string.IsNullOrWhiteSpace(orderStatusUrl))
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().Button("View Order", $"{storeUrl}/account/orders/{invoice.Id}")
+    @Html.Mjml().Button("View Order Status", orderStatusUrl)
   </mj-column>
 </mj-section>
 }

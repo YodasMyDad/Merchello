@@ -80,7 +80,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
             TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: false),
-            MarkAsShipped = request.MarkAsShipped
+            MarkAsShipped = request.MarkAsShipped,
+            MarkAsReadyForPickup = request.MarkAsReadyForPickup
         };
 
     public UpdateShipmentParameters MapUpdateShipmentParameters(Guid shipmentId, UpdateShipmentDto request) =>
@@ -101,7 +102,8 @@ public class OrdersRequestMapper : IOrdersRequestMapper
             NewStatus = request.NewStatus,
             Carrier = request.Carrier,
             TrackingNumber = request.TrackingNumber,
-            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true)
+            TrackingUrl = SanitizeTrackingUrl(request.TrackingUrl, preserveEmpty: true),
+            PickedUpBy = request.PickedUpBy
         };
 
     public OutstandingInvoicesQueryParameters MapOutstandingInvoicesQuery(

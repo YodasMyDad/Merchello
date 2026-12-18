@@ -343,6 +343,8 @@ public class EmailNotificationHandler(
         {
             ShipmentStatus.Shipped => Constants.EmailTopics.ShipmentShipped,
             ShipmentStatus.Delivered => Constants.EmailTopics.ShipmentDelivered,
+            ShipmentStatus.ReadyForPickup => Constants.EmailTopics.ShipmentReadyForPickup,
+            ShipmentStatus.PickedUp => Constants.EmailTopics.ShipmentPickedUp,
             ShipmentStatus.Cancelled => Constants.EmailTopics.ShipmentCancelled,
             _ => null
         };

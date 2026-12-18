@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Politică de rambursare",
   "checkout.saveOrderNotesError": "Nu s-au putut salva notele comenzii.",
   "checkout.shippingPolicy": "Politică de livrare",
-  "checkout.thisOrderIsAGift": "Această comandă este un cadou"
+  "checkout.thisOrderIsAGift": "Această comandă este un cadou",
+  "checkout.deliveryMethod": "Metodă de livrare",
+  "checkout.shipToAddress": "Livrare",
+  "checkout.pickUpInStore": "Ridică din magazin",
+  "checkout.pickupLocation": "Punct de ridicare",
+  "checkout.updating": "Se actualizează...",
+  "checkout.pickupFree": "Gratuit",
+  "checkout.pickupUnavailable": "Stoc epuizat",
+  "checkout.pickupWaitForEmail": "Îți vom trimite un e-mail imediat ce comanda ta este pregătită pentru ridicare.",
+  "checkout.haveGiftCardPin": "Ai un cod PIN pentru cardul cadou?",
+  "checkout.hideGiftCardPin": "Ascunde codul PIN al cardului cadou",
+  "checkout.pickupModeSelected": "Ridicare locală selectată. Totalurile comenzii au fost actualizate.",
+  "checkout.shipModeSelected": "Livrare selectată. Totalurile comenzii au fost actualizate.",
+  "checkout.promoCodeInvalid": "Cod de reducere sau de card cadou nevalid ori inaplicabil."
 }

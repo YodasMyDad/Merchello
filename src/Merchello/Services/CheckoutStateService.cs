@@ -58,7 +58,8 @@ public class CheckoutStateService(
     IRichTextRenderer? richTextRenderer = null,
     IMediaUrlResolver? mediaUrlResolver = null,
     ICustomerService? customerService = null,
-    IGiftCardService? giftCardService = null) : ICheckoutStateService
+    IGiftCardService? giftCardService = null,
+    IPendingDiscountCodeService? pendingDiscountCodeService = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -75,6 +76,22 @@ public class CheckoutStateService(
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
+
+        // Auto-apply pending shareable discount code (/discount/{code} or ?discount=) when entering checkout
+        if (basket != null && basket.LineItems.Count > 0 && pendingDiscountCodeService != null)
+        {
+            var pendingCountry = !string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
+                ? basket.ShippingAddress.CountryCode
+                : storefrontLocation.CountryCode;
+            var discountedBasket = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                basket,
+                pendingCountry,
+                ct);
+            if (discountedBasket != null)
+            {
+                basket = discountedBasket;
+            }
+        }
         var hasActiveCodeDiscounts = parameters.PrecomputedHasActiveCodeDiscounts
             ?? await discountService.HasActiveCodeDiscountsAsync(ct);
         var hasActiveGiftCards = !effectiveCheckoutSettings.HideGiftCardInputWhenUnused ||
@@ -139,7 +156,7 @@ public class CheckoutStateService(
         var resolvedCountryCode = ResolveEffectiveCountry(
             parameters.CountryCode,
             session.ShippingAddress.CountryCode,
-            basket.ShippingAddress.CountryCode,
+            basket.ShippingAddress?.CountryCode,
             storefrontLocation.CountryCode,
             effectiveMerchelloSettings.DefaultShippingCountry);
 
@@ -149,8 +166,8 @@ public class CheckoutStateService(
             resolvedCountryCode,
             session.ShippingAddress.CountryCode,
             session.ShippingAddress.CountyState?.RegionCode,
-            basket.ShippingAddress.CountryCode,
-            basket.ShippingAddress.CountyState?.RegionCode,
+            basket.ShippingAddress?.CountryCode,
+            basket.ShippingAddress?.CountyState?.RegionCode,
             storefrontLocation.CountryCode,
             storefrontLocation.RegionCode);
 
@@ -158,7 +175,7 @@ public class CheckoutStateService(
             ? parameters.PostalCode.Trim()
             : !string.IsNullOrWhiteSpace(session.ShippingAddress.PostalCode)
                 ? session.ShippingAddress.PostalCode
-                : basket.ShippingAddress.PostalCode;
+                : basket.ShippingAddress?.PostalCode;
 
         var hasDigitalProducts = parameters.PrecomputedHasDigitalProducts
             ?? await checkoutService.BasketHasDigitalProductsAsync(
@@ -174,18 +191,24 @@ public class CheckoutStateService(
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
         List<ShippingGroupDto> shippingGroups = [];
+        List<CheckoutShippingOptionDto> pickupLocations = [];
+        var isPickupSession = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
+
         if (parameters.PrecomputedShippingGroups != null)
         {
             shippingGroups = parameters.PrecomputedShippingGroups;
+            pickupLocations = parameters.PrecomputedPickupLocations ?? [];
         }
-        else if (requiresShipping && !string.IsNullOrWhiteSpace(resolvedCountryCode))
+        else if (requiresShipping && (!string.IsNullOrWhiteSpace(resolvedCountryCode) || isPickupSession))
         {
-            var effectiveSession = BuildReadOnlyGroupingSession(
-                basket,
-                session,
-                resolvedCountryCode,
-                resolvedRegionCode,
-                resolvedPostalCode);
+            var effectiveSession = isPickupSession
+                ? session
+                : BuildReadOnlyGroupingSession(
+                    basket,
+                    session,
+                    resolvedCountryCode,
+                    resolvedRegionCode,
+                    resolvedPostalCode);
 
             var groupingResult = await checkoutService.GetOrderGroupsAsync(
                 new GetOrderGroupsParameters
@@ -194,6 +217,10 @@ public class CheckoutStateService(
                     Session = effectiveSession
                 },
                 ct);
+
+            pickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+                groupingResult.AvailablePickupLocations,
+                displayContext);
 
             if (groupingResult.Groups.Count > 0)
             {
@@ -411,7 +438,11 @@ public class CheckoutStateService(
             RefundPolicyUrl = runtimeSettings.Policies.RefundPolicyUrl,
             ShippingPolicyUrl = runtimeSettings.Policies.ShippingPolicyUrl,
             HasRefundPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.RefundPolicyContent),
-            HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent)
+            HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent),
+            FulfillmentMode = isPickupSession ? "pickup" : "ship",
+            HasPickupLocations = requiresShipping && pickupLocations.Count > 0,
+            SelectedPickupWarehouseId = isPickupSession ? session.SelectedPickupWarehouseId : null,
+            PickupLocations = requiresShipping ? pickupLocations : []
         };
     }
 
@@ -496,6 +527,8 @@ public class CheckoutStateService(
             ShippingSameAsBilling = session.ShippingSameAsBilling,
             AcceptsMarketing = session.AcceptsMarketing,
             CurrentStep = session.CurrentStep,
+            FulfillmentMode = session.FulfillmentMode,
+            SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
             SelectedShippingOptions = new Dictionary<Guid, string>(session.SelectedShippingOptions),
             SelectedDeliveryDates = new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates),
             QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts)
@@ -831,7 +864,9 @@ public class CheckoutStateService(
             .Append(session.CustomerNote ?? basket.CustomerNote ?? string.Empty).Append('|')
             .Append(session.DeliveryInstructions ?? basket.DeliveryInstructions ?? string.Empty).Append('|')
             .Append((session.IsGift || basket.IsGift) ? '1' : '0').Append('|')
-            .Append(session.GiftMessage ?? basket.GiftMessage ?? string.Empty);
+            .Append(session.GiftMessage ?? basket.GiftMessage ?? string.Empty).Append('|')
+            .Append(session.FulfillmentMode ?? "ship").Append('|')
+            .Append(session.SelectedPickupWarehouseId?.ToString("N") ?? string.Empty);
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash)[..16].ToLowerInvariant();

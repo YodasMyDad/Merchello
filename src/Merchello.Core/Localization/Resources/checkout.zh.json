@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "退款政策",
   "checkout.saveOrderNotesError": "无法保存订单备注。",
   "checkout.shippingPolicy": "配送政策",
-  "checkout.thisOrderIsAGift": "此订单为礼品"
+  "checkout.thisOrderIsAGift": "此订单为礼品",
+  "checkout.deliveryMethod": "配送方式",
+  "checkout.shipToAddress": "快递配送",
+  "checkout.pickUpInStore": "到店自提",
+  "checkout.pickupLocation": "取货地点",
+  "checkout.updating": "正在更新...",
+  "checkout.pickupFree": "免费",
+  "checkout.pickupUnavailable": "缺货",
+  "checkout.pickupWaitForEmail": "订单备货完成后，我们会立即向您发送邮件通知。",
+  "checkout.haveGiftCardPin": "有礼品卡 PIN 码？",
+  "checkout.hideGiftCardPin": "隐藏礼品卡 PIN 码",
+  "checkout.pickupModeSelected": "已选择到店自提，订单总计已更新。",
+  "checkout.shipModeSelected": "已选择快递配送，订单总计已更新。",
+  "checkout.promoCodeInvalid": "无效或不适用的折扣码或礼品卡代码。"
 }

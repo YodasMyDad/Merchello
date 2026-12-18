@@ -346,7 +346,14 @@
     "yes": "Ie",
     "yesterdayAt": "Ddoe am %0%",
     "discard": "Taflu",
-    "errorOccurred": "Digwyddodd gwall."
+    "errorOccurred": "Digwyddodd gwall.",
+    "sunday": "Dydd Sul",
+    "monday": "Dydd Llun",
+    "tuesday": "Dydd Mawrth",
+    "wednesday": "Dydd Mercher",
+    "thursday": "Dydd Iau",
+    "friday": "Dydd Gwener",
+    "saturday": "Dydd Sadwrn"
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",
@@ -410,6 +417,8 @@
     "untracked": "Heb ei Olrhain",
     "awaitingStock": "Yn disgwyl stoc",
     "backordered": "Ar ôl-archeb",
-    "backorderOpen": "Ôl-archeb ar agor"
+    "backorderOpen": "Ôl-archeb ar agor",
+    "readyForPickup": "Barod i'w Gasglu",
+    "pickedUp": "Wedi'i Gasglu"
   }
 }

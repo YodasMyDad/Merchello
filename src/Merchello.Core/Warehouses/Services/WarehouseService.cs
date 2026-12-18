@@ -458,6 +458,10 @@ public class WarehouseService(
         warehouse.AutomationMethod = parameters.AutomationMethod;
         warehouse.ExtendedData = parameters.ExtendedData ?? [];
         warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
+        warehouse.AllowLocalPickup = parameters.AllowLocalPickup;
+        warehouse.PickupInstructions = NormalizeOptionalPickupText(parameters.PickupInstructions, 2000);
+        warehouse.ExpectedReadyTimeLabel = NormalizeOptionalPickupText(parameters.ExpectedReadyTimeLabel, 200);
+        warehouse.SetPickupOperatingHours(NormalizePickupOperatingHours(parameters.PickupOperatingHours));
 
         // Build service regions list before publishing creating notification so handlers can inspect/modify them
         List<WarehouseServiceRegion> serviceRegions = [];
@@ -648,6 +652,10 @@ public class WarehouseService(
                 warehouse.AutomationMethod = candidateWarehouse.AutomationMethod;
                 warehouse.ExtendedData = candidateWarehouse.ExtendedData;
                 warehouse.FulfilmentProviderConfigurationId = candidateWarehouse.FulfilmentProviderConfigurationId;
+                warehouse.AllowLocalPickup = candidateWarehouse.AllowLocalPickup;
+                warehouse.PickupInstructions = candidateWarehouse.PickupInstructions;
+                warehouse.ExpectedReadyTimeLabel = candidateWarehouse.ExpectedReadyTimeLabel;
+                warehouse.PickupOperatingHoursJson = candidateWarehouse.PickupOperatingHoursJson;
                 warehouse.DateUpdated = DateTime.UtcNow;
 
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -702,7 +710,51 @@ public class WarehouseService(
         else if (parameters.FulfilmentProviderConfigurationId.HasValue)
             warehouse.FulfilmentProviderConfigurationId = parameters.FulfilmentProviderConfigurationId;
 
+        if (parameters.AllowLocalPickup.HasValue)
+            warehouse.AllowLocalPickup = parameters.AllowLocalPickup.Value;
+
+        if (parameters.PickupInstructions != null)
+            warehouse.PickupInstructions = NormalizeOptionalPickupText(parameters.PickupInstructions, 2000);
+
+        if (parameters.ExpectedReadyTimeLabel != null)
+            warehouse.ExpectedReadyTimeLabel = NormalizeOptionalPickupText(parameters.ExpectedReadyTimeLabel, 200);
+
+        if (parameters.PickupOperatingHours != null)
+            warehouse.SetPickupOperatingHours(NormalizePickupOperatingHours(parameters.PickupOperatingHours));
+
         warehouse.DateUpdated = DateTime.UtcNow;
+    }
+
+    private static string? NormalizeOptionalPickupText(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length > maxLength ? trimmed[..maxLength] : trimmed;
+    }
+
+    private static List<WarehousePickupHoursEntry>? NormalizePickupOperatingHours(List<WarehousePickupHoursEntry>? entries)
+    {
+        if (entries == null || entries.Count == 0)
+        {
+            return null;
+        }
+
+        return entries
+            .GroupBy(e => e.DayOfWeek)
+            .Select(g => g.First())
+            .OrderBy(e => e.DayOfWeek)
+            .Select(e => new WarehousePickupHoursEntry
+            {
+                DayOfWeek = e.DayOfWeek,
+                IsOpen = e.IsOpen,
+                OpenTime = e.IsOpen && !string.IsNullOrWhiteSpace(e.OpenTime) ? e.OpenTime.Trim() : null,
+                CloseTime = e.IsOpen && !string.IsNullOrWhiteSpace(e.CloseTime) ? e.CloseTime.Trim() : null
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -2538,6 +2590,7 @@ public class WarehouseService(
                     SupplierName = w.Supplier != null ? w.Supplier.Name : null,
                     ServiceRegionCount = w.ServiceRegions.Count,
                     ShippingOptionCount = w.ShippingOptions.Count,
+                    AllowLocalPickup = w.AllowLocalPickup,
                     AddressSummary = BuildAddressSummary(w.Address),
                     DateUpdated = w.DateUpdated
                 })
@@ -2595,6 +2648,10 @@ public class WarehouseService(
                     })
                     .ToList(),
                 ShippingOptionCount = warehouse.ShippingOptions.Count,
+                AllowLocalPickup = warehouse.AllowLocalPickup,
+                PickupInstructions = warehouse.PickupInstructions,
+                ExpectedReadyTimeLabel = warehouse.ExpectedReadyTimeLabel,
+                PickupOperatingHours = warehouse.PickupOperatingHours,
                 DateCreated = warehouse.DateCreated,
                 DateUpdated = warehouse.DateUpdated
             };

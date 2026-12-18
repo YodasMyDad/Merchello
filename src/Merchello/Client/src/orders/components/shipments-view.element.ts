@@ -41,6 +41,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
   @state() private _expandedShipmentId: string | null = null;
   /** Tracking form data for the expanded shipment */
   @state() private _trackingForm: TrackingFormData = { carrier: "", trackingNumber: "", trackingUrl: "" };
+  /** Shipment ID currently showing the inline Staff Pickup Confirmation panel */
+  @state() private _expandedPickupShipmentId: string | null = null;
+  /** Optional collector name for confirming local pickup */
+  @state() private _pickedUpByInput: string = "";
   /** Whether a status update is in progress */
   @state() private _isUpdatingStatus: boolean = false;
   @state() private _deletingShipmentId: string | null = null;
@@ -370,6 +374,93 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private async _handleMarkReadyForPickup(shipment: ShipmentDetailDto): Promise<void> {
+    this._isUpdatingStatus = true;
+
+    const { error } = await MerchelloApi.updateShipmentStatus(shipment.id, {
+      newStatus: ShipmentStatus.ReadyForPickup,
+    });
+
+    if (!this.#isConnected) return;
+    this._isUpdatingStatus = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_failedToUpdateStatus", "Failed to update status"),
+          message: error.message,
+        },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_markedReadyForPickup", "Marked ready for pickup"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_markedReadyForPickupMessage",
+          "Customer can now collect their order in store.",
+        ),
+      },
+    });
+
+    this._loadShipments();
+    if (this._invoiceId) {
+      this.#workspaceContext?.load(this._invoiceId);
+    }
+  }
+
+  private _togglePickupConfirmForm(shipment: ShipmentDetailDto): void {
+    if (this._expandedPickupShipmentId === shipment.id) {
+      this._expandedPickupShipmentId = null;
+      this._pickedUpByInput = "";
+    } else {
+      this._expandedPickupShipmentId = shipment.id;
+      this._pickedUpByInput = "";
+    }
+  }
+
+  private async _handleConfirmPickedUp(shipment: ShipmentDetailDto): Promise<void> {
+    this._isUpdatingStatus = true;
+
+    const { error } = await MerchelloApi.updateShipmentStatus(shipment.id, {
+      newStatus: ShipmentStatus.PickedUp,
+      pickedUpBy: this._pickedUpByInput.trim() || undefined,
+    });
+
+    if (!this.#isConnected) return;
+    this._isUpdatingStatus = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloOrders_failedToUpdateStatus", "Failed to update status"),
+          message: error.message,
+        },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloOrders_pickupConfirmed", "Pickup confirmed"),
+        message: localizeTerm(
+          this,
+          "merchelloOrders_pickupConfirmedMessage",
+          "Order has been marked as picked up.",
+        ),
+      },
+    });
+
+    this._expandedPickupShipmentId = null;
+    this._pickedUpByInput = "";
+    this._loadShipments();
+    if (this._invoiceId) {
+      this.#workspaceContext?.load(this._invoiceId);
+    }
+  }
+
   private async _handleCancelShipment(shipment: ShipmentDetailDto): Promise<void> {
     const cancelShipmentLabel = localizeTerm(this, "merchelloOrders_cancelShipmentHeadline", "Cancel Shipment");
     const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
@@ -445,6 +536,9 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
             <span class="shipment-status-badge ${shipment.statusCssClass}">
               ${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}
             </span>
+            ${shipment.isLocalPickup
+              ? html`<span class="pickup-type-badge">${localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")}</span>`
+              : nothing}
             ${shipment.carrier
               ? html`<span class="carrier-badge ${carrierBadgeClass}">${shipment.carrier}</span>`
               : nothing}
@@ -533,7 +627,39 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                 </div>
               `
             : nothing}
-          ${shipment.actualDeliveryDate
+          ${shipment.readyForPickupDate
+            ? html`
+                <div class="detail-row">
+                  <span class="label">${localizeTerm(this, "merchelloOrders_readyForPickupLabel", "Ready for Pickup")}:</span>
+                  <span class="value">${formatShortDate(shipment.readyForPickupDate)}</span>
+                </div>
+              `
+            : nothing}
+          ${shipment.pickedUpDate
+            ? html`
+                <div class="detail-row">
+                  <span class="label">${localizeTerm(this, "merchelloOrders_pickedUpLabel", "Picked Up")}:</span>
+                  <span class="value delivered">${formatShortDate(shipment.pickedUpDate)}</span>
+                </div>
+              `
+            : nothing}
+          ${shipment.pickedUpBy
+            ? html`
+                <div class="detail-row">
+                  <span class="label">${localizeTerm(this, "merchelloOrders_collectedByLabel", "Collected By")}:</span>
+                  <span class="value">${shipment.pickedUpBy}</span>
+                </div>
+              `
+            : nothing}
+          ${shipment.pickupConfirmedByUser
+            ? html`
+                <div class="detail-row">
+                  <span class="label">${localizeTerm(this, "merchelloOrders_confirmedByStaffLabel", "Confirmed By")}:</span>
+                  <span class="value">${shipment.pickupConfirmedByUser}</span>
+                </div>
+              `
+            : nothing}
+          ${shipment.actualDeliveryDate && !shipment.pickedUpDate
             ? html`
                 <div class="detail-row">
                   <span class="label">${localizeTerm(this, "merchelloOrders_deliveredLabel", "Delivered")}:</span>
@@ -568,16 +694,60 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersFulfil)) {
       return nothing;
     }
+    const isPickupConfirmExpanded = this._expandedPickupShipmentId === shipment.id;
     // Don't show actions for terminal states
-    if (!shipment.canMarkAsShipped && !shipment.canMarkAsDelivered && !shipment.canCancel) {
+    if (
+      !shipment.canMarkAsShipped &&
+      !shipment.canMarkAsDelivered &&
+      !shipment.canMarkAsReadyForPickup &&
+      !shipment.canMarkAsPickedUp &&
+      !shipment.canCancel
+    ) {
       return nothing;
     }
 
     const markAsShippedLabel = localizeTerm(this, "merchelloOrders_markAsShipped", "Mark as Shipped");
     const markAsDeliveredLabel = localizeTerm(this, "merchelloOrders_markAsDelivered", "Mark as Delivered");
+    const markReadyForPickupLabel = localizeTerm(
+      this,
+      "merchelloOrders_markReadyForPickup",
+      "Mark Ready for Pickup",
+    );
+    const confirmPickupLabel = localizeTerm(this, "merchelloOrders_confirmPickup", "Confirm Pickup");
 
     return html`
       <div class="status-actions">
+        ${shipment.canMarkAsReadyForPickup && !this._isCancelled
+          ? html`
+              <uui-button
+                look="primary"
+                color="positive"
+                compact
+                label=${markReadyForPickupLabel}
+                ?disabled=${this._isUpdatingStatus}
+                @click=${() => this._handleMarkReadyForPickup(shipment)}
+              >
+                <uui-icon name="icon-box"></uui-icon>
+                ${markReadyForPickupLabel}
+              </uui-button>
+            `
+          : nothing}
+        ${shipment.canMarkAsPickedUp && !this._isCancelled
+          ? html`
+              <uui-button
+                look="primary"
+                color="positive"
+                compact
+                label=${confirmPickupLabel}
+                aria-expanded=${isPickupConfirmExpanded ? "true" : "false"}
+                ?disabled=${this._isUpdatingStatus}
+                @click=${() => this._togglePickupConfirmForm(shipment)}
+              >
+                <uui-icon name="icon-check"></uui-icon>
+                ${confirmPickupLabel}
+              </uui-button>
+            `
+          : nothing}
         ${shipment.canMarkAsShipped && !this._isCancelled
           ? html`
               <uui-button
@@ -626,6 +796,57 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       </div>
 
       ${isExpanded ? this._renderTrackingForm(shipment) : nothing}
+      ${isPickupConfirmExpanded ? this._renderPickupConfirmForm(shipment) : nothing}
+    `;
+  }
+
+  private _renderPickupConfirmForm(shipment: ShipmentDetailDto): unknown {
+    const collectedById = `collected-by-${shipment.id}`;
+    const collectedByLabel = localizeTerm(this, "merchelloOrders_collectedByOptional", "Collected by (optional)");
+    const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const confirmLabel = localizeTerm(this, "merchelloOrders_confirmPickupAction", "Confirm Handed Over");
+
+    return html`
+      <div class="tracking-form">
+        <h4>${localizeTerm(this, "merchelloOrders_confirmPickupHeading", "Confirm In-Store Pickup")}</h4>
+        <div class="form-row">
+          <uui-form-layout-item>
+            <uui-label slot="label" for=${collectedById}>${collectedByLabel}</uui-label>
+            <uui-input
+              id=${collectedById}
+              label=${collectedByLabel}
+              placeholder=${localizeTerm(
+                this,
+                "merchelloOrders_collectedByPlaceholder",
+                "Customer or collector name (optional)",
+              )}
+              .value=${this._pickedUpByInput}
+              @input=${(e: InputEvent) => {
+                this._pickedUpByInput = (e.target as HTMLInputElement).value;
+              }}
+            ></uui-input>
+          </uui-form-layout-item>
+        </div>
+        <div class="form-actions">
+          <uui-button
+            look="secondary"
+            label=${cancelLabel}
+            ?disabled=${this._isUpdatingStatus}
+            @click=${() => this._togglePickupConfirmForm(shipment)}
+          >
+            ${cancelLabel}
+          </uui-button>
+          <uui-button
+            look="primary"
+            color="positive"
+            label=${confirmLabel}
+            ?disabled=${this._isUpdatingStatus}
+            @click=${() => this._handleConfirmPickedUp(shipment)}
+          >
+            ${this._isUpdatingStatus ? html`<uui-loader-circle></uui-loader-circle>` : confirmLabel}
+          </uui-button>
+        </div>
+      </div>
     `;
   }
 
@@ -1048,14 +1269,26 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       color: #fff;
     }
 
-    .shipment-status-badge.shipped {
+    .shipment-status-badge.shipped,
+    .shipment-status-badge.ready-for-pickup {
       background: var(--uui-color-selected);
       color: var(--uui-color-selected-contrast);
     }
 
-    .shipment-status-badge.delivered {
+    .shipment-status-badge.delivered,
+    .shipment-status-badge.picked-up {
       background: var(--uui-color-positive-standalone);
       color: var(--uui-color-positive-contrast);
+    }
+
+    .pickup-type-badge {
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: var(--uui-color-surface-emphasis);
+      color: var(--uui-color-text);
+      border: 1px solid var(--uui-color-border);
     }
 
     .shipment-status-badge.cancelled {

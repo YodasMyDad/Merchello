@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Retourbeleid",
   "checkout.saveOrderNotesError": "Kan bestelnotities niet opslaan.",
   "checkout.shippingPolicy": "Verzendbeleid",
-  "checkout.thisOrderIsAGift": "Deze bestelling is een cadeau"
+  "checkout.thisOrderIsAGift": "Deze bestelling is een cadeau",
+  "checkout.deliveryMethod": "Bezorgmethode",
+  "checkout.shipToAddress": "Verzenden",
+  "checkout.pickUpInStore": "Afhalen in de winkel",
+  "checkout.pickupLocation": "Afhaallocatie",
+  "checkout.updating": "Bijwerken...",
+  "checkout.pickupFree": "Gratis",
+  "checkout.pickupUnavailable": "Niet op voorraad",
+  "checkout.pickupWaitForEmail": "We sturen je een e-mail zodra je bestelling klaarstaat om af te halen.",
+  "checkout.haveGiftCardPin": "Heb je een pincode voor je cadeaubon?",
+  "checkout.hideGiftCardPin": "Pincode cadeaubon verbergen",
+  "checkout.pickupModeSelected": "Afhalen in de winkel geselecteerd. Besteltotalen bijgewerkt.",
+  "checkout.shipModeSelected": "Verzending geselecteerd. Besteltotalen bijgewerkt.",
+  "checkout.promoCodeInvalid": "Ongeldige of niet-toepasbare kortings- of cadeauboncode."
 }

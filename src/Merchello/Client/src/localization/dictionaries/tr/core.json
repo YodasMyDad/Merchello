@@ -346,7 +346,14 @@
     "yes": "Evet",
     "yesterdayAt": "Dün %0%",
     "discard": "Vazgeç",
-    "errorOccurred": "Bir hata oluştu."
+    "errorOccurred": "Bir hata oluştu.",
+    "sunday": "Pazar",
+    "monday": "Pazartesi",
+    "tuesday": "Salı",
+    "wednesday": "Çarşamba",
+    "thursday": "Perşembe",
+    "friday": "Cuma",
+    "saturday": "Cumartesi"
   },
   "merchelloStatus": {
     "paid": "Ödendi",
@@ -410,6 +417,8 @@
     "untracked": "Takip edilmiyor",
     "awaitingStock": "Stok Bekleniyor",
     "backordered": "Ön Siparişte",
-    "backorderOpen": "Stoksuz Sipariş Açık"
+    "backorderOpen": "Stoksuz Sipariş Açık",
+    "readyForPickup": "Teslim Alınmaya Hazır",
+    "pickedUp": "Teslim Alındı"
   }
 }

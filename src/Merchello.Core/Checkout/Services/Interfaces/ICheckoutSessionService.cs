@@ -114,4 +114,15 @@ public interface ICheckoutSessionService
         bool isGift,
         string? giftMessage,
         CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
+    /// Persists the checkout fulfillment mode ("ship" or "pickup") and optional pickup warehouse ID.
+    /// Default interface implementation preserves backward compatibility for existing mocks.
+    /// </summary>
+    Task SaveFulfillmentModeAsync(
+        Guid basketId,
+        string fulfillmentMode,
+        Guid? pickupWarehouseId,
+        Address? effectiveShippingAddress = null,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

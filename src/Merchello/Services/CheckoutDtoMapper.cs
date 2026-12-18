@@ -12,6 +12,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Microsoft.Extensions.Options;
@@ -503,7 +504,15 @@ public class CheckoutDtoMapper(
                     MaxDeliveryDate = opt.MaxDeliveryDate,
                     NextDayCutOffTime = opt.NextDayCutOffTime?.ToString(@"hh\:mm"),
                     AllowedDaysOfWeek = opt.AllowedDaysOfWeek,
-                    IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed
+                    IsDeliveryDateGuaranteed = opt.IsDeliveryDateGuaranteed,
+                    IsLocalPickup = opt.IsLocalPickup,
+                    PickupWarehouseId = opt.PickupWarehouseId,
+                    PickupAddressSummary = opt.PickupAddressSummary,
+                    PickupInstructions = opt.PickupInstructions,
+                    ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
+                    PickupOperatingHours = opt.PickupOperatingHours,
+                    IsAvailable = opt.IsAvailable,
+                    UnavailableReason = opt.UnavailableReason
                 };
             }).ToList(),
             SelectedShippingOptionId = selectedOptions?.TryGetValue(group.GroupId, out var selectedId) == true
@@ -513,6 +522,37 @@ public class CheckoutDtoMapper(
                 ? deliveryDate
                 : null,
             HasFallbackRates = group.AvailableShippingOptions.Any(o => o.IsFallbackRate)
+        }).ToList();
+    }
+
+    public List<CheckoutShippingOptionDto> MapPickupLocationsToDto(
+        IEnumerable<ShippingOptionInfo>? pickupLocations,
+        StorefrontDisplayContext displayContext)
+    {
+        if (pickupLocations == null)
+        {
+            return [];
+        }
+
+        var zeroFormatted = currencyService.FormatWithSymbol(0m, displayContext.CurrencySymbol, displayContext.DecimalPlaces);
+        return pickupLocations.Select(opt => new CheckoutShippingOptionDto
+        {
+            Id = Guid.Empty,
+            Name = opt.Name,
+            Cost = 0m,
+            FormattedCost = zeroFormatted,
+            DeliveryDescription = opt.DeliveryTimeDescription,
+            ProviderKey = opt.ProviderKey,
+            SelectionKey = opt.SelectionKey,
+            ServiceCode = opt.ServiceCode,
+            IsLocalPickup = true,
+            PickupWarehouseId = opt.PickupWarehouseId,
+            PickupAddressSummary = opt.PickupAddressSummary,
+            PickupInstructions = opt.PickupInstructions,
+            ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
+            PickupOperatingHours = opt.PickupOperatingHours,
+            IsAvailable = opt.IsAvailable,
+            UnavailableReason = opt.UnavailableReason
         }).ToList();
     }
 

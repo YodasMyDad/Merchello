@@ -44,4 +44,24 @@ public class InitializeCheckoutResponseDto
     /// User-facing warnings (e.g., discount codes invalidated after destination/shipping update).
     /// </summary>
     public List<string> Warnings { get; set; } = [];
+
+    /// <summary>
+    /// Active checkout fulfillment mode ("ship" or "pickup").
+    /// </summary>
+    public string FulfillmentMode { get; set; } = "ship";
+
+    /// <summary>
+    /// True when at least one store-allowed Click &amp; Collect pickup location exists.
+    /// </summary>
+    public bool HasPickupLocations { get; set; }
+
+    /// <summary>
+    /// Selected pickup warehouse ID when in pickup mode.
+    /// </summary>
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Store-allowed Click &amp; Collect pickup locations.
+    /// </summary>
+    public List<CheckoutShippingOptionDto> PickupLocations { get; set; } = [];
 }

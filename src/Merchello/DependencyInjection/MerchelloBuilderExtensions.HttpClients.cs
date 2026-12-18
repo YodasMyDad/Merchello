@@ -249,6 +249,10 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddHttpClient("AddressLookup", client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
         });
 
         builder.Services.AddHttpClient(FrankfurterExchangeRateProvider.HttpClientName, client =>

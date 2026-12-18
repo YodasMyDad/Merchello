@@ -10,6 +10,9 @@
         ? invoice.BillingAddress.Name
         : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
+    var orderStatusUrl = !string.IsNullOrWhiteSpace(Model.OrderStatusUrl)
+        ? Model.OrderStatusUrl
+        : (!string.IsNullOrWhiteSpace(storeUrl) ? $"{storeUrl}/checkout/order-lookup" : null);
 }
 
 @Html.Mjml().EmailStart(
@@ -44,11 +47,11 @@
 </mj-section>
 }
 
-@if (!string.IsNullOrWhiteSpace(storeUrl) && invoice != null)
+@if (!string.IsNullOrWhiteSpace(orderStatusUrl) && invoice != null)
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().Button("View Order", $"{storeUrl}/account/orders/{invoice.Id}")
+    @Html.Mjml().Button("View Order Status", orderStatusUrl)
   </mj-column>
 </mj-section>
 }

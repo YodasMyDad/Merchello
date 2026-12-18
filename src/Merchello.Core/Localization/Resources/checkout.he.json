@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "מדיניות החזרים",
   "checkout.saveOrderNotesError": "לא ניתן לשמור את הערות ההזמנה.",
   "checkout.shippingPolicy": "מדיניות משלוחים",
-  "checkout.thisOrderIsAGift": "הזמנה זו היא מתנה"
+  "checkout.thisOrderIsAGift": "הזמנה זו היא מתנה",
+  "checkout.deliveryMethod": "שיטת משלוח",
+  "checkout.shipToAddress": "משלוח",
+  "checkout.pickUpInStore": "איסוף בחנות",
+  "checkout.pickupLocation": "מיקום איסוף",
+  "checkout.updating": "מעדכן...",
+  "checkout.pickupFree": "חינם",
+  "checkout.pickupUnavailable": "אזל מהמלאי",
+  "checkout.pickupWaitForEmail": "נשלח לך אימייל ברגע שההזמנה שלך תהיה מוכנה לאיסוף.",
+  "checkout.haveGiftCardPin": "יש לך קוד PIN לכרטיס מתנה?",
+  "checkout.hideGiftCardPin": "הסתר קוד PIN של כרטיס מתנה",
+  "checkout.pickupModeSelected": "נבחר איסוף מקומי. סיכומי ההזמנה עודכנו.",
+  "checkout.shipModeSelected": "נבחר משלוח. סיכומי ההזמנה עודכנו.",
+  "checkout.promoCodeInvalid": "קוד הנחה או כרטיס מתנה לא חוקי או שאינו חל."
 }

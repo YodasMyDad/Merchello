@@ -330,6 +330,14 @@ export class CheckoutEngine extends EventTarget {
         }
       : null;
 
+    const initialFulfillmentMode: "ship" | "pickup" =
+      requiresShipping && dto.fulfillmentMode === "pickup" ? "pickup" : "ship";
+    const initialPickupLocations = requiresShipping ? (dto.pickupLocations ?? []) : [];
+    const initialHasPickupLocations =
+      requiresShipping && (dto.hasPickupLocations ?? initialPickupLocations.length > 0);
+    const initialSelectedPickupWarehouseId =
+      initialFulfillmentMode === "pickup" ? (dto.selectedPickupWarehouseId ?? null) : null;
+
     this._state = {
       phase: "idle",
       stateVersion: dto.stateVersion || "",
@@ -343,6 +351,11 @@ export class CheckoutEngine extends EventTarget {
       shippingGroups: dto.shippingGroups ?? [],
       shippingSelections,
       deliveryDates,
+      fulfillmentMode: initialFulfillmentMode,
+      hasPickupLocations: initialHasPickupLocations,
+      selectedPickupWarehouseId: initialSelectedPickupWarehouseId,
+      pickupLocations: initialPickupLocations,
+      isUpdatingFulfillmentMode: false,
       isShippingLoading: false,
       showSlowShippingMessage: false,
       shippingError: null,
@@ -352,7 +365,8 @@ export class CheckoutEngine extends EventTarget {
       requireMarketingDoubleOptIn: Boolean(dto.requireMarketingDoubleOptIn),
       shippingAddress,
       billingAddress,
-      billingSameAsShipping: !requiresShipping ? false : dto.shippingSameAsBilling !== false,
+      billingSameAsShipping:
+        !requiresShipping || initialFulfillmentMode === "pickup" ? false : dto.shippingSameAsBilling !== false,
       isLoggedIn: effectiveIsLoggedIn,
       memberEmail: effectiveMemberEmail,
       hasDigitalProducts: dto.hasDigitalProducts,
@@ -415,6 +429,7 @@ export class CheckoutEngine extends EventTarget {
 
       giftCardCodeInput: "",
       giftCardPinInput: "",
+      showGiftCardPinInput: false,
       isApplyingGiftCard: false,
       removingGiftCardId: null,
       giftCardError: "",
@@ -606,10 +621,14 @@ export class CheckoutEngine extends EventTarget {
     return this._state.guestCheckoutPolicy === "GuestOnly" && !this.isAccountRequired;
   }
 
+  public get isLocalPickup(): boolean {
+    return this._state.requiresShipping && this._state.fulfillmentMode === "pickup";
+  }
+
   public get hasRequiredAddressForPayment(): boolean {
     const s = this._state;
     const requireCompany = this.isCompanyRequired;
-    if (!s.requiresShipping) {
+    if (!s.requiresShipping || this.isLocalPickup) {
       return hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, requireCompany);
     }
     const needShippingPhone = s.billingSameAsShipping && s.isBillingPhoneRequired;
@@ -1607,8 +1626,169 @@ export class CheckoutEngine extends EventTarget {
   // Shipping & Multi-Warehouse Actions
   // =========================================================
 
+  public async setFulfillmentMode(
+    mode: "ship" | "pickup",
+    pickupWarehouseId?: string | null,
+  ): Promise<void> {
+    if (!this._state.requiresShipping || this._isSubmittingOrRedirecting()) {
+      return;
+    }
+
+    const normalizedMode: "ship" | "pickup" = mode === "pickup" ? "pickup" : "ship";
+    const previousTotal = this._state.basket.displayTotal;
+    const previousCurrency = this._state.basket.displayCurrencyCode || this._state.basket.currency;
+    const wasZeroTotal = this.isZeroTotalOrder;
+
+    // Clear stale shipping field errors when entering pickup mode
+    const cleanedErrors = { ...this._state.errors };
+    if (normalizedMode === "pickup") {
+      for (const key of Object.keys(cleanedErrors)) {
+        if (key.startsWith("shipping.")) {
+          delete cleanedErrors[key];
+        }
+      }
+    }
+
+    this._patch({
+      phase: "updatingShipping",
+      isUpdatingFulfillmentMode: true,
+      isShippingLoading: true,
+      shippingError: null,
+      generalError: "",
+      errors: cleanedErrors,
+    });
+
+    try {
+      const response = await this._enqueueBasketWrite(() =>
+        this._api.setFulfillmentMode({
+          fulfillmentMode: normalizedMode,
+          pickupWarehouseId: normalizedMode === "pickup" ? (pickupWarehouseId ?? null) : null,
+        }),
+      );
+
+      if (this._isSubmittingOrRedirecting()) {
+        return;
+      }
+
+      const nextPickupLocations = response.pickupLocations ?? this._state.pickupLocations;
+      const nextHasPickup = response.hasPickupLocations ?? nextPickupLocations.length > 0;
+      const nextMode: "ship" | "pickup" =
+        response.fulfillmentMode === "pickup"
+          ? "pickup"
+          : response.fulfillmentMode === "ship"
+            ? "ship"
+            : normalizedMode;
+      const nextWarehouseId =
+        nextMode === "pickup"
+          ? (response.selectedPickupWarehouseId ?? pickupWarehouseId ?? null)
+          : null;
+
+      if (!response.success) {
+        const partialGroups = response.shippingGroups ?? [];
+        const partialSelections = extractShippingSelections(partialGroups, {});
+        const hasItemErrors = Boolean(
+          response.basket?.errors?.some((e) => e.isShippingError || e.isStockError),
+        );
+        this._patch({
+          phase: "idle",
+          isUpdatingFulfillmentMode: false,
+          isShippingLoading: false,
+          hasCalculatedShipping: true,
+          fulfillmentMode: nextMode,
+          hasPickupLocations: nextHasPickup,
+          selectedPickupWarehouseId: nextWarehouseId,
+          pickupLocations: nextPickupLocations,
+          billingSameAsShipping: nextMode === "pickup" ? false : this._state.billingSameAsShipping,
+          shippingGroups: partialGroups,
+          shippingSelections: partialSelections,
+          shippingError: hasItemErrors
+            ? null
+            : extractDetailedError(
+                response,
+                this.t("checkout.calculateShippingError", "Unable to update delivery method."),
+              ),
+          ...(response.basket ? { basket: response.basket } : {}),
+        });
+        return;
+      }
+
+      const groups = response.shippingGroups ?? [];
+      const selections = extractShippingSelections(groups, {});
+      const deliveryDates = extractDeliveryDates(groups, {}, selections);
+
+      this._patch({
+        phase: "idle",
+        isUpdatingFulfillmentMode: false,
+        isShippingLoading: false,
+        hasCalculatedShipping: true,
+        shippingError: null,
+        fulfillmentMode: nextMode,
+        hasPickupLocations: nextHasPickup,
+        selectedPickupWarehouseId: nextWarehouseId,
+        pickupLocations: nextPickupLocations,
+        billingSameAsShipping: nextMode === "pickup" ? false : this._state.billingSameAsShipping,
+        shippingGroups: groups,
+        shippingSelections: selections,
+        deliveryDates,
+        ...(response.basket ? { basket: response.basket } : {}),
+        ...(typeof response.currencyDecimalPlaces === "number"
+          ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
+          : {}),
+        ...(response.warnings && response.warnings.length > 0
+          ? { discountWarnings: response.warnings }
+          : {}),
+      });
+
+      if (nextMode === "pickup" && this._state.billingAddress.countryCode) {
+        void this.loadRegions("billing", this._state.billingAddress.countryCode);
+      }
+
+      await this.refreshAppliedGiftCards();
+      this._syncExpressConfigAmounts();
+      await this._refreshUpsellsIfNeeded();
+
+      const nextCurrency = response.basket
+        ? response.basket.displayCurrencyCode || response.basket.currency
+        : previousCurrency;
+      if (
+        (wasZeroTotal && !this.isZeroTotalOrder) ||
+        (response.basket &&
+          (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency))
+      ) {
+        this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
+      }
+
+      this.announce(
+        nextMode === "pickup"
+          ? this.t("checkout.pickupModeSelected", "Local pickup selected. Order totals updated.")
+          : this.t("checkout.shipModeSelected", "Shipping delivery selected. Order totals updated."),
+      );
+    } catch {
+      if (this._isSubmittingOrRedirecting()) {
+        return;
+      }
+      this._patch({
+        phase: "idle",
+        isUpdatingFulfillmentMode: false,
+        isShippingLoading: false,
+        shippingError: this.t("checkout.loadShippingError", "Unable to update delivery method. Please try again."),
+      });
+    }
+  }
+
+  public async selectPickupLocation(warehouseId: string): Promise<void> {
+    if (!warehouseId) {
+      return;
+    }
+    await this.setFulfillmentMode("pickup", warehouseId);
+  }
+
   public async recalculateShipping(): Promise<void> {
     if (!this._state.requiresShipping) {
+      return;
+    }
+    if (this.isLocalPickup) {
+      await this.setFulfillmentMode("pickup", this._state.selectedPickupWarehouseId);
       return;
     }
     const addr = this._state.shippingAddress;
@@ -1709,6 +1889,12 @@ export class CheckoutEngine extends EventTarget {
         shippingGroups: groups,
         shippingSelections: selections,
         deliveryDates,
+        ...(Array.isArray(response.pickupLocations)
+          ? {
+              pickupLocations: response.pickupLocations,
+              hasPickupLocations: response.hasPickupLocations ?? response.pickupLocations.length > 0,
+            }
+          : {}),
         ...(response.basket ? { basket: response.basket } : {}),
         ...(typeof response.currencyDecimalPlaces === "number"
           ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
@@ -1832,7 +2018,135 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setGiftCardPinInput(value: string): void {
-    this._patch({ giftCardPinInput: value, giftCardError: "" });
+    this._patch({ giftCardPinInput: value, giftCardError: "", discountError: "" });
+  }
+
+  public toggleGiftCardPinInput(): void {
+    const next = !this._state.showGiftCardPinInput;
+    this._patch({
+      showGiftCardPinInput: next,
+      ...(next ? {} : { giftCardPinInput: "" }),
+    });
+  }
+
+  public async applyPromoCode(): Promise<void> {
+    const code = this._state.discountCodeInput.trim();
+    if (!code || this._state.isApplyingDiscount || this._state.isApplyingGiftCard) {
+      return;
+    }
+
+    // When gift cards are hidden, keep using the dedicated discount endpoint cleanly.
+    if (!this._state.showGiftCardInput) {
+      await this.applyDiscountCode();
+      return;
+    }
+
+    this._patch({
+      isApplyingDiscount: true,
+      discountError: "",
+      discountSuccess: "",
+      discountWarnings: [],
+      giftCardError: "",
+      giftCardSuccess: "",
+    });
+
+    try {
+      const pin = this._state.showGiftCardPinInput ? this._state.giftCardPinInput.trim() || null : null;
+      const response = await this._enqueueBasketWrite(() => this._api.applyPromoCode(code, pin));
+      const warnings = (response.warnings ?? []).filter((w) => typeof w === "string" && w.trim().length > 0);
+
+      if (!response.success) {
+        this._patch({
+          isApplyingDiscount: false,
+          discountError:
+            response.message ||
+            warnings[0] ||
+            this.t("checkout.promoCodeInvalid", "Invalid or inapplicable discount or gift card code."),
+          discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
+          ...(response.basket ? { basket: response.basket } : {}),
+        });
+        return;
+      }
+
+      if (response.appliedType === "gift_card" && response.giftCardResult) {
+        const gc = response.giftCardResult;
+        const appliedMsg = this.t("checkout.giftCardApplied", "Gift card applied.");
+        this._patch({
+          isApplyingDiscount: false,
+          discountCodeInput: "",
+          giftCardPinInput: "",
+          showGiftCardPinInput: false,
+          discountSuccess: appliedMsg,
+          appliedGiftCards: gc.appliedGiftCards ?? [],
+          giftCardTotal: gc.giftCardTotal ?? 0,
+          formattedGiftCardTotal: gc.formattedGiftCardTotal ?? "",
+          remainingBalanceDue: gc.remainingBalanceDue ?? this._state.basket.displayTotal,
+          formattedRemainingBalanceDue:
+            gc.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+          isFullyCoveredByGiftCards: Boolean(gc.isFullyCoveredByGiftCards),
+        });
+        this._syncExpressConfigAmounts();
+        this._invalidatePaymentSessionAndScheduleReinit();
+        this.announce(appliedMsg);
+        return;
+      }
+
+      const normalizedCode = code.toUpperCase();
+      const appliedDiscounts = response.basket?.appliedDiscounts ?? this._state.basket.appliedDiscounts;
+      const codeRemainedApplied =
+        !response.basket ||
+        appliedDiscounts.some((d) => (d.code || "").trim().toUpperCase() === normalizedCode);
+
+      if (!codeRemainedApplied) {
+        const warningMessage =
+          warnings[0] ||
+          response.message ||
+          this.t(
+            "checkout.discountCodeNotCombined",
+            'Discount code "{0}" could not be applied with your current discounts.',
+            normalizedCode,
+          );
+        this._patch({
+          isApplyingDiscount: false,
+          discountError: warningMessage,
+          discountSuccess: "",
+          discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
+          ...(response.basket ? { basket: response.basket } : {}),
+        });
+        this._syncExpressConfigAmounts();
+        this._invalidatePaymentSessionAndScheduleReinit();
+        return;
+      }
+
+      const appliedSuccess = this.t("checkout.discountCodeApplied", 'Discount code "{0}" applied.', normalizedCode);
+      this._patch({
+        isApplyingDiscount: false,
+        discountCodeInput: "",
+        giftCardPinInput: "",
+        showGiftCardPinInput: false,
+        discountSuccess: appliedSuccess,
+        discountWarnings: warnings,
+        ...(response.basket ? { basket: response.basket } : {}),
+      });
+
+      this._syncExpressConfigAmounts();
+      await this.refreshAppliedGiftCards();
+      this._invalidatePaymentSessionAndScheduleReinit();
+
+      const discountValue = response.discountDelta ?? this._state.basket.displayDiscount;
+      emitCheckoutEvent("checkout:coupon_applied", {
+        coupon: normalizedCode,
+        discount: discountValue,
+        discount_value: discountValue,
+        currency: this._state.basket.displayCurrencyCode || this._state.basket.currency,
+      });
+      this.announce(appliedSuccess);
+    } catch {
+      this._patch({
+        isApplyingDiscount: false,
+        discountError: this.t("checkout.discountApplyRetryError", "Unable to apply discount code right now."),
+      });
+    }
   }
 
   public async applyGiftCard(): Promise<void> {
@@ -2871,7 +3185,7 @@ export class CheckoutEngine extends EventTarget {
     }
 
     const requireCompany = this.isCompanyRequired;
-    if (s.requiresShipping) {
+    if (s.requiresShipping && !this.isLocalPickup) {
       Object.assign(
         errors,
         validateAddressFields("shipping", s.shippingAddress, {
@@ -3511,12 +3825,26 @@ export class CheckoutEngine extends EventTarget {
       }
 
       const hasDtoGiftCards = Array.isArray(dto.appliedGiftCards);
+      const nextFulfillmentMode: "ship" | "pickup" =
+        requiresShipping && dto.fulfillmentMode === "pickup" ? "pickup" : "ship";
+      const nextPickupLocations = requiresShipping
+        ? (dto.pickupLocations ?? this._state.pickupLocations)
+        : [];
+      const nextHasPickupLocations =
+        requiresShipping && (dto.hasPickupLocations ?? nextPickupLocations.length > 0);
       this._patch({
         stateVersion: dto.stateVersion,
         basket: dto.basket,
         shippingGroups,
         shippingSelections,
         deliveryDates,
+        fulfillmentMode: nextFulfillmentMode,
+        hasPickupLocations: nextHasPickupLocations,
+        selectedPickupWarehouseId:
+          nextFulfillmentMode === "pickup" ? (dto.selectedPickupWarehouseId ?? null) : null,
+        pickupLocations: nextPickupLocations,
+        billingSameAsShipping:
+          !requiresShipping || nextFulfillmentMode === "pickup" ? false : this._state.billingSameAsShipping,
         email: nextMemberEmail || this._state.email || dto.email || "",
         isLoggedIn: nextIsLoggedIn,
         memberEmail: nextMemberEmail,
@@ -3526,6 +3854,7 @@ export class CheckoutEngine extends EventTarget {
         requiresShipping,
         isDigitalOnly: dto.isDigitalOnly,
         hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
+        showGiftCardInput: dto.showGiftCardInput ?? this._state.showGiftCardInput,
         isBillingPhoneRequired: dto.billingPhoneRequired,
         requireMarketingDoubleOptIn:
           dto.requireMarketingDoubleOptIn ?? this._state.requireMarketingDoubleOptIn,
@@ -3861,6 +4190,19 @@ export class CheckoutEngine extends EventTarget {
         shippingSameAsBilling: true,
         acceptsMarketing: s.acceptsMarketing,
         password,
+      };
+    }
+
+    if (this.isLocalPickup) {
+      const billing = { ...s.billingAddress, email };
+      return {
+        email,
+        billingAddress: billing,
+        shippingAddress: { ...s.shippingAddress, email },
+        shippingSameAsBilling: false,
+        acceptsMarketing: s.acceptsMarketing,
+        password,
+        isLocalPickup: true,
       };
     }
 

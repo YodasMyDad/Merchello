@@ -553,20 +553,36 @@ public class MerchelloCheckoutController(
                     ? session.BillingAddress.Email
                     : basket.BillingAddress?.Email;
 
-            var initResult = await checkoutService.InitializeCheckoutAsync(
-                new InitializeCheckoutParameters
-                {
-                    Basket = basket,
-                    CountryCode = defaultCountryCode,
-                    StateCode = defaultStateCode,
-                    AutoSelectShipping = true,
-                    Email = effectiveEmail,
-                    // Reloading or returning to /checkout must keep the shipping methods the customer already
-                    // chose; auto-select only fills in shipments that have no valid choice yet.
-                    PreviousShippingSelections = session?.SelectedShippingOptions is { Count: > 0 } savedSelections
-                        ? savedSelections.ToDictionary(selection => selection.Key.ToString(), selection => selection.Value)
-                        : null
-                }, ct);
+            CrudResult<InitializeCheckoutResult> initResult;
+            if (session != null &&
+                string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+            {
+                initResult = await checkoutService.SetFulfillmentModeAsync(
+                    new SetFulfillmentModeParameters
+                    {
+                        Basket = basket,
+                        Session = session,
+                        FulfillmentMode = "pickup",
+                        PickupWarehouseId = session.SelectedPickupWarehouseId
+                    }, ct);
+            }
+            else
+            {
+                initResult = await checkoutService.InitializeCheckoutAsync(
+                    new InitializeCheckoutParameters
+                    {
+                        Basket = basket,
+                        CountryCode = defaultCountryCode,
+                        StateCode = defaultStateCode,
+                        AutoSelectShipping = true,
+                        Email = effectiveEmail,
+                        // Reloading or returning to /checkout must keep the shipping methods the customer already
+                        // chose; auto-select only fills in shipments that have no valid choice yet.
+                        PreviousShippingSelections = session?.SelectedShippingOptions is { Count: > 0 } savedSelections
+                            ? savedSelections.ToDictionary(selection => selection.Key.ToString(), selection => selection.Value)
+                            : null
+                    }, ct);
+            }
 
             if (initResult.Success && initResult.ResultObject != null)
             {
@@ -588,6 +604,7 @@ public class MerchelloCheckoutController(
         var exchangeRate = displayContext.ExchangeRate;
 
         List<ShippingGroupDto>? shippingGroups = null;
+        List<CheckoutShippingOptionDto>? pickupLocations = null;
         if (initPayload != null)
         {
             shippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
@@ -596,6 +613,9 @@ public class MerchelloCheckoutController(
                 displayContext,
                 basket.EffectiveShippingTaxRate,
                 session?.SelectedDeliveryDates);
+            pickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
+                initPayload.GroupingResult.AvailablePickupLocations,
+                displayContext);
         }
 
         // Reload session after initialization (may have been updated)
@@ -625,6 +645,7 @@ public class MerchelloCheckoutController(
                     IncludePaymentOptions = true,
                     IncludeUpsells = true,
                     PrecomputedShippingGroups = shippingGroups,
+                    PrecomputedPickupLocations = pickupLocations,
                     PrecomputedExpressConfig = expressConfig,
                     PrecomputedHasDigitalProducts = hasDigitalProducts,
                     PrecomputedHasActiveCodeDiscounts = showDiscountCode,

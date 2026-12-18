@@ -69,6 +69,7 @@ public static class Constants
         public const string ShippingRegion = "Merchello.ShippingRegion";
         public const string Currency = "Merchello.Currency";
         public const string ConfirmationToken = "Merchello.ConfirmationToken";
+        public const string PendingDiscountCode = "Merchello.PendingDiscount";
     }
 
     public static class ExtendedDataKeys
@@ -565,7 +566,9 @@ public static class Constants
         public const string ShipmentUpdated = "shipment.updated";
         public const string ShipmentPreparing = "shipment.preparing";
         public const string ShipmentShipped = "shipment.shipped";
+        public const string ShipmentReadyForPickup = "shipment.ready_for_pickup";
         public const string ShipmentDelivered = "shipment.delivered";
+        public const string ShipmentPickedUp = "shipment.picked_up";
         public const string ShipmentCancelled = "shipment.cancelled";
 
         // Customers
@@ -851,5 +854,32 @@ public static class Constants
         public const string ChangedVariantId = "merchello:seo:changedVariantId";
         public const string PreviousVariantUrl = "merchello:seo:previousVariantUrl";
         public const string CurrentVariantUrl = "merchello:seo:currentVariantUrl";
+        public const string OrderStatusUrl = "merchello:email:orderStatusUrl";
+    }
+
+    /// <summary>
+    /// Shipping provider &amp; fulfillment constants.
+    /// </summary>
+    public static class Shipping
+    {
+        /// <summary>
+        /// Provider key stored on orders and options for Click &amp; Collect local pickup.
+        /// </summary>
+        public const string LocalPickupProviderKey = "local-pickup";
+
+        /// <summary>
+        /// ExtendedData key carrying requested fulfillment mode ("ship" | "pickup") in OrderGroupingContext.
+        /// </summary>
+        public const string FulfillmentModeContextKey = "Merchello:FulfillmentMode";
+
+        /// <summary>
+        /// ExtendedData key carrying selected pickup warehouse ID in OrderGroupingContext.
+        /// </summary>
+        public const string SelectedPickupWarehouseIdContextKey = "Merchello:SelectedPickupWarehouseId";
+
+        /// <summary>
+        /// ExtendedData key carrying active store's allowed warehouse IDs (HashSet&lt;Guid&gt;) in OrderGroupingContext.
+        /// </summary>
+        public const string AllowedWarehouseIdsContextKey = "Merchello:AllowedWarehouseIds";
     }
 }

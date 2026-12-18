@@ -5,6 +5,7 @@ import type {
   AddressLookupSuggestionDto,
   CheckoutBasketDto,
   CheckoutPaymentOptionsDto,
+  CheckoutShippingOptionDto,
   CheckoutStateDto,
   ExpressCheckoutConfigDto,
   ExpressQuoteRequestDto,
@@ -63,6 +64,15 @@ export interface InitializeCheckoutResponse extends ApiResultBase {
   shippingAutoSelected?: boolean;
   currencyDecimalPlaces?: number;
   warnings?: string[];
+  fulfillmentMode?: "ship" | "pickup" | string;
+  hasPickupLocations?: boolean;
+  selectedPickupWarehouseId?: string | null;
+  pickupLocations?: CheckoutShippingOptionDto[];
+}
+
+export interface SetFulfillmentModePayload {
+  fulfillmentMode: "ship" | "pickup";
+  pickupWarehouseId?: string | null;
 }
 
 export interface SaveAddressesPayload {
@@ -72,6 +82,7 @@ export interface SaveAddressesPayload {
   shippingSameAsBilling: boolean;
   acceptsMarketing?: boolean;
   password?: string | null;
+  isLocalPickup?: boolean;
 }
 
 export interface SaveAddressesResponse extends ApiResultBase {
@@ -95,6 +106,14 @@ export interface DiscountResponse extends ApiResultBase {
   basket?: CheckoutBasketDto;
   discountDelta?: number;
   warnings?: string[];
+}
+
+export interface ApplyPromoCodeResponse extends ApiResultBase {
+  appliedType?: "discount" | "gift_card" | null;
+  basket?: CheckoutBasketDto;
+  discountDelta?: number;
+  warnings?: string[];
+  giftCardResult?: GiftCardCheckoutResultDto;
 }
 
 export interface ValidatePasswordResponse {
@@ -464,6 +483,17 @@ export class CheckoutApiClient {
     });
   }
 
+  public async setFulfillmentMode(
+    payload: SetFulfillmentModePayload,
+    signal?: AbortSignal,
+  ): Promise<InitializeCheckoutResponse> {
+    return fetchJson<InitializeCheckoutResponse>(`${CHECKOUT_BASE_URL}/fulfillment-mode`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
   public async saveAddresses(
     payload: SaveAddressesPayload,
     signal?: AbortSignal,
@@ -506,6 +536,18 @@ export class CheckoutApiClient {
     return fetchJson<DiscountResponse>(`${CHECKOUT_BASE_URL}/discount/apply`, {
       method: "POST",
       body: JSON.stringify({ code }),
+      signal,
+    });
+  }
+
+  public async applyPromoCode(
+    code: string,
+    pin?: string | null,
+    signal?: AbortSignal,
+  ): Promise<ApplyPromoCodeResponse> {
+    return fetchJson<ApplyPromoCodeResponse>(`${CHECKOUT_BASE_URL}/promo-code/apply`, {
+      method: "POST",
+      body: JSON.stringify({ code, pin: pin || null }),
       signal,
     });
   }

@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Política de reembolso",
   "checkout.saveOrderNotesError": "Não foi possível salvar as notas do pedido.",
   "checkout.shippingPolicy": "Política de envio",
-  "checkout.thisOrderIsAGift": "Este pedido é um presente"
+  "checkout.thisOrderIsAGift": "Este pedido é um presente",
+  "checkout.deliveryMethod": "Método de entrega",
+  "checkout.shipToAddress": "Envio",
+  "checkout.pickUpInStore": "Retirar na loja",
+  "checkout.pickupLocation": "Local de retirada",
+  "checkout.updating": "Atualizando...",
+  "checkout.pickupFree": "Grátis",
+  "checkout.pickupUnavailable": "Esgotado",
+  "checkout.pickupWaitForEmail": "Enviaremos um e-mail assim que seu pedido estiver pronto para retirada.",
+  "checkout.haveGiftCardPin": "Tem um PIN de vale-presente?",
+  "checkout.hideGiftCardPin": "Ocultar PIN do vale-presente",
+  "checkout.pickupModeSelected": "Retirada local selecionada. Totais do pedido atualizados.",
+  "checkout.shipModeSelected": "Entrega por envio selecionada. Totais do pedido atualizados.",
+  "checkout.promoCodeInvalid": "Código de desconto ou vale-presente inválido ou inaplicável."
 }

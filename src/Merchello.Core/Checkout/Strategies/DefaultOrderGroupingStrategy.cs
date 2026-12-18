@@ -58,10 +58,30 @@ public class DefaultOrderGroupingStrategy(
         OrderGroupingContext context,
         CancellationToken cancellationToken = default)
     {
+        var availablePickupLocations = await BuildAvailablePickupLocationsAsync(context, cancellationToken);
+
+        var requestedFulfillmentMode = context.ExtendedData.TryGetValue(Constants.Shipping.FulfillmentModeContextKey, out var modeObj)
+            ? modeObj?.ToString()
+            : null;
+        var selectedPickupKeyFromOptions = context.SelectedShippingOptions.Values
+            .FirstOrDefault(SelectionKeyExtensions.IsLocalPickup);
+        var isPickupMode = string.Equals(requestedFulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(selectedPickupKeyFromOptions);
+
+        if (isPickupMode)
+        {
+            return BuildPickupGroupingResult(
+                context,
+                availablePickupLocations,
+                selectedPickupKeyFromOptions);
+        }
+
         if (string.IsNullOrWhiteSpace(context.ShippingAddress.CountryCode))
         {
             logger.LogWarning("Shipping address must have a valid country code");
-            return OrderGroupingResult.Fail("Shipping address must have a valid country code");
+            var failResult = OrderGroupingResult.Fail("Shipping address must have a valid country code");
+            failResult.AvailablePickupLocations = availablePickupLocations;
+            return failResult;
         }
 
         var runtimeSettings = _storeSettingsService != null
@@ -257,6 +277,7 @@ public class DefaultOrderGroupingStrategy(
         var result = new OrderGroupingResult
         {
             Groups = orderGroups,
+            AvailablePickupLocations = availablePickupLocations,
             Errors = errors,
             StockErrors = stockErrors,
             SubTotal = context.Basket.SubTotal,
@@ -265,6 +286,344 @@ public class DefaultOrderGroupingStrategy(
         };
 
         return result;
+    }
+
+    private async Task<List<ShippingOptionInfo>> BuildAvailablePickupLocationsAsync(
+        OrderGroupingContext context,
+        CancellationToken cancellationToken)
+    {
+        var physicalLineItems = context.Basket.LineItems
+            .Where(li => li.ProductId.HasValue)
+            .Select(li => (LineItem: li, Product: context.Products.GetValueOrDefault(li.ProductId!.Value)))
+            .Where(x => x.Product != null && x.Product.ProductRoot?.IsDigitalProduct != true)
+            .ToList();
+
+        if (physicalLineItems.Count == 0)
+        {
+            return [];
+        }
+
+        IReadOnlySet<Guid>? allowedWarehouseIds = null;
+        if (context.ExtendedData.TryGetValue(Constants.Shipping.AllowedWarehouseIdsContextKey, out var allowedObj) &&
+            allowedObj is IReadOnlySet<Guid> allowedSet)
+        {
+            allowedWarehouseIds = allowedSet;
+        }
+
+        var pickupWarehouses = context.Warehouses.Values
+            .Where(w => w.AllowLocalPickup && (allowedWarehouseIds == null || allowedWarehouseIds.Contains(w.Id)))
+            .OrderBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(w => w.Id)
+            .ToList();
+
+        if (pickupWarehouses.Count == 0)
+        {
+            return [];
+        }
+
+        var locations = new List<ShippingOptionInfo>(pickupWarehouses.Count);
+
+        foreach (var warehouse in pickupWarehouses)
+        {
+            var canFulfillAll = await CanWarehouseFulfillAllItemsForPickupAsync(
+                warehouse,
+                physicalLineItems,
+                context.ReleasableReservations,
+                cancellationToken);
+
+            var displayName = string.IsNullOrWhiteSpace(warehouse.Name)
+                ? "Local Pickup"
+                : warehouse.Name;
+
+            locations.Add(new ShippingOptionInfo
+            {
+                ShippingOptionId = Guid.Empty,
+                Name = displayName,
+                Cost = 0m,
+                ProviderKey = Constants.Shipping.LocalPickupProviderKey,
+                ServiceCode = warehouse.Id.ToString("N"),
+                ServiceName = $"Local Pickup — {displayName}",
+                IsLocalPickup = true,
+                PickupWarehouseId = warehouse.Id,
+                PickupAddressSummary = FormatWarehouseAddressSummary(warehouse.Address),
+                PickupInstructions = warehouse.PickupInstructions,
+                ExpectedReadyTimeLabel = warehouse.ExpectedReadyTimeLabel,
+                PickupOperatingHours = warehouse.PickupOperatingHours,
+                IsAvailable = canFulfillAll,
+                UnavailableReason = canFulfillAll ? null : "Out of stock for one or more items"
+            });
+        }
+
+        return locations;
+    }
+
+    private async Task<bool> CanWarehouseFulfillAllItemsForPickupAsync(
+        Warehouse warehouse,
+        List<(LineItem LineItem, Product? Product)> physicalLineItems,
+        IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableReservations,
+        CancellationToken cancellationToken)
+    {
+        var consumedAtWarehouse = new Dictionary<(Guid ProductId, Guid WarehouseId), int>();
+
+        foreach (var (lineItem, product) in physicalLineItems)
+        {
+            if (product == null)
+            {
+                return false;
+            }
+
+            var quantity = Math.Max(0, lineItem.Quantity);
+            if (quantity == 0)
+            {
+                continue;
+            }
+
+            // Product root must be assigned to this warehouse
+            var isAssignedToWarehouse = product.ProductRoot?.ProductRootWarehouses
+                .Any(prw => prw.WarehouseId == warehouse.Id) == true;
+            if (!isAssignedToWarehouse)
+            {
+                return false;
+            }
+
+            var isExplodedBundle = product.IsBundle &&
+                product.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents &&
+                productBundleService != null;
+
+            if (isExplodedBundle)
+            {
+                var bundleCapacity = await productBundleService!.CalculateBundleStockCapacityAsync(
+                    product.Id,
+                    warehouse.Id,
+                    consumedAtWarehouse,
+                    releasableReservations,
+                    cancellationToken);
+
+                var bundleAlreadyAllocated = consumedAtWarehouse.GetValueOrDefault((product.Id, warehouse.Id), 0);
+                var immediateAvailable = bundleCapacity.ImmediateAvailable == int.MaxValue
+                    ? int.MaxValue
+                    : Math.Max(0, bundleCapacity.ImmediateAvailable - bundleAlreadyAllocated);
+
+                var canFulfillBundle = immediateAvailable >= quantity ||
+                    (bundleCapacity.AllowsBackorder &&
+                     (!bundleCapacity.MaxOrderableQuantity.HasValue ||
+                      (bundleCapacity.MaxOrderableQuantity.Value - bundleAlreadyAllocated) >= quantity));
+
+                if (!canFulfillBundle)
+                {
+                    return false;
+                }
+
+                await RecordConsumedStockForProductAsync(consumedAtWarehouse, product, warehouse.Id, quantity, cancellationToken);
+                continue;
+            }
+
+            var productWarehouse = product.ProductWarehouses?
+                .FirstOrDefault(pw => pw.WarehouseId == warehouse.Id);
+            if (productWarehouse == null)
+            {
+                return false;
+            }
+
+            if (productWarehouse.TrackStock)
+            {
+                var releasableOffset = releasableReservations != null &&
+                    releasableReservations.TryGetValue((product.Id, warehouse.Id), out var offset)
+                    ? Math.Max(0, offset)
+                    : 0;
+                var effectiveReserved = Math.Max(0, productWarehouse.ReservedStock - releasableOffset);
+                var alreadyAllocated = consumedAtWarehouse.GetValueOrDefault((product.Id, warehouse.Id), 0);
+                var availableStock = Math.Max(0, productWarehouse.Stock - effectiveReserved - alreadyAllocated);
+
+                var hasImmediateStock = availableStock >= quantity;
+                var hasBackorderCapacity = !hasImmediateStock &&
+                    productWarehouse.AllowBackorder &&
+                    (!productWarehouse.BackorderLimit.HasValue ||
+                     ((long)productWarehouse.Stock + productWarehouse.BackorderLimit.Value - effectiveReserved - alreadyAllocated) >= quantity);
+
+                if (!hasImmediateStock && !hasBackorderCapacity)
+                {
+                    return false;
+                }
+            }
+
+            RecordConsumedStock(consumedAtWarehouse, product.Id, warehouse.Id, quantity);
+        }
+
+        return true;
+    }
+
+    private static OrderGroupingResult BuildPickupGroupingResult(
+        OrderGroupingContext context,
+        List<ShippingOptionInfo> availablePickupLocations,
+        string? selectedPickupKeyFromOptions)
+    {
+        List<string> errors = [];
+        List<string> stockErrors = [];
+
+        var physicalItems = new List<LineItem>();
+        foreach (var lineItem in context.Basket.LineItems.Where(li => li.ProductId.HasValue))
+        {
+            if (!context.Products.TryGetValue(lineItem.ProductId!.Value, out var product))
+            {
+                errors.Add($"Product {lineItem.Name} not found");
+                continue;
+            }
+
+            if (product.ProductRoot?.IsDigitalProduct == true)
+            {
+                continue;
+            }
+
+            physicalItems.Add(lineItem);
+        }
+
+        if (physicalItems.Count == 0)
+        {
+            return new OrderGroupingResult
+            {
+                Groups = [],
+                AvailablePickupLocations = availablePickupLocations,
+                Errors = errors,
+                StockErrors = stockErrors,
+                SubTotal = context.Basket.SubTotal,
+                Tax = context.Basket.Tax,
+                Total = context.Basket.Total
+            };
+        }
+
+        Guid? requestedWarehouseId = null;
+        if (context.ExtendedData.TryGetValue(Constants.Shipping.SelectedPickupWarehouseIdContextKey, out var whObj))
+        {
+            if (whObj is Guid guid && guid != Guid.Empty)
+            {
+                requestedWarehouseId = guid;
+            }
+            else if (whObj != null && Guid.TryParse(whObj.ToString(), out var parsedGuid) && parsedGuid != Guid.Empty)
+            {
+                requestedWarehouseId = parsedGuid;
+            }
+        }
+
+        if (!requestedWarehouseId.HasValue &&
+            SelectionKeyExtensions.TryParseLocalPickup(selectedPickupKeyFromOptions, out var keyWhId))
+        {
+            requestedWarehouseId = keyWhId;
+        }
+
+        var eligibleLocations = availablePickupLocations
+            .Where(l => l.IsAvailable && l.PickupWarehouseId.HasValue)
+            .ToList();
+
+        ShippingOptionInfo? selectedLocation = null;
+        if (requestedWarehouseId.HasValue)
+        {
+            var matched = availablePickupLocations.FirstOrDefault(l => l.PickupWarehouseId == requestedWarehouseId.Value);
+            if (matched == null)
+            {
+                errors.Add("Selected pickup location is no longer available.");
+            }
+            else if (!matched.IsAvailable)
+            {
+                var reason = matched.UnavailableReason ?? "Out of stock for one or more items";
+                errors.Add($"{matched.Name}: {reason}");
+                stockErrors.Add($"{matched.Name}: {reason}");
+            }
+            else
+            {
+                selectedLocation = matched;
+            }
+        }
+        else
+        {
+            selectedLocation = eligibleLocations.FirstOrDefault();
+            if (selectedLocation == null)
+            {
+                var message = availablePickupLocations.Count > 0
+                    ? "No pickup locations currently have all items in stock."
+                    : "Local pickup is not available for this store.";
+                errors.Add(message);
+                if (availablePickupLocations.Count > 0)
+                {
+                    stockErrors.Add(message);
+                }
+            }
+        }
+
+        if (selectedLocation == null || errors.Count > 0)
+        {
+            return new OrderGroupingResult
+            {
+                Groups = [],
+                AvailablePickupLocations = availablePickupLocations,
+                Errors = errors,
+                StockErrors = stockErrors,
+                SubTotal = context.Basket.SubTotal,
+                Tax = context.Basket.Tax,
+                Total = context.Basket.Total
+            };
+        }
+
+        var pickupWarehouseId = selectedLocation.PickupWarehouseId!.Value;
+        var group = new OrderGroup
+        {
+            GroupId = GenerateDeterministicPickupGroupId(pickupWarehouseId),
+            GroupName = $"Local Pickup — {selectedLocation.Name}",
+            WarehouseId = pickupWarehouseId,
+            SelectedShippingOptionId = selectedLocation.SelectionKey,
+            AvailableShippingOptions = eligibleLocations,
+            LineItems = physicalItems.Select(li => new ShippingLineItem
+            {
+                LineItemId = li.Id,
+                Name = li.Name ?? string.Empty,
+                ProductRootName = li.GetProductRootName(),
+                SelectedOptions = li.GetSelectedOptions(),
+                Sku = li.Sku,
+                Quantity = li.Quantity,
+                Amount = li.Amount
+            }).ToList()
+        };
+
+        return new OrderGroupingResult
+        {
+            Groups = [group],
+            AvailablePickupLocations = availablePickupLocations,
+            Errors = errors,
+            StockErrors = stockErrors,
+            SubTotal = context.Basket.SubTotal,
+            Tax = context.Basket.Tax,
+            Total = context.Basket.Total
+        };
+    }
+
+    private static Guid GenerateDeterministicPickupGroupId(Guid warehouseId)
+    {
+        var combinedString = $"pickup|{warehouseId}";
+        using var md5 = System.Security.Cryptography.MD5.Create();
+        var hash = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(combinedString));
+        return new Guid(hash);
+    }
+
+    private static string FormatWarehouseAddressSummary(Locality.Models.Address? address)
+    {
+        if (address == null)
+        {
+            return string.Empty;
+        }
+
+        var parts = new[]
+        {
+            address.AddressOne,
+            address.AddressTwo,
+            address.TownCity,
+            address.CountyState?.Name ?? address.CountyState?.RegionCode,
+            address.PostalCode,
+            address.Country ?? address.CountryCode
+        }
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Select(p => p!.Trim());
+
+        return string.Join(", ", parts);
     }
 
     private void AddLineItemToGroup(

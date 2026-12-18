@@ -1,5 +1,6 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Shipping.Dtos;
+using Merchello.Core.Shipping.Models;
 
 namespace Merchello.Core.Accounting.Dtos;
 
@@ -15,6 +16,11 @@ public class OrderFulfillmentDto
     public string StatusLabel { get; set; } = string.Empty;
     public string StatusCssClass { get; set; } = string.Empty;
     public bool IsCancelled { get; set; }
+    public ShipmentType FulfillmentType { get; set; } = ShipmentType.Parcel;
+    public bool IsLocalPickup { get; set; }
+    public string? PickupAddressSummary { get; set; }
+    public string? PickupInstructions { get; set; }
+    public string? ExpectedReadyTimeLabel { get; set; }
     public string DeliveryMethod { get; set; } = string.Empty;
     public string? FulfilmentProviderKey { get; set; }
     public string? FulfilmentProviderName { get; set; }

@@ -17,7 +17,9 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
     const s = this.engine.state;
 
     const showNotes = Boolean(s.showOrderNotes);
-    const showDeliveryInstructions = Boolean(s.showDeliveryInstructions && s.requiresShipping);
+    const showDeliveryInstructions = Boolean(
+      s.showDeliveryInstructions && s.requiresShipping && !this.engine.isLocalPickup,
+    );
     const showGiftOptions = Boolean(s.showGiftOptions);
 
     if (!showNotes && !showDeliveryInstructions && !showGiftOptions) {

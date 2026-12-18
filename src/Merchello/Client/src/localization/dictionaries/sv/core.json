@@ -346,7 +346,14 @@
     "yes": "Ja",
     "yesterdayAt": "Igår kl. %0%",
     "discard": "Ignorera",
-    "errorOccurred": "Ett fel uppstod."
+    "errorOccurred": "Ett fel uppstod.",
+    "sunday": "Söndag",
+    "monday": "Måndag",
+    "tuesday": "Tisdag",
+    "wednesday": "Onsdag",
+    "thursday": "Torsdag",
+    "friday": "Fredag",
+    "saturday": "Lördag"
   },
   "merchelloStatus": {
     "paid": "Betald",
@@ -410,6 +417,8 @@
     "untracked": "Ej spårad",
     "awaitingStock": "Inväntar lager",
     "backordered": "Restnoterad",
-    "backorderOpen": "Restorder öppen"
+    "backorderOpen": "Restorder öppen",
+    "readyForPickup": "Klar för upphämtning",
+    "pickedUp": "Upphämtad"
   }
 }

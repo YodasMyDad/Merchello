@@ -24,4 +24,29 @@ public class ShipmentSummaryDto
     /// Formatted shipping cost.
     /// </summary>
     public string FormattedCost { get; set; } = "";
+
+    /// <summary>
+    /// True when this shipment group is Click &amp; Collect local pickup.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
+
+    /// <summary>
+    /// Name of the pickup warehouse/store location when <see cref="IsLocalPickup"/> is true.
+    /// </summary>
+    public string? PickupWarehouseName { get; set; }
+
+    /// <summary>
+    /// Formatted pickup address summary when <see cref="IsLocalPickup"/> is true.
+    /// </summary>
+    public string? PickupAddressSummary { get; set; }
+
+    /// <summary>
+    /// Pickup instructions configured on the warehouse.
+    /// </summary>
+    public string? PickupInstructions { get; set; }
+
+    /// <summary>
+    /// Human-readable estimated ready time label (e.g., "Usually ready in 2 hours").
+    /// </summary>
+    public string? ExpectedReadyTimeLabel { get; set; }
 }

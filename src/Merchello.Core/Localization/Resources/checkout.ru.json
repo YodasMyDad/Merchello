@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Политика возврата",
   "checkout.saveOrderNotesError": "Не удалось сохранить комментарии к заказу.",
   "checkout.shippingPolicy": "Политика доставки",
-  "checkout.thisOrderIsAGift": "Этот заказ является подарком"
+  "checkout.thisOrderIsAGift": "Этот заказ является подарком",
+  "checkout.deliveryMethod": "Способ получения",
+  "checkout.shipToAddress": "Доставка",
+  "checkout.pickUpInStore": "Забрать в магазине",
+  "checkout.pickupLocation": "Пункт выдачи",
+  "checkout.updating": "Обновление...",
+  "checkout.pickupFree": "Бесплатно",
+  "checkout.pickupUnavailable": "Нет в наличии",
+  "checkout.pickupWaitForEmail": "Мы отправим вам письмо, как только ваш заказ будет готов к получению.",
+  "checkout.haveGiftCardPin": "Есть PIN-код подарочной карты?",
+  "checkout.hideGiftCardPin": "Скрыть PIN-код подарочной карты",
+  "checkout.pickupModeSelected": "Выбран самовывоз. Итоговые суммы заказа обновлены.",
+  "checkout.shipModeSelected": "Выбрана доставка. Итоговые суммы заказа обновлены.",
+  "checkout.promoCodeInvalid": "Недействительный или неприменимый промокод или код подарочной карты."
 }

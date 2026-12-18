@@ -562,6 +562,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int>("FulfillmentType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("FulfilmentErrorMessage")
                         .HasColumnType("nvarchar(max)");
 
@@ -5959,6 +5964,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("OrderStatusSigningSecret")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("Policies")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)")
@@ -6267,9 +6276,23 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("PickedUpBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("PickedUpDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PickupConfirmedByUser")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("ProviderShipmentId")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("ReadyForPickupDate")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("RequestedDeliveryDate")
                         .HasColumnType("datetime2");
@@ -6278,6 +6301,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsConcurrencyToken()
                         .HasMaxLength(16)
                         .HasColumnType("varbinary(16)");
+
+                    b.Property<int>("ShipmentType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
 
                     b.Property<DateTime?>("ShippedDate")
                         .HasColumnType("datetime2");
@@ -6797,6 +6825,11 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("AllowLocalPickup")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("AutomationMethod")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
@@ -6811,6 +6844,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<DateTime>("DateUpdated")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ExpectedReadyTimeLabel")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("ExtendedData")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -6821,6 +6858,13 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("Name")
                         .HasMaxLength(250)
                         .HasColumnType("nvarchar(250)");
+
+                    b.Property<string>("PickupInstructions")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("PickupOperatingHoursJson")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ProviderConfigsJson")
                         .HasColumnType("nvarchar(max)");

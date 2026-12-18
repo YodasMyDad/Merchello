@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Politique de remboursement",
   "checkout.saveOrderNotesError": "Impossible d'enregistrer les notes de commande.",
   "checkout.shippingPolicy": "Politique d'expédition",
-  "checkout.thisOrderIsAGift": "Cette commande est un cadeau"
+  "checkout.thisOrderIsAGift": "Cette commande est un cadeau",
+  "checkout.deliveryMethod": "Mode de livraison",
+  "checkout.shipToAddress": "Livraison",
+  "checkout.pickUpInStore": "Retirer en magasin",
+  "checkout.pickupLocation": "Point de retrait",
+  "checkout.updating": "Mise à jour...",
+  "checkout.pickupFree": "Gratuit",
+  "checkout.pickupUnavailable": "Rupture de stock",
+  "checkout.pickupWaitForEmail": "Nous vous enverrons un e-mail dès que votre commande sera prête pour le retrait.",
+  "checkout.haveGiftCardPin": "Vous avez un code PIN de carte cadeau ?",
+  "checkout.hideGiftCardPin": "Masquer le code PIN de la carte cadeau",
+  "checkout.pickupModeSelected": "Retrait en magasin sélectionné. Les totaux de la commande ont été mis à jour.",
+  "checkout.shipModeSelected": "Livraison sélectionnée. Les totaux de la commande ont été mis à jour.",
+  "checkout.promoCodeInvalid": "Code de réduction ou de carte cadeau invalide ou inapplicable."
 }

@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Rückgaberichtlinie",
   "checkout.saveOrderNotesError": "Bestellnotizen konnten nicht gespeichert werden.",
   "checkout.shippingPolicy": "Versandrichtlinie",
-  "checkout.thisOrderIsAGift": "Diese Bestellung ist ein Geschenk"
+  "checkout.thisOrderIsAGift": "Diese Bestellung ist ein Geschenk",
+  "checkout.deliveryMethod": "Liefermethode",
+  "checkout.shipToAddress": "Versand",
+  "checkout.pickUpInStore": "Im Geschäft abholen",
+  "checkout.pickupLocation": "Abholort",
+  "checkout.updating": "Wird aktualisiert...",
+  "checkout.pickupFree": "Kostenlos",
+  "checkout.pickupUnavailable": "Nicht vorrätig",
+  "checkout.pickupWaitForEmail": "Wir senden Ihnen eine E-Mail, sobald Ihre Bestellung zur Abholung bereitsteht.",
+  "checkout.haveGiftCardPin": "Haben Sie eine Geschenkkarten-PIN?",
+  "checkout.hideGiftCardPin": "Geschenkkarten-PIN ausblenden",
+  "checkout.pickupModeSelected": "Abholung vor Ort ausgewählt. Bestellsummen wurden aktualisiert.",
+  "checkout.shipModeSelected": "Versandlieferung ausgewählt. Bestellsummen wurden aktualisiert.",
+  "checkout.promoCodeInvalid": "Ungültiger oder nicht anwendbarer Rabatt- oder Geschenkkartencode."
 }

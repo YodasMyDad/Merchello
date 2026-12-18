@@ -402,6 +402,7 @@ public class WebhookNotificationHandler(
         {
             notification.Shipment.Id,
             notification.Shipment.OrderId,
+            ShipmentType = notification.Shipment.ShipmentType.ToString(),
             PreviousStatus = notification.OldStatus.ToString(),
             NewStatus = notification.NewStatus.ToString(),
             Status = notification.Shipment.Status.ToString(),
@@ -409,7 +410,10 @@ public class WebhookNotificationHandler(
             notification.Shipment.TrackingNumber,
             notification.Shipment.TrackingUrl,
             notification.Shipment.ShippedDate,
-            notification.Shipment.ActualDeliveryDate
+            notification.Shipment.ActualDeliveryDate,
+            notification.Shipment.ReadyForPickupDate,
+            notification.Shipment.PickedUpDate,
+            notification.Shipment.PickedUpBy
         }, notification.Shipment.Id, "Shipment", token => ResolveShipmentStoreScopeTargetAsync(notification.Shipment, token), ct);
 
     #endregion

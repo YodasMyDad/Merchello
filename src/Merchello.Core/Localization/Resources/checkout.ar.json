@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "سياسة الاسترداد",
   "checkout.saveOrderNotesError": "تعذر حفظ ملاحظات الطلب.",
   "checkout.shippingPolicy": "سياسة الشحن",
-  "checkout.thisOrderIsAGift": "هذا الطلب هدية"
+  "checkout.thisOrderIsAGift": "هذا الطلب هدية",
+  "checkout.deliveryMethod": "طريقة التوصيل",
+  "checkout.shipToAddress": "شحن للعنوان",
+  "checkout.pickUpInStore": "استلام من المتجر",
+  "checkout.pickupLocation": "موقع الاستلام",
+  "checkout.updating": "جارٍ التحديث...",
+  "checkout.pickupFree": "مجاني",
+  "checkout.pickupUnavailable": "غير متوفر",
+  "checkout.pickupWaitForEmail": "سنرسل لك بريداً إلكترونياً فور جاهزية طلبك للاستلام.",
+  "checkout.haveGiftCardPin": "هل لديك رمز PIN لبطاقة الهدايا؟",
+  "checkout.hideGiftCardPin": "إخفاء رمز PIN لبطاقة الهدايا",
+  "checkout.pickupModeSelected": "تم اختيار الاستلام من المتجر. تم تحديث إجمالي الطلب.",
+  "checkout.shipModeSelected": "تم اختيار الشحن والتوصيل. تم تحديث إجمالي الطلب.",
+  "checkout.promoCodeInvalid": "رمز الخصم أو بطاقة الهدايا غير صالح أو غير قابل للتطبيق."
 }

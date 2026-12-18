@@ -365,14 +365,26 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
     private static string MapShipmentStatusToEventType(ShipmentStatus status) => status switch
     {
         ShipmentStatus.Preparing => ProtocolFulfillmentEventTypes.Processing,
+        ShipmentStatus.ReadyForPickup => ProtocolFulfillmentEventTypes.Processing,
         ShipmentStatus.Shipped => ProtocolFulfillmentEventTypes.Shipped,
-        ShipmentStatus.Delivered => ProtocolFulfillmentEventTypes.Delivered,
+        ShipmentStatus.Delivered or ShipmentStatus.PickedUp => ProtocolFulfillmentEventTypes.Delivered,
         ShipmentStatus.Cancelled => ProtocolFulfillmentEventTypes.Canceled,
         _ => ProtocolFulfillmentEventTypes.Processing
     };
 
     private static string BuildShipmentDescription(Shipment shipment, string eventType)
     {
+        if (shipment.ShipmentType == ShipmentType.LocalPickup)
+        {
+            return shipment.Status switch
+            {
+                ShipmentStatus.ReadyForPickup => "order ready for local pickup",
+                ShipmentStatus.PickedUp => "order picked up in store",
+                ShipmentStatus.Cancelled => "local pickup canceled",
+                _ => "local pickup preparing"
+            };
+        }
+
         var carrierPrefix = !string.IsNullOrWhiteSpace(shipment.Carrier) ? $"{shipment.Carrier} " : string.Empty;
         return eventType switch
         {

@@ -352,16 +352,25 @@ public class ShipmentService(
                     return false;
                 }
 
+                var isLocalPickupOrder = order!.FulfillmentType == ShipmentType.LocalPickup;
                 candidateShipment = shipmentFactory.Create(
                     order!,
                     order!.WarehouseId,
                     order.Invoice?.ShippingAddress ?? new Locality.Models.Address(),
                     shipmentLineItems,
-                    NormalizeOptionalField(parameters.TrackingNumber),
-                    NormalizeOptionalField(parameters.TrackingUrl),
-                    NormalizeOptionalField(parameters.Carrier));
+                    isLocalPickupOrder ? null : NormalizeOptionalField(parameters.TrackingNumber),
+                    isLocalPickupOrder ? null : NormalizeOptionalField(parameters.TrackingUrl),
+                    isLocalPickupOrder ? null : NormalizeOptionalField(parameters.Carrier));
 
-                if (parameters.MarkAsShipped)
+                if (isLocalPickupOrder)
+                {
+                    if (parameters.MarkAsReadyForPickup || parameters.MarkAsShipped)
+                    {
+                        candidateShipment.Status = ShipmentStatus.ReadyForPickup;
+                        candidateShipment.ReadyForPickupDate = DateTime.UtcNow;
+                    }
+                }
+                else if (parameters.MarkAsShipped)
                 {
                     candidateShipment.Status = ShipmentStatus.Shipped;
                     candidateShipment.ShippedDate = DateTime.UtcNow;
@@ -513,11 +522,11 @@ public class ShipmentService(
         {
             await notificationPublisher.PublishAsync(new ShipmentCreatedNotification(createdShipment), cancellationToken);
 
-            // When created directly as Shipped (MarkAsShipped = true), publish status transition so shipment.shipped emails/webhooks fire
-            if (createdShipment.Status == ShipmentStatus.Shipped)
+            // When created directly as Shipped or ReadyForPickup, publish status transition so emails/webhooks fire
+            if (createdShipment.Status is ShipmentStatus.Shipped or ShipmentStatus.ReadyForPickup)
             {
                 await notificationPublisher.PublishAsync(
-                    new ShipmentStatusChangedNotification(createdShipment, ShipmentStatus.Preparing, ShipmentStatus.Shipped),
+                    new ShipmentStatusChangedNotification(createdShipment, ShipmentStatus.Preparing, createdShipment.Status),
                     cancellationToken);
             }
 
@@ -927,7 +936,7 @@ public class ShipmentService(
                     return false;
                 }
 
-                if (!oldStatus.CanTransitionTo(newStatus))
+                if (!oldStatus.CanTransitionTo(newStatus, candidateShipment.ShipmentType))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -937,12 +946,12 @@ public class ShipmentService(
                     return false;
                 }
 
-                if (newStatus is ShipmentStatus.Shipped or ShipmentStatus.Delivered &&
+                if (newStatus is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp &&
                     (candidateShipment.Order?.Status == OrderStatus.Cancelled || candidateShipment.Order?.Invoice?.IsCancelled == true))
                 {
                     result.Messages.Add(new ResultMessage
                     {
-                        Message = "Cannot mark a shipment as shipped or delivered for a cancelled order",
+                        Message = "Cannot advance shipment status for a cancelled order",
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
@@ -1021,7 +1030,7 @@ public class ShipmentService(
                     return false;
                 }
 
-                if (!currentStatus.CanTransitionTo(newStatus))
+                if (!currentStatus.CanTransitionTo(newStatus, shipment.ShipmentType))
                 {
                     result.Messages.Add(new ResultMessage
                     {
@@ -1071,6 +1080,18 @@ public class ShipmentService(
 
                         case ShipmentStatus.Delivered:
                             shipment.ActualDeliveryDate = DateTime.UtcNow;
+                            break;
+
+                        case ShipmentStatus.ReadyForPickup:
+                            shipment.ReadyForPickupDate = DateTime.UtcNow;
+                            break;
+
+                        case ShipmentStatus.PickedUp:
+                            var pickedUpUtc = DateTime.UtcNow;
+                            shipment.PickedUpDate = pickedUpUtc;
+                            shipment.ActualDeliveryDate = pickedUpUtc;
+                            shipment.PickedUpBy = TruncateField(NormalizeOptionalField(parameters.PickedUpBy), 200);
+                            shipment.PickupConfirmedByUser = TruncateField(NormalizeOptionalField(parameters.PickupConfirmedByUser), 200);
                             break;
                     }
                 }
@@ -1177,16 +1198,16 @@ public class ShipmentService(
             .Where(s => s.Status != ShipmentStatus.Cancelled)
             .ToList();
 
-        // Count items in shipments that are Shipped or Delivered (not Preparing or Cancelled)
+        // Count items in shipments that are Shipped, Delivered, or PickedUp (not Preparing, ReadyForPickup, or Cancelled)
         var totalShipped = activeShipments
-            .Where(s => s.Status == ShipmentStatus.Shipped || s.Status == ShipmentStatus.Delivered)
+            .Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.PickedUp)
             .SelectMany(s => s.LineItems ?? [])
             .Where(IsShippableLineItem)
             .Sum(li => li.Quantity);
 
-        // Check if all active shipments are delivered
+        // Check if all active shipments are delivered or picked up
         var allDelivered = activeShipments.Count > 0 &&
-                           activeShipments.All(s => s.Status == ShipmentStatus.Delivered);
+                           activeShipments.All(s => s.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp);
 
         // Determine target order status
         OrderStatus targetStatus;
@@ -1204,8 +1225,8 @@ public class ShipmentService(
         }
         else
         {
-            // No shipments are shipped yet - check if any are still preparing
-            var anyPreparing = activeShipments.Any(s => s.Status == ShipmentStatus.Preparing);
+            // No shipments are shipped/picked up yet - check if any are preparing or ready for pickup
+            var anyPreparing = activeShipments.Any(s => s.Status is ShipmentStatus.Preparing or ShipmentStatus.ReadyForPickup);
             if (anyPreparing)
             {
                 targetStatus = OrderStatus.Processing;
@@ -1656,7 +1677,7 @@ public class ShipmentService(
         CancellationToken cancellationToken = default)
     {
         Invoice? invoice;
-        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts;
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName, string? AddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> warehouseContexts;
         Dictionary<Guid, string> shippingOptionNames;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1679,11 +1700,11 @@ public class ShipmentService(
                 {
                     return (
                         (Invoice?)null,
-                        new Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)>(),
+                        new Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName, string? AddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)>(),
                         new Dictionary<Guid, string>());
                 }
 
-                // Load warehouse names and default fulfilment provider context
+                // Load warehouse names, pickup details, and default fulfilment provider context
                 var warehouseIds = foundInvoice.Orders?.Select(o => o.WarehouseId).Distinct().ToList() ?? [];
                 var warehouses = warehouseIds.Count > 0
                     ? await db.Warehouses
@@ -1702,7 +1723,10 @@ public class ShipmentService(
                         ProviderKey: w.FulfilmentProviderConfiguration?.ProviderKey
                                      ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.ProviderKey,
                         ProviderName: w.FulfilmentProviderConfiguration?.DisplayName
-                                      ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.DisplayName));
+                                      ?? w.Supplier?.DefaultFulfilmentProviderConfiguration?.DisplayName,
+                        AddressSummary: FormatAddressSummary(w.Address),
+                        PickupInstructions: w.PickupInstructions,
+                        ExpectedReadyTimeLabel: w.ExpectedReadyTimeLabel));
 
                 // Load shipping option names
                 var shippingOptionIds = foundInvoice.Orders?.Select(o => o.ShippingOptionId).Distinct().ToList() ?? [];
@@ -1738,7 +1762,7 @@ public class ShipmentService(
 
     private static FulfillmentSummaryDto MapToFulfillmentSummary(
         Invoice invoice,
-        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts,
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName, string? AddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> warehouseContexts,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages)
     {
@@ -1759,7 +1783,7 @@ public class ShipmentService(
     private static OrderFulfillmentDto MapToOrderFulfillment(
         Order order,
         bool invoiceIsCancelled,
-        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName)> warehouseContexts,
+        Dictionary<Guid, (string Name, string? ProviderKey, string? ProviderName, string? AddressSummary, string? PickupInstructions, string? ExpectedReadyTimeLabel)> warehouseContexts,
         Dictionary<Guid, string> shippingOptionNames,
         Dictionary<Guid, string?> productImages)
     {
@@ -1795,7 +1819,7 @@ public class ShipmentService(
         Dictionary<Guid, int> preparingQuantities = [];
         foreach (var shipment in shipments.Where(s => s.Status != ShipmentStatus.Cancelled))
         {
-            var isShipped = shipment.Status == ShipmentStatus.Shipped || shipment.Status == ShipmentStatus.Delivered;
+            var isShipped = shipment.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.PickedUp;
             foreach (var li in shipment.LineItems ?? [])
             {
                 if (li == null) continue;
@@ -1816,8 +1840,24 @@ public class ShipmentService(
         var warehouseName = !string.IsNullOrWhiteSpace(warehouseContext.Name)
             ? warehouseContext.Name
             : "Unknown Warehouse";
-        var providerKey = order.FulfilmentProviderConfiguration?.ProviderKey ?? warehouseContext.ProviderKey;
-        var providerName = order.FulfilmentProviderConfiguration?.DisplayName ?? warehouseContext.ProviderName;
+        var isLocalPickup = order.FulfillmentType == ShipmentType.LocalPickup;
+        var providerKey = isLocalPickup ? null : (order.FulfilmentProviderConfiguration?.ProviderKey ?? warehouseContext.ProviderKey);
+        var providerName = isLocalPickup ? null : (order.FulfilmentProviderConfiguration?.DisplayName ?? warehouseContext.ProviderName);
+
+        var statusLabel = order.Status.ToLabel();
+        var statusCssClass = order.Status.ToCssClass();
+        if (isLocalPickup)
+        {
+            if (order.Status == OrderStatus.Completed)
+            {
+                statusLabel = "Picked Up";
+            }
+            else if (order.Status == OrderStatus.Processing && shipments.Any(s => s.Status == ShipmentStatus.ReadyForPickup))
+            {
+                statusLabel = "Ready for Pickup";
+                statusCssClass = "ready-for-pickup";
+            }
+        }
 
         return new OrderFulfillmentDto
         {
@@ -1825,13 +1865,18 @@ public class ShipmentService(
             WarehouseId = order.WarehouseId,
             WarehouseName = warehouseName,
             Status = order.Status,
-            StatusLabel = order.Status.ToLabel(),
-            StatusCssClass = order.Status.ToCssClass(),
+            StatusLabel = statusLabel,
+            StatusCssClass = statusCssClass,
             IsCancelled = invoiceIsCancelled || order.Status == OrderStatus.Cancelled,
+            FulfillmentType = order.FulfillmentType,
+            IsLocalPickup = isLocalPickup,
+            PickupAddressSummary = isLocalPickup ? warehouseContext.AddressSummary : null,
+            PickupInstructions = isLocalPickup ? warehouseContext.PickupInstructions : null,
+            ExpectedReadyTimeLabel = isLocalPickup ? warehouseContext.ExpectedReadyTimeLabel : null,
             DeliveryMethod = deliveryMethod,
             FulfilmentProviderKey = providerKey,
             FulfilmentProviderName = providerName,
-            FulfilmentProviderReference = order.FulfilmentProviderReference,
+            FulfilmentProviderReference = isLocalPickup ? null : order.FulfilmentProviderReference,
             LineItems = lineItems.Select(li => new FulfillmentLineItemDto
             {
                 Id = li.Id,
@@ -1868,10 +1913,13 @@ public class ShipmentService(
 
     private static ShipmentDetailDto MapToShipmentDetail(Shipment shipment, Dictionary<Guid, string?> productImages)
     {
+        var isLocalPickup = shipment.ShipmentType == ShipmentType.LocalPickup;
         return new ShipmentDetailDto
         {
             Id = shipment.Id,
             OrderId = shipment.OrderId,
+            ShipmentType = shipment.ShipmentType,
+            IsLocalPickup = isLocalPickup,
             Status = shipment.Status,
             StatusLabel = shipment.Status.ToLabel(),
             StatusCssClass = shipment.Status.ToCssClass(),
@@ -1881,9 +1929,15 @@ public class ShipmentService(
             DateCreated = shipment.DateCreated,
             ShippedDate = shipment.ShippedDate,
             ActualDeliveryDate = shipment.ActualDeliveryDate,
-            CanMarkAsShipped = shipment.Status == ShipmentStatus.Preparing,
-            CanMarkAsDelivered = shipment.Status == ShipmentStatus.Shipped,
-            CanCancel = shipment.Status != ShipmentStatus.Delivered && shipment.Status != ShipmentStatus.Cancelled,
+            ReadyForPickupDate = shipment.ReadyForPickupDate,
+            PickedUpDate = shipment.PickedUpDate,
+            PickedUpBy = shipment.PickedUpBy,
+            PickupConfirmedByUser = shipment.PickupConfirmedByUser,
+            CanMarkAsShipped = !isLocalPickup && shipment.Status == ShipmentStatus.Preparing,
+            CanMarkAsDelivered = !isLocalPickup && shipment.Status == ShipmentStatus.Shipped,
+            CanMarkAsReadyForPickup = isLocalPickup && shipment.Status == ShipmentStatus.Preparing,
+            CanMarkAsPickedUp = isLocalPickup && shipment.Status == ShipmentStatus.ReadyForPickup,
+            CanCancel = shipment.Status is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp or ShipmentStatus.Cancelled),
             LineItems = shipment.LineItems?
                 .Where(IsShippableLineItem)
                 .Select(li => new ShipmentLineItemDto
@@ -2004,6 +2058,32 @@ public class ShipmentService(
 
     private static string? NormalizeOptionalField(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? TruncateField(string? value, int maxLength) =>
+        string.IsNullOrEmpty(value) || value.Length <= maxLength ? value : value[..maxLength];
+
+    private static string? FormatAddressSummary(Locality.Models.Address? address)
+    {
+        if (address == null)
+        {
+            return null;
+        }
+
+        var parts = new[]
+        {
+            address.AddressOne,
+            address.AddressTwo,
+            address.TownCity,
+            address.CountyState?.Name ?? address.CountyState?.RegionCode,
+            address.PostalCode,
+            address.Country ?? address.CountryCode
+        }
+        .Where(p => !string.IsNullOrWhiteSpace(p))
+        .Select(p => p!.Trim());
+
+        var summary = string.Join(", ", parts);
+        return string.IsNullOrWhiteSpace(summary) ? null : summary;
+    }
 
     #endregion
 }

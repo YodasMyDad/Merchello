@@ -32,6 +32,10 @@ public class ProtocolSessionStateData
 
     public string? GiftMessage { get; set; }
 
+    public string FulfillmentMode { get; set; } = "ship";
+
+    public Guid? SelectedPickupWarehouseId { get; set; }
+
     public string? BuyerFirstName { get; set; }
 
     public string? BuyerLastName { get; set; }

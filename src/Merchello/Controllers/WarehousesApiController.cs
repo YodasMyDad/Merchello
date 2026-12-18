@@ -104,7 +104,11 @@ public class WarehousesApiController(
             Code = dto.Code,
             SupplierId = dto.SupplierId,
             FulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
-            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null
+            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null,
+            AllowLocalPickup = dto.AllowLocalPickup,
+            PickupInstructions = dto.PickupInstructions,
+            ExpectedReadyTimeLabel = dto.ExpectedReadyTimeLabel,
+            PickupOperatingHours = dto.PickupOperatingHours
         };
 
         var result = await warehouseService.CreateWarehouse(parameters, ct);
@@ -133,7 +137,11 @@ public class WarehousesApiController(
             ShouldClearSupplierId = dto.ShouldClearSupplierId,
             FulfilmentProviderConfigurationId = dto.FulfilmentProviderConfigurationId,
             ShouldClearFulfilmentProviderId = dto.ShouldClearFulfilmentProviderId,
-            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null
+            Address = dto.Address != null ? MapAddressFromDto(dto.Address) : null,
+            AllowLocalPickup = dto.AllowLocalPickup,
+            PickupInstructions = dto.PickupInstructions,
+            ExpectedReadyTimeLabel = dto.ExpectedReadyTimeLabel,
+            PickupOperatingHours = dto.PickupOperatingHours
         };
 
         var result = await warehouseService.UpdateWarehouse(parameters, ct);

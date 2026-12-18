@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Polisi Ad-dalu",
   "checkout.saveOrderNotesError": "Methu cadw nodiadau'r archeb.",
   "checkout.shippingPolicy": "Polisi Dosbarthu",
-  "checkout.thisOrderIsAGift": "Mae'r archeb hon yn rhodd"
+  "checkout.thisOrderIsAGift": "Mae'r archeb hon yn rhodd",
+  "checkout.deliveryMethod": "Dull dosbarthu",
+  "checkout.shipToAddress": "Dosbarthu",
+  "checkout.pickUpInStore": "Casglu yn y siop",
+  "checkout.pickupLocation": "Lleoliad casglu",
+  "checkout.updating": "Yn diweddaru...",
+  "checkout.pickupFree": "Am ddim",
+  "checkout.pickupUnavailable": "Allan o stoc",
+  "checkout.pickupWaitForEmail": "Byddwn yn anfon e-bost atoch cyn gynted ag y bydd eich archeb yn barod i'w chasglu.",
+  "checkout.haveGiftCardPin": "Oes gennych chi PIN cerdyn rhodd?",
+  "checkout.hideGiftCardPin": "Cuddio PIN cerdyn rhodd",
+  "checkout.pickupModeSelected": "Casglu lleol wedi'i ddewis. Cyfansymiau'r archeb wedi'u diweddaru.",
+  "checkout.shipModeSelected": "Dosbarthu wedi'i ddewis. Cyfansymiau'r archeb wedi'u diweddaru.",
+  "checkout.promoCodeInvalid": "Cod disgownt neu gerdyn rhodd annilys neu anghymwys."
 }

@@ -17,6 +17,11 @@ public class ShipmentDbMapping : IEntityTypeConfiguration<Shipment>
         builder.Property(x => x.LineItems).ToJsonConversion(null);
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
         builder.Property(x => x.Status).HasDefaultValue(ShipmentStatus.Preparing);
+        builder.Property(x => x.ShipmentType).HasDefaultValue(ShipmentType.Parcel);
+        builder.Property(x => x.ReadyForPickupDate).IsRequired(false);
+        builder.Property(x => x.PickedUpDate).IsRequired(false);
+        builder.Property(x => x.PickedUpBy).HasMaxLength(200);
+        builder.Property(x => x.PickupConfirmedByUser).HasMaxLength(200);
         builder.Property(x => x.ProviderShipmentId).HasMaxLength(200);
         builder.Property(x => x.RowVersion)
             .HasMaxLength(16)

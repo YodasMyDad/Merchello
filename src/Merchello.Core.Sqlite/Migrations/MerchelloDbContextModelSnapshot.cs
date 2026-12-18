@@ -557,6 +557,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("FulfillmentType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("FulfilmentErrorMessage")
                         .HasColumnType("TEXT");
 
@@ -5954,6 +5959,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("OrderStatusSigningSecret")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Policies")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -6262,8 +6271,22 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PickedUpBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PickedUpDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PickupConfirmedByUser")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ProviderShipmentId")
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ReadyForPickupDate")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("RequestedDeliveryDate")
@@ -6273,6 +6296,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsConcurrencyToken()
                         .HasMaxLength(16)
                         .HasColumnType("BLOB");
+
+                    b.Property<int>("ShipmentType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<DateTime?>("ShippedDate")
                         .HasColumnType("TEXT");
@@ -6792,6 +6820,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AllowLocalPickup")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("AutomationMethod")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
@@ -6806,6 +6839,10 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<DateTime>("DateUpdated")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ExpectedReadyTimeLabel")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ExtendedData")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -6815,6 +6852,13 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("Name")
                         .HasMaxLength(250)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PickupInstructions")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PickupOperatingHoursJson")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("ProviderConfigsJson")

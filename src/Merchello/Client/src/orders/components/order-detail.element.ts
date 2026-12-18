@@ -1512,6 +1512,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 </uui-button>
               `
             : nothing}
+          ${fulfillmentOrder.isLocalPickup ? html`
+            <uui-tag color="default" look="secondary">
+              ${localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")}
+            </uui-tag>
+          ` : nothing}
           ${!isSimpleMode() && fulfillmentOrder.warehouseName ? html`
             <span class="fulfillment-warehouse-badge">
               <uui-icon name="icon-home"></uui-icon>
@@ -1589,7 +1594,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
           </div>
         ` : nothing}
         <div class="fulfillment-shipping-method">
-          <uui-icon name="icon-truck"></uui-icon>
+          <uui-icon name=${fulfillmentOrder.isLocalPickup ? "icon-store" : "icon-truck"}></uui-icon>
           <div class="fulfillment-shipping-details">
             <span class="fulfillment-shipping-name">${fulfillmentOrder.deliveryMethod}</span>
             <span class="fulfillment-shipping-cost ${fulfillmentOrder.shippingCost === 0 ? "free-shipping" : ""}">
@@ -1599,6 +1604,18 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             </span>
           </div>
         </div>
+        ${fulfillmentOrder.isLocalPickup && (fulfillmentOrder.pickupAddressSummary || fulfillmentOrder.pickupInstructions)
+          ? html`
+              <div class="fulfillment-release-hint">
+                <uui-icon name="icon-map-location"></uui-icon>
+                <span>
+                  ${fulfillmentOrder.pickupAddressSummary ?? ""}
+                  ${fulfillmentOrder.pickupAddressSummary && fulfillmentOrder.pickupInstructions ? " — " : ""}
+                  ${fulfillmentOrder.pickupInstructions ?? ""}
+                </span>
+              </div>
+            `
+          : nothing}
         ${this._renderFulfillmentShipmentsSummary(fulfillmentOrder.shipments)}
         <div class="fulfillment-line-items">
           ${lineItemRows.map((lineItemRow) =>

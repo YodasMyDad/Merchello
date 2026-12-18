@@ -41,7 +41,9 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
             "InvoiceReminder.cshtml",
             "InvoiceOverdue.cshtml",
             "ShipmentPreparing.cshtml",
+            "ShipmentReadyForPickup.cshtml",
             "ShipmentShipped.cshtml",
+            "ShipmentPickedUp.cshtml",
             "ShipmentDelivered.cshtml",
             "ShipmentCancelled.cshtml",
             "CustomerWelcome.cshtml",
@@ -132,11 +134,11 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         var configService = _fixture.GetService<IEmailConfigurationService>();
 
         var firstRun = await presetsService.CreateStarterConfigurationsAsync();
-        firstRun.CreatedCount.ShouldBe(36);
+        firstRun.CreatedCount.ShouldBe(38);
         firstRun.SkippedExistingCount.ShouldBe(0);
 
         var allConfigs = (await configService.QueryAsync(new EmailConfigurationQueryParameters { Page = 1, PageSize = 100 })).Items.ToList();
-        allConfigs.Count.ShouldBe(36);
+        allConfigs.Count.ShouldBe(38);
         allConfigs.All(c => !c.Enabled).ShouldBeTrue();
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.PaymentFailed && c.TemplatePath == "PaymentFailed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CheckoutAbandonedFirst && c.TemplatePath == "AbandonedCartFirst.cshtml");
@@ -155,11 +157,13 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionResumed && c.TemplatePath == "SubscriptionResumed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionCancelled && c.TemplatePath == "SubscriptionCancelled.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionEnded && c.TemplatePath == "SubscriptionEnded.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentReadyForPickup && c.TemplatePath == "ShipmentReadyForPickup.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentPickedUp && c.TemplatePath == "ShipmentPickedUp.cshtml");
 
-        // Second run must skip all 36 existing topics cleanly
+        // Second run must skip all 38 existing topics cleanly
         var secondRun = await presetsService.CreateStarterConfigurationsAsync();
         secondRun.CreatedCount.ShouldBe(0);
-        secondRun.SkippedExistingCount.ShouldBe(36);
+        secondRun.SkippedExistingCount.ShouldBe(38);
     }
 
     [Fact]

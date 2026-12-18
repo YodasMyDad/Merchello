@@ -330,5 +330,15 @@ public class OrderConfirmationDto
     /// Optional gift message captured during checkout.
     /// </summary>
     public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Persistent HMAC-signed order status &amp; tracking URL that remains valid after the 24-hour confirmation cookie expires.
+    /// </summary>
+    public string? OrderStatusUrl { get; set; }
+
+    /// <summary>
+    /// True when any order on this invoice is Click &amp; Collect local pickup.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
 }
 

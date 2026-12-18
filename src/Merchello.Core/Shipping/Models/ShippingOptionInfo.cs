@@ -1,4 +1,5 @@
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Warehouses.Models;
 
 namespace Merchello.Core.Shipping.Models;
 
@@ -102,17 +103,62 @@ public class ShippingOptionInfo
     public bool RatesIncludeTax { get; set; }
 
     /// <summary>
+    /// True when this option represents Click &amp; Collect local pickup from a warehouse/store location.
+    /// </summary>
+    public bool IsLocalPickup { get; set; }
+
+    /// <summary>
+    /// Warehouse ID for local pickup options.
+    /// </summary>
+    public Guid? PickupWarehouseId { get; set; }
+
+    /// <summary>
+    /// Formatted pickup location street/city/postal summary for checkout display.
+    /// </summary>
+    public string? PickupAddressSummary { get; set; }
+
+    /// <summary>
+    /// Customer-facing pickup instructions configured on the pickup warehouse.
+    /// </summary>
+    public string? PickupInstructions { get; set; }
+
+    /// <summary>
+    /// Estimated ready time label configured on the pickup warehouse (e.g., "Usually ready in 2 hours").
+    /// </summary>
+    public string? ExpectedReadyTimeLabel { get; set; }
+
+    /// <summary>
+    /// Weekly operating hours for the pickup location, if configured.
+    /// </summary>
+    public List<WarehousePickupHoursEntry>? PickupOperatingHours { get; set; }
+
+    /// <summary>
+    /// Whether this option/location can currently fulfill all items in the basket.
+    /// </summary>
+    public bool IsAvailable { get; set; } = true;
+
+    /// <summary>
+    /// Shopper-facing reason when <see cref="IsAvailable"/> is false (e.g., out of stock at this location).
+    /// </summary>
+    public string? UnavailableReason { get; set; }
+
+    /// <summary>
     /// Unified selection identifier using prefixed format:
+    /// - "pickup:{warehouseId}" for Click &amp; Collect local pickup
     /// - "so:{guid}" for flat-rate ShippingOption
     /// - "dyn:{provider}:{serviceCode}" for dynamic providers
     /// </summary>
-    public string SelectionKey => ShippingOptionId != Guid.Empty
-        ? SelectionKeyExtensions.ForShippingOption(ShippingOptionId)
-        : !string.IsNullOrEmpty(ServiceCode)
-            ? SelectionKeyExtensions.ForDynamicProvider(ProviderKey, ServiceCode)
-            : SelectionKeyExtensions.ForDynamicProvider(ProviderKey, Name);
+    public string SelectionKey => IsLocalPickup && PickupWarehouseId.HasValue
+        ? SelectionKeyExtensions.ForLocalPickup(PickupWarehouseId.Value)
+        : ShippingOptionId != Guid.Empty
+            ? SelectionKeyExtensions.ForShippingOption(ShippingOptionId)
+            : !string.IsNullOrEmpty(ServiceCode)
+                ? SelectionKeyExtensions.ForDynamicProvider(ProviderKey, ServiceCode)
+                : SelectionKeyExtensions.ForDynamicProvider(ProviderKey, Name);
 
-    public string DeliveryTimeDescription => FormatDeliveryTime(DaysFrom, DaysTo, IsNextDay);
+    public string DeliveryTimeDescription => IsLocalPickup
+        ? (ExpectedReadyTimeLabel ?? string.Empty)
+        : FormatDeliveryTime(DaysFrom, DaysTo, IsNextDay);
 
     /// <summary>
     /// Formats delivery time for display. Shared by checkout, product pages, and backoffice.

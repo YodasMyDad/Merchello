@@ -34,6 +34,7 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -2570,8 +2571,10 @@ public class CheckoutService(
     {
         var basket = parameters.Basket;
         var session = parameters.Session;
+        var isPickupMode = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) ||
+            session.SelectedShippingOptions.Values.Any(SelectionKeyExtensions.IsLocalPickup);
 
-        if (string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
+        if (!isPickupMode && string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
         {
             return OrderGroupingResult.Fail("Shipping address must have a valid country code");
         }
@@ -2602,10 +2605,14 @@ public class CheckoutService(
             "default-warehouse",
             StringComparison.OrdinalIgnoreCase);
 
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(
+            multiStoreService,
+            cancellationToken);
+
         Dictionary<Guid, Warehouse> warehouseDict;
         if (useAllWarehouses)
         {
-            var warehouses = await warehouseService.GetWarehouses(cancellationToken);
+            var warehouses = await warehouseService.GetWarehouses(cancellationToken) ?? [];
             warehouseDict = warehouses.ToDictionary(w => w.Id);
         }
         else
@@ -2633,14 +2640,36 @@ public class CheckoutService(
                 }
             }
 
+            // Merge store-allowed Click & Collect pickup warehouses so checkout can always surface pickup locations
+            var storeWarehouses = await warehouseService.GetWarehouses(cancellationToken) ?? [];
             if (warehouseDict.Count == 0)
             {
-                var warehouses = await warehouseService.GetWarehouses(cancellationToken);
-                warehouseDict = warehouses.ToDictionary(w => w.Id);
+                warehouseDict = storeWarehouses.ToDictionary(w => w.Id);
+            }
+            else
+            {
+                foreach (var wh in storeWarehouses.Where(w => w.AllowLocalPickup))
+                {
+                    warehouseDict.TryAdd(wh.Id, wh);
+                }
             }
         }
 
         // Build the context for the grouping strategy
+        var extendedData = new Dictionary<string, object>();
+        if (!string.IsNullOrWhiteSpace(session.FulfillmentMode))
+        {
+            extendedData[Constants.Shipping.FulfillmentModeContextKey] = session.FulfillmentMode;
+        }
+        if (session.SelectedPickupWarehouseId.HasValue)
+        {
+            extendedData[Constants.Shipping.SelectedPickupWarehouseIdContextKey] = session.SelectedPickupWarehouseId.Value;
+        }
+        if (allowedWarehouseIds != null)
+        {
+            extendedData[Constants.Shipping.AllowedWarehouseIdsContextKey] = allowedWarehouseIds;
+        }
+
         var context = new OrderGroupingContext
         {
             Basket = basket,
@@ -2651,7 +2680,8 @@ public class CheckoutService(
             Products = productDict,
             Warehouses = warehouseDict,
             SelectedShippingOptions = session.SelectedShippingOptions,
-            ReleasableReservations = releasableReservations
+            ReleasableReservations = releasableReservations,
+            ExtendedData = extendedData
         };
 
         // Execute grouping with the resolved strategy
@@ -2686,6 +2716,10 @@ public class CheckoutService(
             var basketId = basket.Id;
             Basket? updatedBasket = null;
             var hasChanges = false;
+            var existingPartialSession = await checkoutSessionService.GetSessionAsync(basketId, cancellationToken);
+            var isPickupPartialSession =
+                string.Equals(existingPartialSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) &&
+                existingPartialSession.SelectedPickupWarehouseId.HasValue;
             const int maxRetries = 3;
 
             for (var attempt = 0; attempt < maxRetries; attempt++)
@@ -2719,7 +2753,23 @@ public class CheckoutService(
                                 hasChanges |= UpdateAddressFromDto(updatedBasket.BillingAddress, parameters.BillingAddress);
                             }
 
-                            if (parameters.ShippingSameAsBilling && parameters.BillingAddress != null)
+                            if (isPickupPartialSession)
+                            {
+                                // Preserve pickup warehouse shipping address; only sync shopper contact info.
+                                if (!string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Name))
+                                {
+                                    updatedBasket.ShippingAddress.Name = updatedBasket.BillingAddress.Name;
+                                }
+                                if (!string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
+                                {
+                                    updatedBasket.ShippingAddress.Email = updatedBasket.BillingAddress.Email;
+                                }
+                                if (!string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Phone))
+                                {
+                                    updatedBasket.ShippingAddress.Phone = updatedBasket.BillingAddress.Phone;
+                                }
+                            }
+                            else if (parameters.ShippingSameAsBilling && parameters.BillingAddress != null)
                             {
                                 CopyAddress(updatedBasket.BillingAddress, updatedBasket.ShippingAddress);
                                 hasChanges = true;
@@ -2830,8 +2880,9 @@ public class CheckoutService(
                         BasketId = updatedBasket.Id,
                         Billing = updatedBasket.BillingAddress,
                         Shipping = updatedBasket.ShippingAddress,
-                        SameAsBilling = parameters.ShippingSameAsBilling,
-                        AcceptsMarketing = effectiveAcceptsMarketing
+                        SameAsBilling = !isPickupPartialSession && parameters.ShippingSameAsBilling,
+                        AcceptsMarketing = effectiveAcceptsMarketing,
+                        PreservePickupShippingAddress = isPickupPartialSession
                     }, cancellationToken);
 
                     if (abandonedCheckoutService != null && !string.IsNullOrWhiteSpace(updatedBasket.BillingAddress.Email))
@@ -2937,21 +2988,38 @@ public class CheckoutService(
                     return result;
                 }
 
+                var existingFullSession = await checkoutSessionService.GetSessionAsync(fullBasketId, cancellationToken);
+                var isPickupFullSession =
+                    string.Equals(existingFullSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase) &&
+                    existingFullSession.SelectedPickupWarehouseId.HasValue;
+
                 var billingAddress = MapDtoToAddress(parameters.BillingAddress);
                 billingAddress.Email = parameters.Email;
 
-                var shippingAddress = parameters.ShippingSameAsBilling
-                    ? billingAddress
-                    : MapDtoToAddress(parameters.ShippingAddress ?? parameters.BillingAddress);
-
-                if (!parameters.ShippingSameAsBilling && parameters.ShippingAddress != null)
+                Address shippingAddress;
+                if (isPickupFullSession)
                 {
-                    shippingAddress.Email = parameters.Email;
+                    var pickupBase = !string.IsNullOrWhiteSpace(existingFullSession.ShippingAddress.CountryCode)
+                        ? existingFullSession.ShippingAddress
+                        : candidateFullBasket.ShippingAddress;
+                    shippingAddress = BuildPickupShippingAddress(pickupBase, billingAddress);
+                }
+                else
+                {
+                    shippingAddress = parameters.ShippingSameAsBilling
+                        ? billingAddress
+                        : MapDtoToAddress(parameters.ShippingAddress ?? parameters.BillingAddress);
+
+                    if (!parameters.ShippingSameAsBilling && parameters.ShippingAddress != null)
+                    {
+                        shippingAddress.Email = parameters.Email;
+                    }
                 }
 
                 // Publish "Before" notification OUTSIDE DB scope so handlers never nest EFCoreScopes
+                var effectiveSameAsBillingFull = !isPickupFullSession && parameters.ShippingSameAsBilling;
                 var changingNotification = new CheckoutAddressesChangingNotification(
-                    candidateFullBasket, billingAddress, shippingAddress, parameters.ShippingSameAsBilling);
+                    candidateFullBasket, billingAddress, shippingAddress, effectiveSameAsBillingFull);
 
                 if (await notificationPublisher.PublishCancelableAsync(changingNotification, cancellationToken))
                 {
@@ -3068,9 +3136,10 @@ public class CheckoutService(
                     BasketId = fullUpdatedBasket.Id,
                     Billing = appliedBillingAddress,
                     Shipping = appliedShippingAddress,
-                    SameAsBilling = parameters.ShippingSameAsBilling,
+                    SameAsBilling = effectiveSameAsBillingFull,
                     AcceptsMarketing = showMarketingOptIn && parameters.AcceptsMarketing,
-                    PreserveExistingMarketingPreference = !showMarketingOptIn
+                    PreserveExistingMarketingPreference = !showMarketingOptIn,
+                    PreservePickupShippingAddress = isPickupFullSession
                 }, cancellationToken);
 
                 // Refresh promotional discounts (automatic + code) after address changes (skip for draft-locked baskets).
@@ -3485,6 +3554,8 @@ public class CheckoutService(
                     AcceptsMarketing = session.AcceptsMarketing,
                     CurrentStep = session.CurrentStep,
                     InvoiceId = session.InvoiceId,
+                    FulfillmentMode = session.FulfillmentMode,
+                    SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
                     SelectedShippingOptions = new Dictionary<Guid, string>(finalSelections),
                     SelectedDeliveryDates = deliveryDates != null
                         ? new Dictionary<Guid, DateTime>(deliveryDates)
@@ -3494,6 +3565,33 @@ public class CheckoutService(
                     LastActivityAt = session.LastActivityAt,
                     UpsellImpressions = session.UpsellImpressions
                 };
+
+                // Detect pickup selection keys so pickup location switches keep session mode, warehouse ID, and tax jurisdiction aligned
+                Guid? selectedPickupWarehouseId = null;
+                foreach (var selVal in finalSelections.Values)
+                {
+                    if (SelectionKeyExtensions.TryParseLocalPickup(selVal, out var parsedPickupWhId))
+                    {
+                        selectedPickupWarehouseId = parsedPickupWhId;
+                        break;
+                    }
+                }
+
+                Address? resolvedPickupShippingAddress = null;
+                if (selectedPickupWarehouseId.HasValue)
+                {
+                    workingSession.FulfillmentMode = "pickup";
+                    workingSession.SelectedPickupWarehouseId = selectedPickupWarehouseId.Value;
+                    workingSession.ShippingSameAsBilling = false;
+
+                    var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(selectedPickupWarehouseId.Value, cancellationToken);
+                    if (pickupWarehouse != null)
+                    {
+                        resolvedPickupShippingAddress = BuildPickupShippingAddress(pickupWarehouse.Address, workingSession.BillingAddress);
+                        workingSession.ShippingAddress = resolvedPickupShippingAddress;
+                        updatedBasket.ShippingAddress = resolvedPickupShippingAddress;
+                    }
+                }
 
                 // Get order groups with the new selections to calculate shipping costs
                 var groupingResult = await GetOrderGroupsAsync(
@@ -3640,9 +3738,20 @@ public class CheckoutService(
                 {
                     Basket = updatedBasket,
                     CountryCode = workingSession.ShippingAddress.CountryCode,
+                    RegionCode = workingSession.ShippingAddress.CountyState?.RegionCode,
                     ShippingAmountOverride = totalShipping,
                     TaxableShippingAmountOverride = taxableShipping
                 }, cancellationToken);
+
+                if (selectedPickupWarehouseId.HasValue)
+                {
+                    await checkoutSessionService.SaveFulfillmentModeAsync(
+                        updatedBasket.Id,
+                        "pickup",
+                        selectedPickupWarehouseId.Value,
+                        resolvedPickupShippingAddress,
+                        cancellationToken);
+                }
 
                 // Persist shipping selections, cleaned delivery dates, and quoted costs BEFORE refreshing promotional discounts
                 // so BuildDiscountContextAsync evaluates free-shipping and warehouse rules against the new selections.
@@ -3696,6 +3805,16 @@ public class CheckoutService(
                 if (httpContextAccessor.HttpContext != null) httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
 
                 // Update caller's session reference after commit
+                if (selectedPickupWarehouseId.HasValue)
+                {
+                    session.FulfillmentMode = "pickup";
+                    session.SelectedPickupWarehouseId = selectedPickupWarehouseId.Value;
+                    session.ShippingSameAsBilling = false;
+                    if (resolvedPickupShippingAddress != null)
+                    {
+                        session.ShippingAddress = resolvedPickupShippingAddress;
+                    }
+                }
                 session.SelectedShippingOptions = finalSelections;
                 session.SelectedDeliveryDates = cleanedDeliveryDates;
                 session.QuotedShippingCosts = newQuotedCosts;
@@ -4196,6 +4315,410 @@ public class CheckoutService(
 
         return result;
     }
+
+    /// <inheritdoc />
+    public async Task<CrudResult<InitializeCheckoutResult>> SetFulfillmentModeAsync(
+        SetFulfillmentModeParameters parameters,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new CrudResult<InitializeCheckoutResult>();
+        var requestBasket = parameters.Basket;
+        if (requestBasket == null || requestBasket.Id == Guid.Empty)
+        {
+            result.Messages.Add(new ResultMessage
+            {
+                Message = "Basket not found",
+                ResultMessageType = ResultMessageType.Error
+            });
+            return result;
+        }
+
+        var normalizedMode = string.Equals(parameters.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase)
+            ? "pickup"
+            : "ship";
+
+        var basketId = requestBasket.Id;
+        var session = parameters.Session;
+        const int maxRetries = 3;
+
+        for (var attempt = 0; attempt < maxRetries; attempt++)
+        {
+            try
+            {
+                result.Messages.Clear();
+                Basket? updatedBasket = null;
+
+                // ── Phase 1 (read scope): Load latest basket snapshot ──
+                {
+                    using var loadScope = efCoreScopeProvider.CreateScope();
+                    updatedBasket = await loadScope.ExecuteWithContextAsync(async db =>
+                        await db.Baskets.AsNoTracking().FirstOrDefaultAsync(b => b.Id == basketId, cancellationToken));
+                    loadScope.Complete();
+                }
+
+                if (updatedBasket == null)
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Basket not found",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return result;
+                }
+
+                // ── Phase 2 (no scope): Resolve pickup or ship grouping, effective shipping address, and totals ──
+                var workingSession = new CheckoutSession
+                {
+                    BasketId = session.BasketId,
+                    BillingAddress = session.BillingAddress,
+                    ShippingAddress = session.ShippingAddress,
+                    ShippingSameAsBilling = session.ShippingSameAsBilling,
+                    AcceptsMarketing = session.AcceptsMarketing,
+                    HasExplicitMarketingPreference = session.HasExplicitMarketingPreference,
+                    MarketingConsentSource = session.MarketingConsentSource,
+                    CurrentStep = session.CurrentStep,
+                    InvoiceId = session.InvoiceId,
+                    FulfillmentMode = normalizedMode,
+                    SelectedPickupWarehouseId = normalizedMode == "pickup" ? parameters.PickupWarehouseId : null,
+                    SelectedShippingOptions = [],
+                    SelectedDeliveryDates = [],
+                    QuotedShippingCosts = [],
+                    CreatedAt = session.CreatedAt,
+                    LastActivityAt = session.LastActivityAt,
+                    UpsellImpressions = session.UpsellImpressions,
+                    RemovedAutoAddUpsells = session.RemovedAutoAddUpsells,
+                    SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias,
+                    SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias,
+                    AppliedGiftCards = session.AppliedGiftCards,
+                    CustomerNote = session.CustomerNote,
+                    DeliveryInstructions = session.DeliveryInstructions,
+                    IsGift = session.IsGift,
+                    GiftMessage = session.GiftMessage
+                };
+
+                Address? nextShippingAddress = null;
+                Guid? resolvedPickupWarehouseId = null;
+
+                if (normalizedMode == "ship")
+                {
+                    // Switching back to shipping: never leave the pickup warehouse's street address in the shopper's shipping address.
+                    var hasBillingAddress = !string.IsNullOrWhiteSpace(workingSession.BillingAddress.CountryCode);
+                    if (hasBillingAddress)
+                    {
+                        nextShippingAddress = BuildClonedAddress(workingSession.BillingAddress);
+                        workingSession.ShippingSameAsBilling = true;
+                    }
+                    else
+                    {
+                        var fallbackCountry = !string.IsNullOrWhiteSpace(updatedBasket.ShippingAddress.CountryCode)
+                            ? updatedBasket.ShippingAddress.CountryCode
+                            : (await GetEffectiveSettingsAsync(cancellationToken)).StoreCurrencyCode is "GBP" ? "GB" : "US";
+                        nextShippingAddress = new Address
+                        {
+                            CountryCode = fallbackCountry,
+                            Email = workingSession.BillingAddress.Email ?? updatedBasket.BillingAddress.Email
+                        };
+                        workingSession.ShippingSameAsBilling = false;
+                    }
+
+                    workingSession.ShippingAddress = nextShippingAddress;
+                    updatedBasket.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                }
+
+                var groupingResult = await GetOrderGroupsAsync(
+                    new GetOrderGroupsParameters
+                    {
+                        Basket = updatedBasket,
+                        Session = workingSession
+                    },
+                    cancellationToken);
+
+                Dictionary<Guid, string> finalSelections = [];
+                var quotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>();
+                var combinedShippingTotal = 0m;
+                var taxableShippingTotal = 0m;
+
+                if (normalizedMode == "pickup")
+                {
+                    if (groupingResult.Groups.Count > 0)
+                    {
+                        var pickupGroup = groupingResult.Groups[0];
+                        resolvedPickupWarehouseId = pickupGroup.WarehouseId;
+
+                        if (resolvedPickupWarehouseId.HasValue)
+                        {
+                            var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(
+                                resolvedPickupWarehouseId.Value,
+                                cancellationToken);
+                            if (pickupWarehouse != null)
+                            {
+                                nextShippingAddress = BuildPickupShippingAddress(
+                                    pickupWarehouse.Address,
+                                    !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Email) ||
+                                    !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Name)
+                                        ? workingSession.BillingAddress
+                                        : updatedBasket.BillingAddress);
+                                workingSession.ShippingAddress = nextShippingAddress;
+                                updatedBasket.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                            }
+                        }
+
+                        workingSession.ShippingSameAsBilling = false;
+                        if (!string.IsNullOrEmpty(pickupGroup.SelectedShippingOptionId))
+                        {
+                            finalSelections[pickupGroup.GroupId] = pickupGroup.SelectedShippingOptionId;
+                            var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(
+                                updatedBasket,
+                                updatedBasket.ShippingAddress);
+                            quotedShippingCosts[pickupGroup.GroupId] = new QuotedShippingCost(
+                                0m,
+                                DateTime.UtcNow,
+                                pickupGroup.SelectedShippingOptionId,
+                                basketFingerprint,
+                                false);
+                        }
+                    }
+                    else
+                    {
+                        workingSession.ShippingSameAsBilling = false;
+                        foreach (var error in groupingResult.Errors)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = error,
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                        }
+                    }
+                }
+                else
+                {
+                    if (!groupingResult.Success && groupingResult.Groups.Count == 0)
+                    {
+                        foreach (var error in groupingResult.Errors)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = error,
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                        }
+                    }
+
+                    if (groupingResult.Groups.Count > 0)
+                    {
+                        var strategy = ParseAutoSelectStrategy(_settings.ShippingAutoSelectStrategy);
+                        finalSelections = ShippingAutoSelector.SelectOptions(groupingResult.Groups, strategy);
+                        ShippingAutoSelector.ApplySelectionsToGroups(groupingResult.Groups, finalSelections);
+                        combinedShippingTotal = ShippingAutoSelector.CalculateCombinedTotal(groupingResult.Groups, finalSelections);
+
+                        var providerRatesIncludeTaxCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                        var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(updatedBasket, updatedBasket.ShippingAddress);
+                        foreach (var group in groupingResult.Groups)
+                        {
+                            if (!finalSelections.TryGetValue(group.GroupId, out var selKey))
+                            {
+                                continue;
+                            }
+
+                            var selectedOption = group.AvailableShippingOptions
+                                .FirstOrDefault(o => o.SelectionKey == selKey);
+                            if (selectedOption == null)
+                            {
+                                continue;
+                            }
+
+                            var optionCost = Math.Max(0m, selectedOption.Cost);
+                            var ratesIncludeTax = await basketCalculationService.DoesShippingProviderIncludeTaxAsync(
+                                selectedOption.ProviderKey,
+                                providerRatesIncludeTaxCache,
+                                cancellationToken);
+                            quotedShippingCosts[group.GroupId] = new QuotedShippingCost(
+                                optionCost,
+                                DateTime.UtcNow,
+                                selectedOption.SelectionKey,
+                                basketFingerprint,
+                                ratesIncludeTax);
+                            if (!ratesIncludeTax)
+                            {
+                                taxableShippingTotal += optionCost;
+                            }
+                        }
+                    }
+                }
+
+                // Recalculate totals using effective shipping address (pickup warehouse jurisdiction in pickup mode)
+                var effectiveCountryCode = updatedBasket.ShippingAddress.CountryCode;
+                var effectiveRegionCode = updatedBasket.ShippingAddress.CountyState?.RegionCode;
+
+                await CalculateBasketAsync(new CalculateBasketParameters
+                {
+                    Basket = updatedBasket,
+                    CountryCode = effectiveCountryCode,
+                    RegionCode = effectiveRegionCode,
+                    ShippingAmountOverride = combinedShippingTotal,
+                    TaxableShippingAmountOverride = taxableShippingTotal
+                }, cancellationToken);
+
+                await checkoutSessionService.SaveFulfillmentModeAsync(
+                    updatedBasket.Id,
+                    normalizedMode,
+                    resolvedPickupWarehouseId ?? (normalizedMode == "pickup" ? parameters.PickupWarehouseId : null),
+                    nextShippingAddress,
+                    cancellationToken);
+
+                if (finalSelections.Count > 0)
+                {
+                    await checkoutSessionService.SaveShippingSelectionsAsync(new SaveSessionShippingSelectionsParameters
+                    {
+                        BasketId = updatedBasket.Id,
+                        Selections = finalSelections,
+                        DeliveryDates = [],
+                        QuotedCosts = quotedShippingCosts
+                    }, cancellationToken);
+                }
+
+                var isDraftLocked = IsDraftLockedBasket(updatedBasket);
+                if (checkoutDiscountService != null && !isDraftLocked)
+                {
+                    var refreshResult = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
+                        updatedBasket,
+                        effectiveCountryCode,
+                        combinedShippingTotal,
+                        taxableShippingTotal,
+                        cancellationToken);
+                    updatedBasket = refreshResult.ResultObject ?? updatedBasket;
+                    result.Messages.AddRange(refreshResult.Messages
+                        .Where(m => m.ResultMessageType != ResultMessageType.Error));
+                }
+
+                foreach (var error in groupingResult.Errors)
+                {
+                    if (updatedBasket.Errors.Any(e => string.Equals(e.Message, error, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    var isStockError = groupingResult.StockErrors.Contains(error);
+                    updatedBasket.Errors.Add(new BasketError
+                    {
+                        Message = error,
+                        IsShippingError = !isStockError,
+                        IsStockError = isStockError
+                    });
+                }
+
+                updatedBasket.DateUpdated = DateTime.UtcNow;
+
+                // ── Phase 3 (write scope): Persist basket ──
+                {
+                    using var saveScope = efCoreScopeProvider.CreateScope();
+                    await saveScope.ExecuteWriteWithContextAsync<bool>(async db =>
+                    {
+                        db.Baskets.Update(updatedBasket);
+                        updatedBasket.ConcurrencyStamp = Guid.NewGuid().ToString();
+                        await db.SaveChangesAsync(cancellationToken);
+                        return true;
+                    });
+                    saveScope.Complete();
+                }
+
+                if (httpContextAccessor.HttpContext != null)
+                {
+                    httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
+                }
+
+                session.FulfillmentMode = normalizedMode;
+                session.SelectedPickupWarehouseId = resolvedPickupWarehouseId ?? (normalizedMode == "pickup" ? parameters.PickupWarehouseId : null);
+                session.ShippingSameAsBilling = workingSession.ShippingSameAsBilling;
+                if (nextShippingAddress != null)
+                {
+                    session.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                }
+                session.SelectedShippingOptions = finalSelections;
+                session.SelectedDeliveryDates = [];
+                session.QuotedShippingCosts = quotedShippingCosts;
+
+                result.ResultObject = new InitializeCheckoutResult
+                {
+                    Basket = updatedBasket,
+                    GroupingResult = groupingResult,
+                    AutoSelectedShippingOptions = finalSelections,
+                    CombinedShippingTotal = combinedShippingTotal,
+                    ShippingAutoSelected = finalSelections.Count > 0
+                };
+
+                return result;
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                if (attempt < maxRetries - 1)
+                {
+                    logger.LogWarning(ex,
+                        "Basket {BasketId} was modified concurrently during SetFulfillmentModeAsync (attempt {Attempt}). Retrying.",
+                        basketId, attempt + 1);
+                    continue;
+                }
+
+                throw;
+            }
+            catch (DbUpdateException ex) when (IsTransientSqliteLockException(ex))
+            {
+                if (attempt < maxRetries - 1)
+                {
+                    var delay = GetSqliteLockRetryDelay(attempt);
+                    logger.LogWarning(ex,
+                        "Basket {BasketId} hit SQLite lock during SetFulfillmentModeAsync (attempt {Attempt}). Retrying in {DelayMs}ms.",
+                        basketId, attempt + 1, delay.TotalMilliseconds);
+                    await Task.Delay(delay, cancellationToken);
+                    continue;
+                }
+
+                throw;
+            }
+        }
+
+        return result;
+    }
+
+    private static Address BuildPickupShippingAddress(Address? warehouseAddress, Address? customerContact)
+    {
+        var address = BuildClonedAddress(warehouseAddress);
+        if (!string.IsNullOrWhiteSpace(customerContact?.Name))
+        {
+            address.Name = customerContact.Name;
+        }
+        if (!string.IsNullOrWhiteSpace(customerContact?.Email))
+        {
+            address.Email = customerContact.Email;
+        }
+        if (!string.IsNullOrWhiteSpace(customerContact?.Phone))
+        {
+            address.Phone = customerContact.Phone;
+        }
+        return address;
+    }
+
+    private static Address BuildClonedAddress(Address? source) => source == null
+        ? new Address()
+        : new Address
+        {
+            Name = source.Name,
+            Company = source.Company,
+            AddressOne = source.AddressOne,
+            AddressTwo = source.AddressTwo,
+            TownCity = source.TownCity,
+            CountyState = new CountyState
+            {
+                Name = source.CountyState?.Name,
+                RegionCode = source.CountyState?.RegionCode
+            },
+            PostalCode = source.PostalCode,
+            Country = source.Country,
+            CountryCode = source.CountryCode,
+            Email = source.Email,
+            Phone = source.Phone
+        };
 
     /// <summary>
     /// Compares two addresses for equality.

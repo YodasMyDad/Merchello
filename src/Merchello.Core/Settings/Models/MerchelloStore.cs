@@ -111,6 +111,13 @@ public class MerchelloStore
     /// </summary>
     public bool HeadlessCatalogRequireApiKey { get; set; }
 
+    /// <summary>
+    /// Auto-generated persistent HMAC signing secret used for persistent guest order status URLs
+    /// when <c>Merchello:OrderStatusTokenSecret</c> is not configured in appsettings.json.
+    /// Never exposed in public/backoffice DTOs or ConfigSync exports.
+    /// </summary>
+    public string? OrderStatusSigningSecret { get; set; }
+
     public DateTime DateCreatedUtc { get; set; } = DateTime.UtcNow;
 
     public DateTime DateUpdatedUtc { get; set; } = DateTime.UtcNow;

@@ -51,6 +51,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, InvoiceTimelineHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, InvoiceTimelineHandler>();
         builder.AddNotificationAsyncHandler<PaymentVoidedNotification, InvoiceTimelineHandler>();
@@ -304,6 +305,20 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
         builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Reviews.Handlers.ReviewInvitationTriggerHandler>();
+
+        // =====================================================
+        // Order Status Email Enrichment Handler (Priority 2050)
+        // =====================================================
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentSavedNotification, OrderStatusEmailEnrichmentHandler>();
 
         // =====================================================
         // Upsell Handlers

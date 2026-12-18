@@ -837,6 +837,7 @@ public class ServiceTestFixture : IDisposable
         // Important: This creates a proper Lazy<ICheckoutService> that resolves to the real service
         services.AddScoped<IBasketCalculationService, BasketCalculationService>();
         services.AddScoped<IOrderConfirmationService, OrderConfirmationService>();
+        services.AddScoped<IOrderStatusLookupService, OrderStatusLookupService>();
         services.AddScoped<ICheckoutProtocolStateService, CheckoutProtocolStateService>();
         services.AddScoped<ICheckoutService, CheckoutService>();
         services.AddScoped(sp => new Lazy<ICheckoutService>(() => sp.GetRequiredService<ICheckoutService>()));

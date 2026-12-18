@@ -180,6 +180,22 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Shipping",
                 NotificationType = typeof(ShipmentStatusChangedNotification)
             },
+            [Constants.EmailTopics.ShipmentReadyForPickup] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ShipmentReadyForPickup,
+                DisplayName = "Ready for Pickup",
+                Description = "Triggered when a Click & Collect local pickup order is marked ready for customer collection.",
+                Category = "Shipping",
+                NotificationType = typeof(ShipmentStatusChangedNotification)
+            },
+            [Constants.EmailTopics.ShipmentPickedUp] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.ShipmentPickedUp,
+                DisplayName = "Order Picked Up",
+                Description = "Triggered when staff confirm a Click & Collect local pickup order has been collected by the customer.",
+                Category = "Shipping",
+                NotificationType = typeof(ShipmentStatusChangedNotification)
+            },
             [Constants.EmailTopics.ShipmentCancelled] = new EmailTopic
             {
                 Topic = Constants.EmailTopics.ShipmentCancelled,

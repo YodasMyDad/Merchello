@@ -878,5 +878,18 @@
   "checkout.refundPolicy": "Refund Policy",
   "checkout.saveOrderNotesError": "Unable to save order notes.",
   "checkout.shippingPolicy": "Shipping Policy",
-  "checkout.thisOrderIsAGift": "This order is a gift"
+  "checkout.thisOrderIsAGift": "This order is a gift",
+  "checkout.deliveryMethod": "Delivery method",
+  "checkout.shipToAddress": "Ship",
+  "checkout.pickUpInStore": "Pick up in store",
+  "checkout.pickupLocation": "Pickup location",
+  "checkout.updating": "Updating...",
+  "checkout.pickupFree": "Free",
+  "checkout.pickupUnavailable": "Out of stock",
+  "checkout.pickupWaitForEmail": "We'll send you an email as soon as your order is ready for pickup.",
+  "checkout.haveGiftCardPin": "Have a gift card PIN?",
+  "checkout.hideGiftCardPin": "Hide gift card PIN",
+  "checkout.pickupModeSelected": "Local pickup selected. Order totals updated.",
+  "checkout.shipModeSelected": "Shipping delivery selected. Order totals updated.",
+  "checkout.promoCodeInvalid": "Invalid or inapplicable discount or gift card code."
 }

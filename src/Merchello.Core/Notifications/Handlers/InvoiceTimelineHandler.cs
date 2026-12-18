@@ -9,6 +9,7 @@ using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
@@ -28,6 +29,7 @@ public class InvoiceTimelineHandler(
     : INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
+      INotificationAsyncHandler<ShipmentStatusChangedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentVoidedNotification>,
@@ -131,6 +133,66 @@ public class InvoiceTimelineHandler(
             // Don't let timeline failures break shipment creation
             logger.LogWarning(ex, "Failed to handle ShipmentCreatedNotification timeline entry for Order {OrderId}", notification.Shipment.OrderId);
         }
+    }
+
+    public async Task HandleAsync(ShipmentStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (notification.NewStatus is not (ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp))
+            {
+                return;
+            }
+
+            var shipment = notification.Shipment;
+            var description = notification.NewStatus switch
+            {
+                ShipmentStatus.ReadyForPickup => "Pickup order marked ready for collection",
+                ShipmentStatus.PickedUp => BuildPickedUpTimelineDescription(shipment),
+                _ => null
+            };
+
+            if (string.IsNullOrWhiteSpace(description))
+            {
+                return;
+            }
+
+            var invoiceId = shipment.Order?.InvoiceId ?? Guid.Empty;
+            if (invoiceId == Guid.Empty)
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                invoiceId = await scope.ExecuteWithContextAsync(async db =>
+                    await db.Orders
+                        .AsNoTracking()
+                        .Where(o => o.Id == shipment.OrderId)
+                        .Select(o => o.InvoiceId)
+                        .FirstOrDefaultAsync(cancellationToken));
+                scope.Complete();
+            }
+
+            if (invoiceId != Guid.Empty)
+            {
+                await AddTimelineEntryAsync(invoiceId, description, cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle ShipmentStatusChangedNotification timeline entry for Shipment {ShipmentId}", notification.Shipment.Id);
+        }
+    }
+
+    private static string BuildPickedUpTimelineDescription(Shipping.Models.Shipment shipment)
+    {
+        var description = "Pickup order collected by customer";
+        if (!string.IsNullOrWhiteSpace(shipment.PickedUpBy))
+        {
+            description += $" ({shipment.PickedUpBy})";
+        }
+        if (!string.IsNullOrWhiteSpace(shipment.PickupConfirmedByUser))
+        {
+            description += $" — confirmed by {shipment.PickupConfirmedByUser}";
+        }
+        return description;
     }
 
     public async Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken)
