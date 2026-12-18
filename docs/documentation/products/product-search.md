@@ -116,8 +116,8 @@ builder.CreateUmbracoBuilder()
 
 `MerchelloSearchComposer` automatically registers:
 
-- **`UmbracoSearchProvider` (`umbraco-search`):** Preserves store-currency price indexing, multi-store catalog &amp; warehouse isolation, digital &amp; exploded-bundle stock filtering, multi-language `ProductRootTranslation` variations, `NoIndex`/publish exclusion, merchandising sorts, and incremental updates via `SearchIndexNotificationHandler`.
-- **`Merchello_Products` in Umbraco `Settings > Search`:** Registered with `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings &gt; Search** or **Merchello &gt; Store Settings &gt; Search Providers**.
+- **`UmbracoSearchProvider` (`umbraco-search`):** Preserves store-currency price indexing, indexed `storeIds` multi-store catalog &amp; warehouse isolation, digital &amp; exploded-bundle stock filtering, multi-language `ProductRootTranslation` variations without duplicate hit inflation, `NoIndex`/publish exclusion, per-store merchandising sorts, and incremental updates via `SearchIndexNotificationHandler` (including product, stock, review approval/status/deletion, order completion/cancellation, and collection changes).
+- **`Merchello_Products` in Umbraco `Settings > Search`:** Automatically registers `FieldOptions` for all facetable/sortable/range product fields, auto-configures the backing Examine index when `Umbraco.Cms.Search.Provider.Examine` is installed, and binds `MerchelloProductContentChangeStrategy` so you can monitor health/document count and trigger one-click rebuilds from either **Settings &gt; Search** or **Merchello &gt; Store Settings &gt; Search Providers**.
 
 Optionally customize the index alias:
 
@@ -133,7 +133,7 @@ builder.AddMerchelloSearch(options =>
 
 1. Navigate to **Merchello &gt; Store Settings &gt; Search Providers**.
 2. Activate **`lucene`** (fast in-process BM25 relevance scoring), **`database`** (zero-index SQL search), **`umbraco-search`** (when `Umbraco.Community.Merchello.Search` is installed), or your custom external search provider.
-3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, approved reviews, or completed orders change).
+3. Click **Rebuild Search Index** anytime to perform a full catalog reindex (incremental updates happen automatically whenever products, stock, collections, reviews, or orders change).
 4. Optional: To restrict public headless catalog endpoints to trusted frontend servers, enable **Require API Key for Headless Catalog** (`MerchelloStore.HeadlessCatalogRequireApiKey`) on your store, create a scoped API key with `catalog:read` under **Merchello &gt; Store Settings &gt; AI &amp; MCP**, and send it in the `X-Merchello-Api-Key` header.
 
 ## Developer Customization (Custom `ISearchProvider`)

@@ -29,7 +29,7 @@ You can inspect live coverage metrics, copy the canonical URL, or open the XML d
 
 - **50,000-URL Sitemap Index Pagination:** When a store exceeds 50,000 product URLs (including localized URLs), `/sitemap-products.xml` automatically emits a `<sitemapindex>` referencing `/sitemap-products-1.xml`, `/sitemap-products-2.xml`, and so on. Out-of-range page numbers return `404 Not Found`.
 - **Multi-Language `hreflang` Alternates:** Products with translated URL slugs emit `<xhtml:link rel="alternate" hreflang="..." href="..." />` plus `hreflang="x-default"` across every language variant. Non-ASCII localized slugs (for example `/da/blå-jakke`) are RFC 3986 percent-encoded automatically.
-- **Caching & Bot Protection:** Responses emit `Cache-Control: public, max-age=300`, `Last-Modified`, and deterministic `ETag` headers with `304 Not Modified` support, backed by per-store cache invalidation on product save/delete/schedule transitions and a `120 req/min/IP` rate limit.
+- **Caching & Bot Protection:** Responses emit `Cache-Control: public, max-age=300`, `Last-Modified`, and deterministic `ETag` headers with `HEAD`, `If-Modified-Since`, and `304 Not Modified` support, backed by per-store cache invalidation on product save/delete/schedule transitions and a `120 req/min/IP` rate limit.
 
 !!! tip "Submitting to Search Engines"
     Reference your product sitemap in `robots.txt` alongside your Umbraco content sitemap:
@@ -69,10 +69,10 @@ Manage all active redirects for a product on its **SEO** tab, or manage all redi
 
 ### Routing Precedence & Safety Guarantees
 
-1. **Live content always wins:** `ProductContentFinder` evaluates cached redirects **only after** real Umbraco content pages and live published products/variants fail to match. An active Umbraco page or published product is never shadowed by a stale redirect.
-2. **Automatic chain flattening:** Adding `B → C` automatically flattens an existing `A → B` rule to `A → C` (and adding `X → A` flattens immediately to `X → C`) so search engines never hit multi-hop redirect chains.
-3. **Loop & open-redirect protection:** Self-redirects (`A → A`), circular loops (`A → B` + `B → A`), external URLs (`https://...`), protocol-relative paths (`//...`), directory traversal (`..`), and reserved system routes (`/umbraco`, `/api/merchello`, `/app_plugins`, `/merchello/mcp`, `/.well-known`, `/sitemap-products*.xml`) are rejected.
-4. **Variant & store-prefix preservation:** Redirects linked to a product automatically forward trailing variant segments (`/old-jacket/red-xl` → `/new-jacket/red-xl`). Multi-store path prefixes (`/uk/...`) and incoming query strings (`?utm_source=...`) are preserved cleanly.
+1. **Live content always wins:** `UrlRedirectContentFinder` runs **after** real Umbraco content pages, URL aliases (`ContentFinderByUrlAlias`), built-in checkout routes (`CheckoutContentFinder`), and live published products/variants (`ProductContentFinder`). An active Umbraco page, checkout route, or published product is never shadowed by a stale redirect.
+2. **Automatic chain flattening:** Adding `B → C` automatically flattens an existing `A → B` rule to `A → C` (and adding `X → A` flattens immediately to `X → C`, including across culture fallback chains) so search engines never hit multi-hop redirect chains.
+3. **Loop & open-redirect protection:** Self-redirects (`A → A`), circular loops (`A → B` + `B → A`), external URLs (`https://...`), protocol-relative paths (`//...`), directory traversal (`..`), and reserved system routes (`/umbraco`, `/checkout`, `/api`, `/merchello`, `/discount`, `/app_plugins`, `/.well-known`, `/sitemap-products*.xml`) are rejected.
+4. **Culture, variant & store-prefix preservation:** Language-prefixed culture-scoped redirects (`/da/gammel-frakke`) match before language stripping, and redirects linked to a product automatically forward trailing variant segments (`/old-jacket/red-xl` → `/new-jacket/red-xl`). Multi-store path prefixes (`/uk/...`) and incoming query strings (`?utm_source=...`) are preserved cleanly.
 
 ### CSV Import & Export
 
@@ -88,4 +88,4 @@ sourcePath,targetPath,statusCode,culture
 ```
 
 - Toggle **Overwrite existing redirects** to update matching `(sourcePath, culture)` rules instead of skipping duplicates.
-- In multi-store setups, redirects are strictly isolated per store. Select a specific store in the Backoffice top bar before creating, activating, importing, editing, dismissing, or deleting redirects.
+- In multi-store setups, redirects and effective URL-change resolution badges (`Pending` vs `Redirect Active`) are strictly isolated per store. Select a specific store in the Backoffice top bar before creating, activating, importing, editing, dismissing, or deleting redirects.

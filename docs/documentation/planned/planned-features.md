@@ -22,6 +22,13 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 | **Draft Orders &amp; B2B Quotes** | **Shipped** | [Draft Orders &amp; Quotes](../orders/draft-orders-and-quotes.md) |
 | **Custom Order Statuses &amp; PDF/CSV/XML Templates** | **Shipped** | [Custom Statuses &amp; Documents](../orders/custom-statuses-and-documents.md) |
 | **Returns, Exchanges &amp; Item-Level Refunds (RMA)** | **Shipped** | [Returns &amp; Exchanges (RMA)](../orders/returns-and-rma.md) |
+| **Financial, Tax, Cohort &amp; Inventory Analytics (CSV / XLSX)** | **Shipped** | [Reporting &amp; Analytics](../reporting/reporting-overview.md) |
+| **Catalog Ops, Cross-Location Inventory &amp; Backorders** | **Shipped** | [Inventory &amp; Stock](../products/inventory-and-stock.md) |
+| **Rich &amp; Automated (Smart) Collections** | **Shipped** | [Product Types &amp; Collections](../products/collections-and-categories.md) |
+| **Order Ops Cockpit &amp; Configurable Checkout Fields** | **Shipped** | [Orders Overview](../orders/orders-overview.md) &middot; [Checkout Flow](../checkout/checkout-flow.md) |
+| **Unified Customer Profile &amp; 24-Field Automated Segments** | **Shipped** | [Customers &amp; Segments](../customers/customer-management.md) |
+| **Product SEO: Virtual XML Sitemap, URL History &amp; Explicit Redirects** | **Shipped** | [Product SEO, Redirects &amp; Sitemap](../products/product-seo.md) |
+| **Click &amp; Collect (Local Pickup), Guest Order Status, Discount Links &amp; Google Places** | **Shipped** | [Checkout Flow](../checkout/checkout-flow.md) &middot; [Warehouses](../store-configuration/warehouses.md) |
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
 | **Headless Catalog API, Pluggable Search (`Lucene`/`Database`/`Umbraco Search`) &amp; Backoffice Global Search** | **Shipped** | [Headless Catalog &amp; Search](../products/product-search.md) |
 | **Agency DevOps (`uSync`, `Deploy`, JSON Config Sync, `Testing`)** | **Shipped** | [Config Sync &amp; DevOps](../extending/config-sync-and-devops.md) &middot; [Testing](../extending/automated-testing.md) |

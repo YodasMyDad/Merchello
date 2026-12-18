@@ -31,7 +31,7 @@ Source of truth for native Umbraco v17/v18/v19 backoffice UI in `src/Merchello/C
 ## 5. Tokens & Status Badge Contrast (CRITICAL)
 
 - **6px UUI Grid:** `--uui-size-layout-1`/`2`, `--uui-size-space-1`..`6`, `--uui-color-{border,divider,surface,text-alt}`; token-driven typography (`uui-font`, `uui-text`, `uui-lead`).
-- **Compact Warning Badge Contrast:** `--merchello-color-warning-status-background: #8a6500` (`entrypoints/entrypoint.ts` + `shared/styles/badge.styles.ts`). Compact warning chips (`unfulfilled`, `partial`, `awaiting`, `warning`) MUST use `var(--merchello-color-warning-status-background, #8a6500)` + `#fff` text; never `var(--uui-color-warning-contrast)` on compact chips.
+- **Compact Warning & Pickup Badge Contrast:** `--merchello-color-warning-status-background: #8a6500` (`entrypoints/entrypoint.ts` + `shared/styles/badge.styles.ts`). Compact warning chips (`unfulfilled`, `partial`, `awaiting`, `warning`) MUST use `var(--merchello-color-warning-status-background, #8a6500)` + `#fff` text; never `var(--uui-color-warning-contrast)` on compact chips. Shared `badge.styles.ts` also defines `.ready-for-pickup` and `.picked-up` semantic chips for Click & Collect shipments.
 - **Umbraco 17.8+ Token Traps:**
   - `--uui-color-current` is pale pink (`#f5c1bc`) in 17.8+. Never use it for info banners, icons, accents, or prices — use `--uui-color-interactive` or `--uui-color-selected`.
   - No `--uui-color-*-rgb` variables exist; use `color-mix(in srgb, var(--uui-color-positive) 10%, transparent)`.
@@ -69,7 +69,7 @@ Source of truth for native Umbraco v17/v18/v19 backoffice UI in `src/Merchello/C
 
 ## 10. Backoffice Security & Secret Hygiene
 
-- **RBAC UI Gates (`MerchelloPermissionsController`):** Reactive Lit controller gating controls against `MERCHELLO_PERMISSIONS.*` (complements, never replaces, backend policies).
+- **RBAC UI Gates (`MerchelloPermissionsController` & Boot Bundle Hygiene):** Reactive Lit controller gating controls against `MERCHELLO_PERMISSIONS.*` (complements, never replaces, backend policies). `Merchello.Condition.Permission` uses a lazy `api: () => import("@permissions/conditions/permission.condition.js")` manifest entry so `bundle.manifests-*.js` stays lean (~116 KB) without eagerly pulling `merchello-api.ts` into the Umbraco boot chunk.
 - **Sanitization (`shared/utils/sanitize-svg.ts`):** Always sanitize provider `iconSvg`/`iconHtml` through `sanitizeSvg`/`sanitizeIconHtml` (DOMPurify) before `unsafeHTML(...)`.
 - **Masked Secrets (`shared/utils/provider-secret.ts`):** Use `MASKED_PROVIDER_SECRET` (`"********"`), `isMaskedSecretPlaceholder`, and `getUpdatedSecretValue` so saving non-secret fields never overwrites stored credentials.
 - **Untrusted HTML Previews:** Render email previews inside `<iframe sandbox="" .srcdoc=${...}>` (never `allow-same-origin` or `allow-scripts`).
