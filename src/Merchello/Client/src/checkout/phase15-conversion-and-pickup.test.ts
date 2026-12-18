@@ -394,4 +394,61 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(el.querySelector('merchello-address-form[addressType="billing"]')).not.toBeNull();
     expect(el.querySelector("#checkout-billing-same-as-shipping")).toBeNull();
   });
+
+  it("never treats the pickup location as the shopper's delivery address, and re-quotes for the delivery form on return to Ship", async () => {
+    const api = new CheckoutApiClient();
+    // A reload while in pickup mode: the session's shipping address is the pickup location (plus contact name).
+    const payload = makePayload({
+      fulfillmentMode: "pickup",
+      selectedPickupWarehouseId: "wh-soho",
+      shippingSameAsBilling: false,
+      shippingAddress: {
+        name: "Sam Shopper",
+        company: "Merchello Flagship",
+        addressOne: "100 Mercer St",
+        addressTwo: "",
+        townCity: "New York",
+        countyState: "New York",
+        regionCode: "NY",
+        postalCode: "10012",
+        country: "United States",
+        countryCode: "US",
+        phone: "",
+      },
+    });
+
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+
+    expect(engine.isLocalPickup).toBe(true);
+    expect(engine.state.shippingAddress.addressOne).toBe("");
+    expect(engine.state.shippingAddress.company).toBe("");
+    expect(engine.state.shippingAddress.postalCode).toBe("");
+    expect(engine.state.shippingAddress.countryCode).toBe("GB");
+
+    const shipGroups = payload.state.shippingGroups;
+    vi.spyOn(api, "setFulfillmentMode").mockResolvedValue({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: shipGroups,
+      fulfillmentMode: "ship",
+      hasPickupLocations: true,
+      selectedPickupWarehouseId: null,
+      pickupLocations: [PICKUP_AVAILABLE, PICKUP_OOS],
+    } as Awaited<ReturnType<CheckoutApiClient["setFulfillmentMode"]>>);
+    const initializeSpy = vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: shipGroups,
+    } as Awaited<ReturnType<CheckoutApiClient["initialize"]>>);
+
+    await engine.setFulfillmentMode("ship");
+
+    expect(engine.isLocalPickup).toBe(false);
+    // Delivery is priced for the address the delivery form shows, not the pickup location the session held.
+    expect(initializeSpy).toHaveBeenCalledTimes(1);
+    expect(initializeSpy.mock.calls[0][0]).toMatchObject({ countryCode: "GB", postalCode: null });
+    expect(engine.state.shippingAddress.addressOne).toBe("");
+    expect(engine.state.shippingGroups).toEqual(shipGroups);
+    expect(engine.state.isShippingLoading).toBe(false);
+  });
 });

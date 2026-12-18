@@ -280,15 +280,21 @@ export class CheckoutEngine extends EventTarget {
     this._defaultRegion = defaultRegion;
     const requiresShipping = dto.isDigitalOnly ? false : dto.requiresShipping !== false;
 
+    // In pickup mode the session's shipping address is the pickup location, not the shopper's own. Never seed
+    // the delivery form from it, or switching back to Ship would show (and submit) the store's address.
+    const isInitialPickup = requiresShipping && dto.fulfillmentMode === "pickup";
+
     // Delivery-first hydration: shippingAddress is primary; fallback to billingAddress when mirrored.
-    const rawShipping = dto.shippingAddress?.addressOne || dto.shippingAddress?.countryCode
-      ? dto.shippingAddress
-      : dto.shippingSameAsBilling
-        ? dto.billingAddress
-        : dto.shippingAddress;
+    const rawShipping = isInitialPickup
+      ? null
+      : dto.shippingAddress?.addressOne || dto.shippingAddress?.countryCode
+        ? dto.shippingAddress
+        : dto.shippingSameAsBilling
+          ? dto.billingAddress
+          : dto.shippingAddress;
     const rawBilling = dto.billingAddress?.addressOne || dto.billingAddress?.countryCode
       ? dto.billingAddress
-      : dto.shippingSameAsBilling
+      : dto.shippingSameAsBilling && !isInitialPickup
         ? dto.shippingAddress
         : dto.billingAddress;
 
@@ -330,8 +336,7 @@ export class CheckoutEngine extends EventTarget {
         }
       : null;
 
-    const initialFulfillmentMode: "ship" | "pickup" =
-      requiresShipping && dto.fulfillmentMode === "pickup" ? "pickup" : "ship";
+    const initialFulfillmentMode: "ship" | "pickup" = isInitialPickup ? "pickup" : "ship";
     const initialPickupLocations = requiresShipping ? (dto.pickupLocations ?? []) : [];
     const initialHasPickupLocations =
       requiresShipping && (dto.hasPickupLocations ?? initialPickupLocations.length > 0);
@@ -1743,17 +1748,28 @@ export class CheckoutEngine extends EventTarget {
         void this.loadRegions("billing", this._state.billingAddress.countryCode);
       }
 
-      await this.refreshAppliedGiftCards();
-      this._syncExpressConfigAmounts();
-      await this._refreshUpsellsIfNeeded();
+      if (nextMode === "ship" && this._state.shippingAddress.countryCode) {
+        // Pickup replaced the session's shipping address, so the server has just quoted delivery from the
+        // billing address (or the pickup location's country). Re-quote for the address the delivery form
+        // shows; that pass also refreshes gift cards, express amounts and upsells.
+        await this.recalculateShipping();
+      } else {
+        await this.refreshAppliedGiftCards();
+        this._syncExpressConfigAmounts();
+        await this._refreshUpsellsIfNeeded();
+      }
 
-      const nextCurrency = response.basket
-        ? response.basket.displayCurrencyCode || response.basket.currency
-        : previousCurrency;
+      if (this._isSubmittingOrRedirecting()) {
+        return;
+      }
+
+      // Compare against the basket now in state: in ship mode it may be the re-quoted one.
+      const currentBasket = this._state.basket;
+      const nextCurrency = currentBasket.displayCurrencyCode || currentBasket.currency;
       if (
         (wasZeroTotal && !this.isZeroTotalOrder) ||
-        (response.basket &&
-          (response.basket.displayTotal !== previousTotal || nextCurrency !== previousCurrency))
+        currentBasket.displayTotal !== previousTotal ||
+        nextCurrency !== previousCurrency
       ) {
         this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
       }
