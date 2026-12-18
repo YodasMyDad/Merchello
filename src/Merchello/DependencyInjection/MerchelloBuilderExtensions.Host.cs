@@ -5,6 +5,8 @@ using Merchello.Authorization.Mapping;
 using Merchello.Composers;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Middleware;
 using Microsoft.AspNetCore.Authorization;
@@ -16,6 +18,7 @@ using Microsoft.AspNetCore.Mvc.Razor;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Umbraco.Cms.Api.Common.OpenApi;
 using Umbraco.Cms.Api.Management.Mapping.Permissions;
 using Umbraco.Cms.Api.Management.OpenApi;
@@ -31,6 +34,7 @@ internal static partial class MerchelloBuilderExtensions
     internal static IUmbracoBuilder AddMerchelloHostIntegration(this IUmbracoBuilder builder)
     {
         // Dedicated section & granular RBAC authorization policies for Merchello backoffice APIs and SignalR hubs
+        builder.Services.TryAddSingleton<IMerchelloStartupState, MerchelloStartupState>();
         builder.Services.AddSingleton<IAuthorizationHandler, MerchelloSectionAuthorizationHandler>();
         builder.Services.AddSingleton<IAuthorizationHandler, MerchelloPermissionAuthorizationHandler>();
         builder.Services.AddAuthorization(MerchelloAuthorizationPolicies.Register);
@@ -188,15 +192,24 @@ internal static partial class MerchelloBuilderExtensions
             });
         }
 
-        // Register optional ForwardedHeaders (pre-routing), Merchello rate limiter at the start
-        // of post-pipeline (after UseRouting & UseAuthentication so [EnableRateLimiting] endpoint
-        // metadata is visible AND HttpContext.User is populated for per-user "downloads" buckets,
-        // while still rejecting throttled traffic before MerchelloStoreContextMiddleware resolves
-        // store state), followed by Google Auto Discount, Agent Authentication, and SignalR hubs.
+        // Register optional ForwardedHeaders + migration readiness gate (pre-routing, before content finders
+        // and MVC controllers touch Merchello tables), Merchello rate limiter at the start of post-pipeline
+        // (after UseRouting & UseAuthentication so [EnableRateLimiting] endpoint metadata is visible AND
+        // HttpContext.User is populated for per-user "downloads" buckets, while still rejecting throttled
+        // traffic before MerchelloStoreContextMiddleware resolves store state), followed by Google Auto
+        // Discount, Agent Authentication, and SignalR hubs.
         builder.Services.Configure<UmbracoPipelineOptions>(options =>
             options.AddFilter(new UmbracoPipelineFilter(
                 "Merchello",
-                preRouting: reverseProxySettings.Enabled ? app => app.UseForwardedHeaders() : null,
+                preRouting: app =>
+                {
+                    if (reverseProxySettings.Enabled)
+                    {
+                        app.UseForwardedHeaders();
+                    }
+
+                    app.UseMiddleware<MerchelloMigrationReadinessMiddleware>();
+                },
                 postPipeline: app =>
                 {
                     app.UseRateLimiter();

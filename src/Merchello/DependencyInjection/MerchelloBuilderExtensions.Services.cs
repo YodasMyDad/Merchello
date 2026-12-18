@@ -376,6 +376,7 @@ internal static partial class MerchelloBuilderExtensions
         // Shared Services
         builder.Services.AddSingleton<IRateLimiter, AtomicRateLimiter>();
         builder.Services.AddSingleton<ISeedDataInstallationState, SeedDataInstallationState>();
+        builder.Services.TryAddSingleton<IMerchelloStartupState, MerchelloStartupState>();
         builder.Services.AddScoped<Filters.CheckoutExceptionFilter>();
 
         // Shipping
