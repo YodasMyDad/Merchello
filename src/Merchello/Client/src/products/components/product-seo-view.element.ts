@@ -15,11 +15,12 @@ import type {
   UrlRedirectListItemDto,
 } from "@products/types/product-seo.types.js";
 import { MERCHELLO_URL_REDIRECT_MODAL } from "@products/modals/url-redirect-modal.token.js";
+import { MERCHELLO_URL_REDIRECT_CSV_IMPORT_MODAL } from "@products/modals/url-redirect-csv-import-modal.token.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatNumber, formatRelativeDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatNumber, formatRelativeDate, getSafeHttpOrRelativeUrl } from "@shared/utils/formatting.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getProductDetailHref, getProductSeoTabHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -58,6 +59,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
   // Sitemap summary state
   @state() private _sitemapSummary: ProductSitemapSummaryDto | null = null;
   @state() private _isLoadingSitemap = true;
+  @state() private _sitemapError: string | null = null;
 
   // History state
   @state() private _historyItems: ProductUrlHistoryItemDto[] = [];
@@ -84,9 +86,8 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
   // Mutation / CSV state
   @state() private _busyIds = new Set<string>();
   @state() private _isExporting = false;
-  @state() private _isImporting = false;
-  @state() private _overwriteExistingCsv = false;
   @state() private _importResult: UrlRedirectCsvImportResultDto | null = null;
+  @state() private _showAllImportErrors = false;
 
   #permissions = new MerchelloPermissionsController(this);
   #modalManager?: UmbModalManagerContext;
@@ -148,9 +149,17 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
 
   private async _loadSitemapSummary(): Promise<void> {
     this._isLoadingSitemap = true;
-    const { data } = await MerchelloApi.getProductSitemapSummary();
+    this._sitemapError = null;
+    const { data, error } = await MerchelloApi.getProductSitemapSummary();
     if (!this.#isConnected) return;
     this._isLoadingSitemap = false;
+    if (error) {
+      this._sitemapSummary = null;
+      this._sitemapError =
+        error.message ||
+        localizeTerm(this, "merchelloSeo_failedToLoadSitemap", "Failed to load sitemap summary.");
+      return;
+    }
     this._sitemapSummary = data ?? null;
   }
 
@@ -520,36 +529,19 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     triggerBlobDownload(data.blob, data.filename);
   }
 
-  private _triggerCsvUpload(): void {
-    const input = this.shadowRoot?.querySelector<HTMLInputElement>("#redirect-csv-input");
-    if (input) {
-      input.value = "";
-      input.click();
-    }
-  }
+  private async _openCsvImportModal(): Promise<void> {
+    if (!this.#modalManager || !this._canMutate()) return;
 
-  private async _handleCsvFileSelected(e: Event): Promise<void> {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file || !this._canMutate() || this._isImporting) return;
+    const modal = this.#modalManager.open(this, MERCHELLO_URL_REDIRECT_CSV_IMPORT_MODAL, {
+      data: { overwriteExistingDefault: false },
+    });
 
-    this._isImporting = true;
-    this._importResult = null;
-    const { data, error } = await MerchelloApi.importUrlRedirectsCsv(file, this._overwriteExistingCsv);
-    if (!this.#isConnected) return;
-    this._isImporting = false;
+    const value = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected || !value?.result) return;
 
-    if (error || !data) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(this, "merchelloSeo_failedToImportCsv", "Failed to import CSV"),
-          message: error?.message ?? "",
-        },
-      });
-      return;
-    }
-
+    const data = value.result;
     this._importResult = data;
+    this._showAllImportErrors = false;
     this.#notificationContext?.peek(data.errorCount > 0 ? "warning" : "positive", {
       data: {
         headline: localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished"),
@@ -568,13 +560,28 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     await this._loadRedirects();
   }
 
+  private _clearHistoryFilters(): void {
+    this._historySearch = "";
+    this._historyResolutionFilter = "all";
+    this._historyPage = 1;
+    void this._loadHistory();
+  }
+
+  private _clearRedirectFilters(): void {
+    this._redirectSearch = "";
+    this._redirectStatusFilter = "all";
+    this._redirectOriginFilter = "all";
+    this._redirectPage = 1;
+    void this._loadRedirects();
+  }
+
   private _canMutate(): boolean {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite) && !this._isAllStores;
   }
 
   private _renderSitemapCard(): unknown {
     const summary = this._sitemapSummary;
-    const safeUrl = getSafeHttpUrl(summary?.sitemapUrl);
+    const safeUrl = getSafeHttpOrRelativeUrl(summary?.sitemapUrl);
     const totalExcluded = summary
       ? summary.excludedDraftOrArchivedCount +
         summary.excludedNoIndexCount +
@@ -597,15 +604,17 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                 </uui-button>
                 ${safeUrl
                   ? html`
-                      <a
-                        class="open-xml-link"
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloSeo_sitemapOpenXml", "Open XML")}
                         href=${safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         data-router-slot="disabled">
                         ${localizeTerm(this, "merchelloSeo_sitemapOpenXml", "Open XML")}
                         <uui-icon name="icon-out"></uui-icon>
-                      </a>
+                      </uui-button>
                     `
                   : nothing}
               </div>
@@ -622,7 +631,21 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
 
         ${this._isLoadingSitemap
           ? html`<uui-loader></uui-loader>`
-          : summary
+          : this._sitemapError
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span class="error-banner-text">${this._sitemapError}</span>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadSitemapSummary()}>
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : summary
             ? html`
                 <div class="sitemap-url-bar">
                   <code>${summary.sitemapUrl}</code>
@@ -736,6 +759,22 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                 this._scheduleSearch("history");
               }}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
+              ${this._historySearch
+                ? html`
+                    <uui-button
+                      slot="append"
+                      compact
+                      look="default"
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      @click=${() => {
+                        this._historySearch = "";
+                        this._historyPage = 1;
+                        void this._loadHistory();
+                      }}>
+                      <uui-icon name="icon-wrong"></uui-icon>
+                    </uui-button>
+                  `
+                : nothing}
             </uui-input>
           </div>
           <uui-select
@@ -776,6 +815,17 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                   "merchelloSeo_noHistoryFilteredEmpty",
                   "No URL changes match the current filter.",
                 )}>
+                ${this._historySearch.trim() || this._historyResolutionFilter !== "all"
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+                        @click=${this._clearHistoryFilters}>
+                        ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+                      </uui-button>
+                    `
+                  : nothing}
               </merchello-empty-state>
             `
           : html`
@@ -856,23 +906,25 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                                           look="primary"
                                           color="positive"
                                           label=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
+                                          title=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
                                           ?disabled=${isBusy}
                                           @click=${() => void this._activateRedirect(item, 301)}>
-                                          ${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
+                                          301
                                         </uui-button>
                                         <uui-button
                                           compact
                                           look="secondary"
                                           label=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
+                                          title=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
                                           ?disabled=${isBusy}
                                           @click=${() => void this._activateRedirect(item, 302)}>
-                                          ${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
+                                          302
                                         </uui-button>
                                         ${isPending
                                           ? html`
                                               <uui-button
                                                 compact
-                                                look="secondary"
+                                                look="default"
                                                 label=${localizeTerm(this, "merchelloSeo_dismiss", "Dismiss")}
                                                 ?disabled=${isBusy}
                                                 @click=${() => void this._dismissHistoryItem(item)}>
@@ -953,6 +1005,22 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                 this._scheduleSearch("redirects");
               }}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
+              ${this._redirectSearch
+                ? html`
+                    <uui-button
+                      slot="append"
+                      compact
+                      look="default"
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      @click=${() => {
+                        this._redirectSearch = "";
+                        this._redirectPage = 1;
+                        void this._loadRedirects();
+                      }}>
+                      <uui-icon name="icon-wrong"></uui-icon>
+                    </uui-button>
+                  `
+                : nothing}
             </uui-input>
           </div>
           <uui-select
@@ -984,21 +1052,12 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
             </uui-button>
             ${canMutate
               ? html`
-                  <input
-                    id="redirect-csv-input"
-                    type="file"
-                    accept=".csv,text/csv"
-                    class="visually-hidden"
-                    @change=${(e: Event) => void this._handleCsvFileSelected(e)} />
                   <uui-button
                     look="secondary"
                     label=${localizeTerm(this, "merchelloSeo_importCsv", "Import CSV")}
-                    ?disabled=${this._isImporting}
-                    @click=${this._triggerCsvUpload}>
+                    @click=${() => void this._openCsvImportModal()}>
                     <uui-icon name="icon-page-up"></uui-icon>
-                    ${this._isImporting
-                      ? localizeTerm(this, "merchelloSeo_importingCsv", "Importing...")
-                      : localizeTerm(this, "merchelloSeo_importCsv", "Import CSV")}
+                    ${localizeTerm(this, "merchelloSeo_importCsv", "Import CSV")}
                   </uui-button>
                   <uui-button
                     look="primary"
@@ -1012,53 +1071,79 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
               : nothing}
           </div>
         </div>
-        ${canMutate
-          ? html`
-              <div class="csv-options-row">
-                <uui-checkbox
-                  ?checked=${this._overwriteExistingCsv}
-                  label=${localizeTerm(this, "merchelloSeo_overwriteExisting", "Overwrite existing redirects")}
-                  @change=${(e: Event) => {
-                    this._overwriteExistingCsv = (e.target as HTMLInputElement).checked;
-                  }}>
-                  ${localizeTerm(this, "merchelloSeo_overwriteExisting", "Overwrite existing redirects")}
-                </uui-checkbox>
-                <span class="csv-help">
-                  ${localizeTerm(
-                    this,
-                    "merchelloSeo_csvImportHelp",
-                    "CSV columns: sourcePath, targetPath, statusCode (301 or 302), culture (optional).",
-                  )}
-                </span>
-              </div>
-            `
-          : nothing}
       </div>
 
       ${this._importResult
-        ? html`
-            <div class="import-result-banner ${this._importResult.errorCount > 0 ? "has-errors" : ""}" role="status">
-              <strong>${localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished")}</strong>
-              <p>
-                ${localizeTerm(
-                  this,
-                  "merchelloSeo_csvImportSummary",
-                  "Created: %0% · Updated: %1% · Skipped: %2% · Errors: %3%",
-                  this._importResult.createdCount,
-                  this._importResult.updatedCount,
-                  this._importResult.skippedCount,
-                  this._importResult.errorCount,
-                )}
-              </p>
-              ${this._importResult.errors.length > 0
-                ? html`
-                    <ul class="import-errors">
-                      ${this._importResult.errors.slice(0, 10).map((err) => html`<li>${err}</li>`)}
-                    </ul>
-                  `
-                : nothing}
-            </div>
-          `
+        ? (() => {
+            const visibleErrors = this._showAllImportErrors
+              ? this._importResult.errors
+              : this._importResult.errors.slice(0, 10);
+            const hasMoreReturned = !this._showAllImportErrors && this._importResult.errors.length > 10;
+            const isServerTruncated = this._importResult.errorCount > this._importResult.errors.length;
+            return html`
+              <div class="import-result-banner ${this._importResult.errorCount > 0 ? "has-errors" : ""}" role="status">
+                <div class="import-result-header">
+                  <strong>${localizeTerm(this, "merchelloSeo_csvImportResultHeadline", "CSV import finished")}</strong>
+                  <uui-button
+                    compact
+                    look="default"
+                    label=${localizeTerm(this, "merchelloCommon_dismiss", "Dismiss")}
+                    @click=${() => {
+                      this._importResult = null;
+                      this._showAllImportErrors = false;
+                    }}>
+                    <uui-icon name="icon-wrong"></uui-icon>
+                  </uui-button>
+                </div>
+                <p>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSeo_csvImportSummary",
+                    "Created: %0% · Updated: %1% · Skipped: %2% · Errors: %3%",
+                    this._importResult.createdCount,
+                    this._importResult.updatedCount,
+                    this._importResult.skippedCount,
+                    this._importResult.errorCount,
+                  )}
+                </p>
+                ${visibleErrors.length > 0
+                  ? html`
+                      <ul class="import-errors">
+                        ${visibleErrors.map((err) => html`<li>${err}</li>`)}
+                      </ul>
+                    `
+                  : nothing}
+                ${hasMoreReturned || isServerTruncated
+                  ? html`
+                      <div class="import-errors-footer">
+                        <span>
+                          ${localizeTerm(
+                            this,
+                            "merchelloSeo_csvImportErrorsTruncated",
+                            "Showing %0% of %1% errors.",
+                            visibleErrors.length,
+                            this._importResult.errorCount,
+                          )}
+                        </span>
+                        ${hasMoreReturned
+                          ? html`
+                              <uui-button
+                                compact
+                                look="secondary"
+                                label=${localizeTerm(this, "merchelloSeo_showAllErrors", "Show all returned errors")}
+                                @click=${() => {
+                                  this._showAllImportErrors = true;
+                                }}>
+                                ${localizeTerm(this, "merchelloSeo_showAllErrors", "Show all returned errors")}
+                              </uui-button>
+                            `
+                          : nothing}
+                      </div>
+                    `
+                  : nothing}
+              </div>
+            `;
+          })()
         : nothing}
 
       ${this._redirectsError
@@ -1068,13 +1153,44 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
       ${this._isLoadingRedirects
         ? html`<div class="loader-wrap"><uui-loader></uui-loader></div>`
         : this._redirects.length === 0
-          ? html`
-              <merchello-empty-state
-                icon="icon-directions-alt"
-                headline=${localizeTerm(this, "merchelloSeo_activeRedirectsHeading", "Active Redirects")}
-                message=${localizeTerm(this, "merchelloSeo_noRedirectsEmpty", "No active redirects configured.")}>
-              </merchello-empty-state>
-            `
+          ? (() => {
+              const hasRedirectFilters =
+                Boolean(this._redirectSearch.trim()) ||
+                this._redirectStatusFilter !== "all" ||
+                this._redirectOriginFilter !== "all";
+              return html`
+                <merchello-empty-state
+                  icon="icon-directions-alt"
+                  headline=${localizeTerm(this, "merchelloSeo_activeRedirectsHeading", "Active Redirects")}
+                  message=${hasRedirectFilters
+                    ? localizeTerm(this, "merchelloSeo_noRedirectsFilteredEmpty", "No redirects match the current filter.")
+                    : localizeTerm(this, "merchelloSeo_noRedirectsEmpty", "No active redirects configured.")}>
+                  ${hasRedirectFilters
+                    ? html`
+                        <uui-button
+                          slot="actions"
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+                          @click=${this._clearRedirectFilters}>
+                          ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+                        </uui-button>
+                      `
+                    : canMutate
+                      ? html`
+                          <uui-button
+                            slot="actions"
+                            look="primary"
+                            color="positive"
+                            label=${localizeTerm(this, "merchelloSeo_addRedirect", "Add Redirect")}
+                            @click=${() => void this._openRedirectModal()}>
+                            <uui-icon name="icon-add"></uui-icon>
+                            ${localizeTerm(this, "merchelloSeo_addRedirect", "Add Redirect")}
+                          </uui-button>
+                        `
+                      : nothing}
+                </merchello-empty-state>
+              `;
+            })()
           : html`
               <div class="table-container">
                 <uui-table>
@@ -1239,23 +1355,8 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
         gap: var(--uui-size-space-2);
       }
 
-      .open-xml-link {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--uui-size-space-1);
-        padding: 4px 10px;
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-        color: var(--uui-color-interactive);
-        text-decoration: none;
-        font-size: var(--uui-type-small-size);
-        font-weight: 500;
-        background: var(--uui-color-surface);
-      }
-
-      .open-xml-link:hover {
-        background: var(--uui-color-surface-emphasis);
-        text-decoration: underline;
+      .error-banner-text {
+        flex: 1;
       }
 
       .sitemap-url-bar {
@@ -1317,6 +1418,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
       }
 
       .seo-tabs uui-tab {
+        position: relative;
         overflow: visible;
       }
 
@@ -1368,32 +1470,26 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
         margin: 0;
       }
 
+      .import-result-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        gap: var(--uui-size-space-2);
+      }
+
       .import-errors {
         margin: var(--uui-size-space-2) 0 0;
         padding-inline-start: var(--uui-size-space-5);
       }
 
-      .csv-options-row {
+      .import-errors-footer {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: var(--uui-size-space-4);
-      }
-
-      .csv-help {
-        font-size: var(--uui-type-small-size);
+        gap: var(--uui-size-space-3);
+        margin-top: var(--uui-size-space-2);
         color: var(--uui-color-text-alt);
-      }
-
-      .visually-hidden {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        border: 0;
       }
 
       .loader-wrap {
@@ -1443,7 +1539,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
       .row-actions {
         display: flex;
         justify-content: flex-end;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         gap: var(--uui-size-space-2);
       }
     `,

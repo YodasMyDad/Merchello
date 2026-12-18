@@ -220,6 +220,7 @@ export interface CheckoutShippingOptionDto {
   pickupOperatingHours?: WarehousePickupHoursEntryDto[] | null;
   isAvailable?: boolean;
   unavailableReason?: string | null;
+  hasBackorderedItems?: boolean;
 }
 
 export interface ShippingGroupDto {

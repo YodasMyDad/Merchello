@@ -610,7 +610,14 @@
     "closed": "Fechado",
     "openTime": "Hora de abertura",
     "closeTime": "Hora de fecho",
-    "pickupBadge": "Levantamento"
+    "pickupBadge": "Levantamento",
+    "applyToAllOpenDays": "Aplicar horário de segunda-feira a todos os dias abertos",
+    "copyMondayToWeekdays": "Copiar segunda-feira para seg–sex",
+    "pickupHoursInvalidRange": "%0%: a hora de fecho tem de ser posterior à hora de abertura.",
+    "pickupOnlyLocationHeadline": "Local apenas para levantamento",
+    "pickupOnlyOptionsInfo": "Os clientes já podem levantar encomendas aqui gratuitamente através de Click & Collect. Adicione opções de envio abaixo apenas se este local também dever expedir encomendas.",
+    "pickupOnlyRegionsInfo": "Este local está ativado para Click & Collect (levantamento em loja) e não requer regiões de envio, a menos que também pretenda expedir encomendas a partir dele.",
+    "viewNamedItem": "Ver %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Fornecedor",

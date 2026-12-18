@@ -35,12 +35,17 @@
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
 
     var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
-    var refundPolicyHref = string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
-        ? $"{checkoutBaseTrimmed}/refund-policy"
-        : store.RefundPolicyUrl;
-    var shippingPolicyHref = string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
-        ? $"{checkoutBaseTrimmed}/shipping-policy"
-        : store.ShippingPolicyUrl;
+    var termsHref = CheckoutCssHelper.SanitizePolicyUrl(store.TermsUrl);
+    var privacyHref = CheckoutCssHelper.SanitizePolicyUrl(store.PrivacyUrl);
+    var refundPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+        string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+            ? $"{checkoutBaseTrimmed}/refund-policy"
+            : store.RefundPolicyUrl);
+    var shippingPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+        string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+            ? $"{checkoutBaseTrimmed}/shipping-policy"
+            : store.ShippingPolicyUrl);
+    var sanitizedRenderedHtml = CheckoutCssHelper.SanitizePolicyHtml(Model.RenderedHtml);
 }
 <!DOCTYPE html>
 <html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
@@ -118,8 +123,11 @@
                     </a>
                 }
             </div>
-            <a href="@Model.CheckoutBaseUrl" class="text-sm font-medium hover:underline">
-                &larr; @T("checkout.returnToCheckout", "Return to checkout")
+            <a href="@Model.CheckoutBaseUrl" class="inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
+                <svg class="w-4 h-4 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                </svg>
+                <span>@T("checkout.returnToCheckout", "Return to checkout")</span>
             </a>
         </div>
     </header>
@@ -128,10 +136,10 @@
     <main class="flex-1 py-10 px-4 lg:px-8">
         <article class="max-w-3xl mx-auto">
             <h1 class="font-heading text-2xl font-semibold mb-6">@pageTitle</h1>
-            <div class="prose prose-sm max-w-none leading-relaxed space-y-4">
-                @if (!string.IsNullOrWhiteSpace(Model.RenderedHtml))
+            <div class="checkout-prose">
+                @if (!string.IsNullOrWhiteSpace(sanitizedRenderedHtml))
                 {
-                    @Html.Raw(Model.RenderedHtml)
+                    @Html.Raw(sanitizedRenderedHtml)
                 }
                 else if (!string.IsNullOrWhiteSpace(Model.FallbackPartialName))
                 {
@@ -146,13 +154,13 @@
         <div class="max-w-3xl mx-auto px-4 lg:px-8 py-6">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
                 <div class="flex flex-wrap items-center gap-4">
-                    @if (!string.IsNullOrEmpty(store.TermsUrl))
+                    @if (!string.IsNullOrEmpty(termsHref))
                     {
-                        <a href="@store.TermsUrl" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                        <a href="@termsHref" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
                     }
-                    @if (!string.IsNullOrEmpty(store.PrivacyUrl))
+                    @if (!string.IsNullOrEmpty(privacyHref))
                     {
-                        <a href="@store.PrivacyUrl" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
+                        <a href="@privacyHref" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
                     }
                     @if (!string.IsNullOrEmpty(refundPolicyHref))
                     {

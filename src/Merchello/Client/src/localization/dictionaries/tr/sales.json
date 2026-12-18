@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Mağazadan Teslim Almayı Onayla",
     "collectedByPlaceholder": "Müşteri veya teslim alan adı (isteğe bağlı)",
     "localPickupHeading": "Tıkla ve Gel Al (Mağazadan Teslim)",
-    "markAsReadyForPickupImmediately": "Hemen teslim alınmaya hazır olarak işaretle (müşteriye bildirim gider)"
+    "markAsReadyForPickupImmediately": "Hemen teslim alınmaya hazır olarak işaretle (müşteriye bildirim gider)",
+    "activeFiltersRegion": "Etkin filtreler",
+    "allPickupItemsAssigned": "Tüm ürünler mağazadan teslimata atandı",
+    "allPickupItemsAssignedDescription": "Tüm ürünler mağazadan teslim alma için hazırlanıyor. Sipariş karşılamayı tamamlamak için teslimatları hazır veya teslim alındı olarak işaretleyin.",
+    "allPickupItemsFulfilledDescription": "Bu siparişteki tüm ürünler mağazadan teslim alma için hazırlandı veya teslim alındı.",
+    "bulkFailuresHeadline": "%0%: %1% sipariş güncellenemedi",
+    "itemsForPickupHeading": "Mağazadan teslim edilecek ürünler",
+    "itemsToPrepareCount": "%0% hazırlanacak",
+    "markReadyForPickupConfirm": "Bu siparişin mağazada paketlenip hazır olduğunu onaylıyor musunuz? Müşteriye siparişinin teslim almaya hazır olduğu bildirilecektir.",
+    "markReadyForPickupHeadline": "Teslim Almaya Hazır Olarak İşaretle",
+    "minShippedQuantityHelper": "En az %0% (gönderilen)",
+    "noPickupsCreatePrompt": "Ürünleri paketlemek ve hazır olduğunda müşteriye bildirmek için bir mağaza teslimatı hazırlayın.",
+    "noPickupsPreparedYet": "Henüz hazırlanmış mağaza teslimatı yok",
+    "order": "Sipariş",
+    "orderLockedItemTooltip": "Bu sipariş zaten karşılanmış ve kilitlenmiştir",
+    "pickedUpBy": "Teslim alan: %0%",
+    "pickupLocationHeading": "Teslim Alma Noktası",
+    "preparePickup": "Teslimatı Hazırla",
+    "preparePickupCountPlural": "%0% Teslimatı Hazırla (%1%)",
+    "preparePickupCountSingular": "%0% Teslimatı Hazırla (%1%)",
+    "shippedDiscountLockedTooltip": "Ürünler gönderildikten sonra indirimler değiştirilemez"
   },
   "merchelloDraftOrders": {
     "headline": "Taslak Siparişler ve Teklifler",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Satır Toplamı",
     "estimatedSubtotal": "Tahmini ara toplam (vergi hariç)",
     "taxCalculatedOnSaveHint": "Nihai vergi ve toplamlar kaydedildiğinde hesaplanır.",
-    "viewConvertedOrder": "Dönüştürülen siparişi görüntüle"
+    "viewConvertedOrder": "Dönüştürülen siparişi görüntüle",
+    "draftOrder": "Taslak sipariş"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Günlük",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Deneme Bitişi",
     "cancelReasonLabel": "İptal nedeni (isteğe bağlı)",
     "cancelReasonPlaceholder": "İsteğe bağlı iptal nedeni...",
-    "estArr": "Tah. ARR"
+    "estArr": "Tah. ARR",
+    "subscription": "Abonelik"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fatura uyarılarla ödendi olarak işaretlendi",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Depolar yüklenemedi.",
     "unnamedWarehouse": "Adsız depo",
     "notRestockableDamaged": "Stoğa eklenemez (Hasarlı/Arızalı)",
-    "notRestockableUnshipped": "Gönderilmedi"
+    "notRestockableUnshipped": "Gönderilmedi",
+    "return": "İade"
   }
 }

@@ -68,6 +68,7 @@ public class FulfilmentService(
                     .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
                 if (foundOrder == null ||
+                    foundOrder.FulfillmentType == ShipmentType.LocalPickup ||
                     !string.IsNullOrEmpty(foundOrder.FulfilmentProviderReference) ||
                     IsSubmissionInProgress(foundOrder, staleCutoffUtc))
                 {
@@ -83,6 +84,15 @@ public class FulfilmentService(
         if (order == null)
         {
             result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        // Guard: Click & Collect / Local Pickup orders are fulfilled in-store and MUST NEVER be dispatched to 3PL providers
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            logger.LogDebug("Skipping 3PL fulfilment submission for Local Pickup order {OrderId}.", orderId);
+            result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            result.ResultObject = order;
             return result;
         }
 
@@ -172,6 +182,7 @@ public class FulfilmentService(
             {
                 var claimedRows = await db.Orders
                     .Where(o => o.Id == orderId
+                        && o.FulfillmentType != ShipmentType.LocalPickup
                         && o.Status != OrderStatus.Cancelled
                         && o.Status != OrderStatus.OnHold
                         && o.Status != OrderStatus.Shipped
@@ -228,7 +239,11 @@ public class FulfilmentService(
 
         if (unclaimableOrder != null)
         {
-            if (unclaimableOrder.Invoice?.IsCancelled == true || unclaimableOrder.Invoice?.IsDeleted == true)
+            if (unclaimableOrder.FulfillmentType == ShipmentType.LocalPickup)
+            {
+                result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            }
+            else if (unclaimableOrder.Invoice?.IsCancelled == true || unclaimableOrder.Invoice?.IsDeleted == true)
             {
                 result.AddErrorMessage($"Order {orderId} cannot be submitted to fulfilment because its invoice is cancelled.");
             }
@@ -504,6 +519,13 @@ public class FulfilmentService(
         if (order == null)
         {
             result.AddErrorMessage($"Order {orderId} not found.");
+            return result;
+        }
+
+        if (order.FulfillmentType == ShipmentType.LocalPickup)
+        {
+            result.AddErrorMessage($"Order {orderId} is a local pickup order and cannot be submitted to an external fulfilment provider.");
+            result.ResultObject = order;
             return result;
         }
 
@@ -1470,6 +1492,7 @@ public class FulfilmentService(
         using var scope = efCoreScopeProvider.CreateScope();
         var orders = await scope.ExecuteWithContextAsync(async db =>
             await db.Orders
+                .Where(o => o.FulfillmentType != ShipmentType.LocalPickup)
                 .Where(o => string.IsNullOrEmpty(o.FulfilmentProviderReference))
                 .Where(o => o.FulfilmentRetryCount < _settings.MaxRetryAttempts)
                 .Where(o => o.FulfilmentProviderConfigurationId != null)

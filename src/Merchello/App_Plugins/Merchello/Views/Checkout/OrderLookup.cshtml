@@ -102,8 +102,11 @@
                     </a>
                 }
             </div>
-            <a href="@Model.StoreHomeUrl" class="text-sm font-medium hover:underline">
-                &larr; @T("checkout.continueShopping", "Continue shopping")
+            <a href="@Model.StoreHomeUrl" class="inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
+                <svg class="w-4 h-4 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                </svg>
+                @T("checkout.continueShopping", "Continue shopping")
             </a>
         </div>
     </header>
@@ -131,7 +134,7 @@
                     @Html.AntiForgeryToken()
 
                     <div>
-                        <label for="order-lookup-number" class="block text-sm font-medium text-gray-800 mb-1.5">
+                        <label for="order-lookup-number" class="checkout-label-compact">
                             @T("checkout.orderNumberField", "Order number")
                         </label>
                         <input id="order-lookup-number"
@@ -141,11 +144,11 @@
                                required
                                autocomplete="off"
                                placeholder="@T("checkout.orderNumberPlaceholder", "e.g. INV-0001")"
-                               class="w-full rounded-lg border border-gray-300 bg-surface px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+                               class="checkout-input-compact" />
                     </div>
 
                     <div>
-                        <label for="order-lookup-email" class="block text-sm font-medium text-gray-800 mb-1.5">
+                        <label for="order-lookup-email" class="checkout-label-compact">
                             @T("checkout.emailAddress", "Email address")
                         </label>
                         <input id="order-lookup-email"
@@ -155,7 +158,7 @@
                                required
                                autocomplete="email"
                                placeholder="@T("checkout.emailPlaceholder", "you@example.com")"
-                               class="w-full rounded-lg border border-gray-300 bg-surface px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20" />
+                               class="checkout-input-compact" />
                     </div>
 
                     <button type="submit"

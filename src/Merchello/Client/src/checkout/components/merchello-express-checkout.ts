@@ -329,15 +329,19 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
       return nothing;
     }
 
-    if ((s.hasDigitalProducts && !s.isLoggedIn) || deferredPlaceholder === "signIn") {
+    if ((this.engine.isAccountRequired && !s.isLoggedIn) || deferredPlaceholder === "signIn") {
+      const signInMessage = s.hasDigitalProducts
+        ? this.engine.t(
+            "checkout.expressDigitalSignIn",
+            "Express checkout is available after signing in, since digital downloads require an account.",
+          )
+        : this.engine.t(
+            "checkout.expressAccountRequiredSignIn",
+            "Express checkout is available after signing in, since this store requires an account to complete checkout.",
+          );
       return html`
         <div class="mb-7 checkout-notice checkout-notice--neutral" data-express-sign-in-notice>
-          <p>
-            ${this.engine.t(
-              "checkout.expressDigitalSignIn",
-              "Express checkout is available after signing in, since digital downloads require an account.",
-            )}
-          </p>
+          <p>${signInMessage}</p>
         </div>
       `;
     }

@@ -9,9 +9,10 @@ import type {
 } from "@customers/types/segment.types.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { getCustomerDetailHref, navigateToCustomerDetail } from "@shared/utils/navigation.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import "@shared/components/pagination.element.js";
@@ -21,6 +22,8 @@ import "@shared/components/merchello-empty-state.element.js";
 export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) segmentId = "";
   @property({ type: Boolean }) liveMode = false;
+  @property({ type: Boolean }) compact = false;
+  @property({ type: String }) fullPreviewHref = "";
   @property({ type: Array }) criteria: SegmentCriteriaDto[] = [];
   @property({ type: String }) matchMode: SegmentMatchMode = "All";
 
@@ -41,15 +44,22 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
   #debounceTimer?: ReturnType<typeof setTimeout>;
   #lastCriteriaSignature = "";
 
+  #handleStoreChanged = (): void => {
+    this._page = 1;
+    this._handleRefresh();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._triggerInitialLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this.#debounceTimer) {
       clearTimeout(this.#debounceTimer);
       this.#debounceTimer = undefined;
@@ -299,11 +309,11 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
       <uui-box>
         <div class="statistics-grid">
           <div class="stat-card">
-            <div class="stat-value">${this._statistics.totalMembers}</div>
+            <div class="stat-value">${formatNumber(this._statistics.totalMembers, 0)}</div>
             <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalMembers", "Total members")}</div>
           </div>
           <div class="stat-card">
-            <div class="stat-value">${this._statistics.activeMembers}</div>
+            <div class="stat-value">${formatNumber(this._statistics.activeMembers, 0)}</div>
             <div class="stat-label">${localizeTerm(this, "merchelloCustomers_activeMembers", "Active members")}</div>
           </div>
           <div class="stat-card">
@@ -328,6 +338,13 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
+        <uui-button
+          compact
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+          @click=${this._handleRefresh}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+        </uui-button>
       </div>
     `;
   }
@@ -388,7 +405,7 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
           <a href=${detailHref} class="customer-link">${displayName}</a>
         </uui-table-cell>
         <uui-table-cell>${customer.email}</uui-table-cell>
-        <uui-table-cell class="numeric-col">${customer.orderCount}</uui-table-cell>
+        <uui-table-cell class="numeric-col">${formatNumber(customer.orderCount, 0)}</uui-table-cell>
         <uui-table-cell class="numeric-col">${this._formatCurrency(customer.totalSpend)}</uui-table-cell>
       </uui-table-row>
     `;
@@ -429,6 +446,55 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
   override render() {
     const showHeader = !this.liveMode || (this.criteria && this.criteria.length > 0 && this._validationMessages.length === 0);
 
+    if (this.compact) {
+      return html`
+        <div class="preview-container">
+          ${showHeader
+            ? html`
+                <div class="header-actions">
+                  <span class="matching-count">
+                    ${this._totalItems === 1
+                      ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", formatNumber(this._totalItems, 0))
+                      : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", formatNumber(this._totalItems, 0))}
+                  </span>
+                  <div class="compact-actions">
+                    ${this.fullPreviewHref
+                      ? html`
+                          <uui-button
+                            compact
+                            look="secondary"
+                            href=${this.fullPreviewHref}
+                            label=${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}>
+                            ${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}
+                          </uui-button>
+                        `
+                      : nothing}
+                    <uui-button
+                      compact
+                      look="secondary"
+                      label=${localizeTerm(this, "merchelloCustomers_refreshPreview", "Refresh preview")}
+                      @click=${this._handleRefresh}
+                      ?disabled=${this._isLoading}>
+                      <uui-icon name="icon-sync"></uui-icon>
+                    </uui-button>
+                  </div>
+                </div>
+              `
+            : nothing}
+
+          ${this._isLoading && !this._statistics
+            ? this._renderLoadingState()
+            : this._errorMessage
+              ? this._renderErrorState()
+              : this._validationMessages.length > 0
+                ? this._renderValidationState()
+                : !this.criteria || this.criteria.length === 0
+                  ? this._renderEmptyState()
+                  : this._renderStatisticsCard()}
+        </div>
+      `;
+    }
+
     return html`
       <div class="preview-container">
         ${this._renderStatisticsCard()}
@@ -438,8 +504,8 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
               <div class="header-actions">
                 <span class="matching-count">
                   ${this._totalItems === 1
-                    ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", this._totalItems)
-                    : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", this._totalItems)}
+                    ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", formatNumber(this._totalItems, 0))
+                    : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", formatNumber(this._totalItems, 0))}
                 </span>
                 <uui-button
                   look="secondary"
@@ -479,6 +545,18 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
         display: flex;
         flex-direction: column;
         gap: var(--uui-size-space-4);
+      }
+
+      .compact-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .customer-link:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
       }
 
       .statistics-grid {

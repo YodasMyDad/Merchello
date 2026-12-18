@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Hiển thị ô đồng ý nhận email tiếp thị khi thanh toán.",
     "showMarketingOptInLabel": "Hiển thị ô đồng ý tiếp thị",
     "showOrderNotesDescription": "Cho phép khách thêm ghi chú cho đơn hàng (in trên phiếu đóng gói, email và dữ liệu 3PL).",
-    "showOrderNotesLabel": "Bật ghi chú đơn hàng"
+    "showOrderNotesLabel": "Bật ghi chú đơn hàng",
+    "checkoutAdvancedHeadline": "Chuyển hướng & Tập lệnh nâng cao",
+    "checkoutBrandingHeadline": "Thương hiệu & Giao diện",
+    "checkoutConsentTermsHeadline": "Đồng ý tiếp thị & Điều khoản đơn hàng",
+    "checkoutCustomerFieldsHeadline": "Trường thông tin khách vãng lai & khách hàng",
+    "checkoutOrderNotesHeadline": "Ghi chú đơn hàng & Tùy chọn quà tặng",
+    "previewPolicyPage": "Xem trước trang",
+    "privacyPolicyHeadline": "Chính sách bảo mật",
+    "refundPolicyHeadline": "Chính sách hoàn tiền",
+    "shippingPolicyHeadline": "Chính sách vận chuyển",
+    "termsPolicyHeadline": "Điều khoản & Điều kiện"
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",

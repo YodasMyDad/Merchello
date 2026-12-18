@@ -64,7 +64,9 @@
     "searchEntityOrder": "Commande",
     "searchEntityCustomer": "Client",
     "searchEntityDiscount": "Remise",
-    "searchEntityDraftOrder": "Brouillon de commande"
+    "searchEntityDraftOrder": "Brouillon de commande",
+    "searchFailedHeadline": "Échec de la recherche",
+    "searchFailedMessage": "Impossible de rechercher dans Merchello pour le moment."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Échec du chargement de la vue d'ensemble de la boutique.",

@@ -320,9 +320,8 @@ public class CustomerSegmentsApiController(
 
         var matchingIds = await segmentService.GetMatchingCustomerIdsAsync(id, page, pageSize, ct);
 
-        // Batch fetch customer spend and details
+        // Batch fetch customer details (includes refund-netted, currency-converted TotalSpend)
         var customerIdList = matchingIds.Items.ToList();
-        var customerSpends = await segmentService.GetCustomerSpendsAsync(customerIdList, ct);
         var customerDtos = await customerService.GetDtosByIdsAsync(customerIdList, ct);
         var customerLookup = customerDtos.ToDictionary(c => c.Id);
 
@@ -337,7 +336,7 @@ public class CustomerSegmentsApiController(
                     Name = $"{customer.FirstName} {customer.LastName}".Trim(),
                     Email = customer.Email,
                     OrderCount = customer.OrderCount,
-                    TotalSpend = customerSpends.GetValueOrDefault(customerId, 0)
+                    TotalSpend = customer.TotalSpend
                 };
             })
             .ToList();
@@ -407,11 +406,9 @@ public class CustomerSegmentsApiController(
             MatchMode = request.MatchMode
         };
 
-        var matchingIds = await criteriaEvaluator.QueryMatchingCustomersAsync(criteriaSet, page, pageSize, ct);
-        var stats = await segmentService.GetStatisticsForCriteriaAsync(criteriaSet, ct);
+        var (matchingIds, stats) = await segmentService.PreviewCriteriaAsync(criteriaSet, page, pageSize, ct);
 
         var customerIdList = matchingIds.Items.ToList();
-        var customerSpends = await segmentService.GetCustomerSpendsAsync(customerIdList, ct);
         var customerDtos = await customerService.GetDtosByIdsAsync(customerIdList, ct);
         var customerLookup = customerDtos.ToDictionary(c => c.Id);
 
@@ -426,7 +423,7 @@ public class CustomerSegmentsApiController(
                     Name = $"{customer.FirstName} {customer.LastName}".Trim(),
                     Email = customer.Email,
                     OrderCount = customer.OrderCount,
-                    TotalSpend = customerSpends.GetValueOrDefault(customerId, customer.TotalSpend)
+                    TotalSpend = customer.TotalSpend
                 };
             })
             .ToList();
@@ -464,14 +461,15 @@ public class CustomerSegmentsApiController(
             return NotFound("Segment not found.");
         }
 
-        using var buffer = new MemoryStream();
-        var (found, safeFileName) = await customerProfileService.WriteSegmentCsvExportAsync(id, buffer, ct);
-        if (!found)
+        var safeFileName = Core.Customers.Services.CustomerProfileService.BuildSegmentExportFileName(segment.Name);
+        Response.ContentType = "text/csv; charset=utf-8";
+        Response.Headers.ContentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("attachment")
         {
-            return NotFound("Segment not found.");
-        }
+            FileName = safeFileName
+        }.ToString();
 
-        return File(buffer.ToArray(), "text/csv; charset=utf-8", safeFileName);
+        await customerProfileService.WriteSegmentCsvExportAsync(segment, Response.Body, ct);
+        return new EmptyResult();
     }
 
     #endregion

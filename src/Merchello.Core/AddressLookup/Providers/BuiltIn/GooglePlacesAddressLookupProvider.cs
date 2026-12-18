@@ -127,6 +127,17 @@ public class GooglePlacesAddressLookupProvider(
 
         try
         {
+            var allowedCountries = ParseAllowedCountries();
+            if (!string.IsNullOrWhiteSpace(request.CountryCode) && allowedCountries is { Count: > 0 })
+            {
+                var requested = request.CountryCode.Trim().ToUpperInvariant();
+                if (requested.Length == 2 && requested.All(char.IsLetter) &&
+                    !allowedCountries.Contains(requested, StringComparer.OrdinalIgnoreCase))
+                {
+                    return AddressLookupSuggestionsResult.Ok([]);
+                }
+            }
+
             var regionCodes = ResolveIncludedRegionCodes(request.CountryCode);
             var language = NormalizeLanguage(GetConfigValue(LanguageField));
             var sessionToken = NormalizeSessionToken(request.SessionId);
@@ -262,6 +273,14 @@ public class GooglePlacesAddressLookupProvider(
             }
 
             var address = MapToAddress(data, request.CountryCode);
+            var allowedCountries = ParseAllowedCountries();
+            if (allowedCountries is { Count: > 0 } &&
+                (string.IsNullOrWhiteSpace(address.CountryCode) ||
+                 !allowedCountries.Contains(address.CountryCode, StringComparer.OrdinalIgnoreCase)))
+            {
+                return AddressLookupAddressResult.Fail("Address is outside the allowed countries for this store.");
+            }
+
             return AddressLookupAddressResult.Ok(address);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -428,7 +447,18 @@ public class GooglePlacesAddressLookupProvider(
             secondaryParts.Add(premise);
         }
 
-        var townCity = FirstNonEmpty(locality, postalTown, sublocality1, sublocality, adminArea3, adminArea2?.LongText?.Trim());
+        var isGb = string.Equals(countryCode, "GB", StringComparison.OrdinalIgnoreCase);
+        var townCity = isGb
+            ? FirstNonEmpty(postalTown, locality, sublocality1, sublocality, adminArea3, adminArea2?.LongText?.Trim())
+            : FirstNonEmpty(locality, postalTown, sublocality1, sublocality, adminArea3, adminArea2?.LongText?.Trim());
+
+        if (isGb &&
+            !string.IsNullOrWhiteSpace(locality) &&
+            !string.Equals(locality, townCity, StringComparison.OrdinalIgnoreCase) &&
+            !secondaryParts.Contains(locality, StringComparer.OrdinalIgnoreCase))
+        {
+            secondaryParts.Add(locality);
+        }
 
         if (secondaryParts.Count == 0 &&
             !string.IsNullOrWhiteSpace(sublocality1) &&
@@ -508,16 +538,23 @@ public class GooglePlacesAddressLookupProvider(
 
     private List<string>? ResolveIncludedRegionCodes(string? requestCountryCode)
     {
+        var allowed = ParseAllowedCountries();
+
         if (!string.IsNullOrWhiteSpace(requestCountryCode))
         {
-            var normalized = requestCountryCode.Trim().ToLowerInvariant();
+            var normalized = requestCountryCode.Trim().ToUpperInvariant();
             if (normalized.Length == 2 && normalized.All(char.IsLetter))
             {
-                return [normalized];
+                if (allowed == null || allowed.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                {
+                    return [normalized.ToLowerInvariant()];
+                }
+
+                // Request country is outside configured AllowedCountries — constrain to allowed list (never bypass).
+                return allowed.Take(15).Select(c => c.ToLowerInvariant()).ToList();
             }
         }
 
-        var allowed = ParseAllowedCountries();
         if (allowed is { Count: > 0 })
         {
             // Google Places API (New) supports up to 15 includedRegionCodes per request.
@@ -549,13 +586,29 @@ public class GooglePlacesAddressLookupProvider(
         return trimmed.Length <= 128 ? trimmed : trimmed[..128];
     }
 
-    private static bool IsValidPlaceId(string placeId) =>
-        placeId.Length <= 512 &&
-        !placeId.Contains('/') &&
-        !placeId.Contains('\\') &&
-        !placeId.Contains('?') &&
-        !placeId.Contains('#') &&
-        !placeId.Contains("..", StringComparison.Ordinal);
+    private static bool IsValidPlaceId(string placeId)
+    {
+        if (string.IsNullOrEmpty(placeId) || placeId.Length > 512)
+        {
+            return false;
+        }
+
+        // Strict safe character allowlist matching Google Places IDs (alphanumeric, '-', '_', '+', '=');
+        // rejects '.', '..', '/', '\', '?', '#', whitespace, and control characters to prevent URI path normalization issues.
+        foreach (var ch in placeId)
+        {
+            var allowed = (ch is >= 'A' and <= 'Z') ||
+                          (ch is >= 'a' and <= 'z') ||
+                          (ch is >= '0' and <= '9') ||
+                          ch is '-' or '_' or '+' or '=';
+            if (!allowed)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static GooglePlacesAddressComponent? FindComponent(
         List<GooglePlacesAddressComponent> components,

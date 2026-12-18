@@ -164,6 +164,18 @@ public class CheckoutExpressPaymentService(
             }), 0m, 0m);
         }
 
+        var existingSession = await checkoutSessionService.GetSessionAsync(sourceBasket.Id, cancellationToken);
+        if (string.Equals(existingSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+        {
+            return (CheckoutApiResult.BadRequest(new ExpressQuoteResponseDto
+            {
+                Success = false,
+                IsShippable = false,
+                ErrorCode = "LOCAL_PICKUP_NOT_SUPPORTED",
+                ErrorMessage = "Express checkout is not available for local pickup orders. Please switch to shipping or complete standard checkout."
+            }), 0m, 0m);
+        }
+
         // Work on a detached clone so wallet address/option probes NEVER mutate tracked basket or session.
         var quoteBasket = basketFactory.CloneForQuote(sourceBasket, lineItemFactory);
         quoteBasket.PricesIncludeTax = sourceBasket.PricesIncludeTax;
@@ -472,6 +484,22 @@ public class CheckoutExpressPaymentService(
             });
         }
 
+        // Reject express checkout early while the session is in Click & Collect (local pickup) mode
+        var preCheckSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        if (string.Equals(preCheckSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+        {
+            await TryCompensatePreConfirmedByAliasAsync(
+                request.ProviderAlias,
+                request.PaymentToken,
+                "Express checkout rejected while basket is in local pickup mode");
+            return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+            {
+                Success = false,
+                ErrorCode = "LOCAL_PICKUP_NOT_SUPPORTED",
+                ErrorMessage = "Express checkout is not available for local pickup orders. Please switch to shipping or complete standard checkout."
+            });
+        }
+
         if (guardService.BasketHasSubscriptionProducts(basket))
         {
             await TryCompensatePreConfirmedByAliasAsync(
@@ -593,6 +621,31 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
+            // Enforce explicit B2B required company field (opt-in setting).
+            // Note: BillingPhoneRequired defaults to true for standard checkout forms, whereas
+            // Express wallets (e.g. Stripe Express / PayPal Express / digital-only wallets) may omit phone.
+            var expressRuntimeCheckout = storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
+                : null;
+            if (expressRuntimeCheckout != null &&
+                expressRuntimeCheckout.CompanyFieldMode == CheckoutFieldRequirement.Required &&
+                string.IsNullOrWhiteSpace(billingAddress.Company))
+            {
+                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                {
+                    await TryCompensateFailedExpressPaymentAsync(
+                        provider,
+                        request.PaymentToken,
+                        "Express checkout rejected due to missing required company field");
+                }
+
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorMessage = "Company name is required for this store. Please complete the standard checkout form."
+                });
+            }
+
             if (shippingAddress != null && string.IsNullOrWhiteSpace(billingAddress.AddressOne))
             {
                 billingAddress.AddressOne = shippingAddress.AddressOne;
@@ -608,6 +661,24 @@ public class CheckoutExpressPaymentService(
 
             var requiresShipping = guardService.BasketRequiresShipping(basket);
             var existingSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+            if (requiresShipping &&
+                string.Equals(existingSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                {
+                    await TryCompensateFailedExpressPaymentAsync(
+                        provider,
+                        request.PaymentToken,
+                        "Express checkout rejected while basket is in local pickup mode");
+                }
+
+                return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    ErrorCode = "LOCAL_PICKUP_NOT_SUPPORTED",
+                    ErrorMessage = "Express checkout is not available for local pickup orders. Please switch to shipping or complete standard checkout."
+                });
+            }
             var effectiveAcceptsMarketing = request.AcceptsMarketing ?? existingSession.AcceptsMarketing;
             var hasExplicitExpressMarketing = request.AcceptsMarketing.HasValue
                 ? true
@@ -719,7 +790,9 @@ public class CheckoutExpressPaymentService(
                         }
                     }
                 }
-                else if (existingSession.SelectedShippingOptions.Count > 0)
+                else if (existingSession.SelectedShippingOptions.Count > 0 &&
+                         existingSession.SelectedShippingOptions.Values.All(v =>
+                             !Core.Shipping.Extensions.SelectionKeyExtensions.TryParseLocalPickup(v, out _)))
                 {
                     shippingSelections = existingSession.SelectedShippingOptions;
 
@@ -1877,7 +1950,9 @@ public class CheckoutExpressPaymentService(
                 }
             }
 
-            var shouldSavePaymentMethod = (request.SavePaymentMethod || isWidgetSubscription)
+            var isGuestOnlyWidget = await guardService.IsGuestOnlyCheckoutAsync(basket: basket, cancellationToken: cancellationToken);
+            var shouldSavePaymentMethod = !isGuestOnlyWidget
+                && (request.SavePaymentMethod || isWidgetSubscription)
                 && provider.Metadata.SupportsVaultedPayments
                 && provider.Setting?.IsVaultingEnabled == true;
 
@@ -1929,7 +2004,7 @@ public class CheckoutExpressPaymentService(
                 session.ShippingAddress = basket.ShippingAddress;
             }
 
-            var sessionValidation = guardService.ValidateCheckoutSession(session);
+            var sessionValidation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
             if (!sessionValidation.IsValid)
             {
                 return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
@@ -2183,10 +2258,16 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
+            var currentBasket = await checkoutService.GetBasket(
+                new GetBasketParameters(),
+                cancellationToken);
+            CheckoutSession? currentSession = null;
+
             var methodAlias = authorizedCaptureMethod.Alias;
             var vaultingEnabled = provider.Metadata.SupportsVaultedPayments
                 && provider.Setting?.IsVaultingEnabled == true;
-            var shouldSavePaymentMethod = request.SavePaymentMethod && vaultingEnabled;
+            var isGuestOnlyCapture = await guardService.IsGuestOnlyCheckoutAsync(basket: currentBasket, cancellationToken: cancellationToken);
+            var shouldSavePaymentMethod = !isGuestOnlyCapture && request.SavePaymentMethod && vaultingEnabled;
 
             Guid? customerId = null;
             if (shouldSavePaymentMethod)
@@ -2204,11 +2285,6 @@ public class CheckoutExpressPaymentService(
                     logger.LogDebug("SavePaymentMethod requested but customer not found. Skipping vault.");
                 }
             }
-
-            var currentBasket = await checkoutService.GetBasket(
-                new GetBasketParameters(),
-                cancellationToken);
-            CheckoutSession? currentSession = null;
 
             var resolvedInvoiceId = request.InvoiceId.HasValue && request.InvoiceId.Value != Guid.Empty
                 ? request.InvoiceId.Value
@@ -3534,6 +3610,11 @@ public class CheckoutExpressPaymentService(
             bool.TryParse(rawExempt, out var parsedExempt))
         {
             return (parsedExempt, null);
+        }
+
+        if (await guardService.IsGuestOnlyCheckoutAsync(basket: basket, cancellationToken: cancellationToken))
+        {
+            return (false, null);
         }
 
         Customer? customer = null;

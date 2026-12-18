@@ -64,7 +64,9 @@
     "searchEntityOrder": "Bestelling",
     "searchEntityCustomer": "Klant",
     "searchEntityDiscount": "Korting",
-    "searchEntityDraftOrder": "Conceptbestelling"
+    "searchEntityDraftOrder": "Conceptbestelling",
+    "searchFailedHeadline": "Zoeken mislukt",
+    "searchFailedMessage": "Kan Merchello momenteel niet doorzoeken."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kan winkeloverzicht niet laden.",

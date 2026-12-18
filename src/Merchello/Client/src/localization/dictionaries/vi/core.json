@@ -353,7 +353,14 @@
     "wednesday": "Thứ Tư",
     "thursday": "Thứ Năm",
     "friday": "Thứ Sáu",
-    "saturday": "Thứ Bảy"
+    "saturday": "Thứ Bảy",
+    "allTypes": "Tất cả các loại",
+    "clearAll": "Xóa tất cả",
+    "days": "ngày",
+    "discardChanges": "Hủy thay đổi",
+    "dismiss": "Đóng",
+    "other": "Khác",
+    "unsavedChangesHeadline": "Thay đổi chưa lưu"
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",
@@ -419,6 +426,11 @@
     "backordered": "Đang đặt trước",
     "backorderOpen": "Cho phép đặt trước",
     "readyForPickup": "Sẵn sàng để nhận",
-    "pickedUp": "Đã nhận hàng"
+    "pickedUp": "Đã nhận hàng",
+    "account": "Tài khoản",
+    "flagged": "Đã gắn cờ",
+    "linkSent": "Đã gửi liên kết",
+    "open": "Đang mở",
+    "taxExempt": "Miễn thuế"
   }
 }

@@ -158,6 +158,17 @@ public class CheckoutSession
     public Guid? SelectedPickupWarehouseId { get; set; }
 
     /// <summary>
+    /// Stashed shopper shipping address captured prior to entering "pickup" mode so toggling
+    /// Ship -&gt; Pickup -&gt; Ship restores the shopper's entered delivery address cleanly.
+    /// </summary>
+    public Address? StashedShippingAddress { get; set; }
+
+    /// <summary>
+    /// Stashed <see cref="ShippingSameAsBilling"/> flag captured prior to entering "pickup" mode.
+    /// </summary>
+    public bool? StashedShippingSameAsBilling { get; set; }
+
+    /// <summary>
     /// Sums applied gift card amounts in the session, optionally excluding a specific card ID.
     /// </summary>
     public decimal GetAppliedGiftCardsTotal(Guid? excludeGiftCardId = null) =>

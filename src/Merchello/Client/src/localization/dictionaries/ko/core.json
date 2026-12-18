@@ -353,7 +353,14 @@
     "wednesday": "수요일",
     "thursday": "목요일",
     "friday": "금요일",
-    "saturday": "토요일"
+    "saturday": "토요일",
+    "allTypes": "모든 유형",
+    "clearAll": "모두 지우기",
+    "days": "일",
+    "discardChanges": "변경 사항 취소",
+    "dismiss": "닫기",
+    "other": "기타",
+    "unsavedChangesHeadline": "저장되지 않은 변경 사항"
   },
   "merchelloStatus": {
     "paid": "결제 완료",
@@ -419,6 +426,11 @@
     "backordered": "예약 주문됨",
     "backorderOpen": "예약 주문 가능",
     "readyForPickup": "픽업 준비 완료",
-    "pickedUp": "픽업 완료"
+    "pickedUp": "픽업 완료",
+    "account": "계정",
+    "flagged": "표시됨",
+    "linkSent": "링크 전송됨",
+    "open": "열림",
+    "taxExempt": "면세"
   }
 }

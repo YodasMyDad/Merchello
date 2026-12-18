@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Potvrdi preuzimanje u trgovini",
     "collectedByPlaceholder": "Ime kupca ili preuzimatelja (neobavezno)",
     "localPickupHeading": "Click & Collect (Lokalno preuzimanje)",
-    "markAsReadyForPickupImmediately": "Odmah označi spremnim za preuzimanje (obavještava kupca)"
+    "markAsReadyForPickupImmediately": "Odmah označi spremnim za preuzimanje (obavještava kupca)",
+    "activeFiltersRegion": "Aktivni filtri",
+    "allPickupItemsAssigned": "Sve stavke dodijeljene su preuzimanjima",
+    "allPickupItemsAssignedDescription": "Sve stavke pripremaju se za lokalno preuzimanje. Označite preuzimanja kao spremna ili preuzeta za dovršetak isporuke.",
+    "allPickupItemsFulfilledDescription": "Sve stavke u ovoj narudžbi pripremljene su ili preuzete.",
+    "bulkFailuresHeadline": "%0%: %1% narudžbi nije bilo moguće ažurirati",
+    "itemsForPickupHeading": "Stavke za preuzimanje",
+    "itemsToPrepareCount": "%0% za pripremu",
+    "markReadyForPickupConfirm": "Potvrditi da je ova narudžba zapakirana i spremna u trgovini? Kupac će biti obaviješten da je narudžba spremna za preuzimanje.",
+    "markReadyForPickupHeadline": "Označi spremnim za preuzimanje",
+    "minShippedQuantityHelper": "Min. %0% (poslano)",
+    "noPickupsCreatePrompt": "Pripremite preuzimanje kako biste zapakirali stavke i obavijestili kupca kada su spremne za preuzimanje.",
+    "noPickupsPreparedYet": "Još nema pripremljenih preuzimanja",
+    "order": "Narudžba",
+    "orderLockedItemTooltip": "Ova je narudžba već ispunjena i zaključana",
+    "pickedUpBy": "Preuzeo/la %0%",
+    "pickupLocationHeading": "Lokacija preuzimanja",
+    "preparePickup": "Pripremi preuzimanje",
+    "preparePickupCountPlural": "Pripremi %0% preuzimanja (%1%)",
+    "preparePickupCountSingular": "Pripremi %0% preuzimanje (%1%)",
+    "shippedDiscountLockedTooltip": "Popusti se ne mogu mijenjati nakon što su jedinice poslane"
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Ukupno stavke",
     "estimatedSubtotal": "Procijenjeni međuzbroj (bez poreza)",
     "taxCalculatedOnSaveHint": "Konačni porez i iznosi izračunavaju se prilikom spremanja.",
-    "viewConvertedOrder": "Prikaži pretvorenu narudžbu"
+    "viewConvertedOrder": "Prikaži pretvorenu narudžbu",
+    "draftOrder": "Nacrt narudžbe"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dnevno",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Probno razdoblje završava",
     "cancelReasonLabel": "Razlog otkazivanja (neobavezno)",
     "cancelReasonPlaceholder": "Neobavezni razlog otkazivanja...",
-    "estArr": "Proc. ARR"
+    "estArr": "Proc. ARR",
+    "subscription": "Pretplata"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% račun označen je kao plaćen uz upozorenja",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Nije moguće učitati skladišta.",
     "unnamedWarehouse": "Neimenovano skladište",
     "notRestockableDamaged": "Nije za zalihu (Oštećeno/Neispravno)",
-    "notRestockableUnshipped": "Nije poslano"
+    "notRestockableUnshipped": "Nije poslano",
+    "return": "Povrat"
   }
 }

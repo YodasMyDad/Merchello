@@ -119,7 +119,7 @@ public class BasketCalculationService(
         // Resolve warehouse ship-from origin address for external tax providers and origin-based tax calculation
         var taxSource = effectiveSettings.TaxCalculationSource;
         var originAddress = await ResolveOriginTaxAddressAsync(
-            runtimeSettings?.DefaultWarehouseId,
+            parameters.OriginWarehouseIdOverride ?? runtimeSettings?.DefaultWarehouseId,
             effectiveSettings,
             cancellationToken,
             fallbackToDefaultCountry: taxSource == TaxCalculationSource.Origin);

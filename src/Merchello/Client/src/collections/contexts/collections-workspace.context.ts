@@ -69,11 +69,14 @@ export class MerchelloCollectionsWorkspaceContext
         component: () => import("@collections/components/collection-detail.element.js"),
         setup: (_component, info) => {
           const id = info.match.params.id;
+          const alreadyLoaded = this.#collectionId === id && this.#collection.getValue()?.id === id;
           this.#isNew = false;
           this.#collectionId = id;
           this.#entityContext.setUnique(id);
           this.#unique.setValue(id);
-          void this.load(id);
+          if (!alreadyLoaded) {
+            void this.load(id);
+          }
         },
       },
       {
@@ -122,7 +125,7 @@ export class MerchelloCollectionsWorkspaceContext
 
     this.#isLoading.setValue(false);
     if (error || !data) {
-      this.#loadError.setValue(error?.message || "Collection not found.");
+      this.#loadError.setValue(error?.message || "NOT_FOUND");
       this.#collection.setValue(undefined);
       return;
     }

@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Display the email marketing consent checkbox during checkout.",
     "showMarketingOptInLabel": "Show Marketing Opt-In Checkbox",
     "showOrderNotesDescription": "Allow shoppers to attach a note to their order during checkout (printed on packing slips, emails, and 3PL payloads).",
-    "showOrderNotesLabel": "Enable Order Notes"
+    "showOrderNotesLabel": "Enable Order Notes",
+    "checkoutAdvancedHeadline": "Advanced Redirects & Scripts",
+    "checkoutBrandingHeadline": "Branding & Appearance",
+    "checkoutConsentTermsHeadline": "Marketing Consent & Order Terms",
+    "checkoutCustomerFieldsHeadline": "Guest & Customer Fields",
+    "checkoutOrderNotesHeadline": "Order Notes & Gift Options",
+    "previewPolicyPage": "Preview page",
+    "privacyPolicyHeadline": "Privacy Policy",
+    "refundPolicyHeadline": "Refund Policy",
+    "shippingPolicyHeadline": "Shipping Policy",
+    "termsPolicyHeadline": "Terms & Conditions"
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Confirm In-Store Pickup",
     "collectedByPlaceholder": "Customer or collector name (optional)",
     "localPickupHeading": "Click & Collect (Local Pickup)",
-    "markAsReadyForPickupImmediately": "Mark as ready for pickup immediately (notifies customer)"
+    "markAsReadyForPickupImmediately": "Mark as ready for pickup immediately (notifies customer)",
+    "activeFiltersRegion": "Active filters",
+    "allPickupItemsAssigned": "All items assigned to pickups",
+    "allPickupItemsAssignedDescription": "All items are being prepared for local pickup. Mark pickups as ready or collected to complete fulfilment.",
+    "allPickupItemsFulfilledDescription": "All items in this order have been prepared or collected for pickup.",
+    "bulkFailuresHeadline": "%0%: %1% order(s) could not be updated",
+    "itemsForPickupHeading": "Items for pickup",
+    "itemsToPrepareCount": "%0% to prepare",
+    "markReadyForPickupConfirm": "Confirm this order is packed and ready at the store? The customer will be notified that their order is ready for collection.",
+    "markReadyForPickupHeadline": "Mark Ready for Pickup",
+    "minShippedQuantityHelper": "Min %0% (shipped)",
+    "noPickupsCreatePrompt": "Prepare a pickup to pack items and notify the customer when ready for collection.",
+    "noPickupsPreparedYet": "No pickups prepared yet",
+    "order": "Order",
+    "orderLockedItemTooltip": "This order is already fulfilled and locked",
+    "pickedUpBy": "Picked up by %0%",
+    "pickupLocationHeading": "Pickup Location",
+    "preparePickup": "Prepare Pickup",
+    "preparePickupCountPlural": "Prepare %0% Pickups (%1%)",
+    "preparePickupCountSingular": "Prepare %0% Pickup (%1%)",
+    "shippedDiscountLockedTooltip": "Discounts cannot be modified once units have shipped"
   },
   "merchelloDraftOrders": {
     "headline": "Draft Orders & Quotes",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Line Total",
     "estimatedSubtotal": "Estimated subtotal (excl. tax)",
     "taxCalculatedOnSaveHint": "Final tax and totals are calculated when saved.",
-    "viewConvertedOrder": "View converted order"
+    "viewConvertedOrder": "View converted order",
+    "draftOrder": "Draft order"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Daily",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Trial Ends",
     "cancelReasonLabel": "Cancellation reason (optional)",
     "cancelReasonPlaceholder": "Optional cancellation reason...",
-    "estArr": "Est. ARR"
+    "estArr": "Est. ARR",
+    "subscription": "Subscription"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marked %0% invoice as paid with warnings",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Unable to load warehouses.",
     "unnamedWarehouse": "Unnamed warehouse",
     "notRestockableDamaged": "Not restockable (Damaged/Defective)",
-    "notRestockableUnshipped": "Not shipped"
+    "notRestockableUnshipped": "Not shipped",
+    "return": "Return"
   }
 }

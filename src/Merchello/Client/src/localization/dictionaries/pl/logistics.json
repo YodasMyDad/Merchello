@@ -610,7 +610,14 @@
     "closed": "Zamknięte",
     "openTime": "Godzina otwarcia",
     "closeTime": "Godzina zamknięcia",
-    "pickupBadge": "Odbiór"
+    "pickupBadge": "Odbiór",
+    "applyToAllOpenDays": "Zastosuj godziny z poniedziałku do wszystkich dni otwarcia",
+    "copyMondayToWeekdays": "Kopiuj poniedziałek na pn.–pt.",
+    "pickupHoursInvalidRange": "%0%: godzina zamknięcia musi być późniejsza niż godzina otwarcia.",
+    "pickupOnlyLocationHeadline": "Punkt wyłącznie do odbioru osobistego",
+    "pickupOnlyOptionsInfo": "Klienci mogą już odbierać tu zamówienia bezpłatnie w ramach usługi Click & Collect. Dodaj opcje wysyłki poniżej tylko wtedy, gdy ta lokalizacja ma również wysyłać paczki.",
+    "pickupOnlyRegionsInfo": "Ta lokalizacja jest włączona dla usługi Click & Collect (odbiór osobisty) i nie wymaga regionów wysyłki, chyba że chcesz również wysyłać z niej paczki.",
+    "viewNamedItem": "Zobacz %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Dostawca",

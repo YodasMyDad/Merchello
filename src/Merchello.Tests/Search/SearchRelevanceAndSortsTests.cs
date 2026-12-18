@@ -1,5 +1,7 @@
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
+using Merchello.Core.Localization.Models;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Products.Models;
@@ -436,5 +438,177 @@ public class SearchRelevanceAndSortsTests : IClassFixture<ServiceTestFixture>
             new OrderStatusChangedNotification(order, OrderStatus.Shipped, OrderStatus.Completed),
             CancellationToken.None);
         indexedIds.ShouldBe([root.Id]);
+
+        // 4. Un-approving an Approved review re-indexes the product root (Pending -> Rejected does NOT)
+        indexedIds.Clear();
+        await handler.HandleAsync(
+            new ReviewStatusChangedNotification(review, ReviewStatus.Pending, ReviewStatus.Rejected),
+            CancellationToken.None);
+        indexedIds.ShouldBeEmpty();
+
+        await handler.HandleAsync(
+            new ReviewStatusChangedNotification(review, ReviewStatus.Approved, ReviewStatus.Rejected),
+            CancellationToken.None);
+        indexedIds.ShouldBe([root.Id]);
+
+        // 5. Deleting an Approved review re-indexes the product root (deleting Pending does NOT)
+        indexedIds.Clear();
+        await handler.HandleAsync(
+            new ReviewDeletedNotification(review.Id, root.Id, ReviewStatus.Pending),
+            CancellationToken.None);
+        indexedIds.ShouldBeEmpty();
+
+        await handler.HandleAsync(
+            new ReviewDeletedNotification(review.Id, root.Id, ReviewStatus.Approved),
+            CancellationToken.None);
+        indexedIds.ShouldBe([root.Id]);
+
+        // 6. Invoice cancellation and deletion re-index affected product roots
+        indexedIds.Clear();
+        await handler.HandleAsync(
+            new InvoiceCancelledNotification(invoice, "Cancelled by test", 1),
+            CancellationToken.None);
+        indexedIds.ShouldBe([root.Id]);
+
+        indexedIds.Clear();
+        await handler.HandleAsync(
+            new InvoiceDeletedNotification(invoice),
+            CancellationToken.None);
+        indexedIds.ShouldBe([root.Id]);
+    }
+
+    [Fact]
+    public async Task BuiltInSearchProviders_IsolateMultiStoreSalesAndRatings_PreserveNonEnglishStopWords_AndLocalizeSuggestions()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var warehouse = data.CreateWarehouse("Multi WH", "GB");
+        var productType = data.CreateProductType("Apparel", "apparel");
+
+        var prodA = data.CreateProductRoot("Nordic Wool Coat", productType: productType);
+        var varA = data.CreateProduct("Nordic Wool Coat M", prodA, price: 120m);
+        varA.Sku = "NRD-A";
+        data.CreateProductWarehouse(varA, warehouse, stock: 10);
+
+        var prodB = data.CreateProductRoot("Die Kunst Jacket", productType: productType);
+        var varB = data.CreateProduct("Die Kunst Jacket M", prodB, price: 110m);
+        varB.Sku = "NRD-B";
+        data.CreateProductWarehouse(varB, warehouse, stock: 10);
+
+        await data.SaveChangesAsync();
+
+        var multiStore = _fixture.GetService<IMerchelloMultiStoreService>();
+        var store1Res = await multiStore.CreateStoreAsync(new CreateStoreParameters
+        {
+            StoreKey = "metrics-store-1",
+            DisplayName = "Metrics Store 1"
+        });
+        var store2Res = await multiStore.CreateStoreAsync(new CreateStoreParameters
+        {
+            StoreKey = "metrics-store-2",
+            DisplayName = "Metrics Store 2"
+        });
+        var store1 = store1Res.ResultObject!;
+        var store2 = store2Res.ResultObject!;
+
+        // Store 1: prodA has 20 sales + 5★; Store 2: prodB has 30 sales + 5★ (prodA has 1 sale + 2★)
+        var customer = data.CreateCustomer("multi-sales@example.com", "Alex", "Sales");
+        var inv1 = data.CreateInvoice("multi-sales@example.com", 2400m, customer);
+        inv1.StoreId = store1.Id;
+        var ord1 = data.CreateOrder(inv1, warehouse, status: OrderStatus.Completed);
+        ord1.StoreId = store1.Id;
+        data.CreateLineItem(ord1, varA, quantity: 20);
+
+        var inv2 = data.CreateInvoice("multi-sales@example.com", 3420m, customer);
+        inv2.StoreId = store2.Id;
+        var ord2 = data.CreateOrder(inv2, warehouse, status: OrderStatus.Completed);
+        ord2.StoreId = store2.Id;
+        data.CreateLineItem(ord2, varB, quantity: 30);
+        data.CreateLineItem(ord2, varA, quantity: 1);
+
+        await data.SaveChangesAsync();
+
+        var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        using (var scope = scopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync(async db =>
+            {
+                db.ProductRootTranslations.Add(new ProductRootTranslation
+                {
+                    ProductRootId = prodA.Id,
+                    Culture = "de-DE",
+                    RootName = "Nordischer Wollmantel"
+                });
+                db.ProductReviews.AddRange(
+                    new ProductReview
+                    {
+                        Id = Guid.NewGuid(),
+                        StoreId = store1.Id,
+                        ProductRootId = prodA.Id,
+                        Rating = 5,
+                        AuthorName = "S1 Reviewer",
+                        AuthorEmail = "s1@example.com",
+                        Title = "Great",
+                        Body = "Loved it",
+                        Status = ReviewStatus.Approved
+                    },
+                    new ProductReview
+                    {
+                        Id = Guid.NewGuid(),
+                        StoreId = store2.Id,
+                        ProductRootId = prodB.Id,
+                        Rating = 5,
+                        AuthorName = "S2 Reviewer B",
+                        AuthorEmail = "s2b@example.com",
+                        Title = "Great",
+                        Body = "Loved it",
+                        Status = ReviewStatus.Approved
+                    },
+                    new ProductReview
+                    {
+                        Id = Guid.NewGuid(),
+                        StoreId = store2.Id,
+                        ProductRootId = prodA.Id,
+                        Rating = 2,
+                        AuthorName = "S2 Reviewer A",
+                        AuthorEmail = "s2a@example.com",
+                        Title = "Meh",
+                        Body = "Too thin",
+                        Status = ReviewStatus.Approved
+                    });
+                await db.SaveChangesAsync();
+                return true;
+            });
+            scope.Complete();
+        }
+
+        var dbProvider = new DatabaseSearchProvider(scopeProvider, multiStore);
+        using var luceneProvider = new LuceneSearchProvider(scopeProvider, multiStore);
+        await luceneProvider.RebuildIndexAsync();
+
+        foreach (ISearchProvider provider in new ISearchProvider[] { dbProvider, luceneProvider })
+        {
+            // Store 1 BestSelling puts prodA first; Store 2 BestSelling puts prodB first!
+            var s1Sales = await provider.SearchAsync(new SearchQuery { StoreId = store1.Id, SortBy = SearchSortOptions.BestSelling });
+            s1Sales.Hits.First().ProductRootId.ShouldBe(prodA.Id);
+
+            var s2Sales = await provider.SearchAsync(new SearchQuery { StoreId = store2.Id, SortBy = SearchSortOptions.BestSelling });
+            s2Sales.Hits.First().ProductRootId.ShouldBe(prodB.Id);
+
+            // Store 1 Rating puts prodA first (5★); Store 2 Rating puts prodB first (5★ vs 2★)!
+            var s1Rating = await provider.SearchAsync(new SearchQuery { StoreId = store1.Id, SortBy = SearchSortOptions.Rating });
+            s1Rating.Hits.First().ProductRootId.ShouldBe(prodA.Id);
+
+            var s2Rating = await provider.SearchAsync(new SearchQuery { StoreId = store2.Id, SortBy = SearchSortOptions.Rating });
+            s2Rating.Hits.First().ProductRootId.ShouldBe(prodB.Id);
+            s2Rating.Hits.First().AverageRating.ShouldBe(5.0);
+        }
+
+        // Non-English stop-word check: English "the" is skipped for en-US, while German "die" is preserved for de-DE
+        SearchTextAnalyzer.AnalyzeQuery("the coat", "en-US").Select(t => t.Raw).ShouldBe(["coat"]);
+        SearchTextAnalyzer.AnalyzeQuery("die kunst", "de-DE").Select(t => t.Raw).ShouldBe(["die", "kunst"]);
+
+        // Localized SuggestAsync returns German name (without duplicating default English name for same root)
+        var suggestions = await dbProvider.SuggestAsync("Nordic", maxResults: 5, culture: "de-DE");
+        suggestions.ShouldBe(["Nordischer Wollmantel"]);
     }
 }

@@ -19,6 +19,7 @@ using Merchello.Core.Discounts.Services.Interfaces;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
@@ -1598,6 +1599,7 @@ public class InvoiceEditService(
             ?? (storeContext?.CurrentStoreId is { } activeStoreId && activeStoreId != Guid.Empty ? activeStoreId : null);
 
         Invoice? updatedInvoiceForNotification = null;
+        List<(Order Order, OrderStatus OldStatus, OrderStatus NewStatus)> orderStatusTransitions = [];
 
         // Serialize edits, cancellations, expirations, and payments per invoice so concurrent requests
         // observe committed line items and settled stock reservations before planning their own deltas.
@@ -2279,8 +2281,9 @@ public class InvoiceEditService(
                 if (digitalProductsToAdd.Count > 0)
                 {
                     var targetDigitalOrder = planOrders.FirstOrDefault(o =>
+                            CanEditOrder(o) &&
                             string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
-                        ?? planOrders.FirstOrDefault();
+                        ?? planOrders.FirstOrDefault(CanEditOrder);
 
                     if (targetDigitalOrder == null)
                     {
@@ -2921,15 +2924,18 @@ public class InvoiceEditService(
                                         .Where(s => s.Status != ShipmentStatus.Cancelled)
                                         .ToList();
                                     var allDelivered = activeShipments.Count > 0 &&
-                                                       activeShipments.All(s => s.Status == ShipmentStatus.Delivered);
+                                                       activeShipments.All(s => s.Status is ShipmentStatus.Delivered or ShipmentStatus.PickedUp);
                                     var nowUtc = DateTime.UtcNow;
-                                    trackedOrder.Status = allDelivered ? OrderStatus.Completed : OrderStatus.Shipped;
+                                    var oldStatus = trackedOrder.Status;
+                                    var newStatus = allDelivered ? OrderStatus.Completed : OrderStatus.Shipped;
+                                    trackedOrder.Status = newStatus;
                                     trackedOrder.ShippedDate ??= nowUtc;
                                     if (allDelivered)
                                     {
                                         trackedOrder.CompletedDate ??= nowUtc;
                                     }
                                     trackedOrder.DateUpdated = nowUtc;
+                                    orderStatusTransitions.Add((trackedOrder, oldStatus, newStatus));
                                 }
                             }
 
@@ -3122,6 +3128,13 @@ public class InvoiceEditService(
         if (editResult.Success && editResult.Data?.IsSuccessful == true &&
             notificationPublisher != null && updatedInvoiceForNotification != null)
         {
+            foreach (var (transitionOrder, oldStatus, newStatus) in orderStatusTransitions)
+            {
+                await notificationPublisher.PublishAsync(
+                    new OrderStatusChangedNotification(transitionOrder, oldStatus, newStatus),
+                    CancellationToken.None);
+            }
+
             await notificationPublisher.PublishAsync(
                 new InvoiceAggregateChangedNotification(
                     updatedInvoiceForNotification,
@@ -3168,11 +3181,12 @@ public class InvoiceEditService(
     private static Dictionary<Guid, int> GetShippedQuantitiesByLineItem(Order order)
     {
         var result = new Dictionary<Guid, int>();
+        var orderLineItems = order.LineItems ?? [];
         if (order.Status is OrderStatus.Shipped or OrderStatus.Completed)
         {
-            foreach (var li in order.LineItems ?? [])
+            foreach (var li in orderLineItems)
             {
-                if (li.LineItemType is LineItemType.Product or LineItemType.Custom)
+                if (li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon)
                 {
                     result[li.Id] = li.Quantity;
                 }
@@ -3181,11 +3195,26 @@ public class InvoiceEditService(
             return result;
         }
 
-        foreach (var shipment in (order.Shipments ?? []).Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered))
+        foreach (var shipment in (order.Shipments ?? []).Where(s =>
+                     s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
         {
             foreach (var sli in shipment.LineItems ?? [])
             {
                 result[sli.Id] = result.GetValueOrDefault(sli.Id, 0) + sli.Quantity;
+            }
+        }
+
+        // Propagate parent shipped quantities to linked add-on line items so add-ons cannot be independently
+        // removed, reduced, or discounted after units of their parent product have shipped/been collected.
+        var parentLines = orderLineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .ToList();
+        foreach (var addon in orderLineItems.Where(li => li.LineItemType == LineItemType.Addon))
+        {
+            var parent = parentLines.FirstOrDefault(p => addon.IsAddonLinkedToParent(p));
+            if (parent != null && result.TryGetValue(parent.Id, out var parentShippedQty) && parentShippedQty > 0)
+            {
+                result[addon.Id] = Math.Min(addon.Quantity, Math.Max(result.GetValueOrDefault(addon.Id, 0), parentShippedQty));
             }
         }
 
@@ -3199,6 +3228,12 @@ public class InvoiceEditService(
         string currencyCode,
         ICurrencyService currencyService)
     {
+        if (request.ShouldRemoveTax &&
+            orders.Any(o => !CanEditOrder(o) || o.Status == OrderStatus.PartiallyShipped))
+        {
+            return "Cannot remove tax from an invoice once any order has partially or fully shipped.";
+        }
+
         var orderByLineId = new Dictionary<Guid, (Order Order, LineItem LineItem, int ShippedQty)>();
         foreach (var order in orders)
         {
@@ -3206,6 +3241,18 @@ public class InvoiceEditService(
             foreach (var li in order.LineItems ?? [])
             {
                 orderByLineId[li.Id] = (order, li, shippedMap.GetValueOrDefault(li.Id, 0));
+            }
+        }
+
+        if (request.RemovedOrderDiscounts is { Count: > 0 })
+        {
+            foreach (var removedDiscountId in request.RemovedOrderDiscounts)
+            {
+                if (orderByLineId.TryGetValue(removedDiscountId, out var discountEntry) &&
+                    !CanEditOrder(discountEntry.Order))
+                {
+                    return $"Cannot remove order discount '{discountEntry.LineItem.Name}' because its order has already been {discountEntry.Order.Status.ToString().ToLowerInvariant()}.";
+                }
             }
         }
 
@@ -3302,11 +3349,11 @@ public class InvoiceEditService(
         }
 
         var anyActivePreparingShipments = orders.Any(o =>
-            o.Shipments?.Any(s => s.Status == ShipmentStatus.Preparing) == true);
+            o.Shipments?.Any(s => s.Status is ShipmentStatus.Preparing or ShipmentStatus.ReadyForPickup) == true);
 
         if (anyActivePreparingShipments)
         {
-            return (false, "Cannot edit an invoice while shipments are in preparation. Cancel or delete preparing shipments first.");
+            return (false, "Cannot edit an invoice while shipments are in preparation or ready for pickup. Cancel or delete active staged shipments first.");
         }
 
         return (true, null);

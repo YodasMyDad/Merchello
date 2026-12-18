@@ -50,10 +50,11 @@ internal static partial class SearchTextAnalyzer
     internal static bool IsStopWord(string token) => StopWords.Contains(token);
 
     /// <summary>
-    /// Tokenizes a user search query, strips stop words (falling back to original tokens when the query
-    /// consists solely of stop words), deduplicates, and computes each token's stem and fuzzy budget.
+    /// Tokenizes a user search query, strips English stop words when querying in English or default culture
+    /// (falling back to original tokens when the query consists solely of stop words), deduplicates,
+    /// and computes each token's stem and fuzzy budget.
     /// </summary>
-    internal static List<AnalyzedQueryToken> AnalyzeQuery(string? rawQuery)
+    internal static List<AnalyzedQueryToken> AnalyzeQuery(string? rawQuery, string? culture = null)
     {
         if (string.IsNullOrWhiteSpace(rawQuery))
         {
@@ -72,8 +73,16 @@ internal static partial class SearchTextAnalyzer
             return [];
         }
 
-        var filtered = rawTokens.Where(t => !StopWords.Contains(t)).ToList();
-        var effectiveTokens = filtered.Count > 0 ? filtered : rawTokens;
+        var stripEnglishStopWords = string.IsNullOrWhiteSpace(culture) ||
+            culture.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+        var effectiveTokens = stripEnglishStopWords
+            ? rawTokens.Where(t => !StopWords.Contains(t)).ToList()
+            : rawTokens;
+        if (effectiveTokens.Count == 0)
+        {
+            effectiveTokens = rawTokens;
+        }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<AnalyzedQueryToken>(Math.Min(effectiveTokens.Count, MaxQueryTokens));
@@ -211,7 +220,7 @@ internal static partial class SearchTextAnalyzer
     /// </summary>
     internal static List<string> GetSqlSearchVariants(AnalyzedQueryToken token)
     {
-        var variants = new List<string>(4) { token.Raw };
+        var variants = new List<string>(5) { token.Raw };
 
         if (token.Stem.Length >= 3 && !variants.Contains(token.Stem, StringComparer.Ordinal))
         {
@@ -231,6 +240,27 @@ internal static partial class SearchTextAnalyzer
             if (!variants.Contains(withIe, StringComparer.Ordinal))
             {
                 variants.Add(withIe);
+            }
+        }
+
+        // Expand -f / -fe singulars to -ves plurals (e.g. "scarf" -> "scarves", "knife" -> "knives")
+        if (token.Raw.Length >= 4 && !ContainsDigit(token.Raw))
+        {
+            if (token.Raw.EndsWith("fe", StringComparison.Ordinal))
+            {
+                var withVes = token.Raw[..^2] + "ves";
+                if (!variants.Contains(withVes, StringComparer.Ordinal))
+                {
+                    variants.Add(withVes);
+                }
+            }
+            else if (token.Raw.EndsWith('f') && !token.Raw.EndsWith("ff", StringComparison.Ordinal))
+            {
+                var withVes = token.Raw[..^1] + "ves";
+                if (!variants.Contains(withVes, StringComparer.Ordinal))
+                {
+                    variants.Add(withVes);
+                }
             }
         }
 

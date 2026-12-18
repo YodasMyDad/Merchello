@@ -29,6 +29,7 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
+using Merchello.Extensions;
 using Merchello.Services;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.AspNetCore.Http;
@@ -719,5 +720,203 @@ public class Phase10OrderOpsAndCheckoutTests : IClassFixture<ServiceTestFixture>
         loaded.IsArchived.ShouldBeFalse();
         loaded.IsGift.ShouldBeFalse();
         loaded.CustomerNote.ShouldBeNull();
+    }
+
+    [Fact]
+    public void PolicySanitization_StripsXssPayloadsAndBlocksDangerousPolicyUrls()
+    {
+        var rawHtml =
+            """<script>alert('xss')</script><p onclick="evil()">Safe <a href="javascript:alert(1)">Bad</a> <a href="https://example.com/policy" target="_blank">Good</a></p><img src=x onerror="alert(1)">""";
+
+        var sanitized = CheckoutCssHelper.SanitizePolicyHtml(rawHtml);
+        sanitized.ShouldNotContain("<script", Case.Insensitive);
+        sanitized.ShouldNotContain("onclick", Case.Insensitive);
+        sanitized.ShouldNotContain("onerror", Case.Insensitive);
+        sanitized.ShouldNotContain("javascript:", Case.Insensitive);
+        sanitized.ShouldContain("<p>Safe");
+        sanitized.ShouldContain("https://example.com/policy");
+        sanitized.ShouldContain("rel=\"noopener noreferrer\"");
+
+        CheckoutCssHelper.SanitizePolicyUrl("/refund-policy").ShouldBe("/refund-policy");
+        CheckoutCssHelper.SanitizePolicyUrl("https://store.example.com/returns").ShouldBe("https://store.example.com/returns");
+        CheckoutCssHelper.SanitizePolicyUrl("javascript:alert(1)").ShouldBeNull();
+        CheckoutCssHelper.SanitizePolicyUrl("//evil.example/phish").ShouldBeNull();
+        CheckoutCssHelper.SanitizePolicyUrl("/\\evil.example").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task PartialShipmentEditing_BlocksReadyForPickupTracksPickedUpAndRejectsTaxRemoval()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var warehouse = dataBuilder.CreateWarehouse("Pickup WH", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Local Pickup", warehouse, fixedCost: 0m);
+
+        // 1. ReadyForPickup blocks editing
+        var readyInvoice = dataBuilder.CreateInvoice(total: 50m);
+        readyInvoice.InvoiceNumber = "INV-RFP-1";
+        var readyOrder = dataBuilder.CreateOrder(readyInvoice, warehouse, shippingOption, OrderStatus.ReadyToFulfill);
+        var readyItem = dataBuilder.CreateLineItem(readyOrder, name: "Mug", quantity: 2, amount: 25m);
+        var readyShipment = dataBuilder.CreateShipment(readyOrder, warehouse);
+        readyShipment.Status = ShipmentStatus.ReadyForPickup;
+        readyShipment.LineItems = [new LineItem { Id = readyItem.Id, OrderId = readyOrder.Id, Quantity = 2, Name = "Mug" }];
+
+        // 2. PickedUp counts as shipped quantity and blocks reducing below picked-up quantity + blocks ShouldRemoveTax
+        var pickedInvoice = dataBuilder.CreateInvoice(total: 100m);
+        pickedInvoice.InvoiceNumber = "INV-PKD-1";
+        var pickedOrder = dataBuilder.CreateOrder(pickedInvoice, warehouse, shippingOption, OrderStatus.PartiallyShipped);
+        var pickedItem = dataBuilder.CreateLineItem(pickedOrder, name: "Bottle", quantity: 4, amount: 25m);
+        var pickedShipment = dataBuilder.CreateShipment(pickedOrder, warehouse);
+        pickedShipment.Status = ShipmentStatus.PickedUp;
+        pickedShipment.LineItems = [new LineItem { Id = pickedItem.Id, OrderId = pickedOrder.Id, Quantity = 2, Name = "Bottle" }];
+
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var readyForEdit = await _invoiceEditService.GetInvoiceForEditAsync(readyInvoice.Id);
+        readyForEdit.ShouldNotBeNull();
+        readyForEdit.CanEdit.ShouldBeFalse();
+
+        var pickedForEdit = await _invoiceEditService.GetInvoiceForEditAsync(pickedInvoice.Id);
+        pickedForEdit.ShouldNotBeNull();
+        pickedForEdit.CanEdit.ShouldBeTrue();
+        var editableItem = pickedForEdit.Orders.Single().LineItems.Single(li => li.Id == pickedItem.Id);
+        editableItem.ShippedQuantity.ShouldBe(2);
+        editableItem.MinQuantity.ShouldBe(2);
+
+        // Reducing below picked-up quantity fails
+        var belowPickedUp = await _invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
+        {
+            InvoiceId = pickedInvoice.Id,
+            Request = new EditInvoiceDto
+            {
+                LineItems = [new EditLineItemDto { Id = pickedItem.Id, Quantity = 1 }]
+            }
+        });
+        belowPickedUp.Success.ShouldBeFalse();
+
+        // Removing tax on a partially shipped invoice fails
+        var removeTaxRes = await _invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
+        {
+            InvoiceId = pickedInvoice.Id,
+            Request = new EditInvoiceDto
+            {
+                ShouldRemoveTax = true
+            }
+        });
+        removeTaxRes.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task DuplicateOrderToDraftAsync_DoesNotCopyLegacyDiscountAmountAndAddsWarning()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer("discdup@example.com", "Sam", "Lee");
+        var warehouse = dataBuilder.CreateWarehouse("Dup WH", "GB");
+        var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, fixedCost: 5m);
+        var invoice = dataBuilder.CreateInvoice(total: 85m, customer: customer);
+        invoice.InvoiceNumber = "INV-DISCDUP-1";
+        invoice.Discount = 20m;
+        var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
+        dataBuilder.CreateLineItem(order, name: "Coat", quantity: 1, amount: 100m);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var dup = await _orderOpsService.DuplicateOrderToDraftAsync(new DuplicateOrderToDraftParameters
+        {
+            InvoiceId = invoice.Id,
+            AuthorName = "Staff"
+        });
+
+        dup.Success.ShouldBeTrue();
+        dup.ResultObject.ShouldNotBeNull();
+        dup.ResultObject.DiscountAmount.ShouldBe(0m);
+        dup.Messages.Any(m => m.Message?.Contains("discount", StringComparison.OrdinalIgnoreCase) == true).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task CheckoutPaymentGuardService_ValidateCheckoutSessionAsync_EnforcesRequiredCompanyAndPhone()
+    {
+        var storeSettingsMock = new Mock<IMerchelloStoreSettingsService>();
+        storeSettingsMock.Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MerchelloStoreRuntimeSettings
+            {
+                Checkout = new CheckoutSettings
+                {
+                    CompanyFieldMode = CheckoutFieldRequirement.Required,
+                    BillingPhoneRequired = true
+                }
+            });
+
+        var guard = new CheckoutPaymentGuardService(
+            Mock.Of<IPaymentService>(),
+            Mock.Of<ICheckoutService>(),
+            Mock.Of<ICheckoutSessionService>(),
+            Mock.Of<ICustomerService>(),
+            Mock.Of<IPostPurchaseUpsellService>(),
+            Mock.Of<IMediaService>(),
+            new MediaUrlGeneratorCollection(() => []),
+            Mock.Of<IMemberManager>(),
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            NullLogger<CheckoutPaymentGuardService>.Instance,
+            storeSettingsService: storeSettingsMock.Object);
+
+        var sessionMissingCompany = new CheckoutSession
+        {
+            BasketId = Guid.NewGuid(),
+            BillingAddress = new Address
+            {
+                Name = "Jane Doe",
+                Email = "jane@example.com",
+                Company = "",
+                AddressOne = "1 High St",
+                TownCity = "London",
+                PostalCode = "SW1A 1AA",
+                CountryCode = "GB",
+                Phone = "07700900123"
+            },
+            ShippingSameAsBilling = true
+        };
+        var companyResult = await guard.ValidateCheckoutSessionAsync(sessionMissingCompany);
+        companyResult.IsValid.ShouldBeFalse();
+        companyResult.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        companyResult.ErrorMessage.ShouldContain("Company", Case.Insensitive);
+
+        sessionMissingCompany.BillingAddress.Company = "Acme Ltd";
+        sessionMissingCompany.BillingAddress.Phone = "";
+        var phoneResult = await guard.ValidateCheckoutSessionAsync(sessionMissingCompany);
+        phoneResult.IsValid.ShouldBeFalse();
+        phoneResult.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+        phoneResult.ErrorMessage.ShouldContain("phone", Case.Insensitive);
+
+        sessionMissingCompany.BillingAddress.Phone = "07700900123";
+        var validResult = await guard.ValidateCheckoutSessionAsync(sessionMissingCompany);
+        validResult.IsValid.ShouldBeTrue();
+        validResult.ErrorMessage.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task DsarExport_IncludesBasketOrderNotesAndGiftFields()
+    {
+        var dataBuilder = _fixture.CreateDataBuilder();
+        var customer = dataBuilder.CreateCustomer("dsar-notes@example.com", "Taylor", "Jones");
+        var basket = dataBuilder.CreateBasket(customerId: customer.Id);
+        basket.CustomerNote = "Please call before dispatch";
+        basket.DeliveryInstructions = "Leave in parcel box";
+        basket.IsGift = true;
+        basket.GiftMessage = "Enjoy your gift!";
+        _fixture.DbContext.Baskets.Add(basket);
+        await dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var export = await _customerPrivacyService.ExportCustomerDataAsync(new ExportCustomerDataParameters
+        {
+            CustomerId = customer.Id
+        });
+        export.Success.ShouldBeTrue();
+        var exportedBasket = export.ResultObject!.BasketsAndAbandonedCheckouts.ActiveBaskets.Single(b => b.Id == basket.Id);
+        exportedBasket.CustomerNote.ShouldBe("Please call before dispatch");
+        exportedBasket.DeliveryInstructions.ShouldBe("Leave in parcel box");
+        exportedBasket.IsGift.ShouldBeTrue();
+        exportedBasket.GiftMessage.ShouldBe("Enjoy your gift!");
     }
 }

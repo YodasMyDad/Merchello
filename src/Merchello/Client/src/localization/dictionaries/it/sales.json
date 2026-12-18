@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Conferma ritiro in negozio",
     "collectedByPlaceholder": "Nome del cliente o di chi ritira (facoltativo)",
     "localPickupHeading": "Click & Collect (Ritiro in negozio)",
-    "markAsReadyForPickupImmediately": "Contrassegna subito come pronto per il ritiro (avvisa il cliente)"
+    "markAsReadyForPickupImmediately": "Contrassegna subito come pronto per il ritiro (avvisa il cliente)",
+    "activeFiltersRegion": "Filtri attivi",
+    "allPickupItemsAssigned": "Tutti gli articoli assegnati ai ritiri",
+    "allPickupItemsAssignedDescription": "Tutti gli articoli sono in preparazione per il ritiro in negozio. Contrassegna i ritiri come pronti o ritirati per completare l'evasione.",
+    "allPickupItemsFulfilledDescription": "Tutti gli articoli di questo ordine sono stati preparati o ritirati.",
+    "bulkFailuresHeadline": "%0%: impossibile aggiornare %1% ordini",
+    "itemsForPickupHeading": "Articoli per il ritiro",
+    "itemsToPrepareCount": "%0% da preparare",
+    "markReadyForPickupConfirm": "Confermare che questo ordine è imballato e pronto in negozio? Il cliente riceverà una notifica che l'ordine è pronto per il ritiro.",
+    "markReadyForPickupHeadline": "Segna come pronto per il ritiro",
+    "minShippedQuantityHelper": "Min %0% (spediti)",
+    "noPickupsCreatePrompt": "Prepara un ritiro per imballare gli articoli e avvisare il cliente quando sono pronti per il ritiro.",
+    "noPickupsPreparedYet": "Nessun ritiro ancora preparato",
+    "order": "Ordine",
+    "orderLockedItemTooltip": "Questo ordine è già stato evaso e bloccato",
+    "pickedUpBy": "Ritirato da %0%",
+    "pickupLocationHeading": "Punto di ritiro",
+    "preparePickup": "Prepara ritiro",
+    "preparePickupCountPlural": "Prepara %0% ritiri (%1%)",
+    "preparePickupCountSingular": "Prepara %0% ritiro (%1%)",
+    "shippedDiscountLockedTooltip": "Gli sconti non possono essere modificati dopo che gli articoli sono stati spediti"
   },
   "merchelloDraftOrders": {
     "headline": "Bozze ordini e preventivi",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Totale riga",
     "estimatedSubtotal": "Subtotale stimato (IVA escl.)",
     "taxCalculatedOnSaveHint": "Imposte e totali finali vengono calcolati al salvataggio.",
-    "viewConvertedOrder": "Visualizza ordine convertito"
+    "viewConvertedOrder": "Visualizza ordine convertito",
+    "draftOrder": "Ordine in bozza"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Giornaliera",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Fine prova",
     "cancelReasonLabel": "Motivo annullamento (facoltativo)",
     "cancelReasonPlaceholder": "Motivo annullamento facoltativo...",
-    "estArr": "ARR stimato"
+    "estArr": "ARR stimato",
+    "subscription": "Abbonamento"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fattura contrassegnata come pagata con avvisi",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Impossibile caricare i magazzini.",
     "unnamedWarehouse": "Magazzino senza nome",
     "notRestockableDamaged": "Non riassortibile (Danneggiato/Difettoso)",
-    "notRestockableUnshipped": "Non spedito"
+    "notRestockableUnshipped": "Non spedito",
+    "return": "Reso"
   }
 }

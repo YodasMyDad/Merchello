@@ -8,9 +8,11 @@ import { resetActiveStoreCache } from "@stores/services/active-store.store.js";
 import "@products/components/product-url-history-panel.element.js";
 import "@products/components/product-seo-view.element.js";
 import "@products/components/product-table.element.js";
+import "@shared/components/warning-popover.element.js";
 import type { MerchelloProductUrlHistoryPanelElement } from "@products/components/product-url-history-panel.element.js";
 import type { MerchelloProductSeoViewElement } from "@products/components/product-seo-view.element.js";
 import type { MerchelloProductTableElement } from "@products/components/product-table.element.js";
+import type { MerchelloWarningPopoverElement } from "@shared/components/warning-popover.element.js";
 import type { ProductListItemDto } from "@products/types/product.types.js";
 import type { ProductUrlHistoryItemDto, UrlRedirectDto } from "@products/types/product-seo.types.js";
 
@@ -259,5 +261,82 @@ describe("Phase 12: Product SEO UI (URL Change History, Explicit Redirects & Vir
     const match = "edit/products/a1b2c3d4-1234-5678-90ab-cdef12345678/tab/seo".match(regex);
     expect(match).not.toBeNull();
     expect(match?.[1]).toBe("a1b2c3d4-1234-5678-90ab-cdef12345678");
+  });
+
+  it("product-url-history-panel fetches once on mount and uses .table-container", async () => {
+    const getHistory = vi.spyOn(MerchelloApi, "getProductUrlHistory").mockResolvedValue({ data: [makeHistoryItem()] });
+    const queryRedirects = vi.spyOn(MerchelloApi, "queryUrlRedirects").mockResolvedValue({
+      data: { items: [], pageIndex: 1, totalPages: 0, totalItems: 0, hasPreviousPage: false, hasNextPage: false },
+    });
+
+    const el = document.createElement("merchello-product-url-history-panel") as MerchelloProductUrlHistoryPanelElement;
+    el.productRootId = "root-1";
+    el.canWrite = true;
+    document.body.appendChild(el);
+    await settle(el);
+
+    expect(getHistory).toHaveBeenCalledTimes(1);
+    expect(queryRedirects).toHaveBeenCalledTimes(1);
+    expect(el.shadowRoot?.querySelector(".table-container")).not.toBeNull();
+  });
+
+  it("product-seo-view renders sitemap error banner with Retry and supports relative sitemap URL button", async () => {
+    const getSummary = vi
+      .spyOn(MerchelloApi, "getProductSitemapSummary")
+      .mockResolvedValueOnce({ error: new Error("Sitemap service unavailable") })
+      .mockResolvedValueOnce({
+        data: {
+          sitemapUrl: "/sitemap-products.xml",
+          storePathPrefix: "",
+          indexedProductCount: 5,
+          totalUrlCount: 5,
+          excludedDraftOrArchivedCount: 0,
+          excludedNoIndexCount: 0,
+          excludedScheduledCount: 0,
+          excludedMissingUrlCount: 0,
+          pageCount: 1,
+          maxUrlsPerSitemap: 50000,
+          isIndexPaginated: false,
+          lastModifiedUtc: new Date().toISOString(),
+        },
+      });
+    vi.spyOn(MerchelloApi, "queryProductUrlHistory").mockResolvedValue({
+      data: { items: [], pageIndex: 1, totalPages: 0, totalItems: 0, hasPreviousPage: false, hasNextPage: false },
+    });
+    vi.spyOn(MerchelloApi, "queryUrlRedirects").mockResolvedValue({
+      data: { items: [], pageIndex: 1, totalPages: 0, totalItems: 0, hasPreviousPage: false, hasNextPage: false },
+    });
+
+    const el = document.createElement("merchello-product-seo-view") as MerchelloProductSeoViewElement;
+    document.body.appendChild(el);
+    await settle(el);
+
+    expect(el.shadowRoot?.textContent).toContain("Sitemap service unavailable");
+    const retryBtn = el.shadowRoot?.querySelector('uui-button[label="Retry"]') as HTMLElement | null;
+    expect(retryBtn).not.toBeNull();
+    retryBtn!.click();
+    await settle(el);
+
+    expect(getSummary).toHaveBeenCalledTimes(2);
+    const openBtn = el.shadowRoot?.querySelector('uui-button[label="Open XML"]') as HTMLElement | null;
+    expect(openBtn?.getAttribute("href")).toBe("/sitemap-products.xml");
+  });
+
+  it("warning-popover opens on keyboard focus with aria-describedby and fixed viewport placement", async () => {
+    const popover = document.createElement("merchello-warning-popover") as MerchelloWarningPopoverElement;
+    popover.warnings = [{ type: "warning", message: "1 product URL change awaiting review" }];
+    document.body.appendChild(popover);
+    await settle(popover);
+
+    const trigger = popover.shadowRoot?.querySelector("button.warning-trigger") as HTMLButtonElement | null;
+    expect(trigger).not.toBeNull();
+    trigger!.dispatchEvent(new FocusEvent("focus"));
+    await settle(popover);
+
+    const tooltip = popover.shadowRoot?.querySelector('[role="tooltip"]') as HTMLElement | null;
+    expect(tooltip).not.toBeNull();
+    expect(tooltip!.id).toBeTruthy();
+    expect(trigger!.getAttribute("aria-describedby")).toBe(tooltip!.id);
+    expect(tooltip!.classList.contains("placement-below") || tooltip!.classList.contains("placement-above")).toBe(true);
   });
 });

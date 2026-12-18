@@ -1,4 +1,5 @@
 using Merchello.Core.Customers.Dtos;
+using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Shared.Models;
 
@@ -63,4 +64,16 @@ public interface ICustomerProfileService
         Guid segmentId,
         Stream outputStream,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Streams a formula-safe UTF-8 BOM CSV export of all matching customers for a pre-loaded segment,
+    /// avoiding duplicate segment lookup queries when the caller has already verified existence.
+    /// </summary>
+    async Task WriteSegmentCsvExportAsync(
+        CustomerSegment segment,
+        Stream outputStream,
+        CancellationToken ct = default)
+    {
+        await WriteSegmentCsvExportAsync(segment.Id, outputStream, ct);
+    }
 }

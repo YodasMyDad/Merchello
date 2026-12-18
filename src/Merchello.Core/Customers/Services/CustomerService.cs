@@ -29,6 +29,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,7 +74,9 @@ public class CustomerService(
 
     private sealed record CustomerListMetrics(
         int OrderCount,
+        int ConvertibleOrderCount,
         decimal TotalSpend,
+        int CurrencyDecimalPlaces,
         DateTime? LastOrderDate,
         string? CountryCode,
         string? Country,
@@ -82,10 +85,9 @@ public class CustomerService(
 
     private sealed record RawCustomerInvoiceMetricRow(
         Guid CustomerId,
-        decimal Amount,
+        decimal NetAmount,
         DateTime DateCreated,
-        string? StoreCurrencyCode,
-        string? CurrencyCode,
+        string SpendCurrency,
         string? BillingCountryCode,
         string? BillingCountry,
         string? BillingTownCity,
@@ -2128,6 +2130,175 @@ public class CustomerService(
         };
     }
 
+    /// <inheritdoc />
+    public async Task<List<Guid>> GetFilteredCustomerIdsAsync(
+        CustomerQueryParameters parameters,
+        int maxResults = 100_000,
+        CancellationToken ct = default)
+    {
+        var cap = Math.Max(1, maxResults);
+
+        HashSet<Guid>? segmentAllowedIds = null;
+        if (parameters.SegmentId.HasValue && parameters.SegmentId.Value != Guid.Empty)
+        {
+            var segmentService = serviceProvider?.GetService<ICustomerSegmentService>();
+            if (segmentService != null)
+            {
+                var ids = await segmentService.GetAllMatchingCustomerIdsAsync(parameters.SegmentId.Value, ct);
+                segmentAllowedIds = ids.ToHashSet();
+                if (segmentAllowedIds.Count == 0)
+                {
+                    return [];
+                }
+            }
+        }
+
+        var sortBy = (parameters.SortBy ?? "dateCreated").Trim().ToLowerInvariant();
+        var sortAsc = string.Equals(parameters.SortDir, "asc", StringComparison.OrdinalIgnoreCase);
+        var hasTagFilter = !string.IsNullOrWhiteSpace(parameters.Tag);
+        var hasCountryFilter = !string.IsNullOrWhiteSpace(parameters.CountryCode);
+        var needsMetricSort = sortBy is "orders" or "totalspend" or "lastorderdate";
+        var needsFullCandidatePass =
+            hasTagFilter ||
+            hasCountryFilter ||
+            needsMetricSort ||
+            (segmentAllowedIds is { Count: > SqlInClauseChunkSize }) ||
+            (parameters.ExcludeIds is { Count: > SqlInClauseChunkSize });
+
+        if (!needsFullCandidatePass)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var sqlIds = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var query = BuildFilteredCustomerQuery(db, parameters, segmentAllowedIds);
+                var ordered = ApplyCustomerColumnSort(query, sortBy, sortAsc);
+                return await ordered
+                    .Take(cap)
+                    .Select(c => c.Id)
+                    .ToListAsync(ct);
+            });
+            scope.Complete();
+            return sqlIds;
+        }
+
+        List<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> candidates;
+        List<RawCustomerInvoiceMetricRow> candidateInvoiceRows = [];
+        List<RawCustomerAddressLocationRow> candidateAddressRows = [];
+
+        using (var candidateScope = efCoreScopeProvider.CreateScope())
+        {
+            (candidates, candidateInvoiceRows, candidateAddressRows) = await candidateScope.ExecuteWithContextAsync(async db =>
+            {
+                var query = BuildFilteredCustomerQuery(
+                    db,
+                    parameters,
+                    segmentAllowedIds is { Count: <= SqlInClauseChunkSize } ? segmentAllowedIds : null,
+                    applyExcludeIdsInSql: parameters.ExcludeIds is { Count: <= SqlInClauseChunkSize });
+
+                var projected = await query
+                    .Select(c => new
+                    {
+                        c.Id,
+                        c.Email,
+                        c.FirstName,
+                        c.LastName,
+                        c.DateCreated,
+                        c.TagsJson
+                    })
+                    .ToListAsync(ct);
+
+                IEnumerable<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> filtered =
+                    projected.Select(c => (c.Id, c.Email, c.FirstName, c.LastName, c.DateCreated, c.TagsJson));
+
+                if (segmentAllowedIds is { Count: > SqlInClauseChunkSize })
+                {
+                    filtered = filtered.Where(c => segmentAllowedIds.Contains(c.Id));
+                }
+
+                if (parameters.ExcludeIds is { Count: > SqlInClauseChunkSize })
+                {
+                    var excludeSet = parameters.ExcludeIds;
+                    filtered = filtered.Where(c => !excludeSet.Contains(c.Id));
+                }
+
+                if (hasTagFilter)
+                {
+                    var tagTarget = parameters.Tag!.Trim();
+                    filtered = filtered.Where(c =>
+                        ParseCustomerTags(c.TagsJson).Contains(tagTarget, StringComparer.OrdinalIgnoreCase));
+                }
+
+                var candidateList = filtered.ToList();
+                if (candidateList.Count == 0)
+                {
+                    return (candidateList, new List<RawCustomerInvoiceMetricRow>(), new List<RawCustomerAddressLocationRow>());
+                }
+
+                var candidateIds = candidateList.Select(c => c.Id).ToList();
+                var inv = (hasCountryFilter || needsMetricSort)
+                    ? await LoadRawInvoiceMetricRowsAsync(db, candidateIds, ct)
+                    : [];
+                var addr = hasCountryFilter
+                    ? await LoadRawAddressLocationRowsAsync(db, candidateIds, ct)
+                    : [];
+
+                return (candidateList, inv, addr);
+            });
+            candidateScope.Complete();
+        }
+
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        Dictionary<Guid, CustomerListMetrics> candidateMetrics = (hasCountryFilter || needsMetricSort)
+            ? await BuildCustomerMetricsMapAsync(
+                candidates.Select(c => c.Id).ToList(),
+                candidateInvoiceRows,
+                candidateAddressRows,
+                ct)
+            : [];
+
+        IEnumerable<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> working = candidates;
+
+        if (hasCountryFilter)
+        {
+            var countryTarget = parameters.CountryCode!.Trim();
+            working = working.Where(c =>
+                candidateMetrics.TryGetValue(c.Id, out var m) &&
+                (string.Equals(m.CountryCode, countryTarget, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(m.Country, countryTarget, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var sortedCandidates = sortBy switch
+        {
+            "name" => sortAsc
+                ? working.OrderBy(c => $"{c.FirstName} {c.LastName}".Trim(), StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Email, StringComparer.OrdinalIgnoreCase)
+                : working.OrderByDescending(c => $"{c.FirstName} {c.LastName}".Trim(), StringComparer.OrdinalIgnoreCase).ThenByDescending(c => c.Email, StringComparer.OrdinalIgnoreCase),
+            "email" => sortAsc
+                ? working.OrderBy(c => c.Email, StringComparer.OrdinalIgnoreCase)
+                : working.OrderByDescending(c => c.Email, StringComparer.OrdinalIgnoreCase),
+            "orders" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.OrderCount : 0).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.OrderCount : 0).ThenByDescending(c => c.DateCreated),
+            "totalspend" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.TotalSpend : 0m).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.TotalSpend : 0m).ThenByDescending(c => c.DateCreated),
+            "lastorderdate" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.LastOrderDate ?? DateTime.MaxValue : DateTime.MaxValue).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.LastOrderDate ?? DateTime.MinValue : DateTime.MinValue).ThenByDescending(c => c.DateCreated),
+            _ => sortAsc
+                ? working.OrderBy(c => c.DateCreated).ThenBy(c => c.Id)
+                : working.OrderByDescending(c => c.DateCreated).ThenByDescending(c => c.Id)
+        };
+
+        return sortedCandidates
+            .Take(cap)
+            .Select(c => c.Id)
+            .ToList();
+    }
+
     private IQueryable<Customer> BuildFilteredCustomerQuery(
         MerchelloDbContext db,
         CustomerQueryParameters parameters,
@@ -2232,25 +2403,64 @@ public class CustomerService(
         foreach (var chunk in customerIds.Distinct().Chunk(SqlInClauseChunkSize))
         {
             var chunkIds = chunk.ToList();
-            var batch = await db.Invoices
+            var rawInvoices = await db.Invoices
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                .Select(i => new RawCustomerInvoiceMetricRow(
+                .Select(i => new
+                {
+                    i.Id,
                     i.CustomerId,
-                    i.TotalInStoreCurrency ?? i.Total,
+                    i.Total,
+                    i.TotalInStoreCurrency,
                     i.DateCreated,
                     i.StoreCurrencyCode,
                     i.CurrencyCode,
-                    i.BillingAddress.CountryCode,
-                    i.BillingAddress.Country,
-                    i.BillingAddress.TownCity,
-                    i.ShippingAddress.CountryCode,
-                    i.ShippingAddress.Country,
-                    i.ShippingAddress.TownCity))
+                    BillingCountryCode = i.BillingAddress.CountryCode,
+                    BillingCountry = i.BillingAddress.Country,
+                    BillingTownCity = i.BillingAddress.TownCity,
+                    ShippingCountryCode = i.ShippingAddress.CountryCode,
+                    ShippingCountry = i.ShippingAddress.Country,
+                    ShippingTownCity = i.ShippingAddress.TownCity
+                })
                 .ToListAsync(ct);
 
-            rows.AddRange(batch);
+            if (rawInvoices.Count == 0)
+            {
+                continue;
+            }
+
+            var refundsByInvoice = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(
+                db,
+                rawInvoices.Select(i => i.Id).ToList(),
+                ct);
+
+            foreach (var inv in rawInvoices)
+            {
+                refundsByInvoice.TryGetValue(inv.Id, out var refunds);
+                var netAmount = CustomerSpendMathHelper.ComputeNetInvoiceSpend(
+                    inv.Total,
+                    inv.TotalInStoreCurrency,
+                    inv.StoreCurrencyCode,
+                    inv.CurrencyCode,
+                    refunds);
+                var spendCurrency = CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                    inv.TotalInStoreCurrency.HasValue,
+                    inv.StoreCurrencyCode,
+                    inv.CurrencyCode);
+
+                rows.Add(new RawCustomerInvoiceMetricRow(
+                    inv.CustomerId,
+                    netAmount,
+                    inv.DateCreated,
+                    spendCurrency,
+                    inv.BillingCountryCode,
+                    inv.BillingCountry,
+                    inv.BillingTownCity,
+                    inv.ShippingCountryCode,
+                    inv.ShippingCountry,
+                    inv.ShippingTownCity));
+            }
         }
 
         return rows;
@@ -2314,26 +2524,31 @@ public class CustomerService(
 
         storeCurrencyCode ??= merchelloSettings?.Value.StoreCurrencyCode?.Trim().ToUpperInvariant();
 
-        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
         var distinctCurrencies = invoiceRows
-            .Select(r => !string.IsNullOrWhiteSpace(r.StoreCurrencyCode)
-                ? r.StoreCurrencyCode.Trim().ToUpperInvariant()
-                : (r.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty))
+            .Select(r => r.SpendCurrency)
             .Where(c => !string.IsNullOrEmpty(c))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         var targetCurrency = storeCurrencyCode ?? distinctCurrencies.FirstOrDefault();
-        var needsConversion = !isConcreteStoreScope &&
-            !string.IsNullOrEmpty(targetCurrency) &&
-            distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
+        var currencyService = serviceProvider?.GetService<ICurrencyService>();
+        var decimalPlaces = !string.IsNullOrEmpty(targetCurrency) && currencyService != null
+            ? currencyService.GetDecimalPlaces(targetCurrency)
+            : 2;
+
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
+        var needsConversion = !string.IsNullOrEmpty(targetCurrency) &&
+            (distinctCurrencies.Count > 1 ||
+             (!isConcreteStoreScope && distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase))));
 
         Dictionary<string, decimal?> conversionRates = new(StringComparer.OrdinalIgnoreCase);
+        var hasExchangeRateCache = false;
         if (needsConversion)
         {
             var exchangeRateCache = serviceProvider?.GetService<IExchangeRateCache>();
             if (exchangeRateCache != null)
             {
+                hasExchangeRateCache = true;
                 foreach (var currency in distinctCurrencies)
                 {
                     if (string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
@@ -2365,6 +2580,7 @@ public class CustomerService(
             bestAddressByCustomer.TryGetValue(id, out var addr);
 
             var orderCount = custInvoices?.Count ?? 0;
+            var convertibleOrderCount = 0;
             decimal totalSpend = 0m;
             DateTime? lastOrderDate = null;
             string? countryCode = null;
@@ -2375,19 +2591,20 @@ public class CustomerService(
             {
                 foreach (var inv in custInvoices)
                 {
-                    var cur = !string.IsNullOrWhiteSpace(inv.StoreCurrencyCode)
-                        ? inv.StoreCurrencyCode.Trim().ToUpperInvariant()
-                        : (inv.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty);
+                    var cur = inv.SpendCurrency;
 
                     if (!needsConversion ||
+                        !hasExchangeRateCache ||
                         string.IsNullOrEmpty(cur) ||
                         string.Equals(cur, targetCurrency, StringComparison.OrdinalIgnoreCase))
                     {
-                        totalSpend += inv.Amount;
+                        totalSpend += inv.NetAmount;
+                        convertibleOrderCount++;
                     }
                     else if (conversionRates.TryGetValue(cur, out var rate) && rate.HasValue)
                     {
-                        totalSpend += inv.Amount * rate.Value;
+                        totalSpend += inv.NetAmount * rate.Value;
+                        convertibleOrderCount++;
                     }
                 }
 
@@ -2413,7 +2630,9 @@ public class CustomerService(
 
             result[id] = new CustomerListMetrics(
                 orderCount,
-                Math.Round(totalSpend, 2, MidpointRounding.AwayFromZero),
+                convertibleOrderCount,
+                Math.Round(totalSpend, decimalPlaces, MidpointRounding.AwayFromZero),
+                decimalPlaces,
                 lastOrderDate,
                 countryCode,
                 country,
@@ -2835,8 +3054,10 @@ public class CustomerService(
     private static CustomerListItemDto MapToCustomerListItemDto(Customer customer, CustomerListMetrics? metrics)
     {
         var orderCount = metrics?.OrderCount ?? 0;
+        var aovDenominator = metrics?.ConvertibleOrderCount ?? orderCount;
         var totalSpend = metrics?.TotalSpend ?? 0m;
-        var aov = orderCount > 0 ? Math.Round(totalSpend / orderCount, 2, MidpointRounding.AwayFromZero) : 0m;
+        var decimalPlaces = metrics?.CurrencyDecimalPlaces ?? 2;
+        var aov = aovDenominator > 0 ? Math.Round(totalSpend / aovDenominator, decimalPlaces, MidpointRounding.AwayFromZero) : 0m;
 
         return new CustomerListItemDto
         {

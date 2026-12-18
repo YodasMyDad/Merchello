@@ -282,6 +282,81 @@ internal static class SearchBundleAvailabilityHelper
         return EvaluateInStock(root.IsDigitalProduct, hasNoWarehouses, inStockWarehouseIds, allowedWarehouseIds);
     }
 
+    internal readonly record struct ProjectedVariantWarehouse(Guid WarehouseId, bool TrackStock, int Stock, int ReservedStock);
+
+    internal readonly record struct ProjectedVariantAvailability(
+        Guid VariantId,
+        bool AvailableForPurchase,
+        bool CanPurchase,
+        bool IsBundle,
+        BundleFulfilmentMode BundleFulfilmentMode,
+        IReadOnlyList<ProjectedVariantWarehouse> Warehouses);
+
+    internal static bool IsProjectedRootInStock(
+        bool isDigitalProduct,
+        IReadOnlyCollection<Guid> rootWarehouseIds,
+        IReadOnlyCollection<ProjectedVariantAvailability> variants,
+        HashSet<Guid>? allowedWarehouseIds,
+        IReadOnlyDictionary<Guid, HashSet<Guid>> explodedBundleInStockWarehouses)
+    {
+        if (isDigitalProduct)
+        {
+            return true;
+        }
+
+        var hasNoWarehousesUnrestrictedInStock = false;
+        var inStockWarehouseIds = new HashSet<Guid>();
+
+        foreach (var variant in variants)
+        {
+            if (!variant.AvailableForPurchase || !variant.CanPurchase)
+            {
+                continue;
+            }
+
+            if (variant.IsBundle && variant.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+            {
+                if (explodedBundleInStockWarehouses.TryGetValue(variant.VariantId, out var bundleWhIds))
+                {
+                    if (bundleWhIds.Contains(DigitalOnlyBundleSentinel))
+                    {
+                        hasNoWarehousesUnrestrictedInStock = true;
+                    }
+
+                    inStockWarehouseIds.UnionWith(bundleWhIds);
+                }
+
+                continue;
+            }
+
+            if (variant.Warehouses.Count == 0 && rootWarehouseIds.Count == 0)
+            {
+                hasNoWarehousesUnrestrictedInStock = true;
+                continue;
+            }
+
+            var seenWarehouseIds = new HashSet<Guid>();
+            foreach (var pw in variant.Warehouses)
+            {
+                seenWarehouseIds.Add(pw.WarehouseId);
+                if (!pw.TrackStock || pw.Stock - pw.ReservedStock > 0)
+                {
+                    inStockWarehouseIds.Add(pw.WarehouseId);
+                }
+            }
+
+            foreach (var rootWarehouseId in rootWarehouseIds)
+            {
+                if (!seenWarehouseIds.Contains(rootWarehouseId))
+                {
+                    inStockWarehouseIds.Add(rootWarehouseId);
+                }
+            }
+        }
+
+        return EvaluateInStock(isDigitalProduct, hasNoWarehousesUnrestrictedInStock, inStockWarehouseIds, allowedWarehouseIds);
+    }
+
     private static Dictionary<Guid, long> ExpandBundleLeavesMemoized(
         Guid currentId,
         Dictionary<Guid, List<ProductBundleComponent>> componentsByBundle,

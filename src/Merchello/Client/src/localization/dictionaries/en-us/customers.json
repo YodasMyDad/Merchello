@@ -28,6 +28,9 @@
     "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe",
     "addressRequiredFieldsNoPostalError": "Name, street address, city, and country are required.",
     "basketTotal": "Cart total",
-    "cancelledOrdersCount": "%0% canceled"
+    "cancelledOrdersCount": "%0% canceled",
+    "ordersHeadlineWithCancelled": "Orders (%0%, %1% canceled)",
+    "pendingOptInCancelledHeadline": "Pending opt-in canceled",
+    "pendingOptInCancelledMessage": "The pending marketing confirmation has been canceled."
   }
 }

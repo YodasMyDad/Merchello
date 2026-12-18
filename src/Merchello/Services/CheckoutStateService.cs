@@ -22,6 +22,8 @@ using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Upsells.Dtos;
 using Merchello.Core.Upsells.Models;
 using Merchello.Core.Upsells.Services.Interfaces;
+using Merchello.Routing;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Media;
@@ -59,7 +61,8 @@ public class CheckoutStateService(
     IMediaUrlResolver? mediaUrlResolver = null,
     ICustomerService? customerService = null,
     IGiftCardService? giftCardService = null,
-    IPendingDiscountCodeService? pendingDiscountCodeService = null) : ICheckoutStateService
+    IPendingDiscountCodeService? pendingDiscountCodeService = null,
+    IHttpContextAccessor? httpContextAccessor = null) : ICheckoutStateService
 {
     private readonly CheckoutSettings _checkoutSettings = checkoutSettings.Value;
     private readonly MerchelloSettings _merchelloSettings = merchelloSettings.Value;
@@ -138,8 +141,8 @@ public class CheckoutStateService(
                 ShowOrderNotes = effectiveCheckoutSettings.ShowOrderNotes,
                 ShowDeliveryInstructions = effectiveCheckoutSettings.ShowDeliveryInstructions,
                 ShowGiftOptions = effectiveCheckoutSettings.ShowGiftOptions,
-                RefundPolicyUrl = runtimeSettings.Policies.RefundPolicyUrl,
-                ShippingPolicyUrl = runtimeSettings.Policies.ShippingPolicyUrl,
+                RefundPolicyUrl = ResolvePolicyUrl(runtimeSettings.Policies.RefundPolicyUrl, "refund-policy"),
+                ShippingPolicyUrl = ResolvePolicyUrl(runtimeSettings.Policies.ShippingPolicyUrl, "shipping-policy"),
                 HasRefundPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.RefundPolicyContent),
                 HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent),
                 IsSimpleMode = runtimeSettings.IsSimpleMode,
@@ -435,8 +438,8 @@ public class CheckoutStateService(
             ShowOrderNotes = effectiveCheckoutSettings.ShowOrderNotes,
             ShowDeliveryInstructions = effectiveCheckoutSettings.ShowDeliveryInstructions,
             ShowGiftOptions = effectiveCheckoutSettings.ShowGiftOptions,
-            RefundPolicyUrl = runtimeSettings.Policies.RefundPolicyUrl,
-            ShippingPolicyUrl = runtimeSettings.Policies.ShippingPolicyUrl,
+            RefundPolicyUrl = ResolvePolicyUrl(runtimeSettings.Policies.RefundPolicyUrl, "refund-policy"),
+            ShippingPolicyUrl = ResolvePolicyUrl(runtimeSettings.Policies.ShippingPolicyUrl, "shipping-policy"),
             HasRefundPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.RefundPolicyContent),
             HasShippingPolicyContent = !string.IsNullOrWhiteSpace(runtimeSettings.Policies.ShippingPolicyContent),
             FulfillmentMode = isPickupSession ? "pickup" : "ship",
@@ -444,6 +447,23 @@ public class CheckoutStateService(
             SelectedPickupWarehouseId = isPickupSession ? session.SelectedPickupWarehouseId : null,
             PickupLocations = requiresShipping ? pickupLocations : []
         };
+    }
+
+    private string? ResolvePolicyUrl(string? configuredUrl, string defaultCheckoutSuffix)
+    {
+        if (string.IsNullOrWhiteSpace(configuredUrl))
+        {
+            return configuredUrl;
+        }
+
+        var trimmed = configuredUrl.Trim();
+        var defaultPath = $"/checkout/{defaultCheckoutSuffix}";
+        if (string.Equals(trimmed, defaultPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor?.HttpContext, defaultCheckoutSuffix);
+        }
+
+        return trimmed;
     }
 
     private void PopulatePaymentMethodFeeLabels(

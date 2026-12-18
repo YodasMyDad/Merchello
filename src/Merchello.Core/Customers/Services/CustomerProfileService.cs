@@ -10,11 +10,14 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Providers.SupplierDirect.Csv;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.Locality.Services.Interfaces;
 using Merchello.Core.Localization.Services.Interfaces;
+using Merchello.Core.Notifications.CustomerNotifications;
+using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -22,6 +25,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
 using Microsoft.EntityFrameworkCore;
@@ -47,9 +51,13 @@ public class CustomerProfileService(
     IGiftCardService? giftCardService = null,
     ILocalityCatalog? localityCatalog = null,
     ICatalogLocalizationService? catalogLocalizationService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ICustomerProfileService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IMerchelloNotificationPublisher? notificationPublisher = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    ICurrencyService? currencyService = null) : ICustomerProfileService
 {
     public const int MaxBulkBatchSize = 200;
+    public const int MaxCsvExportRows = 100_000;
     private const int SqlInClauseChunkSize = 500;
     private const int CsvExportPageSize = 200;
 
@@ -67,20 +75,19 @@ public class CustomerProfileService(
         DateTime? firstOrderDate;
         int cancelledOrderCount;
         List<CustomerMarketingConsentEventDto> consentHistory;
-        List<CustomerSavedPaymentMethodDto> savedPaymentMethods;
         List<CustomerGiftCardItemDto> giftCards;
-        decimal totalStoreCreditBalance;
-        decimal totalGiftCardBalance;
+        List<(GiftCardType CardType, decimal CurrentBalance, string? CurrencyCode)> activeBalanceCards;
         List<CustomerSubscriptionSummaryDto> subscriptions;
         List<CustomerAbandonedCheckoutSummaryDto> abandonedCheckouts;
         List<CustomerEmailDeliveryDto> emailDeliveries;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (dateUpdated, anonymizedBy, firstOrderDate, cancelledOrderCount, consentHistory, savedPaymentMethods,
-                giftCards, totalStoreCreditBalance, totalGiftCardBalance, subscriptions, abandonedCheckouts, emailDeliveries) =
+            (dateUpdated, anonymizedBy, firstOrderDate, cancelledOrderCount, consentHistory,
+                giftCards, activeBalanceCards, subscriptions, abandonedCheckouts, emailDeliveries) =
                 await scope.ExecuteWithContextAsync(async db =>
             {
+                var nowUtc = DateTime.UtcNow;
                 var customerMeta = await db.Customers
                     .AsNoTracking()
                     .Where(c => c.Id == customerId)
@@ -128,41 +135,16 @@ public class CustomerProfileService(
                     };
                 }).ToList();
 
-                // Saved payment methods (display metadata only — never vault tokens)
-                var paymentMethods = await db.SavedPaymentMethods
+                // Gift cards & store credit (always masked codes, never raw Code/PIN).
+                // Email fallback ONLY matches unassigned cards (IssuedToCustomerId == null) so another customer's card never leaks.
+                var giftCardQuery = db.GiftCards
                     .AsNoTracking()
-                    .ApplyStoreScope(storeContext, m => m.StoreId)
-                    .Where(m => m.CustomerId == customerId)
-                    .OrderByDescending(m => m.IsDefault)
-                    .ThenByDescending(m => m.DateCreated)
-                    .ToListAsync(ct);
+                    .ApplyStoreScope(storeContext, g => g.StoreId);
 
-                var mappedPaymentMethods = paymentMethods.Select(pm => new CustomerSavedPaymentMethodDto
-                {
-                    Id = pm.Id,
-                    ProviderAlias = pm.ProviderAlias,
-                    MethodType = pm.MethodType,
-                    MethodTypeLabel = FormatSavedPaymentMethodType(pm.MethodType),
-                    CardBrand = pm.CardBrand,
-                    Last4 = pm.Last4,
-                    ExpiryMonth = pm.ExpiryMonth,
-                    ExpiryYear = pm.ExpiryYear,
-                    DisplayLabel = pm.DisplayLabel,
-                    BillingName = pm.BillingName,
-                    BillingEmail = pm.BillingEmail,
-                    IsDefault = pm.IsDefault,
-                    IsVerified = pm.IsVerified,
-                    DateCreated = pm.DateCreated,
-                    DateLastUsed = pm.DateLastUsed
-                }).ToList();
-
-                // Gift cards & store credit (always masked codes, never raw Code/PIN)
-                var giftCardEntities = await db.GiftCards
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, g => g.StoreId)
+                var giftCardEntities = await giftCardQuery
                     .Where(g => g.IssuedToCustomerId == customerId ||
                                 g.PurchasedByCustomerId == customerId ||
-                                (normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
+                                (g.IssuedToCustomerId == null && normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
                     .OrderByDescending(g => g.DateCreated)
                     .Take(100)
                     .ToListAsync(ct);
@@ -197,20 +179,20 @@ public class CustomerProfileService(
                     };
                 }).ToList();
 
-                var ownedActiveCards = giftCardEntities
+                // Load ALL owned active, non-expired cards for accurate balance totals (not truncated to 100).
+                // Filter CurrentBalance > 0m in memory to avoid SQLite decimal comparison issues under MiniProfiler.
+                var rawOwnedActiveBalances = await giftCardQuery
                     .Where(gc => gc.Status == GiftCardStatus.Active &&
-                                 gc.CurrentBalance > 0m &&
+                                 (gc.ExpirationDate == null || gc.ExpirationDate > nowUtc) &&
                                  (gc.IssuedToCustomerId == customerId ||
-                                  (normalizedEmail != null && gc.RecipientEmail != null &&
-                                   string.Equals(gc.RecipientEmail.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase))))
-                    .ToList();
+                                  (gc.IssuedToCustomerId == null && normalizedEmail != null && gc.RecipientEmail != null && gc.RecipientEmail.ToLower() == normalizedEmail)))
+                    .Select(gc => new { gc.CardType, gc.CurrentBalance, gc.CurrencyCode })
+                    .ToListAsync(ct);
 
-                var storeCreditTotal = ownedActiveCards
-                    .Where(gc => gc.CardType == GiftCardType.StoreCredit)
-                    .Sum(gc => gc.CurrentBalance);
-                var giftCardTotal = ownedActiveCards
-                    .Where(gc => gc.CardType != GiftCardType.StoreCredit)
-                    .Sum(gc => gc.CurrentBalance);
+                var ownedActiveBalanceRows = rawOwnedActiveBalances
+                    .Where(gc => gc.CurrentBalance > 0m)
+                    .Select(gc => (gc.CardType, gc.CurrentBalance, (string?)gc.CurrencyCode))
+                    .ToList();
 
                 // Subscriptions
                 var subscriptionEntities = await db.Subscriptions
@@ -247,12 +229,12 @@ public class CustomerProfileService(
                     };
                 }).ToList();
 
-                // Abandoned checkouts
+                // Abandoned checkouts (email fallback only for unassigned guest checkouts)
                 var abandonedEntities = await db.AbandonedCheckouts
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, a => a.StoreId)
                     .Where(a => a.CustomerId == customerId ||
-                                (normalizedEmail != null && a.Email != null && a.Email.ToLower() == normalizedEmail))
+                                (a.CustomerId == null && normalizedEmail != null && a.Email != null && a.Email.ToLower() == normalizedEmail))
                     .OrderByDescending(a => a.LastActivityUtc)
                     .Take(50)
                     .ToListAsync(ct);
@@ -305,7 +287,7 @@ public class CustomerProfileService(
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, d => d.StoreId)
                     .Where(d => d.CustomerId == customerId ||
-                                (normalizedEmail != null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
+                                (d.CustomerId == null && normalizedEmail != null && d.CustomerEmail != null && d.CustomerEmail.ToLower() == normalizedEmail))
                     .Select(d => d.Id)
                     .ToListAsync(ct);
 
@@ -349,13 +331,27 @@ public class CustomerProfileService(
 
                 if (normalizedEmail != null)
                 {
-                    var recipientCandidates = await baseEmailDeliveries
-                        .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower().Contains(normalizedEmail))
+                    // Prioritize index-friendly exact recipient match before scanning multi-recipient rows
+                    var exactRecipientDeliveries = await baseEmailDeliveries
+                        .Where(d => d.EmailRecipients != null && d.EmailRecipients.ToLower() == normalizedEmail)
                         .OrderByDescending(d => d.DateCreated)
-                        .Take(150)
+                        .Take(100)
                         .ToListAsync(ct);
 
-                    foreach (var candidate in recipientCandidates)
+                    foreach (var item in exactRecipientDeliveries)
+                    {
+                        deliveriesById[item.Id] = item;
+                    }
+
+                    var multiRecipientCandidates = await baseEmailDeliveries
+                        .Where(d => d.EmailRecipients != null &&
+                                    (d.EmailRecipients.Contains(",") || d.EmailRecipients.Contains(";")) &&
+                                    d.EmailRecipients.ToLower().Contains(normalizedEmail))
+                        .OrderByDescending(d => d.DateCreated)
+                        .Take(100)
+                        .ToListAsync(ct);
+
+                    foreach (var candidate in multiRecipientCandidates)
                     {
                         if (CustomerPrivacyService.ContainsExactEmailAddress(candidate.EmailRecipients, normalizedEmail))
                         {
@@ -396,10 +392,8 @@ public class CustomerProfileService(
                     firstOrder,
                     cancelledCount,
                     mappedConsent,
-                    mappedPaymentMethods,
                     mappedGiftCards,
-                    storeCreditTotal,
-                    giftCardTotal,
+                    ownedActiveBalanceRows,
                     mappedSubscriptions,
                     mappedAbandoned,
                     mappedEmails);
@@ -407,7 +401,36 @@ public class CustomerProfileService(
             scope.Complete();
         }
 
+        // Convert active store credit & gift card balances to the store reporting currency
+        var (totalStoreCreditBalance, totalGiftCardBalance) = await ComputeConvertedCardBalancesAsync(
+            activeBalanceCards,
+            baseDto.CurrencyCode,
+            ct);
+
         // Resolve cross-service associations outside our EF Core scope to avoid nested scopes on SQLite
+        List<CustomerSavedPaymentMethodDto> savedPaymentMethods = [];
+        if (savedPaymentMethodService != null)
+        {
+            var paymentMethods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(customerId, ct);
+            savedPaymentMethods = paymentMethods.Select(pm => new CustomerSavedPaymentMethodDto
+            {
+                Id = pm.Id,
+                ProviderAlias = pm.ProviderAlias,
+                MethodType = pm.MethodType,
+                MethodTypeLabel = FormatSavedPaymentMethodType(pm.MethodType),
+                CardBrand = pm.CardBrand,
+                Last4 = pm.Last4,
+                ExpiryMonth = pm.ExpiryMonth,
+                ExpiryYear = pm.ExpiryYear,
+                DisplayLabel = pm.DisplayLabel,
+                BillingName = pm.BillingName,
+                BillingEmail = pm.BillingEmail,
+                IsDefault = pm.IsDefault,
+                IsVerified = pm.IsVerified,
+                DateCreated = pm.DateCreated,
+                DateLastUsed = pm.DateLastUsed
+            }).ToList();
+        }
         var addresses = customerAddressService != null
             ? await customerAddressService.GetByCustomerIdAsync(customerId, ct)
             : [];
@@ -542,11 +565,13 @@ public class CustomerProfileService(
                         ShippingCode = i.ShippingAddress.CountryCode,
                         ShippingCountry = i.ShippingAddress.Country
                     })
+                    .Distinct()
                     .ToListAsync(ct);
 
                 var addrCountries = await db.CustomerAddresses
                     .AsNoTracking()
                     .Select(a => new { a.CountryCode, a.Country })
+                    .Distinct()
                     .ToListAsync(ct);
 
                 var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -788,70 +813,125 @@ public class CustomerProfileService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var summary = await scope.ExecuteWriteWithContextAsync(async db =>
+        // Read target customers first so CustomerSavingNotification runs outside our write transaction
+        List<Customer> existingCustomers;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var customers = await db.Customers
-                .Where(c => distinctIds.Contains(c.Id))
-                .ToListAsync(ct);
+            existingCustomers = await readScope.ExecuteWithContextAsync(async db =>
+                await db.Customers
+                    .AsNoTracking()
+                    .Where(c => distinctIds.Contains(c.Id))
+                    .ToListAsync(ct));
+            readScope.Complete();
+        }
 
-            var foundById = customers.ToDictionary(c => c.Id);
-            var succeeded = 0;
-            var skipped = 0;
-            var failed = 0;
-            List<string> errors = [];
-            var now = DateTime.UtcNow;
+        var foundById = existingCustomers.ToDictionary(c => c.Id);
+        var skipped = 0;
+        var failed = 0;
+        List<string> errors = [];
+        Dictionary<Guid, List<string>> approvedTagsByCustomerId = [];
 
-            foreach (var id in distinctIds)
+        foreach (var id in distinctIds)
+        {
+            if (!foundById.TryGetValue(id, out var customer))
             {
-                if (!foundById.TryGetValue(id, out var customer))
+                failed++;
+                errors.Add($"Customer {id} was not found.");
+                continue;
+            }
+
+            if (customer.IsAnonymized)
+            {
+                skipped++;
+                continue;
+            }
+
+            var currentTags = customer.Tags;
+            var updatedTags = currentTags
+                .Where(t => !removeTags.Contains(t))
+                .ToList();
+
+            foreach (var tag in addTags)
+            {
+                if (!updatedTags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                {
+                    updatedTags.Add(tag);
+                }
+            }
+
+            var unchanged = currentTags.Count == updatedTags.Count &&
+                            currentTags.All(t => updatedTags.Contains(t, StringComparer.OrdinalIgnoreCase));
+            if (unchanged)
+            {
+                skipped++;
+                continue;
+            }
+
+            customer.SetTags(updatedTags);
+
+            if (notificationPublisher != null)
+            {
+                var savingNotification = new CustomerSavingNotification(customer);
+                if (await notificationPublisher.PublishCancelableAsync(savingNotification, ct))
                 {
                     failed++;
-                    errors.Add($"Customer {id} was not found.");
+                    errors.Add(savingNotification.CancelReason ?? $"Tag update cancelled for customer {customer.Email}.");
                     continue;
                 }
+            }
 
-                if (customer.IsAnonymized)
+            approvedTagsByCustomerId[id] = customer.Tags;
+        }
+
+        List<Customer> savedCustomers = [];
+        if (approvedTagsByCustomerId.Count > 0)
+        {
+            var approvedIds = approvedTagsByCustomerId.Keys.ToList();
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                savedCustomers = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    skipped++;
-                    continue;
-                }
+                    var toUpdate = await db.Customers
+                        .Where(c => approvedIds.Contains(c.Id) && !c.IsAnonymized)
+                        .ToListAsync(ct);
 
-                var currentTags = customer.Tags;
-                var updatedTags = currentTags
-                    .Where(t => !removeTags.Contains(t))
-                    .ToList();
-
-                foreach (var tag in addTags)
-                {
-                    if (!updatedTags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                    var now = DateTime.UtcNow;
+                    foreach (var customer in toUpdate)
                     {
-                        updatedTags.Add(tag);
+                        if (approvedTagsByCustomerId.TryGetValue(customer.Id, out var finalTags))
+                        {
+                            customer.SetTags(finalTags);
+                            customer.DateUpdated = now;
+                        }
                     }
+
+                    if (toUpdate.Count > 0)
+                    {
+                        await db.SaveChangesAsync(ct);
+                    }
+
+                    return toUpdate;
+                }, ct);
+                scope.Complete();
+            }
+
+            if (notificationPublisher != null)
+            {
+                foreach (var saved in savedCustomers)
+                {
+                    await notificationPublisher.PublishAsync(new CustomerSavedNotification(saved), CancellationToken.None);
                 }
-
-                customer.SetTags(updatedTags);
-                customer.DateUpdated = now;
-                succeeded++;
             }
+        }
 
-            if (succeeded > 0)
-            {
-                await db.SaveChangesAsync(ct);
-            }
-
-            return new BulkCustomerActionResultDto
-            {
-                TotalRequested = distinctIds.Count,
-                SucceededCount = succeeded,
-                SkippedCount = skipped,
-                FailedCount = failed,
-                Errors = errors
-            };
-        }, ct);
-        scope.Complete();
-
-        result.ResultObject = summary;
+        result.ResultObject = new BulkCustomerActionResultDto
+        {
+            TotalRequested = distinctIds.Count,
+            SucceededCount = savedCustomers.Count,
+            SkippedCount = skipped + Math.Max(0, approvedTagsByCustomerId.Count - savedCustomers.Count),
+            FailedCount = failed,
+            Errors = errors
+        };
         return result;
     }
 
@@ -902,12 +982,22 @@ public class CustomerProfileService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var foundRows = await scope.ExecuteWithContextAsync(async db =>
-                await db.Customers
+            var (foundRows, existingMemberIds) = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var custRows = await db.Customers
                     .AsNoTracking()
                     .Where(c => distinctIds.Contains(c.Id))
                     .Select(c => new { c.Id, c.IsAnonymized })
-                    .ToListAsync(ct));
+                    .ToListAsync(ct);
+
+                var memberIds = await db.CustomerSegmentMembers
+                    .AsNoTracking()
+                    .Where(m => m.SegmentId == parameters.SegmentId && distinctIds.Contains(m.CustomerId))
+                    .Select(m => m.CustomerId)
+                    .ToListAsync(ct);
+
+                return (custRows, memberIds.ToHashSet());
+            });
             scope.Complete();
 
             var lookup = foundRows.ToDictionary(r => r.Id);
@@ -922,6 +1012,19 @@ public class CustomerProfileService(
                 }
 
                 if (!parameters.Remove && row.IsAnonymized)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // Skip no-op membership transitions so SucceededCount vs SkippedCount reflects actual changes
+                if (!parameters.Remove && existingMemberIds.Contains(id))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (parameters.Remove && !existingMemberIds.Contains(id))
                 {
                     skipped++;
                     continue;
@@ -980,14 +1083,9 @@ public class CustomerProfileService(
             return result;
         }
 
-        var method = await savedPaymentMethodService.GetPaymentMethodAsync(savedPaymentMethodId, ct);
+        var visibleMethods = await savedPaymentMethodService.GetCustomerPaymentMethodsAsync(customerId, ct);
+        var method = visibleMethods.FirstOrDefault(m => m.Id == savedPaymentMethodId);
         if (method == null || method.CustomerId != customerId)
-        {
-            result.AddErrorMessage("Saved payment method not found.");
-            return result;
-        }
-
-        if (!method.StoreId.MatchesStoreScope(storeContext))
         {
             result.AddErrorMessage("Saved payment method not found.");
             return result;
@@ -1010,60 +1108,53 @@ public class CustomerProfileService(
 
         await WriteCustomerCsvHeaderAsync(writer, ct);
 
+        List<Guid> targetIds;
         if (parameters.CustomerIds is { Count: > 0 })
         {
-            var distinctIds = parameters.CustomerIds.Where(id => id != Guid.Empty).Distinct().ToList();
-            foreach (var chunk in distinctIds.Chunk(CsvExportPageSize))
-            {
-                ct.ThrowIfCancellationRequested();
-                var chunkIds = chunk.ToList();
-                var dtos = await customerService.GetDtosByIdsAsync(chunkIds, ct);
-                var byId = dtos.ToDictionary(d => d.Id);
-                foreach (var id in chunkIds)
-                {
-                    if (byId.TryGetValue(id, out var dto) &&
-                        (parameters.Query.IncludeAnonymized || !dto.IsAnonymized))
-                    {
-                        await WriteCustomerCsvRowAsync(writer, dto, ct);
-                    }
-                }
-            }
+            targetIds = parameters.CustomerIds
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .Take(MaxCsvExportRows)
+                .ToList();
         }
         else
         {
-            var page = 1;
-            int totalPages;
-            do
-            {
-                ct.ThrowIfCancellationRequested();
-                var pageResult = await customerService.GetPagedAsync(new CustomerQueryParameters
-                {
-                    Search = parameters.Query.Search,
-                    Page = page,
-                    PageSize = CsvExportPageSize,
-                    IncludeAnonymized = parameters.Query.IncludeAnonymized,
-                    MarketingStatus = parameters.Query.MarketingStatus,
-                    Tag = parameters.Query.Tag,
-                    IsFlagged = parameters.Query.IsFlagged,
-                    TaxExempt = parameters.Query.TaxExempt,
-                    HasAccountTerms = parameters.Query.HasAccountTerms,
-                    CountryCode = parameters.Query.CountryCode,
-                    SegmentId = parameters.Query.SegmentId,
-                    SortBy = parameters.Query.SortBy,
-                    SortDir = parameters.Query.SortDir
-                }, ct);
+            targetIds = await customerService.GetFilteredCustomerIdsAsync(
+                parameters.Query,
+                MaxCsvExportRows,
+                ct);
+        }
 
-                foreach (var dto in pageResult.Items)
+        foreach (var chunk in targetIds.Chunk(CsvExportPageSize))
+        {
+            ct.ThrowIfCancellationRequested();
+            var chunkIds = chunk.ToList();
+            var dtos = await customerService.GetDtosByIdsAsync(chunkIds, ct);
+            var byId = dtos.ToDictionary(d => d.Id);
+            foreach (var id in chunkIds)
+            {
+                if (byId.TryGetValue(id, out var dto) &&
+                    (parameters.Query.IncludeAnonymized || !dto.IsAnonymized))
                 {
                     await WriteCustomerCsvRowAsync(writer, dto, ct);
                 }
-
-                totalPages = pageResult.TotalPages;
-                page++;
-            } while (page <= totalPages);
+            }
         }
 
         await writer.FlushAsync(ct);
+    }
+
+    /// <summary>
+    /// Builds a formula-safe download filename for a segment CSV export.
+    /// </summary>
+    public static string BuildSegmentExportFileName(string? segmentName)
+    {
+        var rawSlug = Regex.Replace(segmentName ?? "segment", @"[^A-Za-z0-9]+", "-").Trim('-').ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(rawSlug))
+        {
+            rawSlug = "segment";
+        }
+        return CsvSanitizer.SanitizeFileName($"merchello-segment-{rawSlug}-{DateTime.UtcNow:yyyy-MM-dd}.csv");
     }
 
     /// <inheritdoc />
@@ -1078,14 +1169,18 @@ public class CustomerProfileService(
             return (false, string.Empty);
         }
 
-        var rawSlug = Regex.Replace(segment.Name ?? "segment", @"[^A-Za-z0-9]+", "-").Trim('-').ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(rawSlug))
-        {
-            rawSlug = "segment";
-        }
-        var safeFileName = CsvSanitizer.SanitizeFileName($"merchello-segment-{rawSlug}-{DateTime.UtcNow:yyyy-MM-dd}.csv");
+        var safeFileName = BuildSegmentExportFileName(segment.Name);
+        await WriteSegmentCsvExportAsync(segment, outputStream, ct);
+        return (true, safeFileName);
+    }
 
-        var customerIds = await segmentService.GetAllMatchingCustomerIdsAsync(segmentId, ct);
+    /// <inheritdoc />
+    public async Task WriteSegmentCsvExportAsync(
+        CustomerSegment segment,
+        Stream outputStream,
+        CancellationToken ct = default)
+    {
+        var customerIds = await segmentService.GetAllMatchingCustomerIdsAsync(segment.Id, ct);
 
         await using var writer = new StreamWriter(
             outputStream,
@@ -1095,7 +1190,7 @@ public class CustomerProfileService(
 
         await WriteCustomerCsvHeaderAsync(writer, ct);
 
-        foreach (var chunk in customerIds.Chunk(CsvExportPageSize))
+        foreach (var chunk in customerIds.Take(MaxCsvExportRows).Chunk(CsvExportPageSize))
         {
             ct.ThrowIfCancellationRequested();
             var chunkIds = chunk.ToList();
@@ -1111,7 +1206,6 @@ public class CustomerProfileService(
         }
 
         await writer.FlushAsync(ct);
-        return (true, safeFileName);
     }
 
     private static async Task WriteCustomerCsvHeaderAsync(StreamWriter writer, CancellationToken ct)
@@ -1149,8 +1243,13 @@ public class CustomerProfileService(
         await writer.WriteLineAsync(string.Join(",", headers.Select(CsvSanitizer.EscapeCsvField)).AsMemory(), ct);
     }
 
-    private static async Task WriteCustomerCsvRowAsync(StreamWriter writer, CustomerListItemDto c, CancellationToken ct)
+    private async Task WriteCustomerCsvRowAsync(StreamWriter writer, CustomerListItemDto c, CancellationToken ct)
     {
+        var decimalPlaces = !string.IsNullOrWhiteSpace(c.CurrencyCode) && currencyService != null
+            ? currencyService.GetDecimalPlaces(c.CurrencyCode)
+            : 2;
+        var moneyFormat = $"F{decimalPlaces}";
+
         var fields = new[]
         {
             CsvSanitizer.EscapeCsvField(c.Id.ToString("D")),
@@ -1162,8 +1261,8 @@ public class CustomerProfileService(
             CsvSanitizer.EscapeCsvField(c.Country),
             CsvSanitizer.EscapeCsvField(c.TownCity),
             c.OrderCount.ToString(CultureInfo.InvariantCulture),
-            c.TotalSpend.ToString("0.00", CultureInfo.InvariantCulture),
-            c.AverageOrderValue.ToString("0.00", CultureInfo.InvariantCulture),
+            c.TotalSpend.ToString(moneyFormat, CultureInfo.InvariantCulture),
+            c.AverageOrderValue.ToString(moneyFormat, CultureInfo.InvariantCulture),
             CsvSanitizer.EscapeCsvField(c.CurrencyCode),
             c.LastOrderDate.HasValue ? c.LastOrderDate.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) : string.Empty,
             c.AcceptsMarketing ? "true" : "false",
@@ -1174,7 +1273,7 @@ public class CustomerProfileService(
             c.TaxExempt ? "true" : "false",
             c.HasAccountTerms ? "true" : "false",
             c.PaymentTermsDays.HasValue ? c.PaymentTermsDays.Value.ToString(CultureInfo.InvariantCulture) : string.Empty,
-            c.CreditLimit.HasValue ? c.CreditLimit.Value.ToString("0.00", CultureInfo.InvariantCulture) : string.Empty,
+            c.CreditLimit.HasValue ? c.CreditLimit.Value.ToString(moneyFormat, CultureInfo.InvariantCulture) : string.Empty,
             c.IsFlagged ? "true" : "false",
             CsvSanitizer.EscapeCsvField(c.PreferredCulture),
             c.MemberKey.HasValue ? "true" : "false",
@@ -1182,6 +1281,101 @@ public class CustomerProfileService(
         };
 
         await writer.WriteLineAsync(string.Join(",", fields).AsMemory(), ct);
+    }
+
+    private async Task<(decimal StoreCreditTotal, decimal GiftCardTotal)> ComputeConvertedCardBalancesAsync(
+        List<(GiftCardType CardType, decimal CurrentBalance, string? CurrencyCode)> activeCards,
+        string? reportingCurrencyCode,
+        CancellationToken ct)
+    {
+        if (activeCards.Count == 0)
+        {
+            return (0m, 0m);
+        }
+
+        var targetCurrency = !string.IsNullOrWhiteSpace(reportingCurrencyCode)
+            ? reportingCurrencyCode.Trim().ToUpperInvariant()
+            : null;
+
+        if (string.IsNullOrEmpty(targetCurrency) && storeSettingsService != null)
+        {
+            var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+            {
+                targetCurrency = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        targetCurrency ??= activeCards
+            .Select(c => c.CurrencyCode?.Trim().ToUpperInvariant())
+            .FirstOrDefault(c => !string.IsNullOrEmpty(c));
+
+        var decimalPlaces = !string.IsNullOrEmpty(targetCurrency) && currencyService != null
+            ? currencyService.GetDecimalPlaces(targetCurrency)
+            : 2;
+
+        var distinctCurrencies = activeCards
+            .Select(c => c.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty)
+            .Where(c => !string.IsNullOrEmpty(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var needsConversion = !string.IsNullOrEmpty(targetCurrency) &&
+                              exchangeRateCache != null &&
+                              distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
+
+        var rates = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
+        if (needsConversion)
+        {
+            foreach (var currency in distinctCurrencies)
+            {
+                if (string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    rates[currency] = 1m;
+                    continue;
+                }
+
+                var rate = await exchangeRateCache!.GetRateAsync(currency, targetCurrency!, ct);
+                rates[currency] = rate is > 0m ? rate.Value : null;
+            }
+        }
+
+        decimal storeCreditTotal = 0m;
+        decimal giftCardTotal = 0m;
+
+        foreach (var card in activeCards)
+        {
+            var cardCurrency = card.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty;
+            decimal convertedAmount;
+
+            if (!needsConversion ||
+                string.IsNullOrEmpty(cardCurrency) ||
+                string.Equals(cardCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                convertedAmount = card.CurrentBalance;
+            }
+            else if (rates.TryGetValue(cardCurrency, out var rate) && rate.HasValue)
+            {
+                convertedAmount = card.CurrentBalance * rate.Value;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (card.CardType == GiftCardType.StoreCredit)
+            {
+                storeCreditTotal += convertedAmount;
+            }
+            else
+            {
+                giftCardTotal += convertedAmount;
+            }
+        }
+
+        return (
+            Math.Round(storeCreditTotal, decimalPlaces, MidpointRounding.AwayFromZero),
+            Math.Round(giftCardTotal, decimalPlaces, MidpointRounding.AwayFromZero));
     }
 
     private static bool? TryGetBool(Dictionary<string, object> ext, string key)

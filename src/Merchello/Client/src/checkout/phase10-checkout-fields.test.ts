@@ -10,11 +10,13 @@ import "./components/merchello-contact-section.js";
 import "./components/merchello-order-notes-section.js";
 import "./components/merchello-address-form.js";
 import "./components/merchello-order-summary.js";
+import "./components/merchello-express-checkout.js";
 import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
 import type { MerchelloContactSectionElement } from "./components/merchello-contact-section.js";
 import type { MerchelloOrderNotesSectionElement } from "./components/merchello-order-notes-section.js";
 import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
 import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
+import type { MerchelloExpressCheckoutElement } from "./components/merchello-express-checkout.js";
 
 function makePhase10Payload(overrides: Partial<CheckoutStateDto> = {}): CheckoutInitialPayload {
   return {
@@ -451,5 +453,71 @@ describe("Phase 10 Checkout Fields, Gift Mode & Policies", () => {
     expect(contactEl.querySelector("#checkout-new-password")).not.toBeNull();
     expect(contactEl.textContent).toContain("Have an account? Sign in");
     expect(contactEl.textContent).toContain("Account required for digital downloads.");
+  });
+
+  it("maps refund and shipping policy titles in openTermsModal and flushes pending notes via PaymentHost", async () => {
+    const api = new CheckoutApiClient();
+    vi.spyOn(api, "getTermsContent").mockResolvedValue({ success: true, html: "<p>Policy body</p>" });
+    const saveNotesSpy = vi.spyOn(api, "saveOrderNotes").mockResolvedValue({ success: true });
+    const paymentHost = new PaymentHost();
+
+    const engine = new CheckoutEngine(
+      makePhase10Payload({ showOrderNotes: true }),
+      api,
+      paymentHost,
+    );
+
+    await engine.openTermsModal("refund");
+    expect(engine.state.termsModalTitle).toBe("Refund Policy");
+
+    await engine.openTermsModal("shipping-policy");
+    expect(engine.state.termsModalTitle).toBe("Shipping Policy");
+
+    engine.setCustomerNote("Leave with reception");
+    // Announcing an unrelated status message must NOT cancel pending order-note debounce
+    engine.announce("Discount applied");
+    const flushed = await paymentHost.flushPendingCheckoutData();
+    expect(flushed).toBe(true);
+    expect(saveNotesSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ customerNote: "Leave with reception" }),
+    );
+    engine.dispose();
+  });
+
+  it("shows account-required notice in merchello-express-checkout under GuestCheckoutPolicy.RequireAccount", async () => {
+    const payload = makePhase10Payload({
+      guestCheckoutPolicy: "RequireAccount",
+      hasDigitalProducts: false,
+      isLoggedIn: false,
+      expressConfig: {
+        currency: "USD",
+        amount: 55,
+        subTotal: 50,
+        shipping: 5,
+        tax: 0,
+        decimalPlaces: 2,
+        countryCode: "GB",
+        methods: [
+          {
+            providerAlias: "stripe",
+            methodAlias: "applepay",
+            displayName: "Apple Pay",
+            methodType: "applepay",
+            sdkConfig: {},
+          },
+        ],
+      },
+    });
+    payload.orderTerms = { showCheckbox: true, checkboxText: "Accept {terms:Terms}", checkboxRequired: true };
+
+    const engine = new CheckoutEngine(payload, new CheckoutApiClient(), new PaymentHost());
+    const el = document.createElement("merchello-express-checkout") as MerchelloExpressCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    expect(el.querySelector("[data-express-sign-in-notice]")).not.toBeNull();
+    expect(el.querySelector("#express-accept-terms")).toBeNull();
+    expect(el.textContent).toContain("requires an account");
   });
 });

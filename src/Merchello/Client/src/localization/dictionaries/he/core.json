@@ -353,7 +353,14 @@
     "wednesday": "יום רביעי",
     "thursday": "יום חמישי",
     "friday": "יום שישי",
-    "saturday": "יום שבת"
+    "saturday": "יום שבת",
+    "allTypes": "כל הסוגים",
+    "clearAll": "נקה הכול",
+    "days": "ימים",
+    "discardChanges": "בטל שינויים",
+    "dismiss": "סגור",
+    "other": "אחר",
+    "unsavedChangesHeadline": "שינויים שלא נשמרו"
   },
   "merchelloStatus": {
     "paid": "שולם",
@@ -419,6 +426,11 @@
     "backordered": "בהזמנה מראש",
     "backorderOpen": "הזמנה חסרה פתוחה",
     "readyForPickup": "מוכן לאיסוף",
-    "pickedUp": "נאסף"
+    "pickedUp": "נאסף",
+    "account": "חשבון",
+    "flagged": "מסומן",
+    "linkSent": "קישור נשלח",
+    "open": "פתוח",
+    "taxExempt": "פטור ממס"
   }
 }

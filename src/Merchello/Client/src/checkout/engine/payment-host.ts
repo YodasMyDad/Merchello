@@ -74,6 +74,7 @@ function createErrorIcon(): SVGSVGElement {
 export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
+  flushPendingCheckoutData?: () => Promise<boolean>;
 }
 
 export class PaymentHost implements PaymentHostApi {
@@ -132,6 +133,13 @@ export class PaymentHost implements PaymentHostApi {
 
   public getCustomerContext(): PaymentCustomerContext {
     return this._callbacks.getCustomerContext();
+  }
+
+  public async flushPendingCheckoutData(): Promise<boolean> {
+    if (typeof this._callbacks.flushPendingCheckoutData === "function") {
+      return this._callbacks.flushPendingCheckoutData();
+    }
+    return true;
   }
 
   public fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 30000): Promise<Response> {

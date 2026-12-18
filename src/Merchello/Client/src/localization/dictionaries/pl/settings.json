@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Wyświetlaj pole zgody na marketing e-mailowy podczas realizacji zamówienia.",
     "showMarketingOptInLabel": "Pokaż pole zgody marketingowej",
     "showOrderNotesDescription": "Pozwól klientom dodać uwagę do zamówienia w kasie (drukowaną na listach pakowych, w e-mailach i danych 3PL).",
-    "showOrderNotesLabel": "Włącz uwagi do zamówienia"
+    "showOrderNotesLabel": "Włącz uwagi do zamówienia",
+    "checkoutAdvancedHeadline": "Zaawansowane przekierowania i skrypty",
+    "checkoutBrandingHeadline": "Branding i wygląd",
+    "checkoutConsentTermsHeadline": "Zgody marketingowe i regulamin zamówienia",
+    "checkoutCustomerFieldsHeadline": "Pola gościa i klienta",
+    "checkoutOrderNotesHeadline": "Uwagi do zamówienia i opcje prezentowe",
+    "previewPolicyPage": "Podgląd strony",
+    "privacyPolicyHeadline": "Polityka prywatności",
+    "refundPolicyHeadline": "Polityka zwrotów",
+    "shippingPolicyHeadline": "Polityka wysyłki",
+    "termsPolicyHeadline": "Regulamin"
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj własny e-mail",

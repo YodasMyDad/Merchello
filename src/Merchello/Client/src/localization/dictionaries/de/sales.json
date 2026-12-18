@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Abholung im Geschäft bestätigen",
     "collectedByPlaceholder": "Name des Kunden oder Abholers (optional)",
     "localPickupHeading": "Click & Collect (Abholung vor Ort)",
-    "markAsReadyForPickupImmediately": "Sofort als abholbereit markieren (benachrichtigt Kunden)"
+    "markAsReadyForPickupImmediately": "Sofort als abholbereit markieren (benachrichtigt Kunden)",
+    "activeFiltersRegion": "Aktive Filter",
+    "allPickupItemsAssigned": "Alle Artikel Abholungen zugewiesen",
+    "allPickupItemsAssignedDescription": "Alle Artikel werden für die Abholung vor Ort vorbereitet. Markieren Sie Abholungen als bereit oder abgeholt, um die Abwicklung abzuschließen.",
+    "allPickupItemsFulfilledDescription": "Alle Artikel dieser Bestellung wurden vorbereitet oder abgeholt.",
+    "bulkFailuresHeadline": "%0%: %1% Bestellung(en) konnten nicht aktualisiert werden",
+    "itemsForPickupHeading": "Artikel zur Abholung",
+    "itemsToPrepareCount": "%0% vorzubereiten",
+    "markReadyForPickupConfirm": "Bestätigen Sie, dass diese Bestellung verpackt und im Geschäft abholbereit ist? Der Kunde wird benachrichtigt, dass seine Bestellung zur Abholung bereitsteht.",
+    "markReadyForPickupHeadline": "Als abholbereit markieren",
+    "minShippedQuantityHelper": "Min. %0% (versandt)",
+    "noPickupsCreatePrompt": "Bereiten Sie eine Abholung vor, um Artikel zu verpacken und den Kunden zu benachrichtigen, sobald alles abholbereit ist.",
+    "noPickupsPreparedYet": "Noch keine Abholungen vorbereitet",
+    "order": "Bestellung",
+    "orderLockedItemTooltip": "Diese Bestellung ist bereits abgeschlossen und gesperrt",
+    "pickedUpBy": "Abgeholt von %0%",
+    "pickupLocationHeading": "Abholstandort",
+    "preparePickup": "Abholung vorbereiten",
+    "preparePickupCountPlural": "%0% Abholungen vorbereiten (%1%)",
+    "preparePickupCountSingular": "%0% Abholung vorbereiten (%1%)",
+    "shippedDiscountLockedTooltip": "Rabatte können nicht geändert werden, nachdem Artikel versandt wurden"
   },
   "merchelloDraftOrders": {
     "headline": "Bestellentwürfe & Angebote",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Positionsbetrag",
     "estimatedSubtotal": "Geschätzte Zwischensumme (ohne MwSt.)",
     "taxCalculatedOnSaveHint": "Endgültige Steuern und Summen werden beim Speichern berechnet.",
-    "viewConvertedOrder": "Konvertierte Bestellung anzeigen"
+    "viewConvertedOrder": "Konvertierte Bestellung anzeigen",
+    "draftOrder": "Bestellentwurf"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Täglich",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Testphase endet",
     "cancelReasonLabel": "Kündigungsgrund (optional)",
     "cancelReasonPlaceholder": "Optionaler Kündigungsgrund...",
-    "estArr": "Gesch. ARR"
+    "estArr": "Gesch. ARR",
+    "subscription": "Abonnement"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% Rechnung mit Warnungen als bezahlt markiert",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Lager konnten nicht geladen werden.",
     "unnamedWarehouse": "Unbenanntes Lager",
     "notRestockableDamaged": "Nicht einlagerbar (Beschädigt/Defekt)",
-    "notRestockableUnshipped": "Nicht versendet"
+    "notRestockableUnshipped": "Nicht versendet",
+    "return": "Retoure"
   }
 }

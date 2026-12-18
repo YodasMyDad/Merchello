@@ -1,3 +1,5 @@
+using Merchello.Core.Warehouses.Models;
+
 namespace Merchello.Core.Checkout.Dtos;
 
 /// <summary>
@@ -49,4 +51,9 @@ public class ShipmentSummaryDto
     /// Human-readable estimated ready time label (e.g., "Usually ready in 2 hours").
     /// </summary>
     public string? ExpectedReadyTimeLabel { get; set; }
+
+    /// <summary>
+    /// Weekly pickup operating hours configured on the pickup warehouse.
+    /// </summary>
+    public List<WarehousePickupHoursEntry> PickupOperatingHours { get; set; } = [];
 }

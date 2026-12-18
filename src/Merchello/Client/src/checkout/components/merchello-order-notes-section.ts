@@ -33,6 +33,15 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
           ? this.engine.t("checkout.deliveryInstructions", "Delivery instructions")
           : this.engine.t("checkout.orderNotesAndGiftOptions", "Order notes & gift options");
 
+    const renderCounter = (currentLength: number, maxLength: number): TemplateResult | typeof nothing => {
+      if (currentLength < Math.floor(maxLength * 0.75)) return nothing;
+      return html`
+        <p class="mt-1 text-end text-xs text-gray-500" aria-live="polite">
+          ${currentLength} / ${maxLength}
+        </p>
+      `;
+    };
+
     return html`
       <section class="checkout-section" aria-labelledby="checkout-order-notes-heading">
         <div class="checkout-section-header">
@@ -45,7 +54,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                 <div>
                   <label
                     for="checkout-delivery-instructions"
-                    class="block text-sm font-medium text-gray-700 mb-1.5"
+                    class="checkout-label-compact"
                   >
                     ${this.engine.t("checkout.deliveryInstructions", "Delivery instructions")}
                     <span class="font-normal text-gray-500">
@@ -67,6 +76,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                     )}
                     class="checkout-input-compact w-full min-h-[4.5rem] py-2.5 resize-y"
                   ></textarea>
+                  ${renderCounter(s.deliveryInstructions.length, 1000)}
                 </div>
               `
             : nothing}
@@ -76,7 +86,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                 <div>
                   <label
                     for="checkout-customer-note"
-                    class="block text-sm font-medium text-gray-700 mb-1.5"
+                    class="checkout-label-compact"
                   >
                     ${this.engine.t("checkout.orderNote", "Order note")}
                     <span class="font-normal text-gray-500">
@@ -98,6 +108,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                     )}
                     class="checkout-input-compact w-full min-h-[4.5rem] py-2.5 resize-y"
                   ></textarea>
+                  ${renderCounter(s.customerNote.length, 2000)}
                 </div>
               `
             : nothing}
@@ -128,7 +139,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                         <div class="pt-1">
                           <label
                             for="checkout-gift-message"
-                            class="block text-sm font-medium text-gray-700 mb-1.5"
+                            class="checkout-label-compact"
                           >
                             ${this.engine.t("checkout.giftMessage", "Gift message")}
                             <span class="font-normal text-gray-500">
@@ -150,6 +161,7 @@ export class MerchelloOrderNotesSectionElement extends LightDomElement {
                             )}
                             class="checkout-input-compact w-full min-h-[5rem] py-2.5 resize-y"
                           ></textarea>
+                          ${renderCounter(s.giftMessage.length, 1000)}
                         </div>
                       `
                     : nothing}

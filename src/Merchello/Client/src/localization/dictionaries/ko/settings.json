@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "결제 중 이메일 마케팅 동의 체크박스를 표시합니다.",
     "showMarketingOptInLabel": "마케팅 수신 동의 체크박스 표시",
     "showOrderNotesDescription": "결제 시 주문 메모 추가를 허용합니다(포장 명세서, 이메일, 3PL 데이터에 포함).",
-    "showOrderNotesLabel": "주문 메모 활성화"
+    "showOrderNotesLabel": "주문 메모 활성화",
+    "checkoutAdvancedHeadline": "고급 리디렉션 및 스크립트",
+    "checkoutBrandingHeadline": "브랜딩 및 모양",
+    "checkoutConsentTermsHeadline": "마케팅 동의 및 주문 약관",
+    "checkoutCustomerFieldsHeadline": "비회원 및 회원 필드",
+    "checkoutOrderNotesHeadline": "주문 메모 및 선물 옵션",
+    "previewPolicyPage": "페이지 미리보기",
+    "privacyPolicyHeadline": "개인정보 처리방침",
+    "refundPolicyHeadline": "환불 정책",
+    "shippingPolicyHeadline": "배송 정책",
+    "termsPolicyHeadline": "이용 약관"
   },
   "merchelloEmail": {
     "addCustomEmail": "사용자 지정 이메일 추가",

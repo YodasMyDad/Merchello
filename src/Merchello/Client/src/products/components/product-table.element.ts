@@ -554,7 +554,7 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        max-width: 280px;
+        max-width: clamp(240px, 32vw, 480px);
       }
 
       .digital-pill {

@@ -16,18 +16,14 @@ import type {
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
-import { formatCurrency, formatShortDate } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, formatShortDate } from "@shared/utils/formatting.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getCustomerDetailHref, navigateToCustomerDetail } from "@shared/utils/navigation.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
-import {
-  getCurrentUserPermissions,
-  hasPermission,
-  subscribePermissions,
-} from "@permissions/services/permissions.store.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/tag-input.element.js";
@@ -40,6 +36,8 @@ import { getMarketingStatusMeta } from "@customers/utils/marketing-consent.utils
 
 type BooleanFilterValue = "" | "true" | "false";
 type ActiveBulkPanel = "none" | "tags" | "segments";
+
+const MAX_BULK_SELECTION = 200;
 
 @customElement("merchello-customers-list")
 export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
@@ -66,9 +64,6 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _sortBy: CustomerSortBy = "dateCreated";
   @state() private _sortDir: CustomerSortDir = "desc";
 
-  @state() private _canWriteCustomers = false;
-  @state() private _canReadOrders = false;
-  @state() private _canExportCustomers = false;
   @state() private _selectedCustomers: Set<string> = new Set();
 
   @state() private _activeBulkPanel: ActiveBulkPanel = "none";
@@ -81,10 +76,22 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
   #filterOptionsRequestId = 0;
-  #unsubscribePermissions?: () => void;
+
+  private get _canWriteCustomers(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite);
+  }
+
+  private get _canReadOrders(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead);
+  }
+
+  private get _canExportCustomers(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport);
+  }
 
   constructor() {
     super();
@@ -107,10 +114,6 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     super.connectedCallback();
     this.#isConnected = true;
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
-    this._syncPermissions();
-    this.#unsubscribePermissions = subscribePermissions(() => {
-      this._syncPermissions();
-    });
     void this._initializeAndLoad();
   }
 
@@ -118,28 +121,16 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     super.disconnectedCallback();
     this.#isConnected = false;
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
-    this.#unsubscribePermissions?.();
-    this.#unsubscribePermissions = undefined;
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
       this._searchDebounceTimer = null;
     }
   }
 
-  private _syncPermissions(): void {
-    this._canWriteCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersWrite);
-    this._canReadOrders = hasPermission(MERCHELLO_PERMISSIONS.ordersRead);
-    this._canExportCustomers = hasPermission(MERCHELLO_PERMISSIONS.customersExport);
-  }
-
   private async _initializeAndLoad(): Promise<void> {
-    const [settings] = await Promise.all([
-      getStoreSettings(),
-      getCurrentUserPermissions(),
-    ]);
+    const settings = await getStoreSettings();
     if (!this.#isConnected) return;
 
-    this._syncPermissions();
     this._pageSize = settings.defaultPaginationPageSize;
     void this._loadFilterOptions();
     await this._loadCustomers();
@@ -297,6 +288,8 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     this._searchDebounceTimer = setTimeout(() => {
       this._searchTerm = value;
       this._page = 1;
+      this._selectedCustomers = new Set();
+      this._activeBulkPanel = "none";
       void this._loadCustomers();
     }, 300);
   }
@@ -309,6 +302,8 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     this._pendingSearchTerm = "";
     this._searchTerm = "";
     this._page = 1;
+    this._selectedCustomers = new Set();
+    this._activeBulkPanel = "none";
     void this._loadCustomers();
   }
 
@@ -472,16 +467,27 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this.#notificationContext?.peek("positive", {
+    const hasFailures = data.failedCount > 0;
+    this.#notificationContext?.peek(hasFailures ? "warning" : "positive", {
       data: {
         headline: localizeTerm(this, "merchelloCustomers_bulkTagsAppliedHeadline", "Tags updated"),
-        message: localizeTerm(
-          this,
-          "merchelloCustomers_bulkActionSummary",
-          "Updated %0% customers (%1% skipped).",
-          data.succeededCount,
-          data.skippedCount,
-        ),
+        message: hasFailures
+          ? localizeTerm(
+              this,
+              "merchelloCustomers_bulkActionPartialSummary",
+              "Updated %0% customers (%1% skipped, %2% failed). %3%",
+              data.succeededCount,
+              data.skippedCount,
+              data.failedCount,
+              data.errors?.[0] ?? "",
+            ).trim()
+          : localizeTerm(
+              this,
+              "merchelloCustomers_bulkActionSummary",
+              "Updated %0% customers (%1% skipped).",
+              data.succeededCount,
+              data.skippedCount,
+            ),
       },
     });
 
@@ -516,18 +522,29 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    this.#notificationContext?.peek("positive", {
+    const hasFailures = data.failedCount > 0;
+    this.#notificationContext?.peek(hasFailures ? "warning" : "positive", {
       data: {
         headline: action === "add"
           ? localizeTerm(this, "merchelloCustomers_bulkSegmentAddedHeadline", "Added to segment")
           : localizeTerm(this, "merchelloCustomers_bulkSegmentRemovedHeadline", "Removed from segment"),
-        message: localizeTerm(
-          this,
-          "merchelloCustomers_bulkActionSummary",
-          "Updated %0% customers (%1% skipped).",
-          data.succeededCount,
-          data.skippedCount,
-        ),
+        message: hasFailures
+          ? localizeTerm(
+              this,
+              "merchelloCustomers_bulkActionPartialSummary",
+              "Updated %0% customers (%1% skipped, %2% failed). %3%",
+              data.succeededCount,
+              data.skippedCount,
+              data.failedCount,
+              data.errors?.[0] ?? "",
+            ).trim()
+          : localizeTerm(
+              this,
+              "merchelloCustomers_bulkActionSummary",
+              "Updated %0% customers (%1% skipped).",
+              data.succeededCount,
+              data.skippedCount,
+            ),
       },
     });
 
@@ -615,6 +632,17 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           icon="icon-search"
           headline=${localizeTerm(this, "merchelloCustomers_noCustomersFound", "No customers found")}
           message=${localizeTerm(this, "merchelloCustomers_tryAdjustingFilters", "Try adjusting your search or filter criteria.")}>
+          <uui-button
+            slot="action"
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+            @click=${() => {
+              this._pendingSearchTerm = "";
+              this._searchTerm = "";
+              this._handleClearAllFilters();
+            }}>
+            ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+          </uui-button>
         </merchello-empty-state>
       `;
     }
@@ -628,7 +656,113 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           "merchelloCustomers_noCustomersYetDescription",
           "Customers are created automatically when orders are placed.",
         )}>
+        ${this._canWriteCustomers
+          ? html`
+              <uui-button
+                slot="action"
+                look="primary"
+                color="positive"
+                label=${localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}
+                @click=${this._handleCreateCustomer}>
+                <uui-icon name="icon-add"></uui-icon>
+                ${localizeTerm(this, "merchelloCustomers_addCustomer", "Add customer")}
+              </uui-button>
+            `
+          : nothing}
       </merchello-empty-state>
+    `;
+  }
+
+  private _renderActiveFilterChips(): unknown {
+    const chips: Array<{ label: string; onClear: () => void }> = [];
+    const marketingLabels: Record<string, string> = {
+      confirmed: localizeTerm(this, "merchelloCustomers_marketingOptInConfirmed", "Confirmed opt-in"),
+      single: localizeTerm(this, "merchelloCustomers_marketingOptInSingle", "Single opt-in"),
+      pending: localizeTerm(this, "merchelloCustomers_marketingOptInPending", "Pending confirmation"),
+      unsubscribed: localizeTerm(this, "merchelloCustomers_marketingStatusNotSubscribed", "Not subscribed"),
+    };
+
+    if (this._marketingStatus) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_marketingColumn", "Marketing")}: ${marketingLabels[this._marketingStatus] ?? this._marketingStatus}`,
+        onClear: () => this._applyFilterChange(() => (this._marketingStatus = "")),
+      });
+    }
+    if (this._tagFilter) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_filterTag", "Tag")}: ${this._tagFilter}`,
+        onClear: () => this._applyFilterChange(() => (this._tagFilter = "")),
+      });
+    }
+    if (this._segmentIdFilter) {
+      const segName =
+        this._filterOptions?.segments.find((s) => s.id === this._segmentIdFilter)?.name ??
+        localizeTerm(this, "merchelloCustomers_filterSegment", "Segment");
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_filterSegment", "Segment")}: ${segName}`,
+        onClear: () => this._applyFilterChange(() => (this._segmentIdFilter = "")),
+      });
+    }
+    if (this._countryCodeFilter) {
+      const countryLabel =
+        this._filterOptions?.countries.find((c) => c.value === this._countryCodeFilter)?.label ??
+        this._countryCodeFilter;
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCommon_country", "Country")}: ${countryLabel}`,
+        onClear: () => this._applyFilterChange(() => (this._countryCodeFilter = "")),
+      });
+    }
+    if (this._flaggedFilter) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_flaggedBadge", "Flagged")}: ${this._flaggedFilter === "true" ? localizeTerm(this, "merchelloCommon_yes", "Yes") : localizeTerm(this, "merchelloCommon_no", "No")}`,
+        onClear: () => this._applyFilterChange(() => (this._flaggedFilter = "")),
+      });
+    }
+    if (this._taxExemptFilter) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}: ${this._taxExemptFilter === "true" ? localizeTerm(this, "merchelloCommon_yes", "Yes") : localizeTerm(this, "merchelloCommon_no", "No")}`,
+        onClear: () => this._applyFilterChange(() => (this._taxExemptFilter = "")),
+      });
+    }
+    if (this._accountTermsFilter) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}: ${this._accountTermsFilter === "true" ? localizeTerm(this, "merchelloCommon_yes", "Yes") : localizeTerm(this, "merchelloCommon_no", "No")}`,
+        onClear: () => this._applyFilterChange(() => (this._accountTermsFilter = "")),
+      });
+    }
+    if (this._includeAnonymized) {
+      chips.push({
+        label: localizeTerm(this, "merchelloCustomers_showAnonymised", "Show anonymised"),
+        onClear: () => this._applyFilterChange(() => (this._includeAnonymized = false)),
+      });
+    }
+
+    if (chips.length === 0) return nothing;
+
+    return html`
+      <div class="active-filters-bar" role="region" aria-label=${localizeTerm(this, "merchelloCustomers_activeFiltersRegion", "Active filters")}>
+        ${chips.map(
+          (chip) => html`
+            <span class="active-filter-chip">
+              <span>${chip.label}</span>
+              <button
+                type="button"
+                class="chip-dismiss"
+                aria-label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                @click=${chip.onClear}>
+                <uui-icon name="icon-wrong"></uui-icon>
+              </button>
+            </span>
+          `,
+        )}
+        <uui-button
+          compact
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_clearAll", "Clear all")}
+          @click=${this._handleClearAllFilters}>
+          ${localizeTerm(this, "merchelloCommon_clearAll", "Clear all")}
+        </uui-button>
+      </div>
     `;
   }
 
@@ -644,8 +778,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     return html`
       <div class="filter-panel" role="region" aria-label=${localizeTerm(this, "merchelloCustomers_filtersRegion", "Customer filters")}>
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_marketingColumn", "Marketing")}</label>
+          <label for="cl-filter-marketing">${localizeTerm(this, "merchelloCustomers_marketingColumn", "Marketing")}</label>
           <uui-select
+            id="cl-filter-marketing"
             label=${localizeTerm(this, "merchelloCustomers_marketingStatusFilterLabel", "Filter by marketing status")}
             .options=${[
               { name: localizeTerm(this, "merchelloCustomers_marketingStatusAll", "All marketing statuses"), value: "", selected: this._marketingStatus === "" },
@@ -660,8 +795,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_filterTag", "Tag")}</label>
+          <label for="cl-filter-tag">${localizeTerm(this, "merchelloCustomers_filterTag", "Tag")}</label>
           <uui-select
+            id="cl-filter-tag"
             label=${localizeTerm(this, "merchelloCustomers_filterTag", "Tag")}
             .options=${[
               { name: allOption, value: "", selected: !this._tagFilter },
@@ -677,8 +813,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_filterSegment", "Segment")}</label>
+          <label for="cl-filter-segment">${localizeTerm(this, "merchelloCustomers_filterSegment", "Segment")}</label>
           <uui-select
+            id="cl-filter-segment"
             label=${localizeTerm(this, "merchelloCustomers_filterSegment", "Segment")}
             .options=${[
               { name: allOption, value: "", selected: !this._segmentIdFilter },
@@ -694,8 +831,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCommon_country", "Country")}</label>
+          <label for="cl-filter-country">${localizeTerm(this, "merchelloCommon_country", "Country")}</label>
           <uui-select
+            id="cl-filter-country"
             label=${localizeTerm(this, "merchelloCommon_country", "Country")}
             .options=${[
               { name: allOption, value: "", selected: !this._countryCodeFilter },
@@ -711,8 +849,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_flaggedBadge", "Flagged")}</label>
+          <label for="cl-filter-flagged">${localizeTerm(this, "merchelloCustomers_flaggedBadge", "Flagged")}</label>
           <uui-select
+            id="cl-filter-flagged"
             label=${localizeTerm(this, "merchelloCustomers_flaggedBadge", "Flagged")}
             .options=${[
               { name: allOption, value: "", selected: this._flaggedFilter === "" },
@@ -725,8 +864,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}</label>
+          <label for="cl-filter-tax">${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}</label>
           <uui-select
+            id="cl-filter-tax"
             label=${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}
             .options=${[
               { name: allOption, value: "", selected: this._taxExemptFilter === "" },
@@ -739,8 +879,9 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         </div>
 
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}</label>
+          <label for="cl-filter-terms">${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}</label>
           <uui-select
+            id="cl-filter-terms"
             label=${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}
             .options=${[
               { name: allOption, value: "", selected: this._accountTermsFilter === "" },
@@ -1011,6 +1152,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           </div>
         </div>
         ${this._renderFilterBar()}
+        ${this._renderActiveFilterChips()}
       </div>
     `;
   }
@@ -1018,6 +1160,21 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   private _toggleCustomerSelection(customerId: string, checked: boolean): void {
     const next = new Set(this._selectedCustomers);
     if (checked) {
+      if (next.size >= MAX_BULK_SELECTION && !next.has(customerId)) {
+        this.#notificationContext?.peek("warning", {
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_bulkLimitHeadline", "Selection limit reached"),
+            message: localizeTerm(
+              this,
+              "merchelloCustomers_bulkLimitMessage",
+              "You can select up to %0% customers at a time for bulk actions.",
+              MAX_BULK_SELECTION,
+            ),
+          },
+        });
+        this.requestUpdate();
+        return;
+      }
       next.add(customerId);
     } else {
       next.delete(customerId);
@@ -1029,10 +1186,37 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private _toggleAllCustomers(checked: boolean): void {
+    const next = new Set(this._selectedCustomers);
     if (checked) {
-      this._selectedCustomers = new Set(this._customers.map((c) => c.id));
+      let capped = false;
+      for (const customer of this._customers) {
+        if (next.has(customer.id)) continue;
+        if (next.size >= MAX_BULK_SELECTION) {
+          capped = true;
+          break;
+        }
+        next.add(customer.id);
+      }
+      if (capped) {
+        this.#notificationContext?.peek("warning", {
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_bulkLimitHeadline", "Selection limit reached"),
+            message: localizeTerm(
+              this,
+              "merchelloCustomers_bulkLimitMessage",
+              "You can select up to %0% customers at a time for bulk actions.",
+              MAX_BULK_SELECTION,
+            ),
+          },
+        });
+      }
     } else {
-      this._selectedCustomers = new Set();
+      for (const customer of this._customers) {
+        next.delete(customer.id);
+      }
+    }
+    this._selectedCustomers = next;
+    if (next.size === 0) {
       this._activeBulkPanel = "none";
     }
   }
@@ -1046,9 +1230,10 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           class="sort-button ${isSorted ? "sort-button--active" : ""}"
           @click=${() => this._handleSort(column)}>
           <span>${label}</span>
-          ${isSorted
-            ? html`<uui-icon name=${this._sortDir === "asc" ? "icon-arrow-up" : "icon-arrow-down"}></uui-icon>`
-            : nothing}
+          <uui-icon
+            class="sort-icon ${isSorted ? "sort-icon--active" : ""}"
+            name=${isSorted ? (this._sortDir === "asc" ? "icon-arrow-up" : "icon-arrow-down") : "icon-arrow-down"}>
+          </uui-icon>
         </button>
       </uui-table-head-cell>
     `;
@@ -1152,13 +1337,13 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             "merchelloCustomers_ordersCellTooltip",
             "Active and completed orders (click orders icon to view all including cancelled)",
           )}>
-          ${customer.orderCount}
+          ${formatNumber(customer.orderCount, 0)}
         </uui-table-cell>
         <uui-table-cell class="numeric-col">
           ${formatCurrency(customer.totalSpend ?? 0, customer.currencyCode || getCurrencyCode())}
         </uui-table-cell>
         <uui-table-cell>${formatShortDate(customer.dateCreated)}</uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="actions-col">
           <div class="actions-cell">
             <uui-button
               look="secondary"
@@ -1216,7 +1401,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             ${this._renderSortableHeader("orders", localizeTerm(this, "merchello_orders", "Orders"), "numeric-col")}
             ${this._renderSortableHeader("totalSpend", localizeTerm(this, "merchelloCustomers_ltvColumn", "Lifetime spend"), "numeric-col")}
             ${this._renderSortableHeader("dateCreated", localizeTerm(this, "merchelloCommon_created", "Created"))}
-            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-col actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._customers.map((customer) => this._renderCustomerRow(customer))}
         </uui-table>
@@ -1417,9 +1602,75 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         cursor: pointer;
       }
 
+      .numeric-col .sort-button {
+        justify-content: flex-end;
+        width: 100%;
+      }
+
+      .sort-icon {
+        font-size: 0.75rem;
+        opacity: 0.25;
+        transition: opacity 0.15s ease;
+      }
+
+      .sort-button:hover .sort-icon,
+      .sort-icon--active {
+        opacity: 1;
+      }
+
       .sort-button:hover,
       .sort-button--active {
         color: var(--uui-color-interactive);
+      }
+
+      .sort-button:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
+      }
+
+      .active-filters-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        margin-top: var(--uui-size-space-3);
+      }
+
+      .active-filter-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px 3px 10px;
+        border-radius: 999px;
+        background: var(--uui-color-surface);
+        border: 1px solid var(--uui-color-border);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text);
+      }
+
+      .chip-dismiss {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        border: none;
+        background: transparent;
+        color: var(--uui-color-text-alt);
+        border-radius: 50%;
+        cursor: pointer;
+        padding: 0;
+      }
+
+      .chip-dismiss:hover {
+        background: var(--uui-color-surface-emphasis);
+        color: var(--uui-color-danger);
+      }
+
+      .chip-dismiss:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 1px;
       }
 
       uui-table-row.clickable {

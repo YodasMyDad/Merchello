@@ -29,6 +29,7 @@ public class SegmentCriteriaEvaluator(
     IMerchelloStoreSettingsService? storeSettingsService = null) : ISegmentCriteriaEvaluator
 {
     private const int SqlInClauseChunkSize = 500;
+    private const double DoubleComparisonEpsilon = 0.0001;
 
     private sealed record SpecialCriterionResult(bool IsValid, bool IsNegated, HashSet<Guid> CustomerIds);
 
@@ -368,10 +369,8 @@ public class SegmentCriteriaEvaluator(
     /// </summary>
     private async Task<CustomerMetrics?> GetCustomerMetricsAsync(Guid customerId, CancellationToken ct)
     {
-        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
-
         Customer? customer;
-        List<(Guid InvoiceId, decimal Amount, DateTime DateCreated, string StoreCurrencyCode, string CurrencyCode, string? Channel, string? Country, string? CountryCode, string? ShippingCountry, string? ShippingCountryCode)> invoiceStats;
+        List<(Guid InvoiceId, decimal NetAmount, DateTime DateCreated, string SpendCurrency, string CurrencyCode, string? Channel, string? Country, string? CountryCode, string? ShippingCountry, string? ShippingCountryCode)> invoiceStats;
         (string? Country, string? CountryCode) savedAddressLocation;
         bool hasActiveSubscription;
         bool hasAbandonedCheckout;
@@ -411,7 +410,8 @@ public class SegmentCriteriaEvaluator(
                     .Select(i => new
                     {
                         i.Id,
-                        Amount = i.TotalInStoreCurrency ?? i.Total,
+                        i.Total,
+                        i.TotalInStoreCurrency,
                         i.DateCreated,
                         i.StoreCurrencyCode,
                         i.CurrencyCode,
@@ -423,18 +423,35 @@ public class SegmentCriteriaEvaluator(
                     })
                     .ToListAsync(ct);
 
+                var invoiceIds = rows.Select(r => r.Id).ToList();
+                var refundsByInvoice = await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(db, invoiceIds, ct);
+
                 var mapped = rows
-                    .Select(r => (
-                        r.Id,
-                        r.Amount,
-                        r.DateCreated,
-                        r.StoreCurrencyCode,
-                        r.CurrencyCode,
-                        (string?)r.Channel,
-                        (string?)r.Country,
-                        (string?)r.CountryCode,
-                        (string?)r.ShippingCountry,
-                        (string?)r.ShippingCountryCode))
+                    .Select(r =>
+                    {
+                        refundsByInvoice.TryGetValue(r.Id, out var refunds);
+                        var netAmount = CustomerSpendMathHelper.ComputeNetInvoiceSpend(
+                            r.Total,
+                            r.TotalInStoreCurrency,
+                            r.StoreCurrencyCode,
+                            r.CurrencyCode,
+                            refunds);
+                        var spendCurrency = CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                            r.TotalInStoreCurrency.HasValue,
+                            r.StoreCurrencyCode,
+                            r.CurrencyCode);
+                        return (
+                            r.Id,
+                            netAmount,
+                            r.DateCreated,
+                            spendCurrency,
+                            r.CurrencyCode,
+                            (string?)r.Channel,
+                            (string?)r.Country,
+                            (string?)r.CountryCode,
+                            (string?)r.ShippingCountry,
+                            (string?)r.ShippingCountryCode);
+                    })
                     .ToList();
 
                 var fallbackAddress = await db.CustomerAddresses
@@ -452,14 +469,13 @@ public class SegmentCriteriaEvaluator(
                 var abandonedQuery = BuildUnconvertedAbandonedCheckoutsQuery(db);
                 var activeAbandoned = await abandonedQuery.AnyAsync(
                     ac => ac.CustomerId == customerId ||
-                          (!string.IsNullOrEmpty(normalizedEmail) && ac.Email != null && ac.Email.ToLower() == normalizedEmail),
+                          (ac.CustomerId == null && !string.IsNullOrEmpty(normalizedEmail) && ac.Email != null && ac.Email.ToLower() == normalizedEmail),
                     ct);
 
                 var productIds = new HashSet<Guid>();
                 var skus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var collectionIds = new HashSet<Guid>();
 
-                var invoiceIds = rows.Select(r => r.Id).ToList();
                 if (invoiceIds.Count > 0)
                 {
                     var purchasedVariantIds = new HashSet<Guid>();
@@ -469,6 +485,7 @@ public class SegmentCriteriaEvaluator(
                         var lineRows = await db.LineItems
                             .AsNoTracking()
                             .Where(li => li.Order != null &&
+                                         li.Order.Status != OrderStatus.Cancelled &&
                                          chunkIds.Contains(li.Order.InvoiceId) &&
                                          (li.LineItemType == LineItemType.Product ||
                                           li.LineItemType == LineItemType.Custom ||
@@ -547,39 +564,41 @@ public class SegmentCriteriaEvaluator(
             return null;
 
         var orderCount = invoiceStats.Count;
-        decimal totalSpend;
+        decimal totalSpend = 0m;
+        var convertibleOrderCount = orderCount;
 
-        if (!isConcreteStoreScope && invoiceStats.Count > 0)
+        if (invoiceStats.Count > 0)
         {
             var distinctCurrencies = invoiceStats
-                .Select(x => NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode))
+                .Select(x => x.SpendCurrency)
                 .Where(c => !string.IsNullOrEmpty(c))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             var targetCurrency = await ResolveTargetCurrencyCodeAsync(distinctCurrencies.FirstOrDefault(), ct);
+            var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
             var needsConversion =
                 !string.IsNullOrEmpty(targetCurrency) &&
                 (distinctCurrencies.Count > 1 ||
-                 distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase)));
+                 (!isConcreteStoreScope && distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase))));
 
             if (needsConversion && exchangeRateCache != null)
             {
                 var rates = await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency!, ct);
-                totalSpend = invoiceStats.Sum(x => ConvertAmount(
-                    x.Amount,
-                    NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode),
-                    targetCurrency!,
-                    rates));
+                convertibleOrderCount = 0;
+                foreach (var x in invoiceStats)
+                {
+                    if (TryConvertAmount(x.NetAmount, x.SpendCurrency, targetCurrency!, rates, out var converted))
+                    {
+                        totalSpend += converted;
+                        convertibleOrderCount++;
+                    }
+                }
             }
             else
             {
-                totalSpend = invoiceStats.Sum(x => x.Amount);
+                totalSpend = invoiceStats.Sum(x => x.NetAmount);
             }
-        }
-        else
-        {
-            totalSpend = invoiceStats.Sum(x => x.Amount);
         }
 
         var firstOrderDate = invoiceStats.Count > 0 ? invoiceStats.Min(x => x.DateCreated) : (DateTime?)null;
@@ -604,6 +623,7 @@ public class SegmentCriteriaEvaluator(
         return new CustomerMetrics
         {
             OrderCount = orderCount,
+            ConvertibleOrderCount = convertibleOrderCount,
             TotalSpend = totalSpend,
             FirstOrderDate = firstOrderDate,
             LastOrderDate = lastOrderDate,
@@ -765,13 +785,13 @@ public class SegmentCriteriaEvaluator(
                 TryCompare(fieldValue, unwrappedCriteriaValue, out var low) && low >= 0 &&
                 TryCompare(fieldValue, unwrappedCriteriaValue2, out var high) && high <= 0,
             SegmentCriteriaOperator.Contains =>
-                fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+                fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString()?.Trim() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
             SegmentCriteriaOperator.NotContains =>
-                !(fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false),
+                !(fieldValue?.ToString()?.Contains(unwrappedCriteriaValue?.ToString()?.Trim() ?? "", StringComparison.OrdinalIgnoreCase) ?? false),
             SegmentCriteriaOperator.StartsWith =>
-                fieldValue?.ToString()?.StartsWith(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+                fieldValue?.ToString()?.StartsWith(unwrappedCriteriaValue?.ToString()?.Trim() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
             SegmentCriteriaOperator.EndsWith =>
-                fieldValue?.ToString()?.EndsWith(unwrappedCriteriaValue?.ToString() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
+                fieldValue?.ToString()?.EndsWith(unwrappedCriteriaValue?.ToString()?.Trim() ?? "", StringComparison.OrdinalIgnoreCase) ?? false,
             SegmentCriteriaOperator.IsEmpty => fieldValue == null || string.IsNullOrEmpty(fieldValue.ToString()),
             SegmentCriteriaOperator.IsNotEmpty => fieldValue != null && !string.IsNullOrEmpty(fieldValue.ToString()),
             _ => false
@@ -795,7 +815,7 @@ public class SegmentCriteriaEvaluator(
         if (TryConvertToDateTime(a, out var dateA) && TryConvertToDateTime(b, out var dateB))
             return dateA.Date == dateB.Date;
 
-        return string.Equals(a.ToString(), b.ToString(), StringComparison.OrdinalIgnoreCase);
+        return string.Equals(a.ToString()?.Trim(), b.ToString()?.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryCompare(object? a, object? b, out int comparison)
@@ -865,7 +885,7 @@ public class SegmentCriteriaEvaluator(
         return Guid.TryParse(value.ToString()?.Trim(), out result) && result != Guid.Empty;
     }
 
-    private static bool TryConvertToDecimal(object? value, out decimal result)
+    internal static bool TryConvertToDecimal(object? value, out decimal result)
     {
         result = 0;
         value = value.UnwrapJsonElement();
@@ -880,7 +900,7 @@ public class SegmentCriteriaEvaluator(
         return decimal.TryParse(value.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
     }
 
-    private static bool TryConvertToDateTime(object? value, out DateTime result)
+    internal static bool TryConvertToDateTime(object? value, out DateTime result)
     {
         result = DateTime.MinValue;
         value = value.UnwrapJsonElement();
@@ -993,14 +1013,14 @@ public class SegmentCriteriaEvaluator(
         if (criteriaSet.Criteria.Count == 0)
             return new PaginatedList<Guid>([], 0, page, pageSize);
 
-        var multiCurrencyMatches = await TryEvaluateMultiCurrencyAllStoresAsync(criteriaSet, ct);
-        if (multiCurrencyMatches != null)
+        var inMemoryMatches = await TryEvaluateSpendCriteriaInMemoryAsync(criteriaSet, ct);
+        if (inMemoryMatches != null)
         {
-            var pageIds = multiCurrencyMatches
+            var pageIds = inMemoryMatches
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .ToList();
-            return new PaginatedList<Guid>(pageIds, multiCurrencyMatches.Count, page, pageSize);
+            return new PaginatedList<Guid>(pageIds, inMemoryMatches.Count, page, pageSize);
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1012,7 +1032,9 @@ public class SegmentCriteriaEvaluator(
             // Fast SQL-only path when no special/relational/tag/address-fallback criteria exist
             if (specialCriteria.Count == 0)
             {
-                var baseQuery = BuildCustomerWithMetricsQuery(db);
+                var baseQuery = IsCustomerColumnOnlyCriteria(sqlCriteria)
+                    ? BuildCustomerColumnOnlyQuery(db)
+                    : BuildCustomerWithMetricsQuery(db);
                 var filteredQuery = ApplyCriteriaFilter(baseQuery, sqlCriteria, utcNow);
 
                 var total = await filteredQuery.CountAsync(ct);
@@ -1048,10 +1070,10 @@ public class SegmentCriteriaEvaluator(
         if (criteriaSet.Criteria.Count == 0)
             return 0;
 
-        var multiCurrencyMatches = await TryEvaluateMultiCurrencyAllStoresAsync(criteriaSet, ct);
-        if (multiCurrencyMatches != null)
+        var inMemoryMatches = await TryEvaluateSpendCriteriaInMemoryAsync(criteriaSet, ct);
+        if (inMemoryMatches != null)
         {
-            return multiCurrencyMatches.Count;
+            return inMemoryMatches.Count;
         }
 
         using var scope = efCoreScopeProvider.CreateScope();
@@ -1062,7 +1084,9 @@ public class SegmentCriteriaEvaluator(
 
             if (specialCriteria.Count == 0)
             {
-                var baseQuery = BuildCustomerWithMetricsQuery(db);
+                var baseQuery = IsCustomerColumnOnlyCriteria(sqlCriteria)
+                    ? BuildCustomerColumnOnlyQuery(db)
+                    : BuildCustomerWithMetricsQuery(db);
                 var filteredQuery = ApplyCriteriaFilter(baseQuery, sqlCriteria, utcNow);
                 return await filteredQuery.CountAsync(ct);
             }
@@ -1159,7 +1183,9 @@ public class SegmentCriteriaEvaluator(
             List<(Guid Id, DateTime DateCreated)> candidates;
             if (sqlCriteria.Criteria.Count > 0)
             {
-                var baseQuery = BuildCustomerWithMetricsQuery(db);
+                var baseQuery = IsCustomerColumnOnlyCriteria(sqlCriteria)
+                    ? BuildCustomerColumnOnlyQuery(db)
+                    : BuildCustomerWithMetricsQuery(db);
                 var filtered = ApplyCriteriaFilter(baseQuery, sqlCriteria, utcNow);
                 var rows = await filtered
                     .OrderBy(c => c.DateCreated)
@@ -1189,7 +1215,7 @@ public class SegmentCriteriaEvaluator(
 
             foreach (var criterion in specialCriteria)
             {
-                var eval = await EvaluateSpecialCriterionAsync(db, criterion, ct);
+                var eval = await EvaluateSpecialCriterionAsync(db, criterion, currentSet, ct);
                 if (!eval.IsValid)
                 {
                     return [];
@@ -1221,7 +1247,9 @@ public class SegmentCriteriaEvaluator(
 
         if (sqlCriteria.Criteria.Count > 0)
         {
-            var baseQuery = BuildCustomerWithMetricsQuery(db);
+            var baseQuery = IsCustomerColumnOnlyCriteria(sqlCriteria)
+                ? BuildCustomerColumnOnlyQuery(db)
+                : BuildCustomerWithMetricsQuery(db);
             var filtered = ApplyCriteriaFilter(baseQuery, sqlCriteria, utcNow);
             var sqlMatchedIds = await filtered.Select(c => c.Id).ToListAsync(ct);
             unionIds.UnionWith(sqlMatchedIds);
@@ -1249,7 +1277,7 @@ public class SegmentCriteriaEvaluator(
 
         foreach (var criterion in specialCriteria)
         {
-            var eval = await EvaluateSpecialCriterionAsync(db, criterion, ct);
+            var eval = await EvaluateSpecialCriterionAsync(db, criterion, candidateCustomerIds: null, ct);
             if (!eval.IsValid)
             {
                 continue;
@@ -1312,6 +1340,7 @@ public class SegmentCriteriaEvaluator(
     private async Task<SpecialCriterionResult> EvaluateSpecialCriterionAsync(
         MerchelloDbContext db,
         SegmentCriteria criterion,
+        HashSet<Guid>? candidateCustomerIds,
         CancellationToken ct)
     {
         if (!Enum.TryParse<SegmentCriteriaField>(criterion.Field, ignoreCase: true, out var field))
@@ -1322,8 +1351,8 @@ public class SegmentCriteriaEvaluator(
         return field switch
         {
             SegmentCriteriaField.Tag => await EvaluateSpecialTagAsync(db, criterion, ct),
-            SegmentCriteriaField.Country => await EvaluateSpecialCountryAsync(db, criterion, useCode: false, ct),
-            SegmentCriteriaField.CountryCode => await EvaluateSpecialCountryAsync(db, criterion, useCode: true, ct),
+            SegmentCriteriaField.Country => await EvaluateSpecialCountryAsync(db, criterion, useCode: false, candidateCustomerIds, ct),
+            SegmentCriteriaField.CountryCode => await EvaluateSpecialCountryAsync(db, criterion, useCode: true, candidateCustomerIds, ct),
             SegmentCriteriaField.HasActiveSubscription => await EvaluateSpecialActiveSubscriptionAsync(db, criterion, ct),
             SegmentCriteriaField.HasAbandonedCheckout => await EvaluateSpecialAbandonedCheckoutAsync(db, criterion, ct),
             SegmentCriteriaField.PurchasedProduct => await EvaluateSpecialPurchasedProductAsync(db, criterion, ct),
@@ -1394,52 +1423,107 @@ public class SegmentCriteriaEvaluator(
         MerchelloDbContext db,
         SegmentCriteria criterion,
         bool useCode,
+        HashSet<Guid>? candidateCustomerIds,
         CancellationToken ct)
     {
         var activeInvoices = BuildActiveInvoicesQuery(db);
 
-        var invoiceLocations = await activeInvoices
-            .Select(i => new
-            {
-                i.CustomerId,
-                i.DateCreated,
-                Country = i.BillingAddress.Country,
-                CountryCode = i.BillingAddress.CountryCode,
-                ShippingCountry = i.ShippingAddress.Country,
-                ShippingCountryCode = i.ShippingAddress.CountryCode
-            })
-            .ToListAsync(ct);
-
         var latestByCustomer = new Dictionary<Guid, (DateTime Date, string? Value)>();
-        foreach (var row in invoiceLocations)
-        {
-            var val = useCode
-                ? FirstNonEmpty(row.CountryCode, row.ShippingCountryCode)
-                : FirstNonEmpty(row.Country, row.ShippingCountry);
+        var bestAddressByCustomer = new Dictionary<Guid, (bool IsDefault, DateTime DateUpdated, string? Value)>();
 
-            if (!latestByCustomer.TryGetValue(row.CustomerId, out var existing) || row.DateCreated > existing.Date)
+        if (candidateCustomerIds is { Count: > 0 })
+        {
+            foreach (var chunk in candidateCustomerIds.Chunk(SqlInClauseChunkSize))
             {
-                latestByCustomer[row.CustomerId] = (row.DateCreated, val);
+                var chunkIds = chunk.ToList();
+                var invoiceLocations = await activeInvoices
+                    .Where(i => chunkIds.Contains(i.CustomerId))
+                    .Select(i => new
+                    {
+                        i.CustomerId,
+                        i.DateCreated,
+                        Country = i.BillingAddress.Country,
+                        CountryCode = i.BillingAddress.CountryCode,
+                        ShippingCountry = i.ShippingAddress.Country,
+                        ShippingCountryCode = i.ShippingAddress.CountryCode
+                    })
+                    .ToListAsync(ct);
+
+                foreach (var row in invoiceLocations)
+                {
+                    var val = useCode
+                        ? FirstNonEmpty(row.CountryCode, row.ShippingCountryCode)
+                        : FirstNonEmpty(row.Country, row.ShippingCountry);
+
+                    if (!latestByCustomer.TryGetValue(row.CustomerId, out var existing) || row.DateCreated > existing.Date)
+                    {
+                        latestByCustomer[row.CustomerId] = (row.DateCreated, val);
+                    }
+                }
+
+                var addressRows = await db.CustomerAddresses
+                    .AsNoTracking()
+                    .Where(a => chunkIds.Contains(a.CustomerId))
+                    .Select(a => new { a.CustomerId, a.IsDefault, a.DateUpdated, a.Country, a.CountryCode })
+                    .ToListAsync(ct);
+
+                foreach (var addr in addressRows)
+                {
+                    var val = useCode ? addr.CountryCode : addr.Country;
+                    if (string.IsNullOrWhiteSpace(val)) continue;
+
+                    if (!bestAddressByCustomer.TryGetValue(addr.CustomerId, out var cur) ||
+                        (addr.IsDefault && !cur.IsDefault) ||
+                        (addr.IsDefault == cur.IsDefault && addr.DateUpdated > cur.DateUpdated))
+                    {
+                        bestAddressByCustomer[addr.CustomerId] = (addr.IsDefault, addr.DateUpdated, val.Trim());
+                    }
+                }
             }
         }
-
-        // Fill in fallback from saved CustomerAddresses for customers without invoice country
-        var addressRows = await db.CustomerAddresses
-            .AsNoTracking()
-            .Select(a => new { a.CustomerId, a.IsDefault, a.DateUpdated, a.Country, a.CountryCode })
-            .ToListAsync(ct);
-
-        var bestAddressByCustomer = new Dictionary<Guid, (bool IsDefault, DateTime DateUpdated, string? Value)>();
-        foreach (var addr in addressRows)
+        else
         {
-            var val = useCode ? addr.CountryCode : addr.Country;
-            if (string.IsNullOrWhiteSpace(val)) continue;
+            var invoiceLocations = await activeInvoices
+                .Select(i => new
+                {
+                    i.CustomerId,
+                    i.DateCreated,
+                    Country = i.BillingAddress.Country,
+                    CountryCode = i.BillingAddress.CountryCode,
+                    ShippingCountry = i.ShippingAddress.Country,
+                    ShippingCountryCode = i.ShippingAddress.CountryCode
+                })
+                .ToListAsync(ct);
 
-            if (!bestAddressByCustomer.TryGetValue(addr.CustomerId, out var cur) ||
-                (addr.IsDefault && !cur.IsDefault) ||
-                (addr.IsDefault == cur.IsDefault && addr.DateUpdated > cur.DateUpdated))
+            foreach (var row in invoiceLocations)
             {
-                bestAddressByCustomer[addr.CustomerId] = (addr.IsDefault, addr.DateUpdated, val.Trim());
+                var val = useCode
+                    ? FirstNonEmpty(row.CountryCode, row.ShippingCountryCode)
+                    : FirstNonEmpty(row.Country, row.ShippingCountry);
+
+                if (!latestByCustomer.TryGetValue(row.CustomerId, out var existing) || row.DateCreated > existing.Date)
+                {
+                    latestByCustomer[row.CustomerId] = (row.DateCreated, val);
+                }
+            }
+
+            // Fill in fallback from saved CustomerAddresses for customers without invoice country
+            var addressRows = await db.CustomerAddresses
+                .AsNoTracking()
+                .Select(a => new { a.CustomerId, a.IsDefault, a.DateUpdated, a.Country, a.CountryCode })
+                .ToListAsync(ct);
+
+            foreach (var addr in addressRows)
+            {
+                var val = useCode ? addr.CountryCode : addr.Country;
+                if (string.IsNullOrWhiteSpace(val)) continue;
+
+                if (!bestAddressByCustomer.TryGetValue(addr.CustomerId, out var cur) ||
+                    (addr.IsDefault && !cur.IsDefault) ||
+                    (addr.IsDefault == cur.IsDefault && addr.DateUpdated > cur.DateUpdated))
+                {
+                    bestAddressByCustomer[addr.CustomerId] = (addr.IsDefault, addr.DateUpdated, val.Trim());
+                }
             }
         }
 
@@ -1551,8 +1635,7 @@ public class SegmentCriteriaEvaluator(
             {
                 matchedIds.Add(row.CustomerId.Value);
             }
-
-            if (!string.IsNullOrWhiteSpace(row.Email))
+            else if (!string.IsNullOrWhiteSpace(row.Email))
             {
                 emails.Add(row.Email.Trim().ToLowerInvariant());
             }
@@ -1610,7 +1693,7 @@ public class SegmentCriteriaEvaluator(
                 from li in db.LineItems.AsNoTracking()
                 join o in db.Orders.AsNoTracking() on li.OrderId equals o.Id
                 join i in activeInvoices on o.InvoiceId equals i.Id
-                where li.ProductId.HasValue && chunkIds.Contains(li.ProductId.Value)
+                where o.Status != OrderStatus.Cancelled && li.ProductId.HasValue && chunkIds.Contains(li.ProductId.Value)
                 select i.CustomerId)
                 .Distinct()
                 .ToListAsync(ct);
@@ -1642,7 +1725,8 @@ public class SegmentCriteriaEvaluator(
             from li in db.LineItems.AsNoTracking()
             join o in db.Orders.AsNoTracking() on li.OrderId equals o.Id
             join i in activeInvoices on o.InvoiceId equals i.Id
-            where li.Sku != null && li.Sku != "" &&
+            where o.Status != OrderStatus.Cancelled &&
+                  li.Sku != null && li.Sku != "" &&
                   (li.LineItemType == LineItemType.Product ||
                    li.LineItemType == LineItemType.Custom ||
                    li.LineItemType == LineItemType.Addon ||
@@ -1703,7 +1787,7 @@ public class SegmentCriteriaEvaluator(
                     from li in db.LineItems.AsNoTracking()
                     join o in db.Orders.AsNoTracking() on li.OrderId equals o.Id
                     join i in activeInvoices on o.InvoiceId equals i.Id
-                    where li.ProductId.HasValue && chunkIds.Contains(li.ProductId.Value)
+                    where o.Status != OrderStatus.Cancelled && li.ProductId.HasValue && chunkIds.Contains(li.ProductId.Value)
                     select i.CustomerId)
                     .Distinct()
                     .ToListAsync(ct);
@@ -1778,7 +1862,7 @@ public class SegmentCriteriaEvaluator(
     private IQueryable<Invoice> BuildActiveInvoicesQuery(MerchelloDbContext db)
     {
         var query = db.Invoices.AsNoTracking().Where(i => !i.IsDeleted && !i.IsCancelled);
-        if (storeContext != null && !storeContext.IsAllStoresScope)
+        if (storeContext != null)
         {
             query = query.ApplyStoreScope(storeContext, i => i.StoreId);
         }
@@ -1795,7 +1879,7 @@ public class SegmentCriteriaEvaluator(
                          s.Status == SubscriptionStatus.Trialing ||
                          s.Status == SubscriptionStatus.PastDue));
 
-        if (storeContext != null && !storeContext.IsAllStoresScope)
+        if (storeContext != null)
         {
             query = query.ApplyStoreScope(storeContext, s => s.StoreId);
         }
@@ -1810,12 +1894,71 @@ public class SegmentCriteriaEvaluator(
             .Where(ac => ac.Status == AbandonedCheckoutStatus.Abandoned ||
                          ac.Status == AbandonedCheckoutStatus.Recovered);
 
-        if (storeContext != null && !storeContext.IsAllStoresScope)
+        if (storeContext != null)
         {
             query = query.ApplyStoreScope(storeContext, ac => ac.StoreId);
         }
 
         return query;
+    }
+
+    private static bool IsCustomerColumnOnlyCriteria(SegmentCriteriaSet criteriaSet)
+    {
+        if (criteriaSet.Criteria.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var criterion in criteriaSet.Criteria)
+        {
+            if (!Enum.TryParse<SegmentCriteriaField>(criterion.Field, ignoreCase: true, out var field))
+            {
+                return true; // Unknown fields fail closed regardless of invoice joins
+            }
+
+            var isCustomerColumn = field is
+                SegmentCriteriaField.DateCreated or
+                SegmentCriteriaField.Email or
+                SegmentCriteriaField.PreferredCulture or
+                SegmentCriteriaField.AcceptsMarketing or
+                SegmentCriteriaField.TaxExempt or
+                SegmentCriteriaField.HasAccountTerms or
+                SegmentCriteriaField.IsFlagged or
+                SegmentCriteriaField.IsRegisteredMember;
+
+            if (!isCustomerColumn)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static IQueryable<CustomerWithMetrics> BuildCustomerColumnOnlyQuery(MerchelloDbContext db)
+    {
+        return db.Customers
+            .AsNoTracking()
+            .Where(c => !c.IsAnonymized)
+            .Select(c => new CustomerWithMetrics
+            {
+                Id = c.Id,
+                Email = c.Email,
+                DateCreated = c.DateCreated,
+                TagsJson = c.TagsJson,
+                OrderCount = 0,
+                TotalSpend = 0.0,
+                FirstOrderDate = null,
+                LastOrderDate = null,
+                Country = null,
+                CountryCode = null,
+                AcceptsMarketing = c.AcceptsMarketing,
+                TaxExempt = c.TaxExempt,
+                HasAccountTerms = c.HasAccountTerms,
+                IsFlagged = c.IsFlagged,
+                IsRegisteredMember = c.MemberKey != null,
+                PreferredCulture = c.PreferredCulture
+            });
     }
 
     /// <summary>
@@ -1853,16 +1996,6 @@ public class SegmentCriteriaEvaluator(
                     .Where(i => i.CustomerId == g.Key)
                     .OrderByDescending(i => i.DateCreated)
                     .Select(i => (DateTime?)i.DateCreated)
-                    .FirstOrDefault(),
-                Country = activeInvoices
-                    .Where(i => i.CustomerId == g.Key)
-                    .OrderByDescending(i => i.DateCreated)
-                    .Select(i => i.BillingAddress.Country)
-                    .FirstOrDefault(),
-                CountryCode = activeInvoices
-                    .Where(i => i.CustomerId == g.Key)
-                    .OrderByDescending(i => i.DateCreated)
-                    .Select(i => i.BillingAddress.CountryCode)
                     .FirstOrDefault()
             });
 
@@ -1881,8 +2014,8 @@ public class SegmentCriteriaEvaluator(
                         TotalSpend = (double?)agg.TotalSpend ?? 0.0,
                         FirstOrderDate = recent.FirstOrderDate,
                         LastOrderDate = recent.LastOrderDate,
-                        Country = recent.Country,
-                        CountryCode = recent.CountryCode,
+                        Country = null,
+                        CountryCode = null,
                         AcceptsMarketing = c.AcceptsMarketing,
                         TaxExempt = c.TaxExempt,
                         HasAccountTerms = c.HasAccountTerms,
@@ -2154,7 +2287,7 @@ public class SegmentCriteriaEvaluator(
         return Expression.Lambda<Func<CustomerWithMetrics, bool>>(body, param);
     }
 
-    private static bool TryParseIntValue(object? raw, out int result)
+    internal static bool TryParseIntValue(object? raw, out int result)
     {
         result = 0;
         var unwrapped = raw.UnwrapJsonElement();
@@ -2239,20 +2372,25 @@ public class SegmentCriteriaEvaluator(
 
         var param = selector.Parameters[0];
         var property = selector.Body;
-        var valueExpr = Expression.Constant(value);
-        var value2Expr = Expression.Constant(value2);
+        var valueLowExpr = Expression.Constant(value - DoubleComparisonEpsilon);
+        var valueHighExpr = Expression.Constant(value + DoubleComparisonEpsilon);
+        var value2HighExpr = Expression.Constant(value2 + DoubleComparisonEpsilon);
 
         Expression body = criterion.Operator switch
         {
-            SegmentCriteriaOperator.Equals => Expression.Equal(property, valueExpr),
-            SegmentCriteriaOperator.NotEquals => Expression.NotEqual(property, valueExpr),
-            SegmentCriteriaOperator.GreaterThan => Expression.GreaterThan(property, valueExpr),
-            SegmentCriteriaOperator.GreaterThanOrEqual => Expression.GreaterThanOrEqual(property, valueExpr),
-            SegmentCriteriaOperator.LessThan => Expression.LessThan(property, valueExpr),
-            SegmentCriteriaOperator.LessThanOrEqual => Expression.LessThanOrEqual(property, valueExpr),
+            SegmentCriteriaOperator.Equals => Expression.AndAlso(
+                Expression.GreaterThanOrEqual(property, valueLowExpr),
+                Expression.LessThanOrEqual(property, valueHighExpr)),
+            SegmentCriteriaOperator.NotEquals => Expression.OrElse(
+                Expression.LessThan(property, valueLowExpr),
+                Expression.GreaterThan(property, valueHighExpr)),
+            SegmentCriteriaOperator.GreaterThan => Expression.GreaterThan(property, valueHighExpr),
+            SegmentCriteriaOperator.GreaterThanOrEqual => Expression.GreaterThanOrEqual(property, valueLowExpr),
+            SegmentCriteriaOperator.LessThan => Expression.LessThan(property, valueLowExpr),
+            SegmentCriteriaOperator.LessThanOrEqual => Expression.LessThanOrEqual(property, valueHighExpr),
             SegmentCriteriaOperator.Between => Expression.AndAlso(
-                Expression.GreaterThanOrEqual(property, valueExpr),
-                Expression.LessThanOrEqual(property, value2Expr)),
+                Expression.GreaterThanOrEqual(property, valueLowExpr),
+                Expression.LessThanOrEqual(property, value2HighExpr)),
             _ => Expression.Constant(false)
         };
 
@@ -2268,17 +2406,25 @@ public class SegmentCriteriaEvaluator(
         if (criterion.Operator == SegmentCriteriaOperator.Between && !TryParseDoubleValue(criterion.Value2, out value2))
             return null;
 
+        var low = value - DoubleComparisonEpsilon;
+        var high = value + DoubleComparisonEpsilon;
+        var high2 = value2 + DoubleComparisonEpsilon;
+
         return criterion.Operator switch
         {
-            SegmentCriteriaOperator.Equals => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) == value,
-            SegmentCriteriaOperator.NotEquals => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) != value,
-            SegmentCriteriaOperator.GreaterThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) > value,
-            SegmentCriteriaOperator.GreaterThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= value,
-            SegmentCriteriaOperator.LessThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) < value,
-            SegmentCriteriaOperator.LessThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= value,
+            SegmentCriteriaOperator.Equals => c =>
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= low &&
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= high,
+            SegmentCriteriaOperator.NotEquals => c =>
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) < low ||
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) > high,
+            SegmentCriteriaOperator.GreaterThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) > high,
+            SegmentCriteriaOperator.GreaterThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= low,
+            SegmentCriteriaOperator.LessThan => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) < low,
+            SegmentCriteriaOperator.LessThanOrEqual => c => (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= high,
             SegmentCriteriaOperator.Between => c =>
-                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= value &&
-                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= value2,
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) >= low &&
+                (c.OrderCount > 0 ? c.TotalSpend / c.OrderCount : 0.0) <= high2,
             _ => _ => false
         };
     }
@@ -2407,7 +2553,7 @@ public class SegmentCriteriaEvaluator(
         Expression<Func<CustomerWithMetrics, string>> selector,
         SegmentCriteria criterion)
     {
-        var value = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
+        var value = criterion.Value.UnwrapJsonElement()?.ToString()?.Trim() ?? "";
         var valueLower = value.ToLowerInvariant();
 
         var param = selector.Parameters[0];
@@ -2442,7 +2588,7 @@ public class SegmentCriteriaEvaluator(
         Expression<Func<CustomerWithMetrics, string?>> selector,
         SegmentCriteria criterion)
     {
-        var value = criterion.Value.UnwrapJsonElement()?.ToString() ?? "";
+        var value = criterion.Value.UnwrapJsonElement()?.ToString()?.Trim() ?? "";
         var valueLower = value.ToLowerInvariant();
 
         var param = selector.Parameters[0];
@@ -2477,15 +2623,10 @@ public class SegmentCriteriaEvaluator(
         return Expression.Lambda<Func<CustomerWithMetrics, bool>>(body, param);
     }
 
-    private async Task<List<Guid>?> TryEvaluateMultiCurrencyAllStoresAsync(
+    private async Task<List<Guid>?> TryEvaluateSpendCriteriaInMemoryAsync(
         SegmentCriteriaSet criteriaSet,
         CancellationToken ct)
     {
-        if (exchangeRateCache == null || (storeContext != null && !storeContext.IsAllStoresScope))
-        {
-            return null;
-        }
-
         var hasSpendCriterion = criteriaSet.Criteria.Any(c =>
             string.Equals(c.Field, nameof(SegmentCriteriaField.TotalSpend), StringComparison.OrdinalIgnoreCase) ||
             string.Equals(c.Field, nameof(SegmentCriteriaField.AverageOrderValue), StringComparison.OrdinalIgnoreCase));
@@ -2495,43 +2636,53 @@ public class SegmentCriteriaEvaluator(
         }
 
         List<string> distinctCurrencies;
-        using (var currencyScope = efCoreScopeProvider.CreateScope())
+        bool hasRefunds;
+        using (var probeScope = efCoreScopeProvider.CreateScope())
         {
-            var pairs = await currencyScope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
-                    .AsNoTracking()
-                    .Where(i => !i.IsDeleted && !i.IsCancelled)
-                    .Select(i => new { i.StoreCurrencyCode, i.CurrencyCode })
+            (distinctCurrencies, hasRefunds) = await probeScope.ExecuteWithContextAsync(async db =>
+            {
+                var scopedInvoices = BuildActiveInvoicesQuery(db);
+                var pairs = await scopedInvoices
+                    .Select(i => new
+                    {
+                        HasStoreTotal = i.TotalInStoreCurrency != null,
+                        i.StoreCurrencyCode,
+                        i.CurrencyCode
+                    })
                     .Distinct()
-                    .ToListAsync(ct));
-            currencyScope.Complete();
+                    .ToListAsync(ct);
 
-            distinctCurrencies = pairs
-                .Select(p => NormalizeCurrencyCode(p.StoreCurrencyCode, p.CurrencyCode))
-                .Where(c => !string.IsNullOrEmpty(c))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+                var currencies = pairs
+                    .Select(p => CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                        p.HasStoreTotal,
+                        p.StoreCurrencyCode,
+                        p.CurrencyCode))
+                    .Where(c => !string.IsNullOrEmpty(c))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                var anyRefunds = await CustomerSpendMathHelper.HasAnyRefundsOnInvoicesAsync(db, scopedInvoices, ct);
+                return (currencies, anyRefunds);
+            });
+            probeScope.Complete();
         }
 
-        if (distinctCurrencies.Count == 0)
+        var targetCurrency = await ResolveTargetCurrencyCodeAsync(distinctCurrencies.FirstOrDefault(), ct);
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
+        var needsConversion =
+            !string.IsNullOrEmpty(targetCurrency) &&
+            exchangeRateCache != null &&
+            (distinctCurrencies.Count > 1 ||
+             (!isConcreteStoreScope && distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase))));
+
+        if (!needsConversion && !hasRefunds)
         {
             return null;
         }
 
-        var targetCurrency = await ResolveTargetCurrencyCodeAsync(distinctCurrencies[0], ct);
-        if (string.IsNullOrEmpty(targetCurrency))
-        {
-            return null;
-        }
-
-        var needsConversion = distinctCurrencies.Count > 1 ||
-            distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
-        if (!needsConversion)
-        {
-            return null;
-        }
-
-        var rates = await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency, ct);
+        var rates = needsConversion
+            ? await ResolveConversionRatesAsync(distinctCurrencies, targetCurrency!, ct)
+            : new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
 
         var needsSubscriptions = criteriaSet.Criteria.Any(c =>
             string.Equals(c.Field, nameof(SegmentCriteriaField.HasActiveSubscription), StringComparison.OrdinalIgnoreCase));
@@ -2565,14 +2716,14 @@ public class SegmentCriteriaEvaluator(
                 })
                 .ToListAsync(ct);
 
-            var invoiceRows = await db.Invoices
-                .AsNoTracking()
-                .Where(i => !i.IsDeleted && !i.IsCancelled)
+            var scopedInvoices = BuildActiveInvoicesQuery(db);
+            var invoiceRows = await scopedInvoices
                 .Select(i => new
                 {
                     i.Id,
                     i.CustomerId,
-                    Amount = i.TotalInStoreCurrency ?? i.Total,
+                    i.Total,
+                    i.TotalInStoreCurrency,
                     i.DateCreated,
                     i.StoreCurrencyCode,
                     i.CurrencyCode,
@@ -2583,6 +2734,13 @@ public class SegmentCriteriaEvaluator(
                     ShippingCountryCode = i.ShippingAddress.CountryCode
                 })
                 .ToListAsync(ct);
+
+            var refundsByInvoice = hasRefunds
+                ? await CustomerSpendMathHelper.LoadRefundsByInvoiceIdAsync(
+                    db,
+                    invoiceRows.Select(i => i.Id).ToList(),
+                    ct)
+                : new Dictionary<Guid, List<CustomerSpendMathHelper.RefundPaymentRow>>();
 
             var addressRows = await db.CustomerAddresses
                 .AsNoTracking()
@@ -2608,8 +2766,14 @@ public class SegmentCriteriaEvaluator(
                     .ToListAsync(ct);
                 foreach (var ab in abRows)
                 {
-                    if (ab.CustomerId.HasValue) abandonedCustomerIds.Add(ab.CustomerId.Value);
-                    if (!string.IsNullOrWhiteSpace(ab.Email)) abandonedEmails.Add(ab.Email.Trim().ToLowerInvariant());
+                    if (ab.CustomerId.HasValue && ab.CustomerId.Value != Guid.Empty)
+                    {
+                        abandonedCustomerIds.Add(ab.CustomerId.Value);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(ab.Email))
+                    {
+                        abandonedEmails.Add(ab.Email.Trim().ToLowerInvariant());
+                    }
                 }
             }
 
@@ -2622,11 +2786,12 @@ public class SegmentCriteriaEvaluator(
                 var lineRows = await (
                     from li in db.LineItems.AsNoTracking()
                     join o in db.Orders.AsNoTracking() on li.OrderId equals o.Id
-                    join i in db.Invoices.AsNoTracking().Where(inv => !inv.IsDeleted && !inv.IsCancelled) on o.InvoiceId equals i.Id
-                    where li.LineItemType == LineItemType.Product ||
-                          li.LineItemType == LineItemType.Custom ||
-                          li.LineItemType == LineItemType.Addon ||
-                          li.LineItemType == LineItemType.GiftCard
+                    join i in scopedInvoices on o.InvoiceId equals i.Id
+                    where o.Status != OrderStatus.Cancelled &&
+                          (li.LineItemType == LineItemType.Product ||
+                           li.LineItemType == LineItemType.Custom ||
+                           li.LineItemType == LineItemType.Addon ||
+                           li.LineItemType == LineItemType.GiftCard)
                     select new { i.CustomerId, li.ProductId, li.Sku })
                     .ToListAsync(ct);
 
@@ -2711,13 +2876,41 @@ public class SegmentCriteriaEvaluator(
             {
                 invoicesByCustomer.TryGetValue(c.Id, out var custInvoices);
                 var orderCount = custInvoices?.Count ?? 0;
-                var totalSpend = custInvoices != null
-                    ? custInvoices.Sum(x => ConvertAmount(
-                        x.Amount,
-                        NormalizeCurrencyCode(x.StoreCurrencyCode, x.CurrencyCode),
-                        targetCurrency,
-                        rates))
-                    : 0m;
+                decimal totalSpend = 0m;
+                var convertibleOrderCount = 0;
+
+                if (custInvoices is { Count: > 0 })
+                {
+                    foreach (var x in custInvoices)
+                    {
+                        refundsByInvoice.TryGetValue(x.Id, out var refunds);
+                        var netAmount = CustomerSpendMathHelper.ComputeNetInvoiceSpend(
+                            x.Total,
+                            x.TotalInStoreCurrency,
+                            x.StoreCurrencyCode,
+                            x.CurrencyCode,
+                            refunds);
+
+                        if (!needsConversion || string.IsNullOrEmpty(targetCurrency))
+                        {
+                            totalSpend += netAmount;
+                            convertibleOrderCount++;
+                        }
+                        else
+                        {
+                            var spendCurrency = CustomerSpendMathHelper.ResolveInvoiceSpendCurrency(
+                                x.TotalInStoreCurrency.HasValue,
+                                x.StoreCurrencyCode,
+                                x.CurrencyCode);
+                            if (TryConvertAmount(netAmount, spendCurrency, targetCurrency, rates, out var converted))
+                            {
+                                totalSpend += converted;
+                                convertibleOrderCount++;
+                            }
+                        }
+                    }
+                }
+
                 var firstOrderDate = custInvoices is { Count: > 0 } ? custInvoices.Min(x => x.DateCreated) : (DateTime?)null;
                 var lastOrderDate = custInvoices is { Count: > 0 } ? custInvoices.Max(x => x.DateCreated) : (DateTime?)null;
                 var latestInv = custInvoices?.OrderByDescending(x => x.DateCreated).FirstOrDefault();
@@ -2730,6 +2923,7 @@ public class SegmentCriteriaEvaluator(
                 var metrics = new CustomerMetrics
                 {
                     OrderCount = orderCount,
+                    ConvertibleOrderCount = convertibleOrderCount,
                     TotalSpend = totalSpend,
                     FirstOrderDate = firstOrderDate,
                     LastOrderDate = lastOrderDate,
@@ -2782,12 +2976,6 @@ public class SegmentCriteriaEvaluator(
         }
 
         return null;
-    }
-
-    private static string NormalizeCurrencyCode(string? storeCurrencyCode, string? currencyCode)
-    {
-        var raw = !string.IsNullOrWhiteSpace(storeCurrencyCode) ? storeCurrencyCode : currencyCode;
-        return string.IsNullOrWhiteSpace(raw) ? string.Empty : raw.Trim().ToUpperInvariant();
     }
 
     private async Task<string?> ResolveTargetCurrencyCodeAsync(string? fallbackCurrency, CancellationToken ct)
@@ -2843,20 +3031,27 @@ public class SegmentCriteriaEvaluator(
         return rates;
     }
 
-    private static decimal ConvertAmount(
+    private static bool TryConvertAmount(
         decimal amount,
         string currency,
         string targetCurrency,
-        Dictionary<string, decimal?> rates)
+        Dictionary<string, decimal?> rates,
+        out decimal converted)
     {
         if (string.IsNullOrWhiteSpace(currency) ||
             string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            return amount;
+            converted = amount;
+            return true;
         }
 
-        return rates.TryGetValue(currency, out var rate) && rate is > 0m
-            ? amount * rate.Value
-            : 0m;
+        if (rates.TryGetValue(currency, out var rate) && rate is > 0m)
+        {
+            converted = amount * rate.Value;
+            return true;
+        }
+
+        converted = 0m;
+        return false;
     }
 }

@@ -914,7 +914,27 @@
     "confirmPickupHeading": "매장 픽업 확인",
     "collectedByPlaceholder": "고객 또는 수령인 이름(선택 사항)",
     "localPickupHeading": "클릭 앤 콜렉트 (매장 픽업)",
-    "markAsReadyForPickupImmediately": "즉시 픽업 준비 완료로 표시(고객 알림 전송)"
+    "markAsReadyForPickupImmediately": "즉시 픽업 준비 완료로 표시(고객 알림 전송)",
+    "activeFiltersRegion": "적용된 필터",
+    "allPickupItemsAssigned": "모든 품목이 픽업에 배정됨",
+    "allPickupItemsAssignedDescription": "모든 품목이 매장 픽업을 위해 준비 중입니다. 출고를 완료하려면 픽업을 준비 완료 또는 픽업 완료로 표시하세요.",
+    "allPickupItemsFulfilledDescription": "이 주문의 모든 품목이 픽업을 위해 준비되었거나 픽업되었습니다.",
+    "bulkFailuresHeadline": "%0%: %1%개의 주문을 업데이트할 수 없습니다",
+    "itemsForPickupHeading": "픽업 대상 품목",
+    "itemsToPrepareCount": "준비할 품목 %0%개",
+    "markReadyForPickupConfirm": "이 주문이 포장되어 매장에서 수령할 준비가 되었는지 확인하시겠습니까? 고객에게 주문이 픽업 준비되었다는 알림이 전송됩니다.",
+    "markReadyForPickupHeadline": "픽업 준비 완료로 표시",
+    "minShippedQuantityHelper": "최소 %0%(발송됨)",
+    "noPickupsCreatePrompt": "품목을 포장하고 수령 준비가 완료되었을 때 고객에게 알리려면 픽업을 준비하세요.",
+    "noPickupsPreparedYet": "아직 준비된 픽업이 없습니다",
+    "order": "주문",
+    "orderLockedItemTooltip": "이 주문은 이미 출고 완료되어 잠겨 있습니다",
+    "pickedUpBy": "수령인: %0%",
+    "pickupLocationHeading": "픽업 장소",
+    "preparePickup": "픽업 준비",
+    "preparePickupCountPlural": "픽업 %0%건 준비(%1%)",
+    "preparePickupCountSingular": "픽업 %0%건 준비(%1%)",
+    "shippedDiscountLockedTooltip": "이미 발송된 수량이 있는 경우 할인을 수정할 수 없습니다"
   },
   "merchelloDraftOrders": {
     "headline": "임시 주문 및 견적",
@@ -1014,7 +1034,8 @@
     "lineTotal": "항목 합계",
     "estimatedSubtotal": "예상 소계(세금 별도)",
     "taxCalculatedOnSaveHint": "최종 세금 및 합계는 저장 시 계산됩니다.",
-    "viewConvertedOrder": "변환된 주문 보기"
+    "viewConvertedOrder": "변환된 주문 보기",
+    "draftOrder": "임시 주문"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "매일",
@@ -1095,7 +1116,8 @@
     "trialEnds": "체험 종료일",
     "cancelReasonLabel": "취소 사유(선택)",
     "cancelReasonPlaceholder": "선택적 취소 사유...",
-    "estArr": "예상 ARR"
+    "estArr": "예상 ARR",
+    "subscription": "구독"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0%건의 청구서를 경고와 함께 결제 완료로 표시했습니다",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "창고를 불러올 수 없습니다.",
     "unnamedWarehouse": "이름 없는 창고",
     "notRestockableDamaged": "재입고 불가 (손상/불량)",
-    "notRestockableUnshipped": "미발송"
+    "notRestockableUnshipped": "미발송",
+    "return": "반품"
   }
 }

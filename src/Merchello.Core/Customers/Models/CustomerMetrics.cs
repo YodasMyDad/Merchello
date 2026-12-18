@@ -18,9 +18,22 @@ public class CustomerMetrics
     public decimal TotalSpend { get; set; }
 
     /// <summary>
-    /// Average order value (TotalSpend / OrderCount).
+    /// Number of orders whose spend could be converted to the target reporting currency.
+    /// When null, <see cref="OrderCount"/> is used as the <see cref="AverageOrderValue"/> denominator.
     /// </summary>
-    public decimal AverageOrderValue => OrderCount > 0 ? TotalSpend / OrderCount : 0;
+    public int? ConvertibleOrderCount { get; set; }
+
+    /// <summary>
+    /// Average order value (TotalSpend / effective order count).
+    /// </summary>
+    public decimal AverageOrderValue
+    {
+        get
+        {
+            var denominator = ConvertibleOrderCount ?? OrderCount;
+            return denominator > 0 ? TotalSpend / denominator : 0;
+        }
+    }
 
     /// <summary>
     /// Date of the first order (UTC).

@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Vis afkrydsningsfeltet til e-mailmarkedsføring ved betaling.",
     "showMarketingOptInLabel": "Vis samtykke til markedsføring",
     "showOrderNotesDescription": "Tillad kunder at tilføje en note til deres ordre ved betaling (udskrives på følgesedler, e-mails og 3PL-data).",
-    "showOrderNotesLabel": "Aktivér ordrenoter"
+    "showOrderNotesLabel": "Aktivér ordrenoter",
+    "checkoutAdvancedHeadline": "Avancerede omdirigeringer og scripts",
+    "checkoutBrandingHeadline": "Branding og udseende",
+    "checkoutConsentTermsHeadline": "Markedsføringssamtykke og ordrebetingelser",
+    "checkoutCustomerFieldsHeadline": "Gæste- og kundefelter",
+    "checkoutOrderNotesHeadline": "Ordrenoter og gavemuligheder",
+    "previewPolicyPage": "Forhåndsvis side",
+    "privacyPolicyHeadline": "Privatlivspolitik",
+    "refundPolicyHeadline": "Refusionspolitik",
+    "shippingPolicyHeadline": "Forsendelsespolitik",
+    "termsPolicyHeadline": "Vilkår og betingelser"
   },
   "merchelloEmail": {
     "addCustomEmail": "Tilføj brugerdefineret e-mail",

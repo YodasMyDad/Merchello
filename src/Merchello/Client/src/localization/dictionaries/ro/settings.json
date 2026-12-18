@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Afișează caseta de consimțământ pentru marketing prin e-mail în checkout.",
     "showMarketingOptInLabel": "Afișează caseta de marketing",
     "showOrderNotesDescription": "Permite clienților să adauge o notă la comandă în checkout (tipărită pe avize, e-mailuri și date 3PL).",
-    "showOrderNotesLabel": "Activează notele de comandă"
+    "showOrderNotesLabel": "Activează notele de comandă",
+    "checkoutAdvancedHeadline": "Redirecționări avansate și scripturi",
+    "checkoutBrandingHeadline": "Branding și aspect",
+    "checkoutConsentTermsHeadline": "Consimțământ de marketing și condiții de comandă",
+    "checkoutCustomerFieldsHeadline": "Câmpuri pentru vizitatori și clienți",
+    "checkoutOrderNotesHeadline": "Observații comandă și opțiuni pentru cadouri",
+    "previewPolicyPage": "Previzualizează pagina",
+    "privacyPolicyHeadline": "Politica de confidențialitate",
+    "refundPolicyHeadline": "Politica de rambursare",
+    "shippingPolicyHeadline": "Politica de livrare",
+    "termsPolicyHeadline": "Termeni și condiții"
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

@@ -37,9 +37,10 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<string, string> ValidateAddressRequest(SaveAddressesRequestDto request)
     {
-        var billingPhoneRequired = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout.BillingPhoneRequired
-            ?? _checkoutSettings.BillingPhoneRequired;
-        return ValidateAddressRequestCore(request, billingPhoneRequired);
+        var cachedCheckout = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        var billingPhoneRequired = cachedCheckout?.BillingPhoneRequired ?? _checkoutSettings.BillingPhoneRequired;
+        var companyFieldMode = cachedCheckout?.CompanyFieldMode ?? _checkoutSettings.CompanyFieldMode;
+        return ValidateAddressRequestCore(request, billingPhoneRequired, companyFieldMode);
     }
 
     /// <inheritdoc />

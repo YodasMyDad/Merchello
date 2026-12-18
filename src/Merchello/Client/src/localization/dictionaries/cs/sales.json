@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Potvrdit osobní odběr na prodejně",
     "collectedByPlaceholder": "Jméno zákazníka nebo vyzvedávajícího (volitelné)",
     "localPickupHeading": "Click & Collect (Osobní odběr)",
-    "markAsReadyForPickupImmediately": "Ihned označit jako připraveno k vyzvednutí (upozorní zákazníka)"
+    "markAsReadyForPickupImmediately": "Ihned označit jako připraveno k vyzvednutí (upozorní zákazníka)",
+    "activeFiltersRegion": "Aktivní filtry",
+    "allPickupItemsAssigned": "Všechny položky přiřazeny k odběru",
+    "allPickupItemsAssignedDescription": "Všechny položky se připravují k osobnímu odběru. Pro dokončení vyřízení označte odběry jako připravené nebo vyzvednuté.",
+    "allPickupItemsFulfilledDescription": "Všechny položky v této objednávce byly připraveny nebo vyzvednuty.",
+    "bulkFailuresHeadline": "%0%: %1% objednávek se nepodařilo aktualizovat",
+    "itemsForPickupHeading": "Položky k odběru",
+    "itemsToPrepareCount": "%0% k přípravě",
+    "markReadyForPickupConfirm": "Potvrzujete, že je tato objednávka zabalená a připravená v obchodě? Zákazník obdrží upozornění, že si objednávku může vyzvednout.",
+    "markReadyForPickupHeadline": "Označit jako připravené k odběru",
+    "minShippedQuantityHelper": "Min. %0% (odesláno)",
+    "noPickupsCreatePrompt": "Připravte odběr, abyste zabalili položky a informovali zákazníka, až bude objednávka připravena k vyzvednutí.",
+    "noPickupsPreparedYet": "Zatím nejsou připraveny žádné odběry",
+    "order": "Objednávka",
+    "orderLockedItemTooltip": "Tato objednávka je již vyřízena a uzamčena",
+    "pickedUpBy": "Vyzvedl(a) %0%",
+    "pickupLocationHeading": "Odběrné místo",
+    "preparePickup": "Připravit odběr",
+    "preparePickupCountPlural": "Připravit %0% odběrů (%1%)",
+    "preparePickupCountSingular": "Připravit %0% odběr (%1%)",
+    "shippedDiscountLockedTooltip": "Slevy nelze po odeslání kusů upravovat"
   },
   "merchelloDraftOrders": {
     "headline": "Koncepty objednávek a nabídky",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Celkem za položku",
     "estimatedSubtotal": "Odhadovaný mezisoučet (bez daně)",
     "taxCalculatedOnSaveHint": "Konečná daň a součty se vypočítají při uložení.",
-    "viewConvertedOrder": "Zobrazit převedenou objednávku"
+    "viewConvertedOrder": "Zobrazit převedenou objednávku",
+    "draftOrder": "Koncept objednávky"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Denně",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Konec zkušební doby",
     "cancelReasonLabel": "Důvod zrušení (volitelné)",
     "cancelReasonPlaceholder": "Volitelný důvod zrušení...",
-    "estArr": "Odhad ARR"
+    "estArr": "Odhad ARR",
+    "subscription": "Předplatné"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Označena %0% faktura jako zaplacená s upozorněními",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Nepodařilo se načíst sklady.",
     "unnamedWarehouse": "Nepojmenovaný sklad",
     "notRestockableDamaged": "Nelze naskladnit (Poškozeno/Vadné)",
-    "notRestockableUnshipped": "Neodesláno"
+    "notRestockableUnshipped": "Neodesláno",
+    "return": "Vrácení"
   }
 }

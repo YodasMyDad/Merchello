@@ -610,7 +610,14 @@
     "closed": "Stängt",
     "openTime": "Öppningstid",
     "closeTime": "Stängningstid",
-    "pickupBadge": "Upphämtning"
+    "pickupBadge": "Upphämtning",
+    "applyToAllOpenDays": "Tillämpa måndagens tider på alla öppna dagar",
+    "copyMondayToWeekdays": "Kopiera måndag till mån–fre",
+    "pickupHoursInvalidRange": "%0%: stängningstiden måste vara senare än öppningstiden.",
+    "pickupOnlyLocationHeadline": "Plats endast för upphämtning",
+    "pickupOnlyOptionsInfo": "Kunder kan redan hämta beställningar kostnadsfritt här via Click & Collect. Lägg bara till fraktalternativ nedan om den här platsen även ska skicka paket.",
+    "pickupOnlyRegionsInfo": "Den här platsen är aktiverad för Click & Collect (lokal upphämtning) och kräver inga leveransregioner om du inte även vill skicka paket härifrån.",
+    "viewNamedItem": "Visa %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverantör",

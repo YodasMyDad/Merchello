@@ -353,7 +353,14 @@
     "wednesday": "Onsdag",
     "thursday": "Torsdag",
     "friday": "Fredag",
-    "saturday": "Lördag"
+    "saturday": "Lördag",
+    "allTypes": "Alla typer",
+    "clearAll": "Rensa alla",
+    "days": "dagar",
+    "discardChanges": "Ignorera ändringar",
+    "dismiss": "Stäng",
+    "other": "Övrigt",
+    "unsavedChangesHeadline": "Osparade ändringar"
   },
   "merchelloStatus": {
     "paid": "Betald",
@@ -419,6 +426,11 @@
     "backordered": "Restnoterad",
     "backorderOpen": "Restorder öppen",
     "readyForPickup": "Klar för upphämtning",
-    "pickedUp": "Upphämtad"
+    "pickedUp": "Upphämtad",
+    "account": "Konto",
+    "flagged": "Flaggad",
+    "linkSent": "Länk skickad",
+    "open": "Öppen",
+    "taxExempt": "Momsbefriad"
   }
 }

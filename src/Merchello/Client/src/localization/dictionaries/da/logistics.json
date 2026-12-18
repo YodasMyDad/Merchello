@@ -610,7 +610,14 @@
     "closed": "Lukket",
     "openTime": "Åbningstid",
     "closeTime": "Lukketid",
-    "pickupBadge": "Afhentning"
+    "pickupBadge": "Afhentning",
+    "applyToAllOpenDays": "Anvend mandagens åbningstider på alle åbne dage",
+    "copyMondayToWeekdays": "Kopiér mandag til Man–Fre",
+    "pickupHoursInvalidRange": "%0%: lukketid skal være senere end åbningstid.",
+    "pickupOnlyLocationHeadline": "Kun afhentningssted",
+    "pickupOnlyOptionsInfo": "Kunder kan allerede afhente ordrer her gratis via Click & Collect. Tilføj kun forsendelsesmuligheder nedenfor, hvis dette sted også skal sende pakker.",
+    "pickupOnlyRegionsInfo": "Dette sted er aktiveret til Click & Collect (Lokal afhentning) og kræver ikke forsendelsesregioner, medmindre du også vil sende pakker herfra.",
+    "viewNamedItem": "Vis %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

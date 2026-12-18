@@ -610,7 +610,14 @@
     "closed": "Stengt",
     "openTime": "Åpningstid",
     "closeTime": "Stengetid",
-    "pickupBadge": "Henting"
+    "pickupBadge": "Henting",
+    "applyToAllOpenDays": "Bruk mandagens åpningstider på alle åpne dager",
+    "copyMondayToWeekdays": "Kopier mandag til man–fre",
+    "pickupHoursInvalidRange": "%0%: stengetid må være senere enn åpningstid.",
+    "pickupOnlyLocationHeadline": "Kun hentested",
+    "pickupOnlyOptionsInfo": "Kunder kan allerede hente ordrer gratis her via Klikk og hent. Legg bare til fraktalternativer nedenfor hvis dette stedet også skal sende pakker.",
+    "pickupOnlyRegionsInfo": "Dette stedet er aktivert for Klikk og hent (lokal henting) og krever ikke fraktregioner med mindre du også vil sende pakker herfra.",
+    "viewNamedItem": "Vis %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

@@ -1,3 +1,5 @@
+using Merchello.Core.Locality.Dtos;
+
 namespace Merchello.Core.Checkout.Dtos;
 
 /// <summary>
@@ -64,4 +66,14 @@ public class InitializeCheckoutResponseDto
     /// Store-allowed Click &amp; Collect pickup locations.
     /// </summary>
     public List<CheckoutShippingOptionDto> PickupLocations { get; set; } = [];
+
+    /// <summary>
+    /// Restored shopper shipping address when switching from "pickup" back to "ship" mode.
+    /// </summary>
+    public AddressDto? ShippingAddress { get; set; }
+
+    /// <summary>
+    /// Restored <c>ShippingSameAsBilling</c> flag when switching from "pickup" back to "ship" mode.
+    /// </summary>
+    public bool? ShippingSameAsBilling { get; set; }
 }

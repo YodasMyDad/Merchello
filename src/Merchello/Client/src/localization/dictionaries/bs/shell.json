@@ -64,7 +64,9 @@
     "searchEntityOrder": "Narudžba",
     "searchEntityCustomer": "Kupac",
     "searchEntityDiscount": "Popust",
-    "searchEntityDraftOrder": "Nacrt narudžbe"
+    "searchEntityDraftOrder": "Nacrt narudžbe",
+    "searchFailedHeadline": "Pretraga nije uspjela",
+    "searchFailedMessage": "Trenutno nije moguće pretraživati Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Učitavanje pregleda prodavnice nije uspjelo.",

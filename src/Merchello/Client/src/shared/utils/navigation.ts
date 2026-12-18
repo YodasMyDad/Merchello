@@ -760,6 +760,10 @@ export function navigateToProviders(pathname?: "payments" | "shipping" | "tax" |
   history.pushState({}, "", href);
 }
 
+export function getOverviewDashboardHref(): string {
+  return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
+}
+
 export function getChecklistTargetHref(target: string): string {
   switch (target) {
     case "settings":
@@ -781,6 +785,6 @@ export function getChecklistTargetHref(target: string): string {
     case "usync":
       return "section/settings";
     default:
-      return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
+      return getOverviewDashboardHref();
   }
 }

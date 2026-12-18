@@ -290,7 +290,26 @@ const KNOWN_STATUS_KEYS: Record<string, string> = {
   approved: "merchelloStatus_approved",
   rejected: "merchelloStatus_rejected",
   received: "merchelloStatus_received",
+  // Draft order & customer badge statuses
+  "link sent": "merchelloStatus_linkSent",
+  "link-sent": "merchelloStatus_linkSent",
+  open: "merchelloStatus_open",
+  flagged: "merchelloStatus_flagged",
+  account: "merchelloStatus_account",
+  "tax exempt": "merchelloStatus_taxExempt",
+  "tax-exempt": "merchelloStatus_taxExempt",
 };
+
+const GENERIC_STATUS_CSS_CLASSES = new Set([
+  "warning",
+  "danger",
+  "info",
+  "default",
+  "positive",
+  "secondary",
+  "error",
+  "success",
+]);
 
 /**
  * Translates known built-in backend status labels (payment, fulfilment, order, discount,
@@ -305,9 +324,12 @@ export function localizeStatusLabel(
   if (!trimmed) return "";
 
   const normalizedLabel = trimmed.toLowerCase();
+  const normalizedCss = cssClass?.trim().toLowerCase() ?? "";
   const key =
     KNOWN_STATUS_KEYS[normalizedLabel] ??
-    (cssClass ? KNOWN_STATUS_KEYS[cssClass.trim().toLowerCase()] : undefined);
+    (normalizedCss && !GENERIC_STATUS_CSS_CLASSES.has(normalizedCss)
+      ? KNOWN_STATUS_KEYS[normalizedCss]
+      : undefined);
   if (!key) {
     return trimmed;
   }

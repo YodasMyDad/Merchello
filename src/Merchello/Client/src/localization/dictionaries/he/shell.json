@@ -64,7 +64,9 @@
     "searchEntityOrder": "הזמנה",
     "searchEntityCustomer": "לקוח",
     "searchEntityDiscount": "הנחה",
-    "searchEntityDraftOrder": "טיוטת הזמנה"
+    "searchEntityDraftOrder": "טיוטת הזמנה",
+    "searchFailedHeadline": "החיפוש נכשל",
+    "searchFailedMessage": "לא ניתן לחפש ב-Merchello כרגע."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "טעינת סקירת החנות נכשלה.",

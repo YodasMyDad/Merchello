@@ -39,14 +39,12 @@ public class UmbracoSearchProvider(
     ISearcher? fallbackSearcher = null,
     IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase
 {
-    private const int MaxKeywordFilterBatchSize = 512;
     private const int RebuildBatchSize = 250;
+    private const int MaxCustomMetricSortCandidates = 2_000;
     private const decimal InclusiveUpperBoundEpsilon = 0.0001m;
 
     private readonly ILogger<UmbracoSearchProvider> _logger = logger ?? NullLogger<UmbracoSearchProvider>.Instance;
     private readonly MerchelloProductIndexDocumentBuilder _documentBuilder = documentBuilder ?? new MerchelloProductIndexDocumentBuilder();
-    private DateTime? _lastRebuiltUtc;
-    private DateTime? _lastUpdatedUtc;
 
     public override SearchProviderMetadata Metadata => new(
         Key: MerchelloSearchConstants.ProviderKey,
@@ -115,10 +113,16 @@ public class UmbracoSearchProvider(
         // Resolve multi-store scoping BEFORE opening any DB scope.
         HashSet<Guid>? allowedProductRootIds = null;
         HashSet<Guid>? allowedWarehouseIds = null;
+        var restrictToStoreId = (Guid?)null;
+        var isMultiStoreActive = false;
         if (query.StoreId.HasValue && query.StoreId.Value != Guid.Empty && multiStoreService != null)
         {
             allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(query.StoreId.Value, ct);
             allowedWarehouseIds = await multiStoreService.GetAllowedWarehouseIdsAsync(query.StoreId.Value, ct);
+            if (allowedProductRootIds != null)
+            {
+                restrictToStoreId = query.StoreId.Value;
+            }
         }
 
         if (allowedProductRootIds is { Count: 0 })
@@ -132,50 +136,64 @@ public class UmbracoSearchProvider(
             };
         }
 
-        var filters = BuildFilters(query, allowedProductRootIds, allowedWarehouseIds, out var requiresPostStoreFilter);
+        var filters = BuildFilters(query, restrictToStoreId, allowedWarehouseIds);
         var facets = query.IncludeFacets ? BuildFacets() : null;
         var hasTextQuery = !string.IsNullOrWhiteSpace(query.Query);
-        var sorters = BuildSorters(query.SortBy, hasTextQuery);
-        var culture = string.IsNullOrWhiteSpace(query.Culture) ? null : query.Culture.Trim();
+        var normalizedSort = SearchSortOptions.Normalize(
+            query.SortBy,
+            hasTextQuery ? SearchSortOptions.Relevance : SearchSortOptions.NameAsc);
+        var sorters = BuildSorters(normalizedSort, hasTextQuery);
         var trimmedQuery = hasTextQuery ? query.Query!.Trim() : null;
+
+        var isCollectionFeaturedSort =
+            normalizedSort == SearchSortOptions.Featured &&
+            query.CollectionIds is { Count: > 0 };
+
+        if (query.StoreId.HasValue &&
+            query.StoreId.Value != Guid.Empty &&
+            multiStoreService != null &&
+            normalizedSort is SearchSortOptions.BestSelling or SearchSortOptions.Rating)
+        {
+            isMultiStoreActive = await multiStoreService.GetActiveStoreCountAsync(ct) > 1;
+        }
+
+        var requiresCustomMetricOrdering = isCollectionFeaturedSort || isMultiStoreActive;
 
         List<Guid> orderedDocIds;
         int totalCount;
         IEnumerable<FacetResult> rawFacets;
 
-        if (!requiresPostStoreFilter)
+        if (!requiresCustomMetricOrdering)
         {
             var skip = (page - 1) * pageSize;
-            var umbracoResult = await searcher.SearchAsync(
+            // Always query with culture: null against the single invariant document per ProductRoot
+            // so providers like Examine never match invariant + localized duplicates (2x hits/totals/facets).
+            var umbracoResult = await ExecuteSearchWithFacetFallbackAsync(
+                searcher,
                 indexAlias,
-                query: trimmedQuery,
-                filters: filters.Count > 0 ? filters : null,
-                facets: facets,
-                sorters: sorters,
-                culture: culture,
-                segment: null,
-                accessContext: null,
-                skip: skip,
-                take: pageSize,
-                maxSuggestions: 0);
+                trimmedQuery,
+                filters.Count > 0 ? filters : null,
+                facets,
+                sorters,
+                skip,
+                pageSize);
 
             totalCount = (int)Math.Min(int.MaxValue, umbracoResult.Total);
-            orderedDocIds = umbracoResult.Documents.Select(d => d.Id).ToList();
+            orderedDocIds = umbracoResult.Documents.Select(d => d.Id).Distinct().ToList();
             rawFacets = umbracoResult.Facets;
         }
         else
         {
-            // Large store catalog allow-list (>512 roots): page through provider results safely
-            // without exceeding Lucene/Examine's boolean clause ceiling.
-            (orderedDocIds, totalCount, rawFacets) = await SearchWithLargeStoreAllowListAsync(
+            (orderedDocIds, totalCount, rawFacets) = await SearchWithScopedMetricOrderingAsync(
                 searcher,
                 indexAlias,
                 trimmedQuery,
                 filters,
                 facets,
                 sorters,
-                culture,
-                allowedProductRootIds!,
+                normalizedSort,
+                query.StoreId,
+                primaryCollectionId: query.CollectionIds is { Count: > 0 } ? query.CollectionIds[0] : null,
                 page,
                 pageSize,
                 ct);
@@ -222,6 +240,7 @@ public class UmbracoSearchProvider(
 
         var limit = Math.Clamp(maxResults, 1, 25);
         HashSet<Guid>? allowedProductRootIds = null;
+        var restrictToStoreId = (Guid?)null;
         if (storeId.HasValue && storeId.Value != Guid.Empty && multiStoreService != null)
         {
             allowedProductRootIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeId.Value, ct);
@@ -229,22 +248,28 @@ public class UmbracoSearchProvider(
             {
                 return [];
             }
+
+            if (allowedProductRootIds != null)
+            {
+                restrictToStoreId = storeId.Value;
+            }
         }
 
         List<Filter>? filters = null;
-        if (allowedProductRootIds is { Count: > 0 and <= MaxKeywordFilterBatchSize })
+        if (restrictToStoreId.HasValue)
         {
             filters =
             [
                 new KeywordFilter(
-                    MerchelloSearchFieldNames.ProductRootId,
-                    allowedProductRootIds.Select(id => id.ToString("D")).ToArray(),
+                    MerchelloSearchFieldNames.StoreIds,
+                    [restrictToStoreId.Value.ToString("D")],
                     Negate: false)
             ];
         }
 
         var trimmedPrefix = prefix.Trim();
         var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+        var neutralCulture = normalizedCulture?.Split('-')[0];
 
         var umbracoResult = await searcher.SearchAsync(
             indexAlias,
@@ -252,17 +277,18 @@ public class UmbracoSearchProvider(
             filters: filters,
             facets: null,
             sorters: [new ScoreSorter(Direction.Descending)],
-            culture: normalizedCulture,
+            culture: null,
             segment: null,
             accessContext: null,
             skip: 0,
             take: limit,
-            maxSuggestions: limit);
+            maxSuggestions: restrictToStoreId.HasValue ? 0 : limit);
 
         var suggestions = new List<string>(limit);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (umbracoResult.Suggestions != null)
+        // Only consume global provider-level suggestions when the store catalog is unrestricted
+        if (!restrictToStoreId.HasValue && umbracoResult.Suggestions != null)
         {
             foreach (var suggestion in umbracoResult.Suggestions)
             {
@@ -279,6 +305,7 @@ public class UmbracoSearchProvider(
 
         var docIds = umbracoResult.Documents
             .Select(d => d.Id)
+            .Distinct()
             .Where(id => allowedProductRootIds == null || allowedProductRootIds.Contains(id))
             .Take(limit)
             .ToList();
@@ -296,17 +323,28 @@ public class UmbracoSearchProvider(
 
                 if (normalizedCulture != null)
                 {
+                    var neutral = neutralCulture!;
+                    var neutralPrefix = neutral + "-";
                     var translations = await db.ProductRootTranslations
                         .AsNoTracking()
-                        .Where(t => docIds.Contains(t.ProductRootId) && t.Culture == normalizedCulture && t.RootName != null)
-                        .Select(t => new { t.ProductRootId, t.RootName })
+                        .Where(t => docIds.Contains(t.ProductRootId) &&
+                                    t.RootName != null &&
+                                    (t.Culture == normalizedCulture ||
+                                     t.Culture == neutral ||
+                                     t.Culture.StartsWith(neutralPrefix)))
+                        .Select(t => new { t.ProductRootId, t.Culture, t.RootName })
                         .ToListAsync(ct);
 
-                    foreach (var t in translations)
+                    foreach (var group in translations.GroupBy(t => t.ProductRootId))
                     {
-                        if (!string.IsNullOrWhiteSpace(t.RootName))
+                        var chosen = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, neutral, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                        if (!string.IsNullOrWhiteSpace(chosen.RootName))
                         {
-                            roots[t.ProductRootId] = t.RootName;
+                            roots[group.Key] = chosen.RootName;
                         }
                     }
                 }
@@ -346,6 +384,7 @@ public class UmbracoSearchProvider(
         var utcNow = DateTime.UtcNow;
         ProductRoot? root;
         List<Core.Localization.Models.ProductRootTranslation> translations = [];
+        List<Guid> assignedStoreIds = [];
         Dictionary<Guid, HashSet<Guid>> explodedBundles = [];
         Dictionary<Guid, int> salesCounts = [];
         Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratings = [];
@@ -370,7 +409,7 @@ public class UmbracoSearchProvider(
                         .ThenInclude(p => p.ProductWarehouses)
                     .FirstOrDefaultAsync(pr => pr.Id == productRootId, ct);
 
-                if (loaded == null || loaded.NoIndex || !loaded.IsCurrentlyPublished(utcNow))
+                if (loaded == null || loaded.NoIndex || !loaded.IsCurrentlyPublished(utcNow) || loaded.Products.Count == 0)
                 {
                     return null;
                 }
@@ -378,6 +417,13 @@ public class UmbracoSearchProvider(
                 translations = await db.ProductRootTranslations
                     .AsNoTracking()
                     .Where(t => t.ProductRootId == productRootId)
+                    .ToListAsync(ct);
+
+                assignedStoreIds = await db.MerchelloStoreProducts
+                    .AsNoTracking()
+                    .Where(sp => sp.ProductRootId == productRootId)
+                    .Select(sp => sp.StoreId)
+                    .Distinct()
                     .ToListAsync(ct);
 
                 var explodedBundleIds = loaded.Products
@@ -402,7 +448,7 @@ public class UmbracoSearchProvider(
         if (root == null)
         {
             await indexer.DeleteAsync(indexAlias, [productRootId]);
-            _lastUpdatedUtc = DateTime.UtcNow;
+            UmbracoSearchIndexState.RecordUpdate(indexAlias, DateTime.UtcNow);
             return;
         }
 
@@ -418,7 +464,8 @@ public class UmbracoSearchProvider(
             sales,
             avgRating,
             reviewCount,
-            featuredOrder);
+            featuredOrder,
+            assignedStoreIds);
 
         await indexer.AddOrUpdateAsync(
             indexAlias,
@@ -428,7 +475,7 @@ public class UmbracoSearchProvider(
             fields,
             protection: null);
 
-        _lastUpdatedUtc = DateTime.UtcNow;
+        UmbracoSearchIndexState.RecordUpdate(indexAlias, DateTime.UtcNow);
     }
 
     public override async Task RemoveProductAsync(Guid productRootId, CancellationToken ct = default)
@@ -441,7 +488,7 @@ public class UmbracoSearchProvider(
         }
 
         await indexer.DeleteAsync(indexAlias, [productRootId]);
-        _lastUpdatedUtc = DateTime.UtcNow;
+        UmbracoSearchIndexState.RecordUpdate(indexAlias, DateTime.UtcNow);
     }
 
     public override async Task RebuildIndexAsync(CancellationToken ct = default)
@@ -480,7 +527,8 @@ public class UmbracoSearchProvider(
                         !pr.NoIndex &&
                         pr.Status == ProductStatus.Active &&
                         (pr.PublishAtUtc == null || pr.PublishAtUtc <= utcNow) &&
-                        (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > utcNow))
+                        (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > utcNow) &&
+                        pr.Products.Any())
                     .Select(pr => pr.Id)
                     .ToListAsync(ct);
 
@@ -501,10 +549,11 @@ public class UmbracoSearchProvider(
 
             List<ProductRoot> roots;
             Dictionary<Guid, List<Core.Localization.Models.ProductRootTranslation>> translationsByRoot;
+            Dictionary<Guid, List<Guid>> storeIdsByRoot;
 
             using (var scope = efCoreScopeProvider.CreateScope())
             {
-                (roots, translationsByRoot) = await scope.ExecuteWithContextAsync(async db =>
+                (roots, translationsByRoot, storeIdsByRoot) = await scope.ExecuteWithContextAsync(async db =>
                 {
                     var loadedRoots = await db.RootProducts
                         .AsNoTracking()
@@ -531,7 +580,17 @@ public class UmbracoSearchProvider(
                         .GroupBy(t => t.ProductRootId)
                         .ToDictionary(g => g.Key, g => g.ToList());
 
-                    return (loadedRoots, groupedTranslations);
+                    var storeAssignments = await db.MerchelloStoreProducts
+                        .AsNoTracking()
+                        .Where(sp => batchIds.Contains(sp.ProductRootId))
+                        .Select(sp => new { sp.ProductRootId, sp.StoreId })
+                        .ToListAsync(ct);
+
+                    var groupedStores = storeAssignments
+                        .GroupBy(x => x.ProductRootId)
+                        .ToDictionary(g => g.Key, g => g.Select(x => x.StoreId).Distinct().ToList());
+
+                    return (loadedRoots, groupedTranslations, groupedStores);
                 });
                 scope.Complete();
             }
@@ -539,7 +598,13 @@ public class UmbracoSearchProvider(
             foreach (var root in roots)
             {
                 ct.ThrowIfCancellationRequested();
+                if (root.Products.Count == 0)
+                {
+                    continue;
+                }
+
                 translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
+                storeIdsByRoot.TryGetValue(root.Id, out var assignedStoreIds);
                 var sales = salesCounts.GetValueOrDefault(root.Id);
                 double? avgRating = ratings.TryGetValue(root.Id, out var r) ? r.AverageRating : null;
                 var reviewCount = ratings.TryGetValue(root.Id, out var rc) ? rc.ReviewCount : 0;
@@ -552,7 +617,8 @@ public class UmbracoSearchProvider(
                     sales,
                     avgRating,
                     reviewCount,
-                    featuredOrder);
+                    featuredOrder,
+                    assignedStoreIds);
 
                 await indexer.AddOrUpdateAsync(
                     indexAlias,
@@ -564,13 +630,13 @@ public class UmbracoSearchProvider(
             }
         }
 
-        _lastRebuiltUtc = DateTime.UtcNow;
-        _lastUpdatedUtc = _lastRebuiltUtc;
+        UmbracoSearchIndexState.RecordRebuild(indexAlias, DateTime.UtcNow);
     }
 
     public override async Task<SearchIndexStats> GetStatsAsync(CancellationToken ct = default)
     {
         var indexAlias = ResolveIndexAlias();
+        var (lastRebuiltUtc, lastUpdatedUtc) = UmbracoSearchIndexState.Get(indexAlias);
         var indexer = TryResolveIndexer(indexAlias);
         if (indexer == null)
         {
@@ -578,8 +644,8 @@ public class UmbracoSearchProvider(
             {
                 ProviderKey = Metadata.Key,
                 IndexedDocumentCount = 0,
-                LastRebuiltUtc = _lastRebuiltUtc,
-                LastUpdatedUtc = _lastUpdatedUtc,
+                LastRebuiltUtc = lastRebuiltUtc,
+                LastUpdatedUtc = lastUpdatedUtc,
                 IsHealthy = false,
                 StatusMessage = $"Umbraco Search is not configured for index '{indexAlias}'. Call builder.AddSearchCore() and register a search provider (e.g., builder.AddExamineSearchProvider()) in Program.cs."
             };
@@ -594,8 +660,8 @@ public class UmbracoSearchProvider(
             {
                 ProviderKey = Metadata.Key,
                 IndexedDocumentCount = (int)Math.Min(int.MaxValue, metadata.DocumentCount),
-                LastRebuiltUtc = _lastRebuiltUtc,
-                LastUpdatedUtc = _lastUpdatedUtc,
+                LastRebuiltUtc = lastRebuiltUtc,
+                LastUpdatedUtc = lastUpdatedUtc,
                 IsHealthy = isHealthy,
                 StatusMessage = $"{providerLabel} ({indexAlias}) — {metadata.HealthStatus}"
             };
@@ -607,8 +673,8 @@ public class UmbracoSearchProvider(
             {
                 ProviderKey = Metadata.Key,
                 IndexedDocumentCount = 0,
-                LastRebuiltUtc = _lastRebuiltUtc,
-                LastUpdatedUtc = _lastUpdatedUtc,
+                LastRebuiltUtc = lastRebuiltUtc,
+                LastUpdatedUtc = lastUpdatedUtc,
                 IsHealthy = false,
                 StatusMessage = $"Unable to query index '{indexAlias}': {ex.Message}"
             };
@@ -659,26 +725,17 @@ public class UmbracoSearchProvider(
 
     private static List<Filter> BuildFilters(
         SearchQuery query,
-        HashSet<Guid>? allowedProductRootIds,
-        HashSet<Guid>? allowedWarehouseIds,
-        out bool requiresPostStoreFilter)
+        Guid? restrictToStoreId,
+        HashSet<Guid>? allowedWarehouseIds)
     {
-        requiresPostStoreFilter = false;
         var filters = new List<Filter>();
 
-        if (allowedProductRootIds != null)
+        if (restrictToStoreId.HasValue && restrictToStoreId.Value != Guid.Empty)
         {
-            if (allowedProductRootIds.Count <= MaxKeywordFilterBatchSize)
-            {
-                filters.Add(new KeywordFilter(
-                    MerchelloSearchFieldNames.ProductRootId,
-                    allowedProductRootIds.Select(id => id.ToString("D")).ToArray(),
-                    Negate: false));
-            }
-            else
-            {
-                requiresPostStoreFilter = true;
-            }
+            filters.Add(new KeywordFilter(
+                MerchelloSearchFieldNames.StoreIds,
+                [restrictToStoreId.Value.ToString("D")],
+                Negate: false));
         }
 
         if (query.CollectionIds is { Count: > 0 })
@@ -759,18 +816,14 @@ public class UmbracoSearchProvider(
         new KeywordFacet(MerchelloSearchFieldNames.FilterIds)
     ];
 
-    private static List<Sorter> BuildSorters(string? sortBy, bool hasTextQuery)
+    private static List<Sorter> BuildSorters(string normalizedSort, bool hasTextQuery)
     {
-        var normalized = SearchSortOptions.Normalize(
-            sortBy,
-            hasTextQuery ? SearchSortOptions.Relevance : SearchSortOptions.NameAsc);
-
-        return normalized switch
+        return normalizedSort switch
         {
             SearchSortOptions.PriceAsc =>
                 [new DecimalSorter(MerchelloSearchFieldNames.MinPrice, Direction.Ascending), new TextSorter(MerchelloSearchFieldNames.Name, Direction.Ascending)],
             SearchSortOptions.PriceDesc =>
-                [new DecimalSorter(MerchelloSearchFieldNames.MaxPrice, Direction.Descending), new TextSorter(MerchelloSearchFieldNames.Name, Direction.Ascending)],
+                [new DecimalSorter(MerchelloSearchFieldNames.MinPrice, Direction.Descending), new TextSorter(MerchelloSearchFieldNames.Name, Direction.Ascending)],
             SearchSortOptions.NameAsc =>
                 [new TextSorter(MerchelloSearchFieldNames.Name, Direction.Ascending)],
             SearchSortOptions.NameDesc =>
@@ -795,71 +848,154 @@ public class UmbracoSearchProvider(
         };
     }
 
-    private static async Task<(List<Guid> PageIds, int TotalCount, IEnumerable<FacetResult> Facets)> SearchWithLargeStoreAllowListAsync(
+    private async Task<UmbracoSearchResult> ExecuteSearchWithFacetFallbackAsync(
+        ISearcher searcher,
+        string indexAlias,
+        string? query,
+        List<Filter>? filters,
+        List<Facet>? facets,
+        List<Sorter> sorters,
+        int skip,
+        int take)
+    {
+        try
+        {
+            return await searcher.SearchAsync(
+                indexAlias,
+                query: query,
+                filters: filters,
+                facets: facets,
+                sorters: sorters,
+                culture: null,
+                segment: null,
+                accessContext: null,
+                skip: skip,
+                take: take,
+                maxSuggestions: 0);
+        }
+        catch (Exception ex) when (facets is { Count: > 0 } && IsMissingFacetIndexException(ex))
+        {
+            _logger.LogDebug(
+                ex,
+                "Umbraco Search index '{IndexAlias}' has no initialized facet dimensions yet (e.g., empty index); retrying query without facets.",
+                indexAlias);
+
+            return await searcher.SearchAsync(
+                indexAlias,
+                query: query,
+                filters: filters,
+                facets: null,
+                sorters: sorters,
+                culture: null,
+                segment: null,
+                accessContext: null,
+                skip: skip,
+                take: take,
+                maxSuggestions: 0);
+        }
+    }
+
+    private static bool IsMissingFacetIndexException(Exception ex)
+    {
+        for (Exception? current = ex; current != null; current = current.InnerException)
+        {
+            if (current is ArgumentException argEx &&
+                (argEx.Message.Contains("$facets", StringComparison.OrdinalIgnoreCase) ||
+                 argEx.Message.Contains("was not indexed", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            if (string.Equals(current.GetType().Name, "ConfigurationException", StringComparison.Ordinal) &&
+                current.Message.Contains("facet", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<(List<Guid> PageIds, int TotalCount, IEnumerable<FacetResult> Facets)> SearchWithScopedMetricOrderingAsync(
         ISearcher searcher,
         string indexAlias,
         string? query,
         List<Filter> filters,
         List<Facet>? facets,
         List<Sorter> sorters,
-        string? culture,
-        HashSet<Guid> allowedProductRootIds,
+        string normalizedSort,
+        Guid? storeId,
+        Guid? primaryCollectionId,
         int page,
         int pageSize,
         CancellationToken ct)
     {
-        const int scanChunkSize = 200;
-        const int maxScannedDocuments = 4_000;
+        UmbracoSearchResult initial = await ExecuteSearchWithFacetFallbackAsync(
+            searcher,
+            indexAlias,
+            query,
+            filters.Count > 0 ? filters : null,
+            facets,
+            sorters,
+            skip: 0,
+            take: MaxCustomMetricSortCandidates);
 
-        var matchedIds = new List<Guid>();
-        IEnumerable<FacetResult> capturedFacets = [];
-        var offset = 0;
-
-        while (offset < maxScannedDocuments)
+        var totalCount = (int)Math.Min(int.MaxValue, initial.Total);
+        var candidateIds = initial.Documents.Select(d => d.Id).Distinct().ToList();
+        if (candidateIds.Count <= 1)
         {
-            ct.ThrowIfCancellationRequested();
-            UmbracoSearchResult chunk = await searcher.SearchAsync(
-                indexAlias,
-                query: query,
-                filters: filters.Count > 0 ? filters : null,
-                facets: offset == 0 ? facets : null,
-                sorters: sorters,
-                culture: culture,
-                segment: null,
-                accessContext: null,
-                skip: offset,
-                take: scanChunkSize,
-                maxSuggestions: 0);
+            var singleSlice = candidateIds.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+            return (singleSlice, totalCount, initial.Facets);
+        }
 
-            if (offset == 0)
-            {
-                capturedFacets = chunk.Facets;
-            }
+        var rankIndex = candidateIds
+            .Select((id, index) => (id, index))
+            .ToDictionary(x => x.id, x => x.index);
 
-            var docs = chunk.Documents.ToList();
-            if (docs.Count == 0)
+        List<Guid> ordered;
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            ordered = await scope.ExecuteWithContextAsync(async db =>
             {
-                break;
-            }
-
-            foreach (var doc in docs)
-            {
-                if (allowedProductRootIds.Contains(doc.Id))
+                if (normalizedSort == SearchSortOptions.Featured && primaryCollectionId.HasValue)
                 {
-                    matchedIds.Add(doc.Id);
+                    var featuredOrders = await SearchProductMetricsHelper.LoadFeaturedSortOrderByRootAsync(
+                        db, candidateIds, primaryCollectionId, ct);
+                    return candidateIds
+                        .OrderBy(id => featuredOrders.GetValueOrDefault(id, int.MaxValue))
+                        .ThenBy(id => rankIndex[id])
+                        .ToList();
                 }
-            }
 
-            offset += docs.Count;
-            if (offset >= chunk.Total || docs.Count < scanChunkSize)
-            {
-                break;
-            }
+                if (normalizedSort == SearchSortOptions.BestSelling)
+                {
+                    var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAsync(
+                        db, candidateIds, storeId, ct);
+                    return candidateIds
+                        .OrderByDescending(id => sales.GetValueOrDefault(id, 0))
+                        .ThenBy(id => rankIndex[id])
+                        .ToList();
+                }
+
+                if (normalizedSort == SearchSortOptions.Rating)
+                {
+                    var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(
+                        db, candidateIds, storeId, ct);
+                    return candidateIds
+                        .OrderByDescending(id => ratings.TryGetValue(id, out var r) ? r.AverageRating : 0d)
+                        .ThenByDescending(id => ratings.TryGetValue(id, out var r) ? r.ReviewCount : 0)
+                        .ThenBy(id => rankIndex[id])
+                        .ToList();
+                }
+
+                return candidateIds;
+            }) ?? candidateIds;
+            scope.Complete();
         }
 
         var skip = (page - 1) * pageSize;
-        var pageIds = matchedIds.Skip(skip).Take(pageSize).ToList();
-        return (pageIds, matchedIds.Count, capturedFacets);
+        var pageIds = ordered.Skip(skip).Take(pageSize).ToList();
+        return (pageIds, totalCount, initial.Facets);
     }
 
     private async Task<(List<SearchHit> Hits, List<SearchFacetGroup> Facets)> HydrateResultsAsync(
@@ -869,20 +1005,22 @@ public class UmbracoSearchProvider(
         HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
+        var uniqueDocIds = orderedDocIds.Distinct().ToList();
         var facetResults = rawFacets?.ToList() ?? [];
-        if (orderedDocIds.Count == 0 && facetResults.Count == 0)
+        if (uniqueDocIds.Count == 0 && facetResults.Count == 0)
         {
             return ([], []);
         }
 
         var utcNow = DateTime.UtcNow;
         var normalizedCulture = string.IsNullOrWhiteSpace(query.Culture) ? null : query.Culture.Trim();
+        var neutralCulture = normalizedCulture?.Split('-')[0];
 
         using var scope = efCoreScopeProvider.CreateScope();
         var (hits, facets) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var hydratedHits = new List<SearchHit>(orderedDocIds.Count);
-            if (orderedDocIds.Count > 0)
+            var hydratedHits = new List<SearchHit>(uniqueDocIds.Count);
+            if (uniqueDocIds.Count > 0)
             {
                 var roots = await db.RootProducts
                     .AsNoTracking()
@@ -892,19 +1030,34 @@ public class UmbracoSearchProvider(
                     .Include(pr => pr.ProductRootWarehouses)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
-                    .Where(pr => orderedDocIds.Contains(pr.Id))
+                    .Where(pr => uniqueDocIds.Contains(pr.Id))
                     .ToListAsync(ct);
 
                 var rootById = roots.ToDictionary(r => r.Id);
 
-                Dictionary<Guid, string> translatedNames = [];
+                Dictionary<Guid, (string? RootName, string? RootUrl)> translationsByRoot = [];
                 if (normalizedCulture != null)
                 {
-                    translatedNames = await db.ProductRootTranslations
+                    var neutral = neutralCulture!;
+                    var neutralPrefix = neutral + "-";
+                    var translationRows = await db.ProductRootTranslations
                         .AsNoTracking()
-                        .Where(t => orderedDocIds.Contains(t.ProductRootId) && t.Culture == normalizedCulture && t.RootName != null)
-                        .Select(t => new { t.ProductRootId, t.RootName })
-                        .ToDictionaryAsync(x => x.ProductRootId, x => x.RootName!, ct);
+                        .Where(t => uniqueDocIds.Contains(t.ProductRootId) &&
+                                    (t.Culture == normalizedCulture ||
+                                     t.Culture == neutral ||
+                                     t.Culture.StartsWith(neutralPrefix)))
+                        .Select(t => new { t.ProductRootId, t.Culture, t.RootName, t.RootUrl })
+                        .ToListAsync(ct);
+
+                    foreach (var group in translationRows.GroupBy(t => t.ProductRootId))
+                    {
+                        var chosen = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, neutral, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                        translationsByRoot[group.Key] = (chosen.RootName, chosen.RootUrl);
+                    }
                 }
 
                 var explodedBundleIds = roots
@@ -919,15 +1072,16 @@ public class UmbracoSearchProvider(
                     : [];
 
                 var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(
-                    db, orderedDocIds, query.StoreId, ct);
+                    db, uniqueDocIds, query.StoreId, ct);
 
                 var position = 0;
-                foreach (var id in orderedDocIds)
+                foreach (var id in uniqueDocIds)
                 {
                     position++;
                     if (!rootById.TryGetValue(id, out var root) ||
                         root.NoIndex ||
-                        !root.IsCurrentlyPublished(utcNow))
+                        !root.IsCurrentlyPublished(utcNow) ||
+                        root.Products.Count == 0)
                     {
                         continue;
                     }
@@ -938,9 +1092,13 @@ public class UmbracoSearchProvider(
                     var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.FirstOrDefault();
                     var image = root.RootImages.FirstOrDefault() ?? defaultVariant?.Images.FirstOrDefault();
                     var inStock = SearchBundleAvailabilityHelper.IsRootInStock(root, allowedWarehouseIds, explodedBundles);
-                    var displayName = translatedNames.TryGetValue(root.Id, out var tName) && !string.IsNullOrWhiteSpace(tName)
-                        ? tName
+                    translationsByRoot.TryGetValue(root.Id, out var translation);
+                    var displayName = !string.IsNullOrWhiteSpace(translation.RootName)
+                        ? translation.RootName
                         : root.RootName ?? string.Empty;
+                    var displayUrl = !string.IsNullOrWhiteSpace(translation.RootUrl)
+                        ? translation.RootUrl
+                        : root.RootUrl;
 
                     ratings.TryGetValue(root.Id, out var ratingInfo);
 
@@ -949,13 +1107,13 @@ public class UmbracoSearchProvider(
                         ProductRootId = root.Id,
                         DefaultProductId = defaultVariant?.Id,
                         Name = displayName,
-                        RootUrl = root.RootUrl,
+                        RootUrl = displayUrl,
                         Sku = defaultVariant?.Sku,
                         ImageUrl = image,
                         MinPrice = minPrice,
                         MaxPrice = maxPrice,
                         InStock = inStock,
-                        Score = Math.Max(1d, orderedDocIds.Count - position + 1d),
+                        Score = Math.Max(1d, uniqueDocIds.Count - position + 1d),
                         ProductTypeName = root.ProductType?.Name,
                         CollectionNames = root.Collections
                             .Where(c => !string.IsNullOrWhiteSpace(c.Name))

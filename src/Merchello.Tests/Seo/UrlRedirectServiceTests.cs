@@ -469,4 +469,252 @@ public class UrlRedirectServiceTests : IClassFixture<ServiceTestFixture>
         exportedText.ShouldContain("/csv-old-1,/csv-updated-1,302");
         exportedText.ShouldContain("'=CMD|");
     }
+
+    [Fact]
+    public async Task MultiStoreUrlHistory_ComputesEffectivePerStoreResolution_AndAllStoresBlocksMutations()
+    {
+        await _multiStoreService.EnsureDefaultStoreExistsAsync();
+        var defaultStore = (await _multiStoreService.GetDefaultStoreAsync())!;
+
+        var storeBResult = await _multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            StoreKey = "store-b",
+            DisplayName = "Store B",
+            StoreCurrencyCode = "EUR"
+        });
+        storeBResult.Success.ShouldBeTrue();
+        var storeB = storeBResult.ResultObject!;
+
+        var (root, _) = await SeedProductAsync("Shared Jacket", "shared-v1");
+        (await _productService.UpdateProductRoot(root.Id, new UpdateProductRootDto { RootUrl = "shared-v2" })).Success.ShouldBeTrue();
+
+        Guid historyId;
+        Guid redirectAId;
+        using (_storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true))
+        {
+            var historyA = await _urlRedirectService.GetProductUrlHistoryAsync(new GetProductUrlHistoryParameters { ProductRootId = root.Id });
+            historyA.Count.ShouldBe(1);
+            historyId = historyA[0].Id;
+
+            var actA = await _urlRedirectService.ActivateRedirectFromHistoryAsync(new ActivateRedirectFromHistoryParameters
+            {
+                HistoryId = historyId,
+                StatusCode = 301
+            });
+            actA.Success.ShouldBeTrue();
+            redirectAId = actA.ResultObject!.Id;
+
+            var pendingA = await _urlRedirectService.GetPendingUrlChangeCountsByProductAsync([root.Id]);
+            pendingA.GetValueOrDefault(root.Id).ShouldBe(0);
+        }
+
+        // Store B MUST still see Pending (NOT false RedirectActive) and PendingUrlChangeCount == 1
+        using (_storeContext.BeginScope(storeB.Id, storeB.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var historyB = await _urlRedirectService.GetProductUrlHistoryAsync(new GetProductUrlHistoryParameters { ProductRootId = root.Id });
+            historyB.Count.ShouldBe(1);
+            historyB[0].Resolution.ShouldBe(ProductUrlChangeResolution.Pending);
+            historyB[0].UrlRedirectId.ShouldBeNull();
+
+            var pendingPageB = await _urlRedirectService.QueryUrlHistoryAsync(new GetPendingUrlChangesParameters
+            {
+                Resolution = ProductUrlChangeResolution.Pending
+            });
+            pendingPageB.Items.ShouldContain(h => h.Id == historyId);
+
+            var pendingCountsB = await _urlRedirectService.GetPendingUrlChangeCountsByProductAsync([root.Id]);
+            pendingCountsB.GetValueOrDefault(root.Id).ShouldBe(1);
+
+            // Store B activates its own 302 redirect
+            var actB = await _urlRedirectService.ActivateRedirectFromHistoryAsync(new ActivateRedirectFromHistoryParameters
+            {
+                HistoryId = historyId,
+                StatusCode = 302
+            });
+            actB.Success.ShouldBeTrue();
+            var redirectBId = actB.ResultObject!.Id;
+
+            var afterActB = await _urlRedirectService.GetProductUrlHistoryAsync(new GetProductUrlHistoryParameters { ProductRootId = root.Id });
+            afterActB[0].Resolution.ShouldBe(ProductUrlChangeResolution.RedirectActive);
+            afterActB[0].UrlRedirectId.ShouldBe(redirectBId);
+            afterActB[0].ActiveRedirectStatusCode.ShouldBe(302);
+        }
+
+        // Deleting Store A's redirect must NOT wipe Store B's active redirect status
+        using (_storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true))
+        {
+            var delA = await _urlRedirectService.DeleteRedirectAsync(redirectAId);
+            delA.Success.ShouldBeTrue();
+        }
+
+        using (_storeContext.BeginScope(storeB.Id, storeB.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var stillActiveB = await _urlRedirectService.GetProductUrlHistoryAsync(new GetProductUrlHistoryParameters { ProductRootId = root.Id });
+            stillActiveB[0].Resolution.ShouldBe(ProductUrlChangeResolution.RedirectActive);
+            stillActiveB[0].ActiveRedirectStatusCode.ShouldBe(302);
+        }
+
+        // All Stores scope must block Update, Delete, and Dismiss mutations
+        using (_storeContext.BeginAllStoresScope())
+        {
+            var updBlocked = await _urlRedirectService.UpdateRedirectAsync(new UpdateUrlRedirectParameters
+            {
+                Id = Guid.NewGuid(),
+                SourcePath = "/a",
+                TargetPath = "/b",
+                StatusCode = 301
+            });
+            updBlocked.Success.ShouldBeFalse();
+
+            var delBlocked = await _urlRedirectService.DeleteRedirectAsync(Guid.NewGuid());
+            delBlocked.Success.ShouldBeFalse();
+
+            var dismissBlocked = await _urlRedirectService.DismissProductUrlChangeAsync(new DismissProductUrlChangeParameters
+            {
+                HistoryId = historyId
+            });
+            dismissBlocked.Success.ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task CrossCultureLoops_AreRejected_AndLanguagePrefixedRedirectsMatch()
+    {
+        // Global /b -> /a, then da-DK /a -> /b would create an infinite loop for Danish visitors
+        (await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/loop-b",
+            TargetPath = "/loop-a",
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var crossLoop1 = await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/loop-a",
+            TargetPath = "/loop-b",
+            Culture = "da-DK",
+            StatusCode = 301
+        });
+        crossLoop1.Success.ShouldBeFalse();
+
+        // Reverse order: da-DK /x -> /y first, then global /y -> /x must also be rejected
+        (await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/loop-x",
+            TargetPath = "/loop-y",
+            Culture = "da-DK",
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var crossLoop2 = await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/loop-y",
+            TargetPath = "/loop-x",
+            StatusCode = 301
+        });
+        crossLoop2.Success.ShouldBeFalse();
+
+        // Culture-scoped language-prefixed redirect (/da/gammel-frakke with Culture="da-DK") matches without explicit Culture param
+        var (root, variant) = await SeedProductAsync("Frakke", "ny-frakke", "blaa");
+        (await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/da/gammel-frakke",
+            TargetPath = "/da/ny-frakke",
+            Culture = "da-DK",
+            ProductRootId = root.Id,
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var matched = await _urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        {
+            Path = "/da/gammel-frakke",
+            Culture = null
+        });
+        matched.ShouldNotBeNull();
+        matched.TargetPath.ShouldBe("/da/ny-frakke");
+
+        // Product redirect targeting "/" must NOT wildcard child variant paths to "/variant"
+        (await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/retired-root",
+            TargetPath = "/",
+            ProductRootId = root.Id,
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var rootTargetChild = await _urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        {
+            Path = "/retired-root/blaa"
+        });
+        rootTargetChild.ShouldBeNull();
+
+        // VariantUrl history redirect must NOT wildcard deeper child paths
+        (await _productService.UpdateVariant(root.Id, variant.Id, new UpdateVariantDto { Url = "marineblaa" })).Success.ShouldBeTrue();
+        var history = await _urlRedirectService.GetProductUrlHistoryAsync(new GetProductUrlHistoryParameters { ProductRootId = root.Id });
+        var varEntry = history.Single(h => h.ChangeKind == ProductUrlChangeKind.VariantUrl);
+        (await _urlRedirectService.ActivateRedirectFromHistoryAsync(new ActivateRedirectFromHistoryParameters
+        {
+            HistoryId = varEntry.Id,
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var exactVariant = await _urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        {
+            Path = "/ny-frakke/blaa"
+        });
+        exactVariant.ShouldNotBeNull();
+        exactVariant.TargetPath.ShouldBe("/ny-frakke/marineblaa");
+
+        var deeperChild = await _urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        {
+            Path = "/ny-frakke/blaa/extra-garbage"
+        });
+        deeperChild.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CsvImport_RejectsUnclosedQuotes_ReportsAccurateLineNumbers_AndExportFiltersByProductName()
+    {
+        var malformedCsv = "sourcePath,targetPath\n\"/unclosed,/target\n";
+        await using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(malformedCsv)))
+        {
+            var malformedResult = await _urlRedirectService.ImportRedirectsCsvAsync(new ImportUrlRedirectsCsvParameters
+            {
+                CsvStream = stream
+            });
+            malformedResult.Success.ShouldBeFalse();
+        }
+
+        // Blank line on line 2 -> invalid row on line 3 should report "Row 3:"
+        var csvWithBlank = "sourcePath,targetPath,statusCode\n\n/same,/same,301\n/good-a,/good-b,301\n";
+        await using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(csvWithBlank)))
+        {
+            var importRes = await _urlRedirectService.ImportRedirectsCsvAsync(new ImportUrlRedirectsCsvParameters
+            {
+                CsvStream = stream
+            });
+            importRes.Success.ShouldBeTrue();
+            importRes.ResultObject!.CreatedCount.ShouldBe(1);
+            importRes.ResultObject.ErrorCount.ShouldBe(1);
+            importRes.ResultObject.Errors[0].ShouldStartWith("Row 3:");
+        }
+
+        // ExportRedirectsCsvAsync filters by ProductRoot.RootName
+        var (root, _) = await SeedProductAsync("Alpine Expedition Parka", "alpine-parka");
+        (await _urlRedirectService.CreateRedirectAsync(new CreateUrlRedirectParameters
+        {
+            SourcePath = "/old-parka-slug",
+            TargetPath = "/alpine-parka",
+            ProductRootId = root.Id,
+            StatusCode = 301
+        })).Success.ShouldBeTrue();
+
+        var filteredCsvBytes = await _urlRedirectService.ExportRedirectsCsvAsync(new ExportUrlRedirectsCsvParameters
+        {
+            Search = "Expedition"
+        });
+        var filteredCsv = Encoding.UTF8.GetString(filteredCsvBytes).TrimStart('\uFEFF');
+        filteredCsv.ShouldContain("/old-parka-slug,/alpine-parka,301");
+        filteredCsv.ShouldNotContain("/good-a");
+    }
 }

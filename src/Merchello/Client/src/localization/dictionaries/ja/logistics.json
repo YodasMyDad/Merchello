@@ -610,7 +610,14 @@
     "closed": "休業",
     "openTime": "開店時間",
     "closeTime": "閉店時間",
-    "pickupBadge": "店舗受取"
+    "pickupBadge": "店舗受取",
+    "applyToAllOpenDays": "月曜日の営業時間をすべての営業日に適用",
+    "copyMondayToWeekdays": "月曜日を月〜金にコピー",
+    "pickupHoursInvalidRange": "%0%: 閉店時間は開店時間より後である必要があります。",
+    "pickupOnlyLocationHeadline": "受取専用ロケーション",
+    "pickupOnlyOptionsInfo": "顧客はすでにクリック＆コレクトでここから注文を無料で受け取ることができます。このロケーションから荷物の配送も行う場合のみ、以下に配送オプションを追加してください。",
+    "pickupOnlyRegionsInfo": "このロケーションはクリック＆コレクト（店舗受取）が有効になっており、ここから荷物を配送する場合を除き、配送地域の設定は不要です。",
+    "viewNamedItem": "%0% を表示"
   },
   "merchelloSuppliers": {
     "supplier": "仕入先",

@@ -7,6 +7,7 @@ using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -26,11 +27,15 @@ public class OrderStatusEmailEnrichmentHandler(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IMerchelloStoreSettingsService storeSettingsService,
     IStoreContext storeContext,
-    ILogger<OrderStatusEmailEnrichmentHandler> logger)
+    ILogger<OrderStatusEmailEnrichmentHandler> logger,
+    IMerchelloMultiStoreService? multiStoreService = null)
     : INotificationAsyncHandler<InvoiceSavedNotification>,
       INotificationAsyncHandler<InvoiceCancelledNotification>,
+      INotificationAsyncHandler<InvoiceReminderNotification>,
+      INotificationAsyncHandler<InvoiceOverdueNotification>,
       INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
+      INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
       INotificationAsyncHandler<PaymentCreatedNotification>,
       INotificationAsyncHandler<PaymentCapturedNotification>,
       INotificationAsyncHandler<PaymentRefundedNotification>,
@@ -44,10 +49,19 @@ public class OrderStatusEmailEnrichmentHandler(
     public Task HandleAsync(InvoiceCancelledNotification notification, CancellationToken cancellationToken) =>
         EnrichAsync(notification, notification.Invoice, null, null, cancellationToken);
 
+    public Task HandleAsync(InvoiceReminderNotification notification, CancellationToken cancellationToken) =>
+        EnrichAsync(notification, notification.Invoice, null, null, cancellationToken);
+
+    public Task HandleAsync(InvoiceOverdueNotification notification, CancellationToken cancellationToken) =>
+        EnrichAsync(notification, notification.Invoice, null, null, cancellationToken);
+
     public Task HandleAsync(OrderCreatedNotification notification, CancellationToken cancellationToken) =>
         EnrichAsync(notification, notification.Order?.Invoice, notification.Order?.InvoiceId, null, cancellationToken);
 
     public Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken) =>
+        EnrichAsync(notification, notification.Order?.Invoice, notification.Order?.InvoiceId, null, cancellationToken);
+
+    public Task HandleAsync(OrderCustomStatusChangedNotification notification, CancellationToken cancellationToken) =>
         EnrichAsync(notification, notification.Order?.Invoice, notification.Order?.InvoiceId, null, cancellationToken);
 
     public Task HandleAsync(PaymentCreatedNotification notification, CancellationToken cancellationToken) =>
@@ -93,14 +107,13 @@ public class OrderStatusEmailEnrichmentHandler(
                 return;
             }
 
-            IDisposable? storeScope = null;
-            try
+            var scopeTarget = await StoreScopeFilterExtensions.ResolveStoreScopeTargetAsync(
+                storeContext,
+                resolvedInvoice.StoreId,
+                multiStoreService,
+                cancellationToken);
+            using (storeContext.BeginResolvedStoreScope(scopeTarget))
             {
-                if (resolvedInvoice.StoreId is { } sid && sid != Guid.Empty && storeContext.CurrentStoreId != sid)
-                {
-                    storeScope = storeContext.BeginScope(sid, isDefaultStore: false);
-                }
-
                 var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
                 var statusUrl = await orderStatusLookupService.BuildOrderStatusUrlAsync(
                     resolvedInvoice,
@@ -111,10 +124,6 @@ public class OrderStatusEmailEnrichmentHandler(
                 {
                     notification.State[Constants.NotificationStateKeys.OrderStatusUrl] = statusUrl;
                 }
-            }
-            finally
-            {
-                storeScope?.Dispose();
             }
         }
         catch (Exception ex)

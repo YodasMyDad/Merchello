@@ -68,6 +68,8 @@ export interface InitializeCheckoutResponse extends ApiResultBase {
   hasPickupLocations?: boolean;
   selectedPickupWarehouseId?: string | null;
   pickupLocations?: CheckoutShippingOptionDto[];
+  shippingAddress?: Partial<AddressDto> | null;
+  shippingSameAsBilling?: boolean | null;
 }
 
 export interface SetFulfillmentModePayload {

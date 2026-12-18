@@ -93,6 +93,15 @@ public interface ICheckoutPaymentGuardService
     (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session);
 
     /// <summary>
+    /// Validates a checkout session against runtime Store Settings (including CompanyFieldMode,
+    /// BillingPhoneRequired, and required postal codes) to prevent bypass via partial capture endpoints.
+    /// </summary>
+    Task<(bool IsValid, string? ErrorMessage)> ValidateCheckoutSessionAsync(
+        CheckoutSession session,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ValidateCheckoutSession(session));
+
+    /// <summary>
     /// Returns true if the basket contains any non-digital physical products requiring shipping.
     /// </summary>
     bool BasketRequiresShipping(Basket basket);

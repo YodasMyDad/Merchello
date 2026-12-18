@@ -38,7 +38,8 @@ public class OrderStatusLookupService(
     IOptions<MerchelloSettings> settings,
     ILogger<OrderStatusLookupService> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IStoreContext? storeContext = null) : IOrderStatusLookupService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IOrderStatusLookupService
 {
     private const string TokenVersion = "v1";
     private const int MinSecretLength = 32;
@@ -49,7 +50,9 @@ public class OrderStatusLookupService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(invoice);
-        var keyBytes = await ResolveSigningKeyBytesAsync(invoice.StoreId, cancellationToken);
+        var keyBytes = await ResolveSigningKeyBytesAsync(invoice.StoreId, allowCreate: true, cancellationToken)
+            ?? throw new InvalidOperationException(
+                "Order status signing secret is unavailable and could not be persisted. Configure Merchello:OrderStatusTokenSecret or ensure a MerchelloStore row exists.");
         return ComputeToken(invoice, keyBytes);
     }
 
@@ -77,21 +80,26 @@ public class OrderStatusLookupService(
             return null;
         }
 
-        // Phase 1: Short read scope to load invoice + customer anonymization flag + warehouses
+        // Phase 1: Short read scope to load invoice + customer anonymization flag + warehouses + product images
         var loaded = await LoadInvoiceSnapshotByIdAsync(invoiceId, cancellationToken);
         if (loaded == null)
         {
             return null;
         }
 
-        var (invoice, isCustomerAnonymized, warehousesById) = loaded.Value;
+        var (invoice, isCustomerAnonymized, warehousesById, productImagesById) = loaded.Value;
         if (isCustomerAnonymized)
         {
             return null;
         }
 
-        // Phase 2: Resolve signing key (may lazily persist on first use in its own short write scope)
-        var keyBytes = await ResolveSigningKeyBytesAsync(invoice.StoreId, cancellationToken);
+        // Phase 2: Resolve signing key in strict read-only mode (never mutate DB on anonymous GET)
+        var keyBytes = await ResolveSigningKeyBytesAsync(invoice.StoreId, allowCreate: false, cancellationToken);
+        if (keyBytes == null)
+        {
+            return null;
+        }
+
         var expectedSigBytes = ComputeSignatureBytes(invoice, keyBytes);
 
         if (providedSigBytes.Length != expectedSigBytes.Length ||
@@ -106,7 +114,7 @@ public class OrderStatusLookupService(
             ? relativePath
             : StoreUrlHelper.BuildStorefrontUrl(effectiveWebsiteUrl, relativePath);
 
-        return MapToOrderStatusView(invoice, warehousesById, statusUrl);
+        return MapToOrderStatusView(invoice, warehousesById, productImagesById, statusUrl);
     }
 
     public async Task<(OrderStatusViewDto? Order, string? Token, string? OrderStatusUrl)> LookupOrderAsync(
@@ -128,7 +136,7 @@ public class OrderStatusLookupService(
             return (null, null, null);
         }
 
-        // Phase 1: Load matching store-scoped non-deleted invoice candidates by InvoiceNumber
+        // Phase 1: Lightweight scalar match first (avoids 4-table split-query timing oracle on wrong email)
         var loaded = await LoadInvoiceSnapshotByNumberAndEmailAsync(
             normalizedOrderNumber,
             normalizedEmail,
@@ -139,7 +147,7 @@ public class OrderStatusLookupService(
             return (null, null, null);
         }
 
-        var (invoice, warehousesById) = loaded.Value;
+        var (invoice, warehousesById, productImagesById) = loaded.Value;
 
         // Phase 2: Mint persistent signed URL for bookmarking & PRG redirect
         var token = await GenerateOrderStatusTokenAsync(invoice, cancellationToken);
@@ -149,11 +157,11 @@ public class OrderStatusLookupService(
             ? relativePath
             : StoreUrlHelper.BuildStorefrontUrl(effectiveWebsiteUrl, relativePath);
 
-        var dto = MapToOrderStatusView(invoice, warehousesById, statusUrl);
+        var dto = MapToOrderStatusView(invoice, warehousesById, productImagesById, statusUrl);
         return (dto, token, statusUrl);
     }
 
-    private async Task<(Invoice Invoice, bool IsCustomerAnonymized, Dictionary<Guid, Warehouse> WarehousesById)?> LoadInvoiceSnapshotByIdAsync(
+    private async Task<(Invoice Invoice, bool IsCustomerAnonymized, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById)?> LoadInvoiceSnapshotByIdAsync(
         Guid invoiceId,
         CancellationToken cancellationToken)
     {
@@ -173,7 +181,7 @@ public class OrderStatusLookupService(
 
             if (invoice == null)
             {
-                return ((Invoice, bool, Dictionary<Guid, Warehouse>)?)null;
+                return ((Invoice, bool, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>)?)null;
             }
 
             var isAnonymized = await db.Customers
@@ -183,13 +191,14 @@ public class OrderStatusLookupService(
                 .FirstOrDefaultAsync(cancellationToken);
 
             var warehousesById = await LoadOrderWarehousesAsync(db, invoice, cancellationToken);
-            return (invoice, isAnonymized, warehousesById);
+            var productImagesById = await LoadProductImagesAsync(db, invoice, cancellationToken);
+            return (invoice, isAnonymized, warehousesById, productImagesById);
         });
         scope.Complete();
         return snapshot;
     }
 
-    private async Task<(Invoice Invoice, Dictionary<Guid, Warehouse> WarehousesById)?> LoadInvoiceSnapshotByNumberAndEmailAsync(
+    private async Task<(Invoice Invoice, Dictionary<Guid, Warehouse> WarehousesById, Dictionary<Guid, string> ProductImagesById)?> LoadInvoiceSnapshotByNumberAndEmailAsync(
         string normalizedOrderNumber,
         string normalizedEmail,
         CancellationToken cancellationToken)
@@ -199,25 +208,27 @@ public class OrderStatusLookupService(
         using var scope = efCoreScopeProvider.CreateScope();
         var snapshot = await scope.ExecuteWithContextAsync(async db =>
         {
+            // Lightweight scalar query first so wrong-email probes never pay the 4-table split-query cost
             var candidates = await db.Invoices
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, i => i.StoreId)
-                .Include(i => i.Payments)
-                .Include(i => i.Orders!)
-                    .ThenInclude(o => o.LineItems)
-                .Include(i => i.Orders!)
-                    .ThenInclude(o => o.Shipments)
-                .AsSplitQuery()
                 .Where(i => !i.IsDeleted &&
                             i.InvoiceNumber != null &&
                             i.InvoiceNumber.ToUpper() == upperOrderNumber)
                 .OrderByDescending(i => i.DateCreated)
                 .Take(5)
+                .Select(i => new
+                {
+                    i.Id,
+                    i.CustomerId,
+                    BillingEmail = i.BillingAddress.Email,
+                    ShippingEmail = i.ShippingAddress.Email
+                })
                 .ToListAsync(cancellationToken);
 
             if (candidates.Count == 0)
             {
-                return ((Invoice, Dictionary<Guid, Warehouse>)?)null;
+                return ((Invoice, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>)?)null;
             }
 
             var customerIds = candidates.Select(c => c.CustomerId).Distinct().ToList();
@@ -227,6 +238,7 @@ public class OrderStatusLookupService(
                 .Select(c => new { c.Id, c.Email, c.IsAnonymized })
                 .ToDictionaryAsync(c => c.Id, cancellationToken);
 
+            Guid? matchedInvoiceId = null;
             foreach (var candidate in candidates)
             {
                 if (customersById.TryGetValue(candidate.CustomerId, out var customer) && customer.IsAnonymized)
@@ -234,28 +246,119 @@ public class OrderStatusLookupService(
                     continue;
                 }
 
-                var billingEmail = candidate.BillingAddress?.Email?.Trim().ToLowerInvariant();
-                var shippingEmail = candidate.ShippingAddress?.Email?.Trim().ToLowerInvariant();
+                var billingEmail = candidate.BillingEmail?.Trim().ToLowerInvariant();
+                var shippingEmail = candidate.ShippingEmail?.Trim().ToLowerInvariant();
                 var customerEmail = customersById.TryGetValue(candidate.CustomerId, out var cInfo)
                     ? cInfo.Email?.Trim().ToLowerInvariant()
                     : null;
 
-                var emailMatches =
-                    string.Equals(billingEmail, normalizedEmail, StringComparison.Ordinal) ||
+                if (string.Equals(billingEmail, normalizedEmail, StringComparison.Ordinal) ||
                     string.Equals(shippingEmail, normalizedEmail, StringComparison.Ordinal) ||
-                    string.Equals(customerEmail, normalizedEmail, StringComparison.Ordinal);
-
-                if (emailMatches)
+                    string.Equals(customerEmail, normalizedEmail, StringComparison.Ordinal))
                 {
-                    var warehousesById = await LoadOrderWarehousesAsync(db, candidate, cancellationToken);
-                    return (candidate, warehousesById);
+                    matchedInvoiceId = candidate.Id;
+                    break;
                 }
             }
 
-            return null;
+            if (!matchedInvoiceId.HasValue)
+            {
+                return null;
+            }
+
+            var matchedInvoice = await db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Include(i => i.Payments)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.LineItems)
+                .Include(i => i.Orders!)
+                    .ThenInclude(o => o.Shipments)
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(i => i.Id == matchedInvoiceId.Value && !i.IsDeleted, cancellationToken);
+
+            if (matchedInvoice == null)
+            {
+                return null;
+            }
+
+            var warehousesById = await LoadOrderWarehousesAsync(db, matchedInvoice, cancellationToken);
+            var productImagesById = await LoadProductImagesAsync(db, matchedInvoice, cancellationToken);
+            return (matchedInvoice, warehousesById, productImagesById);
         });
         scope.Complete();
         return snapshot;
+    }
+
+    private static async Task<Dictionary<Guid, string>> LoadProductImagesAsync(
+        MerchelloDbContext db,
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        var productIds = (invoice.Orders ?? [])
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.ProductId.HasValue && li.ProductId.Value != Guid.Empty)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (productIds.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await db.Products
+            .AsNoTracking()
+            .Where(p => productIds.Contains(p.Id))
+            .Select(p => new
+            {
+                p.Id,
+                p.Images,
+                RootImages = p.ProductRoot != null ? p.ProductRoot.RootImages : null
+            })
+            .ToListAsync(cancellationToken);
+
+        var map = new Dictionary<Guid, string>(rows.Count);
+        foreach (var row in rows)
+        {
+            var img = row.Images?.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u))
+                ?? row.RootImages?.FirstOrDefault(u => !string.IsNullOrWhiteSpace(u));
+            var safe = SanitizeImageUrl(img);
+            if (!string.IsNullOrEmpty(safe))
+            {
+                map[row.Id] = safe;
+            }
+        }
+
+        return map;
+    }
+
+    private static string? SanitizeImageUrl(string? rawImage)
+    {
+        if (string.IsNullOrWhiteSpace(rawImage))
+        {
+            return null;
+        }
+
+        var trimmed = rawImage.Trim();
+        if (trimmed.Contains('\\'))
+        {
+            return null;
+        }
+
+        if (trimmed.StartsWith('/') && !trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            return trimmed;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return uri.ToString();
+        }
+
+        return null;
     }
 
     private static async Task<Dictionary<Guid, Warehouse>> LoadOrderWarehousesAsync(
@@ -281,7 +384,10 @@ public class OrderStatusLookupService(
             .ToDictionaryAsync(w => w.Id, cancellationToken);
     }
 
-    private async Task<byte[]> ResolveSigningKeyBytesAsync(Guid? invoiceStoreId, CancellationToken cancellationToken)
+    private async Task<byte[]?> ResolveSigningKeyBytesAsync(
+        Guid? invoiceStoreId,
+        bool allowCreate,
+        CancellationToken cancellationToken)
     {
         // 1. Explicit configuration takes top priority (multi-node/KeyVault friendly)
         var configuredSecret = settings.Value.OrderStatusTokenSecret;
@@ -303,77 +409,99 @@ public class OrderStatusLookupService(
             ? sid
             : (storeContext?.CurrentStoreId is { } currentSid && currentSid != Guid.Empty ? currentSid : (Guid?)null);
 
-        string? persistedSecret = null;
-        Guid? resolvedStoreRowId = null;
-
-        using (var readScope = efCoreScopeProvider.CreateScope())
-        {
-            (resolvedStoreRowId, persistedSecret) = await readScope.ExecuteWithContextAsync(async db =>
-            {
-                var storeQuery = db.MerchelloStores.AsNoTracking();
-                var row = targetStoreId.HasValue
-                    ? await storeQuery
-                        .Where(s => s.Id == targetStoreId.Value)
-                        .Select(s => new { s.Id, s.OrderStatusSigningSecret })
-                        .FirstOrDefaultAsync(cancellationToken)
-                    : null;
-
-                row ??= await storeQuery
-                    .OrderByDescending(s => s.IsDefault)
-                    .ThenBy(s => s.SortOrder)
-                    .Select(s => new { s.Id, s.OrderStatusSigningSecret })
-                    .FirstOrDefaultAsync(cancellationToken);
-
-                return row != null ? ((Guid?)row.Id, row.OrderStatusSigningSecret) : ((Guid?)null, (string?)null);
-            });
-            readScope.Complete();
-        }
+        var (resolvedStoreRowId, persistedSecret) = await ReadStoreSigningSecretAsync(targetStoreId, cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(persistedSecret) && persistedSecret.Length >= MinSecretLength)
         {
             return Encoding.UTF8.GetBytes(persistedSecret);
         }
 
-        if (resolvedStoreRowId.HasValue)
+        // Strict read-only mode (anonymous GET verification): never create/persist secrets on GET
+        if (!allowCreate)
         {
-            var generatedSecret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-            try
-            {
-                string? finalSecret;
-                using (var writeScope = efCoreScopeProvider.CreateScope())
-                {
-                    finalSecret = await writeScope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        // Atomic compare-and-swap so concurrent nodes never overwrite each other's secret
-                        await db.MerchelloStores
-                            .Where(s => s.Id == resolvedStoreRowId.Value &&
-                                        (s.OrderStatusSigningSecret == null || s.OrderStatusSigningSecret == ""))
-                            .ExecuteUpdateAsync(
-                                setters => setters.SetProperty(s => s.OrderStatusSigningSecret, generatedSecret),
-                                cancellationToken);
+            return null;
+        }
 
-                        return await db.MerchelloStores
-                            .AsNoTracking()
-                            .Where(s => s.Id == resolvedStoreRowId.Value)
-                            .Select(s => s.OrderStatusSigningSecret)
-                            .FirstOrDefaultAsync(cancellationToken);
-                    });
-                    writeScope.Complete();
-                }
-
-                if (!string.IsNullOrWhiteSpace(finalSecret) && finalSecret.Length >= MinSecretLength)
-                {
-                    return Encoding.UTF8.GetBytes(finalSecret);
-                }
-            }
-            catch (Exception ex)
+        if (!resolvedStoreRowId.HasValue && multiStoreService != null)
+        {
+            await multiStoreService.EnsureDefaultStoreExistsAsync(cancellationToken);
+            (resolvedStoreRowId, persistedSecret) = await ReadStoreSigningSecretAsync(targetStoreId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(persistedSecret) && persistedSecret.Length >= MinSecretLength)
             {
-                logger.LogWarning(ex, "Unable to persist auto-generated order status signing secret on store {StoreId}.", resolvedStoreRowId);
+                return Encoding.UTF8.GetBytes(persistedSecret);
             }
         }
 
-        // Last-resort deterministic fallback only when no MerchelloStore row exists yet (e.g. bare unit tests).
-        return SHA256.HashData(Encoding.UTF8.GetBytes($"merchello-ephemeral-order-status:{resolvedStoreRowId ?? Guid.Empty:N}"));
+        if (!resolvedStoreRowId.HasValue)
+        {
+            logger.LogError("Cannot mint order status token: no MerchelloStore row exists to persist signing secret.");
+            return null;
+        }
+
+        var generatedSecret = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        try
+        {
+            string? finalSecret;
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                finalSecret = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    // Atomic compare-and-swap so concurrent nodes never overwrite each other's secret
+                    await db.MerchelloStores
+                        .Where(s => s.Id == resolvedStoreRowId.Value &&
+                                    (s.OrderStatusSigningSecret == null || s.OrderStatusSigningSecret == ""))
+                        .ExecuteUpdateAsync(
+                            setters => setters.SetProperty(s => s.OrderStatusSigningSecret, generatedSecret),
+                            cancellationToken);
+
+                    return await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.Id == resolvedStoreRowId.Value)
+                        .Select(s => s.OrderStatusSigningSecret)
+                        .FirstOrDefaultAsync(cancellationToken);
+                });
+                writeScope.Complete();
+            }
+
+            if (!string.IsNullOrWhiteSpace(finalSecret) && finalSecret.Length >= MinSecretLength)
+            {
+                return Encoding.UTF8.GetBytes(finalSecret);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Unable to persist auto-generated order status signing secret on store {StoreId}. Failing closed.", resolvedStoreRowId);
+        }
+
+        // Fail closed — never fall back to a predictable deterministic secret
+        return null;
+    }
+
+    private async Task<(Guid? StoreRowId, string? Secret)> ReadStoreSigningSecretAsync(
+        Guid? targetStoreId,
+        CancellationToken cancellationToken)
+    {
+        using var readScope = efCoreScopeProvider.CreateScope();
+        var data = await readScope.ExecuteWithContextAsync(async db =>
+        {
+            var storeQuery = db.MerchelloStores.AsNoTracking();
+            var row = targetStoreId.HasValue
+                ? await storeQuery
+                    .Where(s => s.Id == targetStoreId.Value)
+                    .Select(s => new { s.Id, s.OrderStatusSigningSecret })
+                    .FirstOrDefaultAsync(cancellationToken)
+                : null;
+
+            row ??= await storeQuery
+                .OrderByDescending(s => s.IsDefault)
+                .ThenBy(s => s.SortOrder)
+                .Select(s => new { s.Id, s.OrderStatusSigningSecret })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return row != null ? ((Guid?)row.Id, row.OrderStatusSigningSecret) : ((Guid?)null, (string?)null);
+        });
+        readScope.Complete();
+        return data;
     }
 
     private static string ComputeToken(Invoice invoice, byte[] keyBytes)
@@ -387,9 +515,10 @@ public class OrderStatusLookupService(
     {
         var normalizedNumber = invoice.InvoiceNumber?.Trim().ToUpperInvariant() ?? string.Empty;
         var normalizedEmail = invoice.BillingAddress?.Email?.Trim().ToLowerInvariant() ?? string.Empty;
+        var storeScopeId = invoice.StoreId ?? Guid.Empty;
         // Use UTC Unix seconds so sub-second rounding differences between SQLite, SQL Server, and in-memory DateTime never drift.
         var createdUnixSeconds = new DateTimeOffset(DateTime.SpecifyKind(invoice.DateCreated, DateTimeKind.Utc)).ToUnixTimeSeconds();
-        var payload = $"{TokenVersion}:{invoice.Id:N}:{normalizedNumber}:{normalizedEmail}:{createdUnixSeconds}";
+        var payload = $"{TokenVersion}:{invoice.Id:N}:{storeScopeId:N}:{normalizedNumber}:{normalizedEmail}:{createdUnixSeconds}";
         using var hmac = new HMACSHA256(keyBytes);
         return hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
     }
@@ -455,6 +584,7 @@ public class OrderStatusLookupService(
     private OrderStatusViewDto MapToOrderStatusView(
         Invoice invoice,
         Dictionary<Guid, Warehouse> warehousesById,
+        Dictionary<Guid, string> productImagesById,
         string orderStatusUrl)
     {
         var currencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
@@ -487,6 +617,12 @@ public class OrderStatusLookupService(
             .Select(li =>
             {
                 var lineTotal = li.Amount * li.Quantity;
+                string? imageUrl = null;
+                if (li.ProductId.HasValue)
+                {
+                    productImagesById.TryGetValue(li.ProductId.Value, out imageUrl);
+                }
+
                 return new CheckoutLineItemDto
                 {
                     Id = li.Id,
@@ -503,6 +639,7 @@ public class OrderStatusLookupService(
                     DisplayLineTotal = lineTotal,
                     FormattedDisplayUnitPrice = FormatAmount(li.Amount),
                     FormattedDisplayLineTotal = FormatAmount(lineTotal),
+                    ImageUrl = imageUrl,
                     LineItemType = li.LineItemType
                 };
             })
@@ -534,7 +671,8 @@ public class OrderStatusLookupService(
                     PickupWarehouseName = orderIsPickup ? wh?.Name : null,
                     PickupAddressSummary = orderIsPickup && wh != null ? FormatAddressOneLine(wh.Address) : null,
                     PickupInstructions = orderIsPickup ? wh?.PickupInstructions : null,
-                    ExpectedReadyTimeLabel = orderIsPickup ? wh?.ExpectedReadyTimeLabel : null
+                    ExpectedReadyTimeLabel = orderIsPickup ? wh?.ExpectedReadyTimeLabel : null,
+                    PickupOperatingHours = orderIsPickup && wh != null ? wh.PickupOperatingHours : []
                 };
             })
             .ToList();
@@ -591,7 +729,7 @@ public class OrderStatusLookupService(
             InvoiceId = invoice.Id,
             InvoiceNumber = invoice.InvoiceNumber,
             OrderDate = invoice.DateCreated,
-            CustomerEmail = invoice.BillingAddress?.Email ?? string.Empty,
+            CustomerEmail = MaskEmail(invoice.BillingAddress?.Email),
             PaymentStatus = paymentLabel,
             PaymentStatusCssClass = paymentCss,
             FulfillmentStatus = fulfillmentLabel,
@@ -602,8 +740,8 @@ public class OrderStatusLookupService(
             IsLocalPickup = isLocalPickup,
             HasDigitalProducts = hasDigitalProducts,
             PaymentMethod = primaryPayment?.PaymentMethod,
-            BillingAddress = MapAddress(invoice.BillingAddress),
-            ShippingAddress = MapAddress(invoice.ShippingAddress),
+            BillingAddress = MapMaskedCustomerAddress(invoice.BillingAddress),
+            ShippingAddress = MapMaskedCustomerAddress(invoice.ShippingAddress),
             LineItems = lineItems,
             DeliveryMethods = deliveryMethods,
             Shipments = shipments,
@@ -647,7 +785,11 @@ public class OrderStatusLookupService(
             .Where(s => s.Status != ShipmentStatus.Cancelled)
             .ToList();
 
-        var isAllPickup = orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var physicalOrders = orders
+            .Where(o => !string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var isAllPickup = physicalOrders.Count > 0 &&
+            physicalOrders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
 
         if (orders.All(o => o.Status == OrderStatus.Completed))
         {
@@ -701,7 +843,12 @@ public class OrderStatusLookupService(
         };
     }
 
-    private static AddressDto MapAddress(Address? address)
+    /// <summary>
+    /// Masks PII on unauthenticated persistent order-status links: omits street lines, phone, and email,
+    /// keeping only masked recipient name plus city/region/country for shopper confirmation.
+    /// Pickup store addresses are exposed separately via <see cref="OrderStatusViewDto.DeliveryMethods"/> and <see cref="OrderStatusViewDto.Shipments"/>.
+    /// </summary>
+    private static AddressDto MapMaskedCustomerAddress(Address? address)
     {
         if (address == null)
         {
@@ -710,19 +857,51 @@ public class OrderStatusLookupService(
 
         return new AddressDto
         {
-            Name = address.Name,
-            Company = address.Company,
-            AddressOne = address.AddressOne,
-            AddressTwo = address.AddressTwo,
+            Name = MaskPersonName(address.Name),
             TownCity = address.TownCity,
             CountyState = address.CountyState?.Name,
             RegionCode = address.CountyState?.RegionCode,
-            PostalCode = address.PostalCode,
             Country = address.Country,
-            CountryCode = address.CountryCode,
-            Email = address.Email,
-            Phone = address.Phone
+            CountryCode = address.CountryCode
         };
+    }
+
+    internal static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = email.Trim();
+        var atIndex = trimmed.IndexOf('@');
+        if (atIndex <= 0 || atIndex >= trimmed.Length - 1)
+        {
+            return "***";
+        }
+
+        var local = trimmed[..atIndex];
+        var domain = trimmed[(atIndex + 1)..];
+        var visiblePrefix = local.Length <= 1 ? local : local[..1];
+        return $"{visiblePrefix}***@{domain}";
+    }
+
+    private static string? MaskPersonName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var parts = name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 1)
+        {
+            return parts[0].Length <= 1 ? parts[0] : $"{parts[0][0]}***";
+        }
+
+        var first = parts[0];
+        var lastInitial = parts[^1][0];
+        return $"{first} {lastInitial}.";
     }
 
     internal static string? FormatAddressOneLine(Address? address)

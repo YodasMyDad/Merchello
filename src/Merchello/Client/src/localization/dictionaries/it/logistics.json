@@ -610,7 +610,14 @@
     "closed": "Chiuso",
     "openTime": "Ora di apertura",
     "closeTime": "Ora di chiusura",
-    "pickupBadge": "Ritiro"
+    "pickupBadge": "Ritiro",
+    "applyToAllOpenDays": "Applica gli orari del lunedì a tutti i giorni di apertura",
+    "copyMondayToWeekdays": "Copia lunedì su lun–ven",
+    "pickupHoursInvalidRange": "%0%: l'orario di chiusura deve essere successivo all'orario di apertura.",
+    "pickupOnlyLocationHeadline": "Sede solo per il ritiro",
+    "pickupOnlyOptionsInfo": "I clienti possono già ritirare gli ordini gratuitamente qui tramite Click & Collect. Aggiungi opzioni di spedizione qui sotto solo se questa sede deve anche spedire pacchi.",
+    "pickupOnlyRegionsInfo": "Questa sede è abilitata per Click & Collect (Ritiro in negozio) e non richiede aree di spedizione a meno che tu non voglia anche spedire pacchi da essa.",
+    "viewNamedItem": "Visualizza %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Fornitore",

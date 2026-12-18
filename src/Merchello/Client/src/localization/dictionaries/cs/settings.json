@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Zobrazit zaškrtávací pole pro e-mailový marketing v pokladně.",
     "showMarketingOptInLabel": "Zobrazit souhlas s marketingem",
     "showOrderNotesDescription": "Umožnit zákazníkům přidat poznámku k objednávce (tiskne se na dodací listy, do e-mailů a 3PL dat).",
-    "showOrderNotesLabel": "Povolit poznámky k objednávce"
+    "showOrderNotesLabel": "Povolit poznámky k objednávce",
+    "checkoutAdvancedHeadline": "Pokročilá přesměrování a skripty",
+    "checkoutBrandingHeadline": "Značka a vzhled",
+    "checkoutConsentTermsHeadline": "Marketingový souhlas a podmínky objednávky",
+    "checkoutCustomerFieldsHeadline": "Pole pro hosty a zákazníky",
+    "checkoutOrderNotesHeadline": "Poznámky k objednávce a dárkové možnosti",
+    "previewPolicyPage": "Náhled stránky",
+    "privacyPolicyHeadline": "Zásady ochrany osobních údajů",
+    "refundPolicyHeadline": "Zásady vrácení peněz",
+    "shippingPolicyHeadline": "Podmínky dopravy",
+    "termsPolicyHeadline": "Obchodní podmínky"
   },
   "merchelloEmail": {
     "addCustomEmail": "Přidat vlastní e-mail",

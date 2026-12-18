@@ -9,6 +9,7 @@ using Merchello.Core.ExchangeRates.Providers.Interfaces;
 using Merchello.Core.Fulfilment.Providers.Interfaces;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Reviews.Providers.Interfaces;
+using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Dtos;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
@@ -553,6 +554,9 @@ public class MerchelloMultiStoreService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<bool>();
+        HashSet<Guid> changedProductRootIds = [];
+        var distinctTargetIds = productRootIds.Where(id => id != Guid.Empty).Distinct().ToHashSet();
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -570,12 +574,17 @@ public class MerchelloMultiStoreService(
                 var existing = await db.MerchelloStoreProducts
                     .Where(sp => sp.StoreId == storeId)
                     .ToListAsync(ct);
+
+                var existingIds = existing.Select(sp => sp.ProductRootId).ToHashSet();
+                changedProductRootIds = existingIds.ToHashSet();
+                changedProductRootIds.SymmetricExceptWith(distinctTargetIds);
+
                 if (existing.Count > 0)
                 {
                     db.MerchelloStoreProducts.RemoveRange(existing);
                 }
 
-                foreach (var productRootId in productRootIds.Where(id => id != Guid.Empty).Distinct())
+                foreach (var productRootId in distinctTargetIds)
                 {
                     db.MerchelloStoreProducts.Add(storeFactory.CreateStoreProduct(storeId, productRootId));
                 }
@@ -593,6 +602,7 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
+        await SyncSearchIndexForStoreProductsAsync(changedProductRootIds, ct);
         result.ResultObject = true;
         return result;
     }
@@ -650,6 +660,7 @@ public class MerchelloMultiStoreService(
         if (inserted)
         {
             await InvalidateStoreCachesAsync(storeId, ct);
+            await SyncSearchIndexForStoreProductsAsync([productRootId], ct);
         }
 
         result.ResultObject = true;
@@ -699,6 +710,11 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(null, ct);
+        if (productRootId != Guid.Empty)
+        {
+            await SyncSearchIndexForStoreProductsAsync([productRootId], ct);
+        }
+
         result.ResultObject = true;
         return result;
     }
@@ -1237,6 +1253,42 @@ public class MerchelloMultiStoreService(
         }
 
         return candidate;
+    }
+
+    private async Task SyncSearchIndexForStoreProductsAsync(
+        IReadOnlyCollection<Guid> changedProductRootIds,
+        CancellationToken ct)
+    {
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+
+        if (serviceProvider == null || changedProductRootIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var searchService = serviceProvider.GetService<IProductSearchService>();
+            if (searchService == null)
+            {
+                return;
+            }
+
+            if (changedProductRootIds.Count > 100)
+            {
+                await searchService.RebuildIndexAsync(ct);
+                return;
+            }
+
+            foreach (var productRootId in changedProductRootIds)
+            {
+                await searchService.IndexProductAsync(productRootId, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to synchronize search index after store product assignment update.");
+        }
     }
 
     private async Task InvalidateStoreCachesAsync(Guid? storeId, CancellationToken ct)

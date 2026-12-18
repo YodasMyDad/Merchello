@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Підтвердити самовивіз з магазину",
     "collectedByPlaceholder": "Ім'я клієнта або отримувача (необов'язково)",
     "localPickupHeading": "Самовивіз із магазину (Click & Collect)",
-    "markAsReadyForPickupImmediately": "Одразу позначити готовим до отримання (сповістить клієнта)"
+    "markAsReadyForPickupImmediately": "Одразу позначити готовим до отримання (сповістить клієнта)",
+    "activeFiltersRegion": "Активні фільтри",
+    "allPickupItemsAssigned": "Усі товари призначено до самовивозу",
+    "allPickupItemsAssignedDescription": "Усі товари готуються до самовивозу. Позначте самовивози як готові або видані, щоб завершити виконання.",
+    "allPickupItemsFulfilledDescription": "Усі товари в цьому замовленні вже підготовлено або видано для самовивозу.",
+    "bulkFailuresHeadline": "%0%: не вдалося оновити замовлення (%1%)",
+    "itemsForPickupHeading": "Товари для самовивозу",
+    "itemsToPrepareCount": "Підготувати: %0%",
+    "markReadyForPickupConfirm": "Підтвердити, що це замовлення запаковане й готове в магазині? Клієнт отримає сповіщення, що замовлення готове до отримання.",
+    "markReadyForPickupHeadline": "Позначити як готове до самовивозу",
+    "minShippedQuantityHelper": "Мін. %0% (відправлено)",
+    "noPickupsCreatePrompt": "Підготуйте самовивіз, щоб запакувати товари й повідомити клієнта, коли вони будуть готові до отримання.",
+    "noPickupsPreparedYet": "Самовивіз ще не підготовлено",
+    "order": "Замовлення",
+    "orderLockedItemTooltip": "Це замовлення вже виконано й заблоковано",
+    "pickedUpBy": "Отримав(ла): %0%",
+    "pickupLocationHeading": "Пункт самовивозу",
+    "preparePickup": "Підготувати самовивіз",
+    "preparePickupCountPlural": "Підготувати %0% самовивози (%1%)",
+    "preparePickupCountSingular": "Підготувати %0% самовивіз (%1%)",
+    "shippedDiscountLockedTooltip": "Знижки не можна змінювати після відправлення товарів"
   },
   "merchelloDraftOrders": {
     "headline": "Чернетки замовлень і комерційні пропозиції",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Сума рядка",
     "estimatedSubtotal": "Орієнтовний проміжний підсумок (без податку)",
     "taxCalculatedOnSaveHint": "Остаточний податок і підсумки розраховуються під час збереження.",
-    "viewConvertedOrder": "Переглянути створене замовлення"
+    "viewConvertedOrder": "Переглянути створене замовлення",
+    "draftOrder": "Чернетка замовлення"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Щодня",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Кінець пробного періоду",
     "cancelReasonLabel": "Причина скасування (необов'язково)",
     "cancelReasonPlaceholder": "Необов'язкова причина скасування...",
-    "estArr": "Оцін. ARR"
+    "estArr": "Оцін. ARR",
+    "subscription": "Підписка"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Позначено %0% рахунок як оплачений із попередженнями",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Не вдалося завантажити склади.",
     "unnamedWarehouse": "Склад без назви",
     "notRestockableDamaged": "Не підлягає поверненню на склад (Пошкоджений/Дефектний)",
-    "notRestockableUnshipped": "Не відправлено"
+    "notRestockableUnshipped": "Не відправлено",
+    "return": "Повернення"
   }
 }

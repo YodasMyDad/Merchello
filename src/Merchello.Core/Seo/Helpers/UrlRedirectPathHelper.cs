@@ -14,9 +14,11 @@ public static class UrlRedirectPathHelper
     private static readonly string[] ReservedSourcePrefixes =
     [
         "/umbraco",
-        "/api/merchello",
+        "/api",
         "/app_plugins",
-        "/merchello/mcp",
+        "/merchello",
+        "/checkout",
+        "/discount",
         "/.well-known",
         "/sitemap-products"
     ];
@@ -195,7 +197,7 @@ public static class UrlRedirectPathHelper
 
         foreach (var ch in decoded)
         {
-            if (char.IsControl(ch) || ch is '\\' or '?' or '#')
+            if (char.IsControl(ch) || ch is '\\' or '?' or '#' or ':')
             {
                 errorMessage = "Path contains invalid characters.";
                 return false;

@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Afficher la case de consentement au marketing par e-mail lors du paiement.",
     "showMarketingOptInLabel": "Afficher la case d'inscription marketing",
     "showOrderNotesDescription": "Permettre aux clients d'ajouter une note à leur commande (imprimée sur les bons de livraison, e-mails et flux 3PL).",
-    "showOrderNotesLabel": "Activer les notes de commande"
+    "showOrderNotesLabel": "Activer les notes de commande",
+    "checkoutAdvancedHeadline": "Redirections avancées et scripts",
+    "checkoutBrandingHeadline": "Image de marque et apparence",
+    "checkoutConsentTermsHeadline": "Consentement marketing et conditions de commande",
+    "checkoutCustomerFieldsHeadline": "Champs invité et client",
+    "checkoutOrderNotesHeadline": "Notes de commande et options cadeau",
+    "previewPolicyPage": "Aperçu de la page",
+    "privacyPolicyHeadline": "Politique de confidentialité",
+    "refundPolicyHeadline": "Politique de remboursement",
+    "shippingPolicyHeadline": "Politique d'expédition",
+    "termsPolicyHeadline": "Conditions générales"
   },
   "merchelloEmail": {
     "addCustomEmail": "Ajouter un e-mail personnalisé",

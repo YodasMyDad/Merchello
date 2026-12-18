@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Confirmar levantamento em loja",
     "collectedByPlaceholder": "Nome do cliente ou de quem levanta (opcional)",
     "localPickupHeading": "Click & Collect (Levantamento em loja)",
-    "markAsReadyForPickupImmediately": "Marcar imediatamente como pronto para levantamento (notifica o cliente)"
+    "markAsReadyForPickupImmediately": "Marcar imediatamente como pronto para levantamento (notifica o cliente)",
+    "activeFiltersRegion": "Filtros ativos",
+    "allPickupItemsAssigned": "Todos os artigos atribuídos a levantamentos",
+    "allPickupItemsAssignedDescription": "Todos os artigos estão a ser preparados para levantamento em loja. Marque os levantamentos como prontos ou levantados para concluir a expedição.",
+    "allPickupItemsFulfilledDescription": "Todos os artigos desta encomenda foram preparados ou levantados.",
+    "bulkFailuresHeadline": "%0%: não foi possível atualizar %1% encomenda(s)",
+    "itemsForPickupHeading": "Artigos para levantamento",
+    "itemsToPrepareCount": "%0% a preparar",
+    "markReadyForPickupConfirm": "Confirmar que esta encomenda está embalada e pronta na loja? O cliente será notificado de que a encomenda está pronta para levantamento.",
+    "markReadyForPickupHeadline": "Marcar como pronta para levantamento",
+    "minShippedQuantityHelper": "Mín. %0% (expedido)",
+    "noPickupsCreatePrompt": "Prepare um levantamento para embalar os artigos e notificar o cliente quando estiver pronto.",
+    "noPickupsPreparedYet": "Ainda não foram preparados levantamentos",
+    "order": "Encomenda",
+    "orderLockedItemTooltip": "Esta encomenda já foi expedida e bloqueada",
+    "pickedUpBy": "Levantado por %0%",
+    "pickupLocationHeading": "Local de levantamento",
+    "preparePickup": "Preparar levantamento",
+    "preparePickupCountPlural": "Preparar %0% levantamentos (%1%)",
+    "preparePickupCountSingular": "Preparar %0% levantamento (%1%)",
+    "shippedDiscountLockedTooltip": "Os descontos não podem ser modificados após a expedição de unidades"
   },
   "merchelloDraftOrders": {
     "headline": "Rascunhos de encomendas e orçamentos",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Total da linha",
     "estimatedSubtotal": "Subtotal estimado (sem impostos)",
     "taxCalculatedOnSaveHint": "Impostos e totais finais são calculados ao guardar.",
-    "viewConvertedOrder": "Ver encomenda convertida"
+    "viewConvertedOrder": "Ver encomenda convertida",
+    "draftOrder": "Rascunho de encomenda"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Diária",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Fim do período experimental",
     "cancelReasonLabel": "Motivo de cancelamento (opcional)",
     "cancelReasonPlaceholder": "Motivo de cancelamento opcional...",
-    "estArr": "ARR est."
+    "estArr": "ARR est.",
+    "subscription": "Subscrição"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fatura marcada como paga com avisos",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Não foi possível carregar os armazéns.",
     "unnamedWarehouse": "Armazém sem nome",
     "notRestockableDamaged": "Não reponível (Danificado/Defeituoso)",
-    "notRestockableUnshipped": "Não enviado"
+    "notRestockableUnshipped": "Não enviado",
+    "return": "Devolução"
   }
 }

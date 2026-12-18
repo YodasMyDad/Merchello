@@ -353,7 +353,14 @@
     "wednesday": "Среда",
     "thursday": "Четверг",
     "friday": "Пятница",
-    "saturday": "Суббота"
+    "saturday": "Суббота",
+    "allTypes": "Все типы",
+    "clearAll": "Очистить всё",
+    "days": "дн.",
+    "discardChanges": "Отменить изменения",
+    "dismiss": "Закрыть",
+    "other": "Другое",
+    "unsavedChangesHeadline": "Несохранённые изменения"
   },
   "merchelloStatus": {
     "paid": "Оплачен",
@@ -419,6 +426,11 @@
     "backordered": "Под заказ",
     "backorderOpen": "Предзаказ открыт",
     "readyForPickup": "Готово к получению",
-    "pickedUp": "Получено"
+    "pickedUp": "Получено",
+    "account": "Аккаунт",
+    "flagged": "Отмечен",
+    "linkSent": "Ссылка отправлена",
+    "open": "Открыт",
+    "taxExempt": "Освобождён от налога"
   }
 }

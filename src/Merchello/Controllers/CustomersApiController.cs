@@ -263,12 +263,20 @@ public class CustomersApiController(
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
         }
 
+        var normalizedAction = dto.Action?.Trim();
+        var isAdd = string.Equals(normalizedAction, "add", StringComparison.OrdinalIgnoreCase);
+        var isRemove = string.Equals(normalizedAction, "remove", StringComparison.OrdinalIgnoreCase);
+        if (!isAdd && !isRemove)
+        {
+            return BadRequest("Action must be 'add' or 'remove'.");
+        }
+
         var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
         var result = await customerProfileService.BulkUpdateSegmentMembershipAsync(new BulkUpdateCustomerSegmentsParameters
         {
             CustomerIds = dto.CustomerIds,
             SegmentId = dto.SegmentId,
-            Remove = string.Equals(dto.Action?.Trim(), "remove", StringComparison.OrdinalIgnoreCase),
+            Remove = isRemove,
             Notes = dto.Notes,
             ActorUserId = currentUser?.Key
         }, ct);
@@ -294,7 +302,12 @@ public class CustomersApiController(
 
         var req = request ?? new ExportCustomersRequestDto();
         var fileName = $"merchello-customers-{DateTime.UtcNow:yyyy-MM-dd}.csv";
-        using var buffer = new MemoryStream();
+        Response.ContentType = "text/csv; charset=utf-8";
+        Response.Headers.ContentDisposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("attachment")
+        {
+            FileName = fileName
+        }.ToString();
+
         await customerProfileService.WriteCustomersCsvExportAsync(new CustomerExportParameters
         {
             CustomerIds = req.CustomerIds,
@@ -312,9 +325,9 @@ public class CustomersApiController(
                 SortBy = req.SortBy,
                 SortDir = req.SortDir
             }
-        }, buffer, ct);
+        }, Response.Body, ct);
 
-        return File(buffer.ToArray(), "text/csv; charset=utf-8", fileName);
+        return new EmptyResult();
     }
 
     /// <summary>

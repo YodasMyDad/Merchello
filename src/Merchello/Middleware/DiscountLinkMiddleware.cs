@@ -51,7 +51,7 @@ public class DiscountLinkMiddleware(
             return;
         }
 
-        var rawCode = discountValues.ToString();
+        var rawCode = discountValues.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
         if (string.IsNullOrWhiteSpace(rawCode) || ShouldSkipPath(context.Request.Path.Value))
         {
             await next(context);

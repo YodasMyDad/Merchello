@@ -691,12 +691,14 @@ public class ProductsApiController(
                 DefaultSortOrder = dto.DefaultSortOrder ?? CollectionSortOrder.Featured,
                 CollectionType = dto.CollectionType ?? CollectionType.Manual,
                 RuleMatchMode = dto.RuleMatchMode ?? CollectionRuleMatchMode.All,
-                Rules = dto.Rules?.Select(r => new CollectionRule
-                {
-                    Field = r.Field,
-                    Operator = r.Operator,
-                    Value = r.Value
-                }).ToList()
+                Rules = dto.Rules?.Select(r => r == null
+                    ? null!
+                    : new CollectionRule
+                    {
+                        Field = r.Field,
+                        Operator = r.Operator,
+                        Value = r.Value ?? string.Empty
+                    }).ToList()
             },
             ct);
         if (CrudError(result) is { } error) return error;
@@ -762,12 +764,14 @@ public class ProductsApiController(
                 DefaultSortOrder = dto.DefaultSortOrder,
                 CollectionType = dto.CollectionType,
                 RuleMatchMode = dto.RuleMatchMode,
-                Rules = dto.Rules?.Select(r => new CollectionRule
-                {
-                    Field = r.Field,
-                    Operator = r.Operator,
-                    Value = r.Value
-                }).ToList()
+                Rules = dto.Rules?.Select(r => r == null
+                    ? null!
+                    : new CollectionRule
+                    {
+                        Field = r.Field,
+                        Operator = r.Operator,
+                        Value = r.Value ?? string.Empty
+                    }).ToList()
             },
             ct);
         if (CrudError(result) is { } error) return error;
@@ -920,12 +924,14 @@ public class ProductsApiController(
         }
 
         var rules = (dto?.Rules ?? [])
-            .Select(r => new CollectionRule
-            {
-                Field = r.Field,
-                Operator = r.Operator,
-                Value = r.Value ?? string.Empty
-            })
+            .Select(r => r == null
+                ? null!
+                : new CollectionRule
+                {
+                    Field = r.Field,
+                    Operator = r.Operator,
+                    Value = r.Value ?? string.Empty
+                })
             .ToList();
 
         var preview = await smartCollectionService.PreviewRulesAsync(

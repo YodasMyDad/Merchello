@@ -151,6 +151,7 @@ function extractPayPalCustomerData(
 }
 
 async function createStandardOrder(session: PaymentSessionResultDto): Promise<string> {
+  await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const config = (session.sdkConfiguration ?? {}) as {
     orderId?: string;
     savePaymentMethod?: boolean;
@@ -198,6 +199,7 @@ async function createExpressOrder(
   method: ExpressCheckoutMethodDto,
   config: ExpressCheckoutConfigDto,
 ): Promise<string> {
+  await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const consentCtx = getCustomerContext();
   const response = await fetchWithTimeout("/api/merchello/checkout/express-payment-intent", {
     method: "POST",

@@ -15,7 +15,6 @@ import type {
 } from "@customers/types/customer.types.js";
 import type { MerchelloCustomersWorkspaceContext } from "@customers/contexts/customers-workspace.context.js";
 import type { ConfiguredLanguageDto } from "@localization/types/localization.types.js";
-import type { CountryInfo, SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import type { OrderListItemDto } from "@orders/types/order.types.js";
 import { COMPACT_ORDER_COLUMNS } from "@orders/types/order.types.js";
 import type { OrderClickEventDetail } from "@orders/components/order-table.element.js";
@@ -32,6 +31,7 @@ import {
 } from "@shared/utils/formatting.js";
 import {
   getCustomersListHref,
+  getDraftOrdersListHref,
   getOrderDetailHref,
   getReturnDetailHref,
   getSegmentDetailHref,
@@ -39,6 +39,7 @@ import {
   navigateToOrderDetail,
   navigateToOutstandingList,
 } from "@shared/utils/navigation.js";
+import { MERCHELLO_CUSTOMER_ADDRESS_MODAL } from "@customers/modals/customer-address-modal.token.js";
 import { MERCHELLO_CUSTOMER_DSAR_MODAL } from "@customers/modals/customer-dsar-modal.token.js";
 import { MERCHELLO_CUSTOMER_ERASE_MODAL } from "@customers/modals/customer-erase-modal.token.js";
 import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
@@ -63,51 +64,6 @@ import "@orders/components/order-table.element.js";
 
 function stubComponent(): HTMLElement {
   return document.createElement("div");
-}
-
-const POSTAL_CODE_OPTIONAL_COUNTRIES = new Set([
-  "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BQ", "BS", "BW", "BZ",
-  "CD", "CF", "CG", "CI", "CM", "CW", "DJ", "DM", "ER", "FJ", "GA", "GD",
-  "GH", "GM", "GQ", "GY", "HK", "IE", "JM", "KI", "KM", "KN", "KP", "KW",
-  "LC", "LY", "ML", "MO", "MR", "MS", "MU", "MW", "NR", "NU", "PA", "QA",
-  "RW", "SB", "SC", "SL", "SO", "SR", "ST", "SX", "SY", "TD", "TG", "TK",
-  "TL", "TO", "TT", "TV", "UG", "VU", "YE", "ZW",
-]);
-
-interface CustomerAddressFormState {
-  label: string;
-  addressType: number;
-  isDefault: boolean;
-  name: string;
-  company: string;
-  addressOne: string;
-  addressTwo: string;
-  townCity: string;
-  countyState: string;
-  regionCode: string;
-  postalCode: string;
-  country: string;
-  countryCode: string;
-  phone: string;
-}
-
-function createEmptyAddressForm(defaultName = "", defaultPhone = ""): CustomerAddressFormState {
-  return {
-    label: "",
-    addressType: 3,
-    isDefault: false,
-    name: defaultName,
-    company: "",
-    addressOne: "",
-    addressTwo: "",
-    townCity: "",
-    countyState: "",
-    regionCode: "",
-    postalCode: "",
-    country: "",
-    countryCode: "",
-    phone: defaultPhone,
-  };
 }
 
 @customElement("merchello-customer-detail")
@@ -158,17 +114,10 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   @state() private _ordersTotalItems = 0;
   @state() private _ordersTotalPages = 0;
 
-  // Inline address editor state
+  // Saved addresses state
   @state() private _addresses: CustomerAddressDto[] = [];
-  @state() private _showAddressForm = false;
-  @state() private _editingAddressId: string | null = null;
-  @state() private _addressForm: CustomerAddressFormState = createEmptyAddressForm();
-  @state() private _addressFormError: string | null = null;
   @state() private _addressActionError: string | null = null;
-  @state() private _isSavingAddress = false;
   @state() private _busyAddressId: string | null = null;
-  @state() private _countries: CountryInfo[] = [];
-  @state() private _addressRegions: SubdivisionInfo[] = [];
 
   #workspaceContext?: MerchelloCustomersWorkspaceContext;
   #modalManager?: UmbModalManagerContext;
@@ -179,8 +128,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   #initialSnapshot = "";
   #loadedOrdersCustomerId?: string;
   #ordersRequestId = 0;
-  #addressRegionsRequestId = 0;
-  #regionsCache = new Map<string, SubdivisionInfo[]>();
 
   private _routes: UmbRoute[] = [
     { path: "tab/overview", component: stubComponent },
@@ -234,6 +181,11 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
   #handleStoreChanged = (): void => {
     if (this._customer?.id) {
+      if (this._isDirty()) {
+        // Keep unsaved customer edits intact; only refresh store-scoped orders list
+        void this._loadOrders(this._customer.id);
+        return;
+      }
       void this.#workspaceContext?.reloadCustomer();
       void this._loadOrders(this._customer.id);
     }
@@ -455,9 +407,51 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     return Object.keys(errors).length === 0;
   }
 
+  private async _confirmDiscardUnsavedEdits(): Promise<boolean> {
+    if (!this._isDirty() || !this.#modalManager) return true;
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloCommon_unsavedChangesHeadline", "Unsaved changes"),
+        content: localizeTerm(
+          this,
+          "merchelloCustomers_unsavedChangesReloadConfirm",
+          "You have unsaved profile edits. Continuing will discard those edits and reload the customer profile.",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes"),
+        color: "danger",
+      },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _handleRefresh(): Promise<void> {
+    if (!this._customer?.id) return;
+    if (!(await this._confirmDiscardUnsavedEdits())) return;
+    if (!this.#isConnected) return;
+    void this.#workspaceContext?.reloadCustomer();
+    void this._loadOrders(this._customer.id);
+  }
+
   private async _handleSave(): Promise<void> {
     if (!this._customer?.id || this._isReadOnly || this._isSaving) return;
+
+    const tagInput = this.shadowRoot?.querySelector<HTMLElement & { commitPendingInput?: () => string[] }>(
+      "merchello-tag-input",
+    );
+    if (tagInput?.commitPendingInput) {
+      this._tags = tagInput.commitPendingInput();
+    }
+
     if (!this._validateForm()) {
+      if (this._routerPath && !this._activePath.includes("tab/overview")) {
+        history.pushState({}, "", `${this._routerPath}/tab/overview`);
+        this._activePath = "tab/overview";
+      }
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloCustomers_validationErrorHeadline", "Validation error"),
@@ -558,6 +552,8 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
   private async _handleResendMarketingConfirmation(): Promise<void> {
     if (!this._customer?.id || this._isReadOnly || this._isResendingConfirmation) return;
+    if (!(await this._confirmDiscardUnsavedEdits())) return;
+    if (!this.#isConnected) return;
     this._isResendingConfirmation = true;
     try {
       const { error } = await MerchelloApi.resendMarketingConfirmation(this._customer.id);
@@ -595,6 +591,32 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
   private async _handleCancelPendingMarketing(): Promise<void> {
     if (!this._customer?.id || this._isReadOnly || this._isCancellingPendingMarketing) return;
+
+    if (this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_cancelPendingMarketing", "Cancel pending opt-in"),
+          content: localizeTerm(
+            this,
+            "merchelloCustomers_cancelPendingMarketingConfirm",
+            "Cancel the pending marketing double opt-in for %0%? Outstanding confirmation links will be invalidated.",
+            this._customer.email,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCustomers_cancelPendingMarketing", "Cancel pending opt-in"),
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
+    if (!this.#isConnected) return;
+    if (!(await this._confirmDiscardUnsavedEdits())) return;
+    if (!this.#isConnected) return;
+
     this._isCancellingPendingMarketing = true;
     try {
       const { error } = await MerchelloApi.updateCustomer(this._customer.id, {
@@ -612,6 +634,16 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
         return;
       }
 
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_pendingOptInCancelledHeadline", "Pending opt-in cancelled"),
+          message: localizeTerm(
+            this,
+            "merchelloCustomers_pendingOptInCancelledMessage",
+            "The pending marketing confirmation has been cancelled.",
+          ),
+        },
+      });
       await this.#workspaceContext?.reloadCustomer();
     } finally {
       if (this.#isConnected) {
@@ -621,209 +653,36 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   }
 
   // =====================================================
-  // Saved Address CRUD
+  // Saved Address CRUD (Sidebar Modal)
   // =====================================================
 
-  private async _ensureCountriesLoaded(): Promise<void> {
-    if (this._countries.length > 0 || typeof MerchelloApi.getLocalityCountries !== "function") return;
-    const { data } = await MerchelloApi.getLocalityCountries();
-    if (!this.#isConnected || !data) return;
-    this._countries = data;
-  }
-
-  private async _loadAddressRegions(countryCode: string): Promise<void> {
-    const code = countryCode.trim().toUpperCase();
-    const requestId = ++this.#addressRegionsRequestId;
-    if (!code || typeof MerchelloApi.getLocalityRegions !== "function") {
-      this._addressRegions = [];
-      return;
-    }
-
-    const cached = this.#regionsCache.get(code);
-    if (cached) {
-      this._addressRegions = cached;
-      return;
-    }
-
-    const { data } = await MerchelloApi.getLocalityRegions(code);
-    if (!this.#isConnected || requestId !== this.#addressRegionsRequestId) return;
-    const regions = data ?? [];
-    this.#regionsCache.set(code, regions);
-    this._addressRegions = regions;
-  }
-
-  private _isPostalCodeOptional(countryCode: string): boolean {
-    const normalized = countryCode.trim().toUpperCase();
-    return Boolean(normalized) && POSTAL_CODE_OPTIONAL_COUNTRIES.has(normalized);
-  }
-
-  private _openAddAddressForm(): void {
-    if (this._showAddressForm || this._isReadOnly) return;
-    const defaultName = [this._firstName, this._lastName].filter(Boolean).join(" ").trim();
-    this._editingAddressId = null;
-    this._addressForm = createEmptyAddressForm(defaultName, this._phone);
-    this._addressFormError = null;
-    this._addressActionError = null;
-    this._addressRegions = [];
-    this._showAddressForm = true;
-    void this._ensureCountriesLoaded();
-  }
-
-  private _openEditAddressForm(addr: CustomerAddressDto): void {
-    if (this._isReadOnly) return;
-    this._editingAddressId = addr.id;
-    this._addressForm = {
-      label: addr.label ?? "",
-      addressType: addr.addressType ?? 3,
-      isDefault: Boolean(addr.isDefault),
-      name: addr.name ?? "",
-      company: addr.company ?? "",
-      addressOne: addr.addressOne ?? "",
-      addressTwo: addr.addressTwo ?? "",
-      townCity: addr.townCity ?? "",
-      countyState: addr.countyState ?? "",
-      regionCode: addr.regionCode ?? "",
-      postalCode: addr.postalCode ?? "",
-      country: addr.country ?? "",
-      countryCode: addr.countryCode ?? "",
-      phone: addr.phone ?? "",
-    };
-    this._addressFormError = null;
-    this._addressActionError = null;
-    this._addressRegions = [];
-    this._showAddressForm = true;
-    void this._ensureCountriesLoaded();
-    if (addr.countryCode) {
-      void this._loadAddressRegions(addr.countryCode);
-    }
-  }
-
-  private _closeAddressForm(): void {
-    this._showAddressForm = false;
-    this._editingAddressId = null;
-    this._addressFormError = null;
-  }
-
-  private _updateAddressForm(patch: Partial<CustomerAddressFormState>): void {
-    this._addressForm = { ...this._addressForm, ...patch };
-    if (this._addressFormError) {
-      this._addressFormError = null;
-    }
-  }
-
-  private _handleAddressCountryChange(countryCode: string): void {
-    const normalized = countryCode.trim().toUpperCase();
-    const match = this._countries.find((c) => c.code.toUpperCase() === normalized);
-    this._updateAddressForm({
-      countryCode: normalized,
-      country: match?.name ?? normalized,
-      regionCode: "",
-      countyState: "",
-    });
-    void this._loadAddressRegions(normalized);
-  }
-
-  private _handleAddressRegionChange(regionCode: string): void {
-    const match = this._addressRegions.find((r) => r.regionCode === regionCode);
-    this._updateAddressForm({
-      regionCode,
-      countyState: match?.name ?? regionCode,
-    });
-  }
-
-  private _handleAddressEditorKeydown(e: KeyboardEvent): void {
-    if (e.key !== "Enter") return;
-    const target = e.target as HTMLElement | null;
-    const tag = target?.tagName?.toUpperCase() ?? "";
-    if (tag === "UUI-BUTTON" || tag === "BUTTON" || tag === "TEXTAREA" || tag === "UUI-TEXTAREA") return;
-    e.preventDefault();
-    e.stopPropagation();
-    void this._handleSaveAddress();
-  }
-
-  private async _handleSaveAddress(): Promise<void> {
+  private async _handleOpenAddressModal(address?: CustomerAddressDto): Promise<void> {
     const customerId = this._customer?.id;
-    if (!customerId || this._isReadOnly || this._isSavingAddress) return;
-
-    const form = this._addressForm;
-    const countryCode = form.countryCode.trim().toUpperCase();
-    const postalOptional = this._isPostalCodeOptional(countryCode);
-    if (
-      !form.name.trim() ||
-      !form.addressOne.trim() ||
-      !form.townCity.trim() ||
-      !countryCode ||
-      (!postalOptional && !form.postalCode.trim())
-    ) {
-      this._addressFormError = postalOptional
-        ? localizeTerm(this, "merchelloCustomers_addressRequiredFieldsNoPostalError", "Name, street address, town/city, and country are required.")
-        : localizeTerm(this, "merchelloCustomers_addressRequiredFieldsError", "Name, street address, town/city, postcode, and country are required.");
-      return;
-    }
-
-    const matchedCountry = this._countries.find((c) => c.code.toUpperCase() === countryCode)?.name;
-    const isEditing = Boolean(this._editingAddressId);
-    const payload = isEditing
-      ? {
-          label: form.label.trim(),
-          addressType: form.addressType,
-          isDefault: form.isDefault,
-          name: form.name.trim(),
-          company: form.company.trim(),
-          addressOne: form.addressOne.trim(),
-          addressTwo: form.addressTwo.trim(),
-          townCity: form.townCity.trim(),
-          countyState: form.countyState.trim(),
-          regionCode: form.regionCode.trim().toUpperCase(),
-          postalCode: form.postalCode.trim(),
-          country: form.country.trim() || matchedCountry || countryCode,
-          countryCode,
-          phone: form.phone.trim(),
-        }
-      : {
-          label: form.label.trim() || null,
-          addressType: form.addressType,
-          isDefault: form.isDefault,
-          name: form.name.trim(),
-          company: form.company.trim() || null,
-          addressOne: form.addressOne.trim(),
-          addressTwo: form.addressTwo.trim() || null,
-          townCity: form.townCity.trim(),
-          countyState: form.countyState.trim() || null,
-          regionCode: form.regionCode.trim().toUpperCase() || null,
-          postalCode: form.postalCode.trim(),
-          country: form.country.trim() || matchedCountry || countryCode,
-          countryCode,
-          phone: form.phone.trim() || null,
-        };
-
-    this._isSavingAddress = true;
-    this._addressFormError = null;
+    if (!customerId || this._isReadOnly || !this.#modalManager) return;
     this._addressActionError = null;
-    try {
-      const { error } = this._editingAddressId
-        ? await MerchelloApi.updateCustomerAddress(customerId, this._editingAddressId, payload)
-        : await MerchelloApi.createCustomerAddress(customerId, payload);
-      if (!this.#isConnected) return;
-      if (error) {
-        this._addressFormError = error.message;
-        return;
-      }
-      this._closeAddressForm();
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloCustomers_addressSavedHeadline", "Address saved"),
-          message: isEditing
-            ? localizeTerm(this, "merchelloCustomers_addressUpdatedMessage", "Saved address updated.")
-            : localizeTerm(this, "merchelloCustomers_addressAddedMessage", "Saved address added."),
-        },
-      });
-      await this._reloadAddressesOnly(customerId);
-    } finally {
-      if (this.#isConnected) {
-        this._isSavingAddress = false;
-      }
-    }
+    const defaultName = [this._firstName, this._lastName].filter(Boolean).join(" ").trim();
+
+    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_ADDRESS_MODAL, {
+      data: {
+        customerId,
+        address,
+        defaultName,
+        defaultPhone: this._phone,
+      },
+    });
+
+    const result = await modal.onSubmit().catch(() => undefined);
+    if (!this.#isConnected || !result?.isSaved) return;
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloCustomers_addressSavedHeadline", "Address saved"),
+        message: result.isUpdated
+          ? localizeTerm(this, "merchelloCustomers_addressUpdatedMessage", "Saved address updated.")
+          : localizeTerm(this, "merchelloCustomers_addressAddedMessage", "Saved address added."),
+      },
+    });
+    await this._reloadAddressesOnly(customerId);
   }
 
   private async _handleSetDefaultAddress(addr: CustomerAddressDto): Promise<void> {
@@ -890,9 +749,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
         this._addressActionError = error.message;
         return;
       }
-      if (this._editingAddressId === addr.id) {
-        this._closeAddressForm();
-      }
       this.#notificationContext?.peek("positive", {
         data: {
           headline: localizeTerm(this, "merchelloCustomers_addressDeletedHeadline", "Address deleted"),
@@ -952,6 +808,8 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
       }
     }
 
+    if (!this.#isConnected) return;
+    if (!(await this._confirmDiscardUnsavedEdits())) return;
     if (!this.#isConnected) return;
     this._revokingPaymentMethodId = pm.id;
     try {
@@ -1106,6 +964,108 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     }
   }
 
+  private _formatOptInLevel(level?: string | null, newAcceptsMarketing?: boolean | null): string {
+    switch (level?.trim().toLowerCase()) {
+      case "confirmedoptin":
+        return localizeTerm(this, "merchelloCustomers_marketingOptInConfirmed", "Confirmed opt-in");
+      case "singleoptin":
+        return localizeTerm(this, "merchelloCustomers_marketingOptInSingle", "Single opt-in");
+      case "pendingconfirmation":
+        return localizeTerm(this, "merchelloCustomers_marketingOptInPending", "Pending confirmation");
+      case "unknown":
+        return newAcceptsMarketing
+          ? localizeTerm(this, "merchelloCustomers_marketingOptedIn", "Opted in")
+          : localizeTerm(this, "merchelloCustomers_marketingStatusNotSubscribed", "Not subscribed");
+      default:
+        return (
+          level ||
+          (newAcceptsMarketing
+            ? localizeTerm(this, "merchelloCustomers_marketingOptedIn", "Opted in")
+            : localizeTerm(this, "merchelloCustomers_marketingStatusNotSubscribed", "Not subscribed"))
+        );
+    }
+  }
+
+  private _formatPaymentMethodType(label?: string | null): string {
+    switch (label?.trim().toLowerCase()) {
+      case "card":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodCard", "Card");
+      case "paypal":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodPayPal", "PayPal");
+      case "bank account":
+      case "bankaccount":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodBankAccount", "Bank account");
+      case "apple pay":
+      case "applepay":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodApplePay", "Apple Pay");
+      case "google pay":
+      case "googlepay":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodGooglePay", "Google Pay");
+      case "sepa debit":
+      case "sepadebit":
+        return localizeTerm(this, "merchelloCustomers_paymentMethodSepaDebit", "SEPA Debit");
+      case "other":
+        return localizeTerm(this, "merchelloCommon_other", "Other");
+      default:
+        return label || localizeTerm(this, "merchelloCustomers_paymentMethod", "Payment method");
+    }
+  }
+
+  private _formatGiftCardType(label?: string | null): string {
+    switch (label?.trim().toLowerCase()) {
+      case "store credit":
+      case "storecredit":
+        return localizeTerm(this, "merchelloCustomers_storeCreditBalance", "Store credit");
+      case "digital":
+      case "digital gift card":
+        return localizeTerm(this, "merchelloCustomers_giftCardTypeDigital", "Digital gift card");
+      case "physical":
+      case "physical gift card":
+        return localizeTerm(this, "merchelloCustomers_giftCardTypePhysical", "Physical gift card");
+      default:
+        return label || localizeTerm(this, "merchelloCustomers_giftCard", "Gift card");
+    }
+  }
+
+  private _formatGiftCardRelationship(relationship?: string | null): string {
+    switch (relationship?.trim().toLowerCase()) {
+      case "issued":
+        return localizeTerm(this, "merchelloCustomers_giftCardRoleIssued", "Issued");
+      case "purchased":
+        return localizeTerm(this, "merchelloCustomers_giftCardRolePurchased", "Purchased");
+      case "recipient":
+        return localizeTerm(this, "merchelloCustomers_giftCardRoleRecipient", "Recipient");
+      default:
+        return relationship || "—";
+    }
+  }
+
+  private _formatEntityType(entityType?: string | null): string {
+    switch (entityType?.trim().toLowerCase()) {
+      case "customer":
+        return localizeTerm(this, "merchelloCustomers_customer", "Customer");
+      case "invoice":
+      case "order":
+        return localizeTerm(this, "merchelloOrders_order", "Order");
+      case "shipment":
+        return localizeTerm(this, "merchelloOrders_shipment", "Shipment");
+      case "payment":
+        return localizeTerm(this, "merchelloOrders_payment", "Payment");
+      case "return":
+        return localizeTerm(this, "merchelloReturns_return", "Return");
+      case "subscription":
+        return localizeTerm(this, "merchelloSubscriptions_subscription", "Subscription");
+      case "abandonedcheckout":
+        return localizeTerm(this, "merchelloCustomers_abandonedCheckout", "Abandoned checkout");
+      case "giftcard":
+        return localizeTerm(this, "merchelloCustomers_giftCard", "Gift card");
+      case "draftorder":
+        return localizeTerm(this, "merchelloDraftOrders_draftOrder", "Draft order");
+      default:
+        return entityType || "—";
+    }
+  }
+
   // =====================================================
   // Render Helpers
   // =====================================================
@@ -1115,7 +1075,9 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     const currency = this._getEffectiveCurrency();
     const outstanding = c.outstandingBalance;
     const hasStoreCredit = (c.totalStoreCreditBalance ?? 0) > 0;
+    const hasGiftCardBalance = (c.totalGiftCardBalance ?? 0) > 0;
     const hasOutstanding = Boolean(outstanding && outstanding.totalOutstanding > 0);
+    const showCreditCard = !hasOutstanding || hasStoreCredit || hasGiftCardBalance;
 
     return html`
       <div class="kpi-grid">
@@ -1144,14 +1106,14 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
           <span class="kpi-value numeric">${formatNumber(c.orderCount ?? 0, 0)}</span>
           <span class="kpi-sub">
             ${c.cancelledOrderCount > 0
-              ? localizeTerm(this, "merchelloCustomers_cancelledOrdersCount", "%0% cancelled", c.cancelledOrderCount)
+              ? localizeTerm(this, "merchelloCustomers_cancelledOrdersCount", "%0% cancelled", formatNumber(c.cancelledOrderCount, 0))
               : localizeTerm(this, "merchelloCustomers_activeAndCompleted", "Active & completed")}
           </span>
         </div>
 
-        <div class="kpi-card">
-          ${hasOutstanding && outstanding
-            ? html`
+        ${hasOutstanding && outstanding
+          ? html`
+              <div class="kpi-card">
                 <span class="kpi-label">${localizeTerm(this, "merchello_outstanding", "Outstanding")}</span>
                 <span class="kpi-value numeric ${outstanding.overdueCount > 0 ? "kpi-value--danger" : ""}">
                   ${formatCurrency(outstanding.totalOutstanding, outstanding.currencyCode || currency)}
@@ -1159,21 +1121,33 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                 <span class="kpi-sub">
                   ${outstanding.overdueCount > 0
                     ? localizeTerm(this, "merchelloCustomers_overdueAmountCount", "%0% overdue", formatCurrency(outstanding.totalOverdue, outstanding.currencyCode || currency))
-                    : localizeTerm(this, "merchelloCustomers_unpaidInvoiceCount", "%0% unpaid", outstanding.invoiceCount)}
+                    : localizeTerm(this, "merchelloCustomers_unpaidInvoiceCount", "%0% unpaid", formatNumber(outstanding.invoiceCount, 0))}
                 </span>
-              `
-            : html`
-                <span class="kpi-label">${localizeTerm(this, "merchelloCustomers_storeCreditBalance", "Store credit")}</span>
-                <span class="kpi-value numeric">${formatCurrency(c.totalStoreCreditBalance ?? 0, currency)}</span>
+              </div>
+            `
+          : nothing}
+
+        ${showCreditCard
+          ? html`
+              <div class="kpi-card">
+                <span class="kpi-label">
+                  ${hasStoreCredit || !hasGiftCardBalance
+                    ? localizeTerm(this, "merchelloCustomers_storeCreditBalance", "Store credit")
+                    : localizeTerm(this, "merchelloCustomers_giftCardBalance", "Gift card balance")}
+                </span>
+                <span class="kpi-value numeric">
+                  ${formatCurrency(hasStoreCredit || !hasGiftCardBalance ? (c.totalStoreCreditBalance ?? 0) : c.totalGiftCardBalance, currency)}
+                </span>
                 <span class="kpi-sub">
-                  ${hasStoreCredit
-                    ? localizeTerm(this, "merchelloCustomers_availableBalance", "Available balance")
-                    : c.totalGiftCardBalance > 0
-                      ? localizeTerm(this, "merchelloCustomers_giftCardBalanceAmount", "Gift cards: %0%", formatCurrency(c.totalGiftCardBalance, currency))
+                  ${hasStoreCredit && hasGiftCardBalance
+                    ? localizeTerm(this, "merchelloCustomers_giftCardBalanceAmount", "Gift cards: %0%", formatCurrency(c.totalGiftCardBalance, currency))
+                    : hasStoreCredit || hasGiftCardBalance
+                      ? localizeTerm(this, "merchelloCustomers_availableBalance", "Available balance")
                       : localizeTerm(this, "merchelloCustomers_noCreditBalance", "No credit balance")}
                 </span>
-              `}
-        </div>
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -1181,9 +1155,19 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   private _renderOrdersCard(): unknown {
     const c = this._customer!;
     const balance = c.outstandingBalance;
+    const ordersHeadline =
+      c.cancelledOrderCount > 0
+        ? localizeTerm(
+            this,
+            "merchelloCustomers_ordersHeadlineWithCancelled",
+            "Orders (%0%, %1% cancelled)",
+            formatNumber(c.orderCount, 0),
+            formatNumber(c.cancelledOrderCount, 0),
+          )
+        : localizeTerm(this, "merchelloCustomers_ordersHeadline", "Orders (%0%)", formatNumber(c.orderCount, 0));
 
     return html`
-      <uui-box headline=${localizeTerm(this, "merchelloCustomers_ordersHeadline", "Orders (%0%)", this._ordersTotalItems || c.orderCount)}>
+      <uui-box headline=${ordersHeadline}>
         ${balance && (c.hasAccountTerms || balance.invoiceCount > 0)
           ? html`
               <div class="account-banner">
@@ -1276,32 +1260,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   }
 
   private _renderAddressesCard(): unknown {
-    const countryOptions: SelectOption[] = [
-      {
-        name: localizeTerm(this, "merchelloCustomers_selectCountry", "Select country"),
-        value: "",
-        selected: !this._addressForm.countryCode,
-      },
-      ...this._countries.map((c) => ({
-        name: `${c.name} (${c.code})`,
-        value: c.code,
-        selected: c.code.toUpperCase() === this._addressForm.countryCode.toUpperCase(),
-      })),
-    ];
-
-    const regionOptions: SelectOption[] = [
-      {
-        name: localizeTerm(this, "merchelloCustomers_selectRegion", "Select county / state"),
-        value: "",
-        selected: !this._addressForm.regionCode,
-      },
-      ...this._addressRegions.map((r) => ({
-        name: r.name,
-        value: r.regionCode,
-        selected: r.regionCode === this._addressForm.regionCode,
-      })),
-    ];
-
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloCustomers_savedAddresses", "Saved addresses")}>
         ${!this._isReadOnly
@@ -1311,8 +1269,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                 compact
                 look="secondary"
                 label=${localizeTerm(this, "merchelloCustomers_addAddress", "Add address")}
-                ?disabled=${this._showAddressForm}
-                @click=${this._openAddAddressForm}>
+                @click=${() => void this._handleOpenAddressModal()}>
                 <uui-icon name="icon-add"></uui-icon>
                 ${localizeTerm(this, "merchelloCustomers_addAddress", "Add address")}
               </uui-button>
@@ -1321,163 +1278,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
         ${this._addressActionError
           ? html`<div class="error-banner" role="alert"><uui-icon name="icon-alert"></uui-icon><span>${this._addressActionError}</span></div>`
-          : nothing}
-
-        ${this._showAddressForm
-          ? html`
-              <div class="address-editor" @keydown=${this._handleAddressEditorKeydown}>
-                <h4>
-                  ${this._editingAddressId
-                    ? localizeTerm(this, "merchelloCustomers_editAddress", "Edit address")
-                    : localizeTerm(this, "merchelloCustomers_addAddress", "Add address")}
-                </h4>
-                ${this._addressFormError
-                  ? html`<div class="error-banner" role="alert"><uui-icon name="icon-alert"></uui-icon><span>${this._addressFormError}</span></div>`
-                  : nothing}
-                <div class="form-grid-2">
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-label">${localizeTerm(this, "merchelloCustomers_addressLabel", "Label")}</uui-label>
-                    <uui-input
-                      id="cd-addr-label"
-                      label=${localizeTerm(this, "merchelloCustomers_addressLabel", "Label")}
-                      .value=${this._addressForm.label}
-                      placeholder=${localizeTerm(this, "merchelloCustomers_addressLabelPlaceholder", "e.g., Home, Head Office")}
-                      @input=${(e: Event) => this._updateAddressForm({ label: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-type">${localizeTerm(this, "merchelloCustomers_addressType", "Address type")}</uui-label>
-                    <uui-select
-                      id="cd-addr-type"
-                      label=${localizeTerm(this, "merchelloCustomers_addressType", "Address type")}
-                      .options=${[
-                        { name: localizeTerm(this, "merchelloCustomers_addressTypeBilling", "Billing"), value: "1", selected: this._addressForm.addressType === 1 },
-                        { name: localizeTerm(this, "merchelloCustomers_addressTypeShipping", "Shipping"), value: "2", selected: this._addressForm.addressType === 2 },
-                        { name: localizeTerm(this, "merchelloCustomers_addressTypeBoth", "Billing & shipping"), value: "3", selected: this._addressForm.addressType === 3 },
-                      ]}
-                      @change=${(e: Event) => this._updateAddressForm({ addressType: Number((e.target as HTMLSelectElement).value) || 3 })}>
-                    </uui-select>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-name" required>${localizeTerm(this, "merchelloCommon_name", "Name")}</uui-label>
-                    <uui-input
-                      id="cd-addr-name"
-                      label=${localizeTerm(this, "merchelloCommon_name", "Name")}
-                      .value=${this._addressForm.name}
-                      @input=${(e: Event) => this._updateAddressForm({ name: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-company">${localizeTerm(this, "merchelloCustomers_company", "Company")}</uui-label>
-                    <uui-input
-                      id="cd-addr-company"
-                      label=${localizeTerm(this, "merchelloCustomers_company", "Company")}
-                      .value=${this._addressForm.company}
-                      @input=${(e: Event) => this._updateAddressForm({ company: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-line1" required>${localizeTerm(this, "merchelloCustomers_addressLine1", "Address line 1")}</uui-label>
-                    <uui-input
-                      id="cd-addr-line1"
-                      label=${localizeTerm(this, "merchelloCustomers_addressLine1", "Address line 1")}
-                      .value=${this._addressForm.addressOne}
-                      @input=${(e: Event) => this._updateAddressForm({ addressOne: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-line2">${localizeTerm(this, "merchelloCustomers_addressLine2", "Address line 2")}</uui-label>
-                    <uui-input
-                      id="cd-addr-line2"
-                      label=${localizeTerm(this, "merchelloCustomers_addressLine2", "Address line 2")}
-                      .value=${this._addressForm.addressTwo}
-                      @input=${(e: Event) => this._updateAddressForm({ addressTwo: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-city" required>${localizeTerm(this, "merchelloCommon_city", "Town / City")}</uui-label>
-                    <uui-input
-                      id="cd-addr-city"
-                      label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
-                      .value=${this._addressForm.townCity}
-                      @input=${(e: Event) => this._updateAddressForm({ townCity: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-postal" ?required=${!this._isPostalCodeOptional(this._addressForm.countryCode)}>
-                      ${localizeTerm(this, "merchelloCustomers_postalCode", "Postcode / ZIP code")}
-                    </uui-label>
-                    <uui-input
-                      id="cd-addr-postal"
-                      label=${localizeTerm(this, "merchelloCustomers_postalCode", "Postcode / ZIP code")}
-                      .value=${this._addressForm.postalCode}
-                      @input=${(e: Event) => this._updateAddressForm({ postalCode: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-country" required>${localizeTerm(this, "merchelloCommon_country", "Country")}</uui-label>
-                    <uui-select
-                      id="cd-addr-country"
-                      label=${localizeTerm(this, "merchelloCommon_country", "Country")}
-                      .options=${countryOptions}
-                      @change=${(e: Event) => this._handleAddressCountryChange((e.target as HTMLSelectElement).value)}>
-                    </uui-select>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-region">${localizeTerm(this, "merchelloCustomers_selectRegion", "Select county / state")}</uui-label>
-                    ${this._addressRegions.length > 0
-                      ? html`
-                          <uui-select
-                            id="cd-addr-region"
-                            label=${localizeTerm(this, "merchelloCustomers_selectRegion", "Select county / state")}
-                            .options=${regionOptions}
-                            @change=${(e: Event) => this._handleAddressRegionChange((e.target as HTMLSelectElement).value)}>
-                          </uui-select>
-                        `
-                      : html`
-                          <uui-input
-                            id="cd-addr-region"
-                            label=${localizeTerm(this, "merchelloCustomers_selectRegion", "Select county / state")}
-                            .value=${this._addressForm.countyState}
-                            @input=${(e: Event) => this._updateAddressForm({ countyState: (e.target as HTMLInputElement).value })}>
-                          </uui-input>
-                        `}
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="cd-addr-phone">${localizeTerm(this, "merchelloCustomers_phoneNumber", "Phone number")}</uui-label>
-                    <uui-input
-                      id="cd-addr-phone"
-                      label=${localizeTerm(this, "merchelloCustomers_phoneNumber", "Phone number")}
-                      .value=${this._addressForm.phone}
-                      @input=${(e: Event) => this._updateAddressForm({ phone: (e.target as HTMLInputElement).value })}>
-                    </uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item class="checkbox-align">
-                    <uui-checkbox
-                      label=${localizeTerm(this, "merchelloCustomers_setAsDefaultAddress", "Set as default address")}
-                      .checked=${this._addressForm.isDefault}
-                      @change=${(e: Event) => this._updateAddressForm({ isDefault: (e.target as HTMLInputElement).checked })}>
-                      ${localizeTerm(this, "merchelloCustomers_setAsDefaultAddress", "Set as default address")}
-                    </uui-checkbox>
-                  </uui-form-layout-item>
-                </div>
-                <div class="address-editor-actions">
-                  <uui-button look="secondary" label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")} @click=${this._closeAddressForm}>
-                    ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                  </uui-button>
-                  <uui-button
-                    look="primary"
-                    color="positive"
-                    label=${localizeTerm(this, "merchelloCustomers_saveAddress", "Save address")}
-                    ?disabled=${this._isSavingAddress}
-                    @click=${this._handleSaveAddress}>
-                    ${this._isSavingAddress
-                      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-                      : localizeTerm(this, "merchelloCustomers_saveAddress", "Save address")}
-                  </uui-button>
-                </div>
-              </div>
-            `
           : nothing}
 
         ${this._addresses.length === 0
@@ -1515,7 +1315,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                                   look="secondary"
                                   label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                                   ?disabled=${isBusy}
-                                  @click=${() => this._openEditAddressForm(addr)}>
+                                  @click=${() => void this._handleOpenAddressModal(addr)}>
                                   ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
                                 </uui-button>
                                 <uui-button
@@ -1526,6 +1326,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                                   ?disabled=${isBusy}
                                   @click=${() => void this._handleDeleteAddress(addr)}>
                                   <uui-icon name="icon-trash"></uui-icon>
+                                  ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                                 </uui-button>
                               </div>
                             `
@@ -1681,7 +1482,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
           <uui-form-layout-item>
             <uui-label slot="label">${localizeTerm(this, "merchelloCustomers_linkedMember", "Linked member")}</uui-label>
             ${this._isReadOnly
-              ? html`<div class="muted">${c.linkedMember ? `${c.linkedMember.name || c.linkedMember.username || c.linkedMember.email}` : this._memberKey || localizeTerm(this, "merchelloCustomers_memberGuest", "Guest")}</div>`
+              ? html`<div class="muted">${c.linkedMember ? `${c.linkedMember.name || c.linkedMember.username || c.linkedMember.email}` : this._memberKey ? localizeTerm(this, "merchelloCustomers_memberLinked", "Linked") : localizeTerm(this, "merchelloCustomers_memberGuest", "Guest")}</div>`
               : html`
                   <umb-input-member
                     .max=${1}
@@ -1692,7 +1493,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     }}>
                   </umb-input-member>
                 `}
-            ${c.linkedMember
+            ${c.linkedMember && this._memberKey === this._originalMemberKey
               ? html`
                   <div class="member-meta">
                     ${c.linkedMember.username || c.linkedMember.email}
@@ -1722,39 +1523,47 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
         </div>
       </uui-box>
 
-      <!-- Tags -->
-      <uui-box headline=${localizeTerm(this, "merchelloCommon_tags", "Tags")}>
-        ${this._isReadOnly
-          ? this._tags.length > 0
-            ? html`<div class="tag-chips">${this._tags.map((t) => html`<uui-tag look="secondary">${t}</uui-tag>`)}</div>`
-            : html`<p class="muted-empty">${localizeTerm(this, "merchelloCustomers_noTagsAssigned", "No tags assigned.")}</p>`
-          : html`
-              <merchello-tag-input
-                .tags=${this._tags}
-                .suggestions=${this._allTags}
-                placeholder=${localizeTerm(this, "merchelloCustomers_addTagPlaceholder", "Add tag")}
-                @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
-                  this._tags = e.detail.tags;
-                }}>
-              </merchello-tag-input>
-            `}
-      </uui-box>
+      <!-- Organization: Tags & Segments -->
+      <uui-box headline=${localizeTerm(this, "merchelloCustomers_organizationHeadline", "Tags & segments")}>
+        <div class="sidebar-form">
+          <div class="sidebar-subsection">
+            <span class="subsection-label">${localizeTerm(this, "merchelloCommon_tags", "Tags")}</span>
+            ${this._isReadOnly
+              ? this._tags.length > 0
+                ? html`<div class="tag-chips">${this._tags.map((t) => html`<uui-tag look="secondary">${t}</uui-tag>`)}</div>`
+                : html`<p class="muted-empty">${localizeTerm(this, "merchelloCustomers_noTagsAssigned", "No tags assigned.")}</p>`
+              : html`
+                  <merchello-tag-input
+                    .tags=${this._tags}
+                    .suggestions=${this._allTags}
+                    label=${localizeTerm(this, "merchelloCommon_tags", "Tags")}
+                    placeholder=${localizeTerm(this, "merchelloCustomers_addTagPlaceholder", "Add tag")}
+                    @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
+                      this._tags = e.detail.tags;
+                    }}>
+                  </merchello-tag-input>
+                `}
+          </div>
 
-      <!-- Segments -->
-      <uui-box headline=${localizeTerm(this, "merchello_segments", "Segments")}>
-        ${c.segments.length === 0
-          ? html`<p class="muted-empty">${localizeTerm(this, "merchelloCustomers_noSegmentsAssigned", "This customer does not belong to any active segments.")}</p>`
-          : html`
-              <div class="segment-chips">
-                ${c.segments.map(
-                  (seg) => html`
-                    <a class="segment-chip segment-chip--${seg.segmentType === "Automated" ? "automated" : "manual"}" href=${getSegmentDetailHref(seg.id)}>
-                      ${seg.name}
-                    </a>
-                  `,
-                )}
-              </div>
-            `}
+          <div class="sidebar-divider"></div>
+
+          <div class="sidebar-subsection">
+            <span class="subsection-label">${localizeTerm(this, "merchello_segments", "Segments")}</span>
+            ${c.segments.length === 0
+              ? html`<p class="muted-empty">${localizeTerm(this, "merchelloCustomers_noSegmentsAssigned", "This customer does not belong to any active segments.")}</p>`
+              : html`
+                  <div class="segment-chips">
+                    ${c.segments.map(
+                      (seg) => html`
+                        <a class="segment-chip segment-chip--${seg.segmentType === "Automated" ? "automated" : "manual"}" href=${getSegmentDetailHref(seg.id)}>
+                          ${seg.name}
+                        </a>
+                      `,
+                    )}
+                  </div>
+                `}
+          </div>
+        </div>
       </uui-box>
 
       <!-- Marketing Consent -->
@@ -1893,7 +1702,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         this._paymentTermsDays = (e.target as HTMLInputElement).value;
                       }}>
                     </uui-input>
-                    ${this._fieldErrors.paymentTermsDays ? html`<div class="field-error">${this._fieldErrors.paymentTermsDays}</div>` : nothing}
+                    ${this._fieldErrors.paymentTermsDays ? html`<div class="field-error" role="alert">${this._fieldErrors.paymentTermsDays}</div>` : nothing}
                   </uui-form-layout-item>
                   <uui-form-layout-item>
                     <uui-label slot="label" for="cd-credit-limit">
@@ -1913,7 +1722,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         this._creditLimit = (e.target as HTMLInputElement).value;
                       }}>
                     </uui-input>
-                    ${this._fieldErrors.creditLimit ? html`<div class="field-error">${this._fieldErrors.creditLimit}</div>` : nothing}
+                    ${this._fieldErrors.creditLimit ? html`<div class="field-error" role="alert">${this._fieldErrors.creditLimit}</div>` : nothing}
                   </uui-form-layout-item>
                 </div>
               `
@@ -2027,7 +1836,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     <uui-table-row>
                       <uui-table-cell>
                         <div class="pm-label">
-                          <strong>${pm.displayLabel || pm.methodTypeLabel}</strong>
+                          <strong>${pm.displayLabel || this._formatPaymentMethodType(pm.methodTypeLabel)}</strong>
                           ${pm.billingName ? html`<span class="muted">${pm.billingName}</span>` : nothing}
                         </div>
                       </uui-table-cell>
@@ -2046,16 +1855,18 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                       <uui-table-cell>${pm.dateLastUsed ? formatShortDate(pm.dateLastUsed) : "—"}</uui-table-cell>
                       ${!this._isReadOnly
                         ? html`
-                            <uui-table-cell class="actions-cell">
-                              <uui-button
-                                compact
-                                look="secondary"
-                                color="danger"
-                                label=${localizeTerm(this, "merchelloCustomers_revoke", "Revoke")}
-                                ?disabled=${this._revokingPaymentMethodId === pm.id}
-                                @click=${() => void this._handleRevokePaymentMethod(pm)}>
-                                ${localizeTerm(this, "merchelloCustomers_revoke", "Revoke")}
-                              </uui-button>
+                            <uui-table-cell class="actions-col">
+                              <div class="actions-cell">
+                                <uui-button
+                                  compact
+                                  look="secondary"
+                                  color="danger"
+                                  label=${localizeTerm(this, "merchelloCustomers_revoke", "Revoke")}
+                                  ?disabled=${this._revokingPaymentMethodId === pm.id}
+                                  @click=${() => void this._handleRevokePaymentMethod(pm)}>
+                                  ${localizeTerm(this, "merchelloCustomers_revoke", "Revoke")}
+                                </uui-button>
+                              </div>
                             </uui-table-cell>
                           `
                         : nothing}
@@ -2096,9 +1907,9 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     <uui-table-row>
                       <uui-table-cell><code>${gc.maskedCode}</code></uui-table-cell>
                       <uui-table-cell>
-                        <uui-tag look="secondary">${gc.cardTypeLabel}</uui-tag>
+                        <uui-tag look="secondary">${this._formatGiftCardType(gc.cardTypeLabel)}</uui-tag>
                       </uui-table-cell>
-                      <uui-table-cell>${gc.relationship}</uui-table-cell>
+                      <uui-table-cell>${this._formatGiftCardRelationship(gc.relationship)}</uui-table-cell>
                       <uui-table-cell>
                         <merchello-status-badge cssClass=${gc.statusCssClass} label=${localizeStatusLabel(this, gc.statusLabel)}></merchello-status-badge>
                       </uui-table-cell>
@@ -2134,7 +1945,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         <merchello-status-badge cssClass=${sub.statusCssClass} label=${localizeStatusLabel(this, sub.statusLabel)}></merchello-status-badge>
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(sub.amount, sub.currencyCode)}</uui-table-cell>
-                      <uui-table-cell class="numeric-col">${sub.quantity}</uui-table-cell>
+                      <uui-table-cell class="numeric-col">${formatNumber(sub.quantity, 0)}</uui-table-cell>
                       <uui-table-cell>${sub.nextBillingDate ? formatShortDate(sub.nextBillingDate) : "—"}</uui-table-cell>
                       <uui-table-cell>${sub.paymentProviderAlias}</uui-table-cell>
                     </uui-table-row>
@@ -2165,8 +1976,8 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         <merchello-status-badge cssClass=${ab.statusCssClass} label=${localizeStatusLabel(this, ab.statusLabel)}></merchello-status-badge>
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(ab.basketTotal, ab.currencyCode || currency, ab.currencySymbol || undefined)}</uui-table-cell>
-                      <uui-table-cell class="numeric-col">${ab.itemCount}</uui-table-cell>
-                      <uui-table-cell class="numeric-col">${ab.recoveryEmailsSent}</uui-table-cell>
+                      <uui-table-cell class="numeric-col">${formatNumber(ab.itemCount, 0)}</uui-table-cell>
+                      <uui-table-cell class="numeric-col">${formatNumber(ab.recoveryEmailsSent, 0)}</uui-table-cell>
                       <uui-table-cell>${formatDateTime(ab.lastActivityUtc)}</uui-table-cell>
                       <uui-table-cell>
                         ${ab.recoveredInvoiceId
@@ -2204,7 +2015,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                       <uui-table-cell>${formatDateTime(ev.dateCreated)}</uui-table-cell>
                       <uui-table-cell>
                         <uui-tag color=${ev.newAcceptsMarketing ? "positive" : "default"}>
-                          ${ev.newOptInLevel || (ev.newAcceptsMarketing ? localizeTerm(this, "merchelloCustomers_marketingOptedIn", "Opted in") : localizeTerm(this, "merchelloCustomers_marketingStatusNotSubscribed", "Not subscribed"))}
+                          ${this._formatOptInLevel(ev.newOptInLevel, ev.newAcceptsMarketing)}
                         </uui-tag>
                       </uui-table-cell>
                       <uui-table-cell>${ev.consentSource ? formatMarketingConsentSource(this, ev.consentSource) : "—"}</uui-table-cell>
@@ -2247,7 +2058,9 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                           ? html`<a class="entity-link" href=${getOrderDetailHref(d.entityId)}>${localizeTerm(this, "merchelloCustomers_viewOrder", "View order")}</a>`
                           : d.entityType === "Return" && d.entityId
                             ? html`<a class="entity-link" href=${getReturnDetailHref(d.entityId)}>${localizeTerm(this, "merchelloCustomers_viewReturn", "View return")}</a>`
-                            : d.entityType || "—"}
+                            : d.entityType === "DraftOrder" && d.entityId
+                              ? html`<a class="entity-link" href=${getDraftOrdersListHref(d.entityId)}>${localizeTerm(this, "merchelloCustomers_viewDraftOrder", "View draft order")}</a>`
+                              : this._formatEntityType(d.entityType)}
                       </uui-table-cell>
                     </uui-table-row>
                   `)}
@@ -2297,13 +2110,14 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
       `;
     }
 
-    if (this._isLoading || !this._customer) {
+    if (!this._customer) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }
 
     const c = this._customer;
     const displayName = this._getDisplayName();
     const marketingMeta = getMarketingStatusMeta(this, c);
+    const hasOverviewErrors = Object.keys(this._fieldErrors).length > 0;
     const commerceCount =
       c.savedPaymentMethods.length + c.giftCards.length + c.subscriptions.length + c.abandonedCheckouts.length;
     const activityCount = c.marketingConsentHistory.length + c.emailDeliveries.length;
@@ -2330,12 +2144,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
               ${c.isFlagged
                 ? html`<span class="chip chip--danger">${localizeTerm(this, "merchelloCustomers_flaggedBadge", "Flagged")}</span>`
                 : nothing}
-              ${c.taxExempt
-                ? html`<span class="chip chip--info">${localizeTerm(this, "merchelloCustomers_taxExempt", "Tax exempt")}</span>`
-                : nothing}
-              ${c.hasAccountTerms
-                ? html`<span class="chip chip--neutral">${c.paymentTermsDays ? localizeTerm(this, "merchelloCustomers_netDays", "Net %0%", c.paymentTermsDays) : localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}</span>`
-                : nothing}
               <span class="marketing-badge marketing-badge--${marketingMeta.variant}">${marketingMeta.label}</span>
             </div>
             <div class="header-sub-row">
@@ -2361,11 +2169,9 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
             <uui-button
               compact
               look="secondary"
+              ?disabled=${this._isLoading}
               label=${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
-              @click=${() => {
-                void this.#workspaceContext?.reloadCustomer();
-                void this._loadOrders(c.id);
-              }}>
+              @click=${() => void this._handleRefresh()}>
               <uui-icon name="icon-sync"></uui-icon>
               ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
             </uui-button>
@@ -2379,6 +2185,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
               href="${this._routerPath}/tab/overview"
               ?active=${this._activePath.includes("tab/overview") || this._activePath === ""}>
               ${localizeTerm(this, "merchelloCustomers_overviewTab", "Profile & orders")}
+              ${hasOverviewErrors ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>` : nothing}
             </uui-tab>
             <uui-tab
               label=${localizeTerm(this, "merchelloCustomers_commerceTab", "Billing & commerce")}
@@ -2647,10 +2454,25 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
       .sidebar-form uui-input,
       .sidebar-form uui-select,
-      .sidebar-form uui-textarea,
-      .address-editor uui-input,
-      .address-editor uui-select {
+      .sidebar-form uui-textarea {
         width: 100%;
+      }
+
+      .sidebar-subsection {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
+
+      .subsection-label {
+        font-size: var(--uui-type-small-size);
+        font-weight: 600;
+        color: var(--uui-color-text-alt);
+      }
+
+      .sidebar-divider {
+        height: 1px;
+        background: var(--uui-color-divider);
       }
 
       .form-grid-2 {
@@ -2816,6 +2638,19 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
         text-decoration: underline;
       }
 
+      .segment-chip:focus-visible,
+      .entity-link:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
+      }
+
+      .actions-cell {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--uui-size-space-1);
+      }
+
       .account-banner {
         display: flex;
         align-items: center;
@@ -2885,34 +2720,6 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
       .address-lines {
         font-size: var(--uui-type-small-size);
         line-height: 1.45;
-      }
-
-      .address-editor {
-        padding: var(--uui-size-space-4);
-        margin-bottom: var(--uui-size-space-4);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-        background: var(--uui-color-surface-alt);
-        display: flex;
-        flex-direction: column;
-        gap: var(--uui-size-space-3);
-      }
-
-      .address-editor h4 {
-        margin: 0;
-        font-size: var(--uui-type-default-size);
-      }
-
-      .checkbox-align {
-        display: flex;
-        align-items: flex-end;
-        padding-bottom: var(--uui-size-space-1);
-      }
-
-      .address-editor-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: var(--uui-size-space-2);
       }
 
       .privacy-desc {

@@ -16,6 +16,7 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Mcp.Security;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
@@ -1217,6 +1218,7 @@ public class StorefrontCatalogService(
                                 pr.Status == ProductStatus.Active &&
                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                                pr.Products.Any() &&
                                 allowedProductIds.Contains(pr.Id))
                         })
                         .ToListAsync(ct)
@@ -1237,7 +1239,8 @@ public class StorefrontCatalogService(
                             ProductCount = c.Products.Count(pr =>
                                 pr.Status == ProductStatus.Active &&
                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                                (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                                (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                                pr.Products.Any())
                         })
                         .ToListAsync(ct);
 
@@ -1275,7 +1278,8 @@ public class StorefrontCatalogService(
                 var displayName = localizedNames.GetValueOrDefault(c.Id) ?? c.Name ?? string.Empty;
                 var effectiveSlug = !string.IsNullOrWhiteSpace(c.Slug)
                     ? c.Slug
-                    : slugHelper.GenerateSlug(c.Name ?? c.Id.ToString("N"));
+                    : ProductCollectionService.NormalizeCollectionSlug(c.Name, slugHelper)
+                      ?? $"collection-{c.Id:N}"[..20];
                 return new CatalogCollectionDto
                 {
                     Id = c.Id,
@@ -1308,10 +1312,15 @@ public class StorefrontCatalogService(
 
         var collections = await GetCollectionsAsync(culture, ct);
         var trimmed = collectionSlugOrId.Trim();
-        return Guid.TryParse(trimmed, out var id)
-            ? collections.FirstOrDefault(c => c.Id == id)
-            : collections.FirstOrDefault(c =>
-                string.Equals(c.Slug, trimmed, StringComparison.OrdinalIgnoreCase) ||
+        if (Guid.TryParse(trimmed, out var id))
+        {
+            return collections.FirstOrDefault(c => c.Id == id);
+        }
+
+        // Prefer exact slug match before falling back to collection name
+        return collections.FirstOrDefault(c =>
+                string.Equals(c.Slug, trimmed, StringComparison.OrdinalIgnoreCase))
+            ?? collections.FirstOrDefault(c =>
                 string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase));
     }
 

@@ -23,13 +23,8 @@ namespace Merchello.Tests.Seo;
 public class ProductContentFinderRedirectTests
 {
     [Fact]
-    public async Task TryFindContent_WhenNoProductMatches_Executes301RedirectPreservingPrefixEscapingAndQueryString()
+    public async Task UrlRedirectContentFinder_Executes301RedirectPreservingPrefixEscapingAndQueryString()
     {
-        var productServiceMock = new Mock<IProductService>();
-        productServiceMock
-            .Setup(s => s.GetByRootUrlAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProductRoot?)null);
-
         var redirectServiceMock = new Mock<IUrlRedirectService>();
         redirectServiceMock
             .Setup(r => r.ResolveRedirectAsync(
@@ -62,8 +57,7 @@ public class ProductContentFinderRedirectTests
         var requestMock = new Mock<IPublishedRequestBuilder>();
         requestMock.SetupGet(r => r.AbsolutePathDecoded).Returns("/uk/old-coat");
 
-        var finder = CreateFinder(
-            productServiceMock.Object,
+        var finder = CreateRedirectFinder(
             redirectServiceMock.Object,
             httpContextAccessorMock.Object,
             multiStoreServiceMock.Object);
@@ -77,7 +71,26 @@ public class ProductContentFinderRedirectTests
     }
 
     [Fact]
-    public async Task TryFindContent_When302RedirectMatches_CallsSetRedirectWith302()
+    public async Task UrlRedirectContentFinder_When302RedirectMatches_CallsSetRedirectWith302()
+    {
+        var redirectServiceMock = new Mock<IUrlRedirectService>();
+        redirectServiceMock
+            .Setup(r => r.ResolveRedirectAsync(It.IsAny<ResolveUrlRedirectParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResolvedUrlRedirect { TargetPath = "/promo-new", StatusCode = 302 });
+
+        var requestMock = new Mock<IPublishedRequestBuilder>();
+        requestMock.SetupGet(r => r.AbsolutePathDecoded).Returns("/promo-old");
+
+        var finder = CreateRedirectFinder(redirectServiceMock.Object);
+        var handled = await finder.TryFindContent(requestMock.Object);
+
+        handled.ShouldBeTrue();
+        requestMock.Verify(r => r.SetRedirect("/promo-new", 302), Times.Once);
+        requestMock.Verify(r => r.SetRedirectPermanent(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ProductContentFinder_WhenNoProductMatches_ReturnsFalseSoCheckoutAndAliasesRunBeforeRedirects()
     {
         var productServiceMock = new Mock<IProductService>();
         productServiceMock
@@ -87,21 +100,23 @@ public class ProductContentFinderRedirectTests
         var redirectServiceMock = new Mock<IUrlRedirectService>();
         redirectServiceMock
             .Setup(r => r.ResolveRedirectAsync(It.IsAny<ResolveUrlRedirectParameters>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ResolvedUrlRedirect { TargetPath = "/promo-new", StatusCode = 302 });
+            .ReturnsAsync(new ResolvedUrlRedirect { TargetPath = "/somewhere-else", StatusCode = 301 });
 
         var requestMock = new Mock<IPublishedRequestBuilder>();
-        requestMock.SetupGet(r => r.AbsolutePathDecoded).Returns("/promo-old");
+        requestMock.SetupGet(r => r.AbsolutePathDecoded).Returns("/custom-alias");
 
-        var finder = CreateFinder(productServiceMock.Object, redirectServiceMock.Object);
+        var finder = CreateProductFinder(productServiceMock.Object, redirectServiceMock.Object);
         var handled = await finder.TryFindContent(requestMock.Object);
 
-        handled.ShouldBeTrue();
-        requestMock.Verify(r => r.SetRedirect("/promo-new", 302), Times.Once);
+        handled.ShouldBeFalse();
+        redirectServiceMock.Verify(
+            r => r.ResolveRedirectAsync(It.IsAny<ResolveUrlRedirectParameters>(), It.IsAny<CancellationToken>()),
+            Times.Never);
         requestMock.Verify(r => r.SetRedirectPermanent(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
-    public async Task TryFindContent_WhenLiveProductMatches_DoesNotConsultRedirects()
+    public async Task ProductContentFinder_WhenLiveProductMatches_DoesNotConsultRedirects()
     {
         var liveProduct = new ProductRoot
         {
@@ -135,7 +150,7 @@ public class ProductContentFinderRedirectTests
         var requestMock = new Mock<IPublishedRequestBuilder>();
         requestMock.SetupGet(r => r.AbsolutePathDecoded).Returns("/live-coat");
 
-        var finder = CreateFinder(productServiceMock.Object, redirectServiceMock.Object);
+        var finder = CreateProductFinder(productServiceMock.Object, redirectServiceMock.Object);
 
         // Factory is uninitialized, so reaching factory creation proves the live product won;
         // verify redirect service was NEVER called before live product resolution.
@@ -219,7 +234,45 @@ public class ProductContentFinderRedirectTests
             Times.Never);
     }
 
-    private static ProductContentFinder CreateFinder(
+    [Fact]
+    public async Task ProductSitemapController_SupportsHeadAndIfModifiedSince304()
+    {
+        var lastMod = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        var xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" />";
+        var sitemapServiceMock = new Mock<IProductSitemapService>();
+        sitemapServiceMock
+            .Setup(s => s.GetSitemapAsync(It.IsAny<GetProductSitemapParameters>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProductSitemapResult
+            {
+                Xml = xml,
+                ETag = "\"etag-head\"",
+                LastModifiedUtc = lastMod,
+                IsSitemapIndex = false,
+                UrlCount = 1,
+                TotalPages = 1
+            });
+
+        var controller = new ProductSitemapController(sitemapServiceMock.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.HttpContext.Request.Method = HttpMethods.Head;
+        controller.HttpContext.Request.Scheme = "https";
+        controller.HttpContext.Request.Host = new HostString("shop.example.com");
+
+        var headResult = await controller.GetProductSitemap(CancellationToken.None);
+        headResult.ShouldBeOfType<EmptyResult>();
+        controller.Response.Headers.ETag.ToString().ShouldBe("\"etag-head\"");
+        controller.Response.ContentLength.ShouldBe(System.Text.Encoding.UTF8.GetByteCount(xml));
+
+        // If-Modified-Since >= LastModified returns 304 Not Modified
+        controller.HttpContext.Request.Method = HttpMethods.Get;
+        controller.HttpContext.Request.Headers.IfModifiedSince = lastMod.ToString("R");
+        var notModified = await controller.GetProductSitemap(CancellationToken.None);
+        notModified.ShouldBeOfType<StatusCodeResult>().StatusCode.ShouldBe(StatusCodes.Status304NotModified);
+    }
+
+    private static ProductContentFinder CreateProductFinder(
         IProductService productService,
         IUrlRedirectService redirectService,
         IHttpContextAccessor? httpContextAccessor = null,
@@ -244,6 +297,30 @@ public class ProductContentFinderRedirectTests
         return new ProductContentFinder(
             scopeFactoryMock.Object,
             NullLogger<ProductContentFinder>.Instance,
+            httpContextAccessor);
+    }
+
+    private static UrlRedirectContentFinder CreateRedirectFinder(
+        IUrlRedirectService redirectService,
+        IHttpContextAccessor? httpContextAccessor = null,
+        IMerchelloMultiStoreService? multiStoreService = null)
+    {
+        var spMock = new Mock<IServiceProvider>();
+        spMock.Setup(sp => sp.GetService(typeof(IUrlRedirectService))).Returns(redirectService);
+        if (multiStoreService != null)
+        {
+            spMock.Setup(sp => sp.GetService(typeof(IMerchelloMultiStoreService))).Returns(multiStoreService);
+        }
+
+        var scopeMock = new Mock<IServiceScope>();
+        scopeMock.SetupGet(s => s.ServiceProvider).Returns(spMock.Object);
+
+        var scopeFactoryMock = new Mock<IServiceScopeFactory>();
+        scopeFactoryMock.Setup(f => f.CreateScope()).Returns(scopeMock.Object);
+
+        return new UrlRedirectContentFinder(
+            scopeFactoryMock.Object,
+            NullLogger<UrlRedirectContentFinder>.Instance,
             httpContextAccessor);
     }
 }

@@ -27,19 +27,40 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
         int salesCount,
         double? averageRating,
         int reviewCount,
-        int featuredSortOrder)
+        int featuredSortOrder,
+        IReadOnlyCollection<Guid>? assignedStoreIds = null)
     {
         ArgumentNullException.ThrowIfNull(root);
 
+        // Emit exactly one invariant document per ProductRoot so providers like Examine never
+        // match both invariant + culture-variant documents and return 2x hits, totals, or facet counts.
         var variations = new List<Variation> { new(null, null) };
         var fields = new List<IndexField>();
 
-        // Always index canonical root ID as keyword for store catalog allow-list filtering
+        // Always index canonical root ID as keyword
         fields.Add(new IndexField(
             MerchelloSearchFieldNames.ProductRootId,
             new IndexValue { Keywords = [root.Id.ToString("D")] },
             Culture: null,
             Segment: null));
+
+        // Multi-store catalog assignments (single KeywordFilter eliminates 512-ID limits & facet/suggestion leaks)
+        if (assignedStoreIds is { Count: > 0 })
+        {
+            var storeKeywords = assignedStoreIds
+                .Where(id => id != Guid.Empty)
+                .Select(id => id.ToString("D"))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (storeKeywords.Length > 0)
+            {
+                fields.Add(new IndexField(
+                    MerchelloSearchFieldNames.StoreIds,
+                    new IndexValue { Keywords = storeKeywords },
+                    Culture: null,
+                    Segment: null));
+            }
+        }
 
         // Relevance Tier 1: Name & SKUs
         if (!string.IsNullOrWhiteSpace(root.RootName))
@@ -140,42 +161,44 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
                 Segment: null));
         }
 
-        // Facet & filter keywords
-        if (root.ProductTypeId != Guid.Empty)
-        {
-            fields.Add(new IndexField(
-                MerchelloSearchFieldNames.ProductTypeId,
-                new IndexValue { Keywords = [root.ProductTypeId.ToString("D")] },
-                Culture: null,
-                Segment: null));
-        }
+        // Facet & filter keywords (always emit sentinel when empty so Examine SortedSetDocValues facet dimensions exist)
+        fields.Add(new IndexField(
+            MerchelloSearchFieldNames.ProductTypeId,
+            new IndexValue
+            {
+                Keywords = root.ProductTypeId != Guid.Empty
+                    ? [root.ProductTypeId.ToString("D")]
+                    : [MerchelloSearchConstants.EmptyFacetSentinel]
+            },
+            Culture: null,
+            Segment: null));
 
         var collectionIds = root.Collections
             .Select(c => c.Id.ToString("D"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (collectionIds.Length > 0)
-        {
-            fields.Add(new IndexField(
-                MerchelloSearchFieldNames.CollectionIds,
-                new IndexValue { Keywords = collectionIds },
-                Culture: null,
-                Segment: null));
-        }
+        fields.Add(new IndexField(
+            MerchelloSearchFieldNames.CollectionIds,
+            new IndexValue
+            {
+                Keywords = collectionIds.Length > 0 ? collectionIds : [MerchelloSearchConstants.EmptyFacetSentinel]
+            },
+            Culture: null,
+            Segment: null));
 
         var filterIds = root.Products
             .SelectMany(p => p.Filters)
             .Select(f => f.Id.ToString("D"))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (filterIds.Length > 0)
-        {
-            fields.Add(new IndexField(
-                MerchelloSearchFieldNames.FilterIds,
-                new IndexValue { Keywords = filterIds },
-                Culture: null,
-                Segment: null));
-        }
+        fields.Add(new IndexField(
+            MerchelloSearchFieldNames.FilterIds,
+            new IndexValue
+            {
+                Keywords = filterIds.Length > 0 ? filterIds : [MerchelloSearchConstants.EmptyFacetSentinel]
+            },
+            Culture: null,
+            Segment: null));
 
         // Availability & warehouse scoping keywords
         SearchBundleAvailabilityHelper.CollectRootAvailability(
@@ -271,10 +294,20 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
             Culture: null,
             Segment: null));
 
-        // Multi-language variations (ProductRootTranslation)
+        // Multi-language searchable text indexed into invariant fields so every translated product
+        // matches full-text search at Tier-1/Standard relevance without duplicating Lucene documents.
         if (translations is { Count: > 0 })
         {
-            var seenCultures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var localizedNames = new List<string>();
+            var localizedDescriptions = new List<string>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenDescriptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrWhiteSpace(root.RootName))
+            {
+                seenNames.Add(root.RootName.Trim());
+            }
+
             foreach (var translation in translations)
             {
                 if (string.IsNullOrWhiteSpace(translation.Culture))
@@ -282,35 +315,38 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
                     continue;
                 }
 
-                var culture = translation.Culture.Trim();
-                if (!seenCultures.Add(culture))
+                if (!string.IsNullOrWhiteSpace(translation.RootName))
                 {
-                    continue;
-                }
-
-                variations.Add(new Variation(culture, null));
-
-                var localizedName = !string.IsNullOrWhiteSpace(translation.RootName)
-                    ? translation.RootName.Trim()
-                    : root.RootName?.Trim();
-                if (!string.IsNullOrWhiteSpace(localizedName))
-                {
-                    fields.Add(new IndexField(
-                        MerchelloSearchFieldNames.Name,
-                        new IndexValue { TextsR1 = [localizedName] },
-                        Culture: culture,
-                        Segment: null));
+                    var localizedName = translation.RootName.Trim();
+                    if (seenNames.Add(localizedName))
+                    {
+                        localizedNames.Add(localizedName);
+                    }
                 }
 
                 var localizedDesc = StripHtml(translation.Description);
-                if (!string.IsNullOrWhiteSpace(localizedDesc))
+                if (!string.IsNullOrWhiteSpace(localizedDesc) && seenDescriptions.Add(localizedDesc))
                 {
-                    fields.Add(new IndexField(
-                        MerchelloSearchFieldNames.Description,
-                        new IndexValue { Texts = [localizedDesc] },
-                        Culture: culture,
-                        Segment: null));
+                    localizedDescriptions.Add(localizedDesc);
                 }
+            }
+
+            if (localizedNames.Count > 0)
+            {
+                fields.Add(new IndexField(
+                    MerchelloSearchFieldNames.LocalizedNames,
+                    new IndexValue { TextsR1 = localizedNames.ToArray() },
+                    Culture: null,
+                    Segment: null));
+            }
+
+            if (localizedDescriptions.Count > 0)
+            {
+                fields.Add(new IndexField(
+                    MerchelloSearchFieldNames.LocalizedDescriptions,
+                    new IndexValue { Texts = localizedDescriptions.ToArray() },
+                    Culture: null,
+                    Segment: null));
             }
         }
 

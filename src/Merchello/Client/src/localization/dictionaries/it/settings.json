@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Mostra la casella di consenso al marketing via email durante il checkout.",
     "showMarketingOptInLabel": "Mostra casella consenso marketing",
     "showOrderNotesDescription": "Consenti ai clienti di aggiungere una nota all'ordine durante il checkout (inclusa nei documenti di trasporto, email e dati 3PL).",
-    "showOrderNotesLabel": "Abilita note ordine"
+    "showOrderNotesLabel": "Abilita note ordine",
+    "checkoutAdvancedHeadline": "Reindirizzamenti avanzati e script",
+    "checkoutBrandingHeadline": "Branding e aspetto",
+    "checkoutConsentTermsHeadline": "Consenso marketing e termini d'ordine",
+    "checkoutCustomerFieldsHeadline": "Campi ospite e cliente",
+    "checkoutOrderNotesHeadline": "Note sull'ordine e opzioni regalo",
+    "previewPolicyPage": "Anteprima pagina",
+    "privacyPolicyHeadline": "Informativa sulla privacy",
+    "refundPolicyHeadline": "Politica di rimborso",
+    "shippingPolicyHeadline": "Politica di spedizione",
+    "termsPolicyHeadline": "Termini e condizioni"
   },
   "merchelloEmail": {
     "addCustomEmail": "Aggiungi email personalizzata",

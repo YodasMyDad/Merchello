@@ -610,7 +610,14 @@
     "closed": "公休",
     "openTime": "開始時間",
     "closeTime": "結束時間",
-    "pickupBadge": "取貨"
+    "pickupBadge": "取貨",
+    "applyToAllOpenDays": "將週一營業時間套用至所有營業日",
+    "copyMondayToWeekdays": "複製週一至週一至週五",
+    "pickupHoursInvalidRange": "%0%：打烊時間必須晚於開始營業時間。",
+    "pickupOnlyLocationHeadline": "僅限門市取貨地點",
+    "pickupOnlyOptionsInfo": "顧客已可透過線上訂購門市取貨（Click & Collect）免費在此取貨。僅當此地點亦須寄送包裹時，才在下方新增運送選項。",
+    "pickupOnlyRegionsInfo": "此地點已啟用門市取貨（Click & Collect），除非您也想從此地點寄送包裹，否則無須設定運送區域。",
+    "viewNamedItem": "檢視 %0%"
   },
   "merchelloSuppliers": {
     "supplier": "供應商",

@@ -28,14 +28,15 @@ public class ProductSitemapService(
     ICatalogLocalizationService? localizationService = null) : IProductSitemapService
 {
     public const int DefaultMaxUrlsPerSitemap = 50_000;
+    private const int SqlInChunkSize = 500;
     private const string SitemapNamespace = "http://www.sitemaps.org/schemas/sitemap/0.9";
     private const string XhtmlNamespace = "http://www.w3.org/1999/xhtml";
     private static readonly TimeSpan SitemapCacheTtl = TimeSpan.FromMinutes(15);
 
     internal sealed record SitemapUrlEntry(
-        string Loc,
+        string RelativePath,
         DateTime LastModifiedUtc,
-        IReadOnlyList<(string HrefLang, string Href)> Alternates);
+        IReadOnlyList<(string HrefLang, string RelativePath)> Alternates);
 
     internal sealed record SitemapDataset(
         List<SitemapUrlEntry> Entries,
@@ -56,13 +57,12 @@ public class ProductSitemapService(
             return null;
         }
 
-        var (baseUrl, _) = await ResolveStoreBaseUrlAsync(parameters.RequestBaseUrl, cancellationToken);
-        var effectiveStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
-        var baseUrlHash = ComputeShortHash(baseUrl);
+        var (baseUrl, _, isTrustedOrigin) = await ResolveStoreBaseUrlAsync(parameters.RequestBaseUrl, cancellationToken);
+        var (cacheStoreId, scopeToken) = ResolveSitemapScopeCachePartition();
 
-        // Dataset is cached per-store+baseUrl so both valid requests and out-of-range page probes avoid DB hits
-        // while never polluting the cache with bogus out-of-range page keys.
-        var dataset = await GetCachedSitemapDatasetAsync(effectiveStoreId, baseUrl, baseUrlHash, cancellationToken);
+        // DB-derived dataset is cached strictly by store/scope partition (independent of Request.Host)
+        // so untrusted Host headers can never trigger DB amplification or poison single-store caches.
+        var dataset = await GetCachedSitemapDatasetAsync(cacheStoreId, scopeToken, cancellationToken);
         var totalUrls = dataset.Entries.Count;
         var totalPages = Math.Max(1, (int)Math.Ceiling(totalUrls / (double)maxUrlsPerSitemap));
 
@@ -71,22 +71,28 @@ public class ProductSitemapService(
             return null;
         }
 
+        ProductSitemapResult RenderResult() =>
+            parameters.Page.HasValue || totalUrls <= maxUrlsPerSitemap
+                ? RenderUrlSet(baseUrl, dataset.Entries, parameters.Page ?? 1, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc)
+                : RenderSitemapIndex(baseUrl, dataset.Entries, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc);
+
+        // Only cache rendered XML when the base URL comes from a trusted store domain or Store.WebsiteUrl;
+        // fallback Request.Host origins render cheaply in memory from the cached dataset without polluting cache keys.
+        if (!isTrustedOrigin)
+        {
+            return RenderResult();
+        }
+
+        var baseUrlHash = ComputeShortHash(baseUrl);
         var pageToken = parameters.Page.HasValue ? $"p{parameters.Page.Value}" : "root";
         var cacheKey = StoreCacheKeyHelper.BuildKey(
-            effectiveStoreId,
+            cacheStoreId,
             "sitemap",
-            $"{pageToken}:m{maxUrlsPerSitemap}:b{baseUrlHash}");
+            $"{scopeToken}:{pageToken}:m{maxUrlsPerSitemap}:b{baseUrlHash}");
 
         return await cacheService.GetOrCreateAsync(
             cacheKey,
-            _ =>
-            {
-                var result = parameters.Page.HasValue || totalUrls <= maxUrlsPerSitemap
-                    ? RenderUrlSet(dataset.Entries, parameters.Page ?? 1, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc)
-                    : RenderSitemapIndex(baseUrl, dataset.Entries, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc);
-
-                return Task.FromResult(result);
-            },
+            _ => Task.FromResult(RenderResult()),
             ttl: SitemapCacheTtl,
             tags: [Constants.CacheTags.Sitemap],
             cancellationToken: cancellationToken);
@@ -96,9 +102,9 @@ public class ProductSitemapService(
         string? requestBaseUrl = null,
         CancellationToken cancellationToken = default)
     {
-        var (baseUrl, storePathPrefix) = await ResolveStoreBaseUrlAsync(requestBaseUrl, cancellationToken);
-        var effectiveStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
-        var dataset = await GetCachedSitemapDatasetAsync(effectiveStoreId, baseUrl, ComputeShortHash(baseUrl), cancellationToken);
+        var (baseUrl, storePathPrefix, _) = await ResolveStoreBaseUrlAsync(requestBaseUrl, cancellationToken);
+        var (cacheStoreId, scopeToken) = ResolveSitemapScopeCachePartition();
+        var dataset = await GetCachedSitemapDatasetAsync(cacheStoreId, scopeToken, cancellationToken);
         var totalUrls = dataset.Entries.Count;
         var pageCount = Math.Max(1, (int)Math.Ceiling(totalUrls / (double)DefaultMaxUrlsPerSitemap));
         var relativeSitemapPath = string.IsNullOrEmpty(storePathPrefix)
@@ -126,16 +132,41 @@ public class ProductSitemapService(
         };
     }
 
+    private (Guid CacheStoreId, string ScopeToken) ResolveSitemapScopeCachePartition()
+    {
+        var filter = storeContext?.GetScopeFilter();
+        if (!filter.HasValue)
+        {
+            return (Guid.Empty, "single");
+        }
+
+        var scope = filter.Value;
+        if (scope.IsUnrestrictedAllStores)
+        {
+            return (Guid.Empty, "all");
+        }
+
+        if (scope.IsAllStores && scope.AllowedStoreIds != null)
+        {
+            var sortedIds = scope.AllowedStoreIds
+                .OrderBy(id => id)
+                .Select(id => id.ToString("N"));
+            var payload = $"{(scope.AllowedIncludesDefault ? "1" : "0")}:{string.Join(',', sortedIds)}";
+            return (Guid.Empty, $"allset-{ComputeShortHash(payload)}");
+        }
+
+        return (scope.StoreId, "store");
+    }
+
     private async Task<SitemapDataset> GetCachedSitemapDatasetAsync(
-        Guid effectiveStoreId,
-        string baseUrl,
-        string baseUrlHash,
+        Guid cacheStoreId,
+        string scopeToken,
         CancellationToken cancellationToken)
     {
-        var datasetCacheKey = StoreCacheKeyHelper.BuildKey(effectiveStoreId, "sitemap", $"dataset:b{baseUrlHash}");
+        var datasetCacheKey = StoreCacheKeyHelper.BuildKey(cacheStoreId, "sitemap", $"dataset:{scopeToken}");
         var cached = await cacheService.GetOrCreateAsync(
             datasetCacheKey,
-            ct => BuildSitemapDatasetAsync(baseUrl, ct),
+            BuildSitemapDatasetAsync,
             ttl: SitemapCacheTtl,
             tags: [Constants.CacheTags.Sitemap],
             cancellationToken: cancellationToken);
@@ -144,7 +175,6 @@ public class ProductSitemapService(
     }
 
     private async Task<SitemapDataset> BuildSitemapDatasetAsync(
-        string baseUrl,
         CancellationToken cancellationToken)
     {
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, cancellationToken);
@@ -174,30 +204,55 @@ public class ProductSitemapService(
         {
             (allRoots, variantMaxUpdatedByRoot, translationsByRoot) = await scope.ExecuteWithContextAsync(async db =>
             {
-                IQueryable<ProductRoot> rootQuery = db.RootProducts.AsNoTracking();
+                var rootTuples = new List<(Guid Id, string? RootUrl, ProductStatus Status, bool NoIndex, DateTime? PublishAtUtc, DateTime? UnpublishAtUtc)>();
+
                 if (allowedProductRootIds != null)
                 {
-                    var allowedList = allowedProductRootIds.ToList();
-                    rootQuery = rootQuery.Where(pr => allowedList.Contains(pr.Id));
+                    foreach (var chunk in allowedProductRootIds.Chunk(SqlInChunkSize))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var chunkRoots = await db.RootProducts
+                            .AsNoTracking()
+                            .Where(pr => chunkIds.Contains(pr.Id))
+                            .Select(pr => new
+                            {
+                                pr.Id,
+                                pr.RootUrl,
+                                pr.Status,
+                                pr.NoIndex,
+                                pr.PublishAtUtc,
+                                pr.UnpublishAtUtc
+                            })
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var r in chunkRoots)
+                        {
+                            rootTuples.Add((r.Id, r.RootUrl, r.Status, r.NoIndex, r.PublishAtUtc, r.UnpublishAtUtc));
+                        }
+                    }
+                }
+                else
+                {
+                    var roots = await db.RootProducts
+                        .AsNoTracking()
+                        .Select(pr => new
+                        {
+                            pr.Id,
+                            pr.RootUrl,
+                            pr.Status,
+                            pr.NoIndex,
+                            pr.PublishAtUtc,
+                            pr.UnpublishAtUtc
+                        })
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var r in roots)
+                    {
+                        rootTuples.Add((r.Id, r.RootUrl, r.Status, r.NoIndex, r.PublishAtUtc, r.UnpublishAtUtc));
+                    }
                 }
 
-                var roots = await rootQuery
-                    .Select(pr => new
-                    {
-                        pr.Id,
-                        pr.RootUrl,
-                        pr.Status,
-                        pr.NoIndex,
-                        pr.PublishAtUtc,
-                        pr.UnpublishAtUtc
-                    })
-                    .ToListAsync(cancellationToken);
-
-                var rootTuples = roots
-                    .Select(r => (r.Id, r.RootUrl, r.Status, r.NoIndex, r.PublishAtUtc, r.UnpublishAtUtc))
-                    .ToList();
-
-                var candidateIds = roots
+                var candidateIds = rootTuples
                     .Where(r => r.Status == ProductStatus.Active &&
                                 !r.NoIndex &&
                                 !string.IsNullOrWhiteSpace(r.RootUrl) &&
@@ -211,38 +266,43 @@ public class ProductSitemapService(
 
                 if (candidateIds.Count > 0)
                 {
-                    var variantRows = await db.Products
-                        .AsNoTracking()
-                        .Where(p => candidateIds.Contains(p.ProductRootId))
-                        .Select(p => new { p.ProductRootId, p.DateUpdated })
-                        .ToListAsync(cancellationToken);
-
-                    foreach (var v in variantRows)
+                    foreach (var chunk in candidateIds.Chunk(SqlInChunkSize))
                     {
-                        var utc = NormalizeUtc(v.DateUpdated);
-                        if (!variantMap.TryGetValue(v.ProductRootId, out var current) || utc > current)
-                        {
-                            variantMap[v.ProductRootId] = utc;
-                        }
-                    }
+                        var chunkIds = chunk.ToList();
 
-                    var translationRows = await db.ProductRootTranslations
-                        .AsNoTracking()
-                        .Where(t => candidateIds.Contains(t.ProductRootId) &&
-                                    t.RootUrl != null &&
-                                    t.RootUrl != string.Empty)
-                        .Select(t => new { t.ProductRootId, t.Culture, RootUrl = t.RootUrl!, t.DateUpdatedUtc })
-                        .ToListAsync(cancellationToken);
+                        var variantRows = await db.Products
+                            .AsNoTracking()
+                            .Where(p => chunkIds.Contains(p.ProductRootId))
+                            .Select(p => new { p.ProductRootId, p.DateUpdated })
+                            .ToListAsync(cancellationToken);
 
-                    foreach (var t in translationRows)
-                    {
-                        if (!transMap.TryGetValue(t.ProductRootId, out var list))
+                        foreach (var v in variantRows)
                         {
-                            list = [];
-                            transMap[t.ProductRootId] = list;
+                            var utc = NormalizeUtc(v.DateUpdated);
+                            if (!variantMap.TryGetValue(v.ProductRootId, out var current) || utc > current)
+                            {
+                                variantMap[v.ProductRootId] = utc;
+                            }
                         }
 
-                        list.Add((t.Culture, t.RootUrl, NormalizeUtc(t.DateUpdatedUtc)));
+                        var translationRows = await db.ProductRootTranslations
+                            .AsNoTracking()
+                            .Where(t => chunkIds.Contains(t.ProductRootId) &&
+                                        t.RootUrl != null &&
+                                        t.RootUrl != string.Empty)
+                            .Select(t => new { t.ProductRootId, t.Culture, RootUrl = t.RootUrl!, t.DateUpdatedUtc })
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var t in translationRows)
+                        {
+                            if (!transMap.TryGetValue(t.ProductRootId, out var list))
+                            {
+                                list = [];
+                                transMap[t.ProductRootId] = list;
+                            }
+
+                            list.Add((t.Culture, t.RootUrl, NormalizeUtc(t.DateUpdatedUtc)));
+                        }
                     }
                 }
 
@@ -311,17 +371,17 @@ public class ProductSitemapService(
         });
 
         var entries = new List<SitemapUrlEntry>(eligibleRoots.Count);
-        var seenLocs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTime? overallLastMod = null;
 
         foreach (var root in eligibleRoots)
         {
-            var defaultLoc = BuildAbsoluteProductUrl(baseUrl, root.NormalizedRootPath);
+            var defaultRelativePath = UrlRedirectPathHelper.EscapePathPreservingSlashes(root.NormalizedRootPath);
             var productLastMod = root.LastModifiedUtc;
 
-            var cultureUrls = new List<(string Culture, string Loc, DateTime LastMod)>
+            var cultureUrls = new List<(string Culture, string RelativePath, DateTime LastMod)>
             {
-                (defaultCulture, defaultLoc, productLastMod)
+                (defaultCulture, defaultRelativePath, productLastMod)
             };
 
             if (translationsByRoot.TryGetValue(root.Id, out var translations) && translations.Count > 0)
@@ -350,34 +410,34 @@ public class ProductSitemapService(
                         ? normalizedTransPath
                         : $"/{langPrefix}{normalizedTransPath}";
 
-                    var localizedLoc = BuildAbsoluteProductUrl(baseUrl, localizedPath);
+                    var localizedRelativePath = UrlRedirectPathHelper.EscapePathPreservingSlashes(localizedPath);
                     var transLastMod = trans.DateUpdatedUtc > productLastMod ? trans.DateUpdatedUtc : productLastMod;
-                    cultureUrls.Add((trans.Culture, localizedLoc, transLastMod));
+                    cultureUrls.Add((trans.Culture, localizedRelativePath, transLastMod));
                 }
             }
 
             // Build hreflang alternate set only when multi-language URLs exist (plus x-default)
-            IReadOnlyList<(string HrefLang, string Href)> alternates = [];
+            IReadOnlyList<(string HrefLang, string RelativePath)> alternates = [];
             if (cultureUrls.Count > 1)
             {
-                var altList = new List<(string HrefLang, string Href)>(cultureUrls.Count + 1);
+                var altList = new List<(string HrefLang, string RelativePath)>(cultureUrls.Count + 1);
                 foreach (var c in cultureUrls)
                 {
-                    altList.Add((c.Culture, c.Loc));
+                    altList.Add((c.Culture, c.RelativePath));
                 }
 
-                altList.Add(("x-default", cultureUrls[0].Loc));
+                altList.Add(("x-default", cultureUrls[0].RelativePath));
                 alternates = altList;
             }
 
             foreach (var item in cultureUrls)
             {
-                if (!seenLocs.Add(item.Loc))
+                if (!seenPaths.Add(item.RelativePath))
                 {
                     continue;
                 }
 
-                entries.Add(new SitemapUrlEntry(item.Loc, item.LastMod, alternates));
+                entries.Add(new SitemapUrlEntry(item.RelativePath, item.LastMod, alternates));
                 if (!overallLastMod.HasValue || item.LastMod > overallLastMod.Value)
                 {
                     overallLastMod = item.LastMod;
@@ -395,12 +455,20 @@ public class ProductSitemapService(
             overallLastMod);
     }
 
-    private async Task<(string BaseUrl, string StorePathPrefix)> ResolveStoreBaseUrlAsync(
+    private async Task<(string BaseUrl, string StorePathPrefix, bool IsTrustedOrigin)> ResolveStoreBaseUrlAsync(
         string? requestBaseUrl,
         CancellationToken cancellationToken)
     {
+        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        var configuredWebsiteUrl = runtimeSettings.Merchello.Store.WebsiteUrl;
+        var normalizedConfigured = StoreUrlHelper.NormalizeStoreBaseUrl(configuredWebsiteUrl);
+
         // In multi-store setups, prefer the active store's primary domain/path-prefix binding when configured
-        if (multiStoreService != null && storeContext != null && storeContext.CurrentStoreId != Guid.Empty)
+        // (never bind a single store's domain when querying the All Stores aggregate scope).
+        if (multiStoreService != null &&
+            storeContext != null &&
+            !storeContext.IsAllStoresScope &&
+            storeContext.CurrentStoreId != Guid.Empty)
         {
             var store = await multiStoreService.GetStoreByIdAsync(storeContext.CurrentStoreId, cancellationToken);
             var primaryDomain = store?.Domains?
@@ -411,31 +479,38 @@ public class ProductSitemapService(
             if (primaryDomain != null)
             {
                 var domainPrefix = NormalizePathPrefix(primaryDomain.PathPrefix);
-                var origin = BuildOriginFromDomainOrRequest(primaryDomain.Hostname, requestBaseUrl);
+                var (origin, isTrustedOrigin) = BuildOriginFromDomainOrRequest(primaryDomain.Hostname, requestBaseUrl);
+                if (string.IsNullOrEmpty(origin) && !string.IsNullOrEmpty(normalizedConfigured))
+                {
+                    origin = StoreUrlHelper.NormalizeOriginRoot(normalizedConfigured);
+                    isTrustedOrigin = !string.IsNullOrEmpty(origin);
+                }
+
                 if (!string.IsNullOrEmpty(origin))
                 {
                     var baseUrl = string.IsNullOrEmpty(domainPrefix) ? origin : $"{origin}{domainPrefix}";
-                    return (baseUrl, domainPrefix);
+                    return (baseUrl, domainPrefix, isTrustedOrigin);
+                }
+
+                if (!string.IsNullOrEmpty(domainPrefix))
+                {
+                    return (domainPrefix, domainPrefix, false);
                 }
             }
         }
 
-        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
-        var configuredWebsiteUrl = runtimeSettings.Merchello.Store.WebsiteUrl;
-
-        var normalizedConfigured = StoreUrlHelper.NormalizeStoreBaseUrl(configuredWebsiteUrl);
         if (!string.IsNullOrEmpty(normalizedConfigured))
         {
-            return (normalizedConfigured, StoreUrlHelper.ExtractPathPrefix(normalizedConfigured));
+            return (normalizedConfigured, StoreUrlHelper.ExtractPathPrefix(normalizedConfigured), true);
         }
 
         var normalizedRequest = StoreUrlHelper.NormalizeStoreBaseUrl(requestBaseUrl);
         if (!string.IsNullOrEmpty(normalizedRequest))
         {
-            return (normalizedRequest, StoreUrlHelper.ExtractPathPrefix(normalizedRequest));
+            return (normalizedRequest, StoreUrlHelper.ExtractPathPrefix(normalizedRequest), false);
         }
 
-        return (string.Empty, string.Empty);
+        return (string.Empty, string.Empty, false);
     }
 
     private static string NormalizePathPrefix(string? pathPrefix)
@@ -449,7 +524,7 @@ public class ProductSitemapService(
         return string.IsNullOrEmpty(trimmed) ? string.Empty : "/" + trimmed;
     }
 
-    private static string? BuildOriginFromDomainOrRequest(string? hostname, string? requestBaseUrl)
+    private static (string? Origin, bool IsTrustedOrigin) BuildOriginFromDomainOrRequest(string? hostname, string? requestBaseUrl)
     {
         var scheme = "https";
         if (Uri.TryCreate(requestBaseUrl?.Trim(), UriKind.Absolute, out var reqUri) &&
@@ -462,30 +537,33 @@ public class ProductSitemapService(
         if (!string.IsNullOrWhiteSpace(hostname))
         {
             var trimmedHost = hostname.Trim();
-            if (trimmedHost.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                trimmedHost.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            if (trimmedHost != "*")
             {
-                return StoreUrlHelper.NormalizeOriginRoot(trimmedHost);
-            }
+                if (trimmedHost.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedHost.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (StoreUrlHelper.NormalizeOriginRoot(trimmedHost), true);
+                }
 
-            return StoreUrlHelper.NormalizeOriginRoot($"{scheme}://{trimmedHost.TrimEnd('/')}");
+                return (StoreUrlHelper.NormalizeOriginRoot($"{scheme}://{trimmedHost.TrimEnd('/')}"), true);
+            }
         }
 
-        return StoreUrlHelper.NormalizeOriginRoot(requestBaseUrl);
+        return (StoreUrlHelper.NormalizeOriginRoot(requestBaseUrl), false);
     }
 
-    private static string BuildAbsoluteProductUrl(string baseUrl, string normalizedPath)
+    private static string PrependBaseUrl(string baseUrl, string escapedRelativePath)
     {
-        var escapedPath = UrlRedirectPathHelper.EscapePathPreservingSlashes(normalizedPath);
         if (string.IsNullOrEmpty(baseUrl))
         {
-            return escapedPath;
+            return escapedRelativePath;
         }
 
-        return $"{baseUrl.TrimEnd('/')}{escapedPath}";
+        return $"{baseUrl.TrimEnd('/')}{escapedRelativePath}";
     }
 
     private static ProductSitemapResult RenderUrlSet(
+        string baseUrl,
         List<SitemapUrlEntry> allEntries,
         int page,
         int maxUrlsPerSitemap,
@@ -519,17 +597,17 @@ public class ProductSitemapService(
             foreach (var entry in slice)
             {
                 writer.WriteStartElement("url", SitemapNamespace);
-                writer.WriteElementString("loc", SitemapNamespace, entry.Loc);
+                writer.WriteElementString("loc", SitemapNamespace, PrependBaseUrl(baseUrl, entry.RelativePath));
                 writer.WriteElementString("lastmod", SitemapNamespace, entry.LastModifiedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"));
 
                 if (entry.Alternates.Count > 1)
                 {
-                    foreach (var (hrefLang, href) in entry.Alternates)
+                    foreach (var (hrefLang, relativePath) in entry.Alternates)
                     {
                         writer.WriteStartElement("xhtml", "link", XhtmlNamespace);
                         writer.WriteAttributeString("rel", "alternate");
                         writer.WriteAttributeString("hreflang", hrefLang);
-                        writer.WriteAttributeString("href", href);
+                        writer.WriteAttributeString("href", PrependBaseUrl(baseUrl, relativePath));
                         writer.WriteEndElement();
                     }
                 }

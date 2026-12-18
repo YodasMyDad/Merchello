@@ -8,6 +8,7 @@ using Merchello.Models;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -24,7 +25,8 @@ public class OrderStatusController(
     IRateLimiter rateLimiter,
     ILogger<OrderStatusController> logger,
     IOptions<MerchelloSettings>? merchelloSettings = null,
-    ICheckoutLocalizationService? checkoutLocalizationService = null) : Controller
+    ICheckoutLocalizationService? checkoutLocalizationService = null,
+    IStoreContext? storeContext = null) : Controller
 {
     private const int MaxStatusViewRequestsPerMinute = 60;
     private const int MaxLookupRequestsPerWindowPerIp = 15;
@@ -44,7 +46,7 @@ public class OrderStatusController(
 
         ApplyNoStoreHeaders();
         var model = await BuildLookupViewModelAsync(ct: ct);
-        return View("Checkout/OrderLookup", model);
+        return View(ResolveCheckoutViewName("Checkout/OrderLookup"), model);
     }
 
     [HttpPost("checkout/order-lookup")]
@@ -74,7 +76,7 @@ public class OrderStatusController(
                 errorMessageKey: "checkout.orderLookupRequiredFields",
                 errorMessageFallback: "Please enter both your order number and email address.",
                 ct: ct);
-            return View("Checkout/OrderLookup", missingModel);
+            return View(ResolveCheckoutViewName("Checkout/OrderLookup"), missingModel);
         }
 
         var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
@@ -99,7 +101,7 @@ public class OrderStatusController(
                 errorMessageFallback: "Too many lookup attempts. Please wait a few minutes and try again.",
                 isRateLimited: true,
                 ct: ct);
-            return View("Checkout/OrderLookup", limitedModel);
+            return View(ResolveCheckoutViewName("Checkout/OrderLookup"), limitedModel);
         }
 
         var (order, token, _) = await orderStatusLookupService.LookupOrderAsync(
@@ -116,7 +118,7 @@ public class OrderStatusController(
                 errorMessageKey: "checkout.orderLookupNotFound",
                 errorMessageFallback: "We couldn't find an order matching that order number and email address.",
                 ct: ct);
-            return View("Checkout/OrderLookup", notFoundModel);
+            return View(ResolveCheckoutViewName("Checkout/OrderLookup"), notFoundModel);
         }
 
         // PRG redirect to the persistent store-prefixed signed status URL
@@ -146,12 +148,31 @@ public class OrderStatusController(
             logger.LogWarning("Guest order status rate limit exceeded for IP {ClientIp}.", clientIp);
             Response.StatusCode = StatusCodes.Status429TooManyRequests;
             var limitedModel = await BuildStatusViewModelAsync(null, isRateLimited: true, ct: ct);
-            return View("Checkout/OrderStatus", limitedModel);
+            return View(ResolveCheckoutViewName("Checkout/OrderStatus"), limitedModel);
         }
 
         var order = await orderStatusLookupService.GetOrderStatusByTokenAsync(token, cancellationToken: ct);
+        if (order == null)
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+        }
+
         var model = await BuildStatusViewModelAsync(order, isRateLimited: false, ct: ct);
-        return View("Checkout/OrderStatus", model);
+        return View(ResolveCheckoutViewName("Checkout/OrderStatus"), model);
+    }
+
+    private string ResolveCheckoutViewName(string logicalViewName)
+    {
+        var viewEngine = HttpContext?.RequestServices?.GetService(typeof(ICompositeViewEngine)) as ICompositeViewEngine;
+        var storeKey = !string.IsNullOrWhiteSpace(storeContext?.CurrentStoreKey)
+            ? storeContext!.CurrentStoreKey
+            : Core.Constants.MultiStore.DefaultStoreKey;
+        return StoreRoutingHelper.ResolveStoreScopedCheckoutViewName(
+            viewEngine,
+            ControllerContext,
+            logicalViewName,
+            storeKey,
+            isMainPage: true);
     }
 
     private void ApplyNoStoreHeaders()

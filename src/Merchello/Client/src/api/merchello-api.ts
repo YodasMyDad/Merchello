@@ -217,7 +217,10 @@ function extractFilenameFromContentDisposition(
   return candidate || fallback;
 }
 
-async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; statusCode?: number }> {
+async function apiGet<T>(
+  endpoint: string,
+  options?: { signal?: AbortSignal },
+): Promise<{ data?: T; error?: Error; statusCode?: number; aborted?: boolean }> {
   try {
     const headers = await getHeaders();
     const baseUrl = apiConfig.baseUrl || '';
@@ -225,6 +228,7 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; s
       method: 'GET',
       credentials: apiConfig.credentials,
       headers,
+      signal: options?.signal,
     });
 
     if (!response.ok) {
@@ -242,6 +246,12 @@ async function apiGet<T>(endpoint: string): Promise<{ data?: T; error?: Error; s
     }
     return { data };
   } catch (error) {
+    if (
+      (error instanceof DOMException && error.name === 'AbortError') ||
+      (error instanceof Error && error.name === 'AbortError')
+    ) {
+      return { aborted: true };
+    }
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 }
@@ -4700,7 +4710,10 @@ export const MerchelloApi = {
     );
   },
 
-  searchBackofficeGlobal: (params: BackofficeGlobalSearchQueryParams) => {
+  searchBackofficeGlobal: (
+    params: BackofficeGlobalSearchQueryParams,
+    options?: { signal?: AbortSignal },
+  ) => {
     const queryParts: string[] = [];
     if (params.query.trim()) {
       queryParts.push(`query=${encodeURIComponent(params.query.trim())}`);
@@ -4721,6 +4734,7 @@ export const MerchelloApi = {
     const queryString = queryParts.join('&');
     return apiGet<BackofficeGlobalSearchResultDto>(
       `search/global${queryString ? `?${queryString}` : ''}`,
+      options,
     );
   },
 };

@@ -25,6 +25,7 @@
     <PackageReference Include="Umbraco.Cms.Persistence.Sqlite" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Umbraco.Automate.Testing" />
+    <PackageReference Include="Umbraco.Cms.Search.Provider.Examine" />
   </ItemGroup>
 
   <ItemGroup>

@@ -353,7 +353,14 @@
     "wednesday": "Quarta-feira",
     "thursday": "Quinta-feira",
     "friday": "Sexta-feira",
-    "saturday": "Sábado"
+    "saturday": "Sábado",
+    "allTypes": "Todos os tipos",
+    "clearAll": "Limpar tudo",
+    "days": "dias",
+    "discardChanges": "Descartar alterações",
+    "dismiss": "Fechar",
+    "other": "Outro",
+    "unsavedChangesHeadline": "Alterações não salvas"
   },
   "merchelloStatus": {
     "paid": "Pago",
@@ -419,6 +426,11 @@
     "backordered": "Em encomenda",
     "backorderOpen": "Encomenda aberta",
     "readyForPickup": "Pronto para retirada",
-    "pickedUp": "Retirado"
+    "pickedUp": "Retirado",
+    "account": "Conta",
+    "flagged": "Sinalizado",
+    "linkSent": "Link enviado",
+    "open": "Aberto",
+    "taxExempt": "Isento de imposto"
   }
 }

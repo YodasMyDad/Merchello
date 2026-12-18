@@ -610,7 +610,14 @@
     "closed": "Zavřeno",
     "openTime": "Otevírací čas",
     "closeTime": "Zavírací čas",
-    "pickupBadge": "Odběr"
+    "pickupBadge": "Odběr",
+    "applyToAllOpenDays": "Použít pondělní otevírací dobu pro všechny otevřené dny",
+    "copyMondayToWeekdays": "Zkopírovat pondělí na Po–Pá",
+    "pickupHoursInvalidRange": "%0%: zavírací doba musí být pozdější než otevírací doba.",
+    "pickupOnlyLocationHeadline": "Místo pouze pro osobní odběr",
+    "pickupOnlyOptionsInfo": "Zákazníci si zde již mohou objednávky zdarma vyzvednout prostřednictvím Click & Collect. Možnosti dopravy níže přidejte pouze tehdy, pokud má toto místo také odesílat zásilky.",
+    "pickupOnlyRegionsInfo": "Toto místo je povoleno pro Click & Collect (Osobní odběr) a nevyžaduje dopravní oblasti, pokud z něj nechcete zároveň odesílat zásilky.",
+    "viewNamedItem": "Zobrazit %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Dodavatel",

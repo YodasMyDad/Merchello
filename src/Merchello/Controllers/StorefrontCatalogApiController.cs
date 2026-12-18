@@ -114,8 +114,7 @@ public class StorefrontCatalogApiController(
         if (CheckRateLimit() is { } rateLimitResult) return rateLimitResult;
         if (!await IsAuthorizedAsync(ct)) return Unauthorized("Valid X-Merchello-Api-Key header is required.");
         var collections = await catalogService.GetCollectionsAsync(ResolveCulture(culture), ct);
-        ResolveCollectionImageUrls(collections);
-        return Ok(collections);
+        return Ok(CloneWithResolvedCollectionImageUrls(collections));
     }
 
     [HttpGet("collections/{slug}")]
@@ -137,8 +136,7 @@ public class StorefrontCatalogApiController(
             return NotFound();
         }
 
-        ResolveCollectionImageUrls([collection]);
-        return Ok(collection);
+        return Ok(CloneWithResolvedCollectionImageUrl(collection));
     }
 
     [HttpGet("collections/{slug}/products")]
@@ -271,26 +269,43 @@ public class StorefrontCatalogApiController(
         return Ok(await catalogService.SuggestAsync(q ?? string.Empty, maxResults, ResolveCulture(culture), ct));
     }
 
-    private void ResolveCollectionImageUrls(IEnumerable<CatalogCollectionDto>? collections)
+    private List<CatalogCollectionDto> CloneWithResolvedCollectionImageUrls(IEnumerable<CatalogCollectionDto>? collections)
     {
         if (collections == null)
         {
-            return;
+            return [];
         }
 
-        foreach (var collection in collections)
+        return collections.Select(CloneWithResolvedCollectionImageUrl).ToList();
+    }
+
+    private CatalogCollectionDto CloneWithResolvedCollectionImageUrl(CatalogCollectionDto collection)
+    {
+        var raw = collection.ImageUrl ?? collection.ImageMediaKey?.ToString();
+        var resolvedUrl = !string.IsNullOrWhiteSpace(raw)
+            ? StorefrontMediaUrlResolver.Resolve(
+                raw,
+                mediaCache,
+                mediaService,
+                mediaUrlGenerators,
+                width: 900)
+            : collection.ImageUrl;
+
+        return new CatalogCollectionDto
         {
-            var raw = collection.ImageUrl ?? collection.ImageMediaKey?.ToString();
-            if (!string.IsNullOrWhiteSpace(raw))
-            {
-                collection.ImageUrl = StorefrontMediaUrlResolver.Resolve(
-                    raw,
-                    mediaCache,
-                    mediaService,
-                    mediaUrlGenerators,
-                    width: 900);
-            }
-        }
+            Id = collection.Id,
+            Name = collection.Name,
+            Slug = collection.Slug,
+            Description = collection.Description,
+            ImageMediaKey = collection.ImageMediaKey,
+            ImageUrl = resolvedUrl,
+            PageTitle = collection.PageTitle,
+            MetaDescription = collection.MetaDescription,
+            NoIndex = collection.NoIndex,
+            DefaultSortOrder = collection.DefaultSortOrder,
+            CollectionType = collection.CollectionType,
+            ProductCount = collection.ProductCount
+        };
     }
 
     private void ResolveSummaryImageUrls(IEnumerable<CatalogProductSummaryDto>? items)

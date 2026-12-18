@@ -976,6 +976,8 @@ public class ReviewService(
     {
         var result = new CrudResult<ReviewAdminDto>();
         ProductReview? updatedEntity = null;
+        var previousStatus = ReviewStatus.Pending;
+        var statusChanged = false;
         var transitionedToApproved = false;
         string productName = string.Empty;
         string? productUrl = null;
@@ -994,7 +996,9 @@ public class ReviewService(
                     return false;
                 }
 
-                transitionedToApproved = review.Status != ReviewStatus.Approved && parameters.Status == ReviewStatus.Approved;
+                previousStatus = review.Status;
+                statusChanged = previousStatus != parameters.Status;
+                transitionedToApproved = previousStatus != ReviewStatus.Approved && parameters.Status == ReviewStatus.Approved;
                 review.Status = parameters.Status;
                 review.DateUpdatedUtc = DateTime.UtcNow;
                 await db.SaveChangesAsync(cancellationToken);
@@ -1016,9 +1020,18 @@ public class ReviewService(
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
 
-        if (transitionedToApproved && updatedEntity != null)
+        if (updatedEntity != null)
         {
-            await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(updatedEntity));
+            if (transitionedToApproved)
+            {
+                await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(updatedEntity));
+            }
+
+            if (statusChanged)
+            {
+                await PublishReviewNotificationSafelyAsync(
+                    new ReviewStatusChangedNotification(updatedEntity, previousStatus, updatedEntity.Status));
+            }
         }
 
         result.ResultObject = MapToAdminDto(updatedEntity!, productName, productUrl);
@@ -1039,6 +1052,7 @@ public class ReviewService(
 
         var ids = reviewIds.Distinct().ToList();
         List<ProductReview> newlyApproved = [];
+        List<(ProductReview Review, ReviewStatus OldStatus)> statusTransitions = [];
         int updatedCount;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1053,9 +1067,15 @@ public class ReviewService(
                 var now = DateTime.UtcNow;
                 foreach (var review in reviews)
                 {
-                    if (review.Status != ReviewStatus.Approved && status == ReviewStatus.Approved)
+                    var oldStatus = review.Status;
+                    if (oldStatus != ReviewStatus.Approved && status == ReviewStatus.Approved)
                     {
                         newlyApproved.Add(review);
+                    }
+
+                    if (oldStatus != status)
+                    {
+                        statusTransitions.Add((review, oldStatus));
                     }
 
                     review.Status = status;
@@ -1073,6 +1093,11 @@ public class ReviewService(
         foreach (var approved in newlyApproved)
         {
             await PublishReviewNotificationSafelyAsync(new ReviewApprovedNotification(approved));
+        }
+
+        foreach (var (review, oldStatus) in statusTransitions)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewStatusChangedNotification(review, oldStatus, status));
         }
 
         result.ResultObject = updatedCount;
@@ -1155,6 +1180,7 @@ public class ReviewService(
     {
         var result = new CrudResult<bool>();
         List<string> photoTokensToDelete = [];
+        (Guid ReviewId, Guid ProductRootId, ReviewStatus PreviousStatus, Guid? StoreId)? deletedSnapshot = null;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -1169,6 +1195,7 @@ public class ReviewService(
                     return false;
                 }
 
+                deletedSnapshot = (review.Id, review.ProductRootId, review.Status, review.StoreId);
                 CollectLocalPhotoTokens(review.PhotosJson, photoTokensToDelete);
                 db.ProductReviews.Remove(review);
                 await db.SaveChangesAsync(cancellationToken);
@@ -1190,6 +1217,16 @@ public class ReviewService(
         }
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
+
+        if (deletedSnapshot.HasValue)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewDeletedNotification(
+                deletedSnapshot.Value.ReviewId,
+                deletedSnapshot.Value.ProductRootId,
+                deletedSnapshot.Value.PreviousStatus,
+                deletedSnapshot.Value.StoreId));
+        }
+
         result.ResultObject = true;
         return result;
     }
@@ -1207,6 +1244,7 @@ public class ReviewService(
 
         var ids = reviewIds.Distinct().ToList();
         List<string> photoTokensToDelete = [];
+        List<(Guid ReviewId, Guid ProductRootId, ReviewStatus PreviousStatus, Guid? StoreId)> deletedSnapshots = [];
         int deletedCount;
 
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1220,6 +1258,7 @@ public class ReviewService(
 
                 foreach (var review in reviews)
                 {
+                    deletedSnapshots.Add((review.Id, review.ProductRootId, review.Status, review.StoreId));
                     CollectLocalPhotoTokens(review.PhotosJson, photoTokensToDelete);
                 }
 
@@ -1236,6 +1275,16 @@ public class ReviewService(
         }
 
         await InvalidateReviewsCacheAsync(CancellationToken.None);
+
+        foreach (var deleted in deletedSnapshots)
+        {
+            await PublishReviewNotificationSafelyAsync(new ReviewDeletedNotification(
+                deleted.ReviewId,
+                deleted.ProductRootId,
+                deleted.PreviousStatus,
+                deleted.StoreId));
+        }
+
         result.ResultObject = deletedCount;
         return result;
     }

@@ -335,4 +335,52 @@ public class BackofficeGlobalSearchTests : IClassFixture<ServiceTestFixture>
         captured.CanSearchCustomers.ShouldBeTrue();
         captured.CanSearchDiscounts.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task SearchAsync_RanksExactSkuAndVariantIdentifiersFirstBeyondPerDomainCandidateLimit()
+    {
+        var data = _fixture.CreateDataBuilder();
+
+        // Create 65 alphabetically earlier products whose names contain "bolt" so any unprioritized Take(60) would drop ZZZ exact SKU
+        for (var i = 0; i < 65; i++)
+        {
+            var filler = data.CreateProductRoot($"AAA Bolt Filler {i:D3}");
+            var fillerVar = data.CreateProduct($"AAA Bolt Filler {i:D3}", filler, price: 10m);
+            fillerVar.Sku = $"FILL-BOLT-{i:D3}";
+        }
+
+        var exactRoot = data.CreateProductRoot("ZZZ Titanium Fastener");
+        var exactVariant = data.CreateProduct("ZZZ Titanium Fastener M8", exactRoot, price: 25m);
+        exactVariant.Sku = "BOLT";
+        exactVariant.Gtin = "0012345678905";
+        exactVariant.SupplierSku = "SUP-BOLT-99";
+        await data.SaveChangesAsync();
+
+        var service = _fixture.GetService<IBackofficeGlobalSearchService>();
+
+        var skuExact = await service.SearchAsync(new BackofficeGlobalSearchParameters
+        {
+            Query = "BOLT",
+            CanSearchProducts = true,
+            Take = 5
+        });
+        skuExact.Items.First().Id.ShouldBe(exactRoot.Id);
+        skuExact.Items.First().Score.ShouldBe(950);
+
+        var gtinExact = await service.SearchAsync(new BackofficeGlobalSearchParameters
+        {
+            Query = "0012345678905",
+            CanSearchProducts = true
+        });
+        gtinExact.Items.Single().Id.ShouldBe(exactRoot.Id);
+        gtinExact.Items.Single().Score.ShouldBe(950);
+
+        var variantGuid = await service.SearchAsync(new BackofficeGlobalSearchParameters
+        {
+            Query = exactVariant.Id.ToString(),
+            CanSearchProducts = true
+        });
+        variantGuid.Items.Single().Id.ShouldBe(exactRoot.Id);
+        variantGuid.Items.Single().Score.ShouldBe(1000);
+    }
 }

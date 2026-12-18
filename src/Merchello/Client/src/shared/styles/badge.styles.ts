@@ -50,9 +50,15 @@ export const badgeStyles = css`
   }
 
   /* Fulfillment status badges */
-  .badge.fulfilled {
+  .badge.fulfilled,
+  .badge.picked-up {
     background: var(--uui-color-positive-standalone);
     color: var(--uui-color-positive-contrast);
+  }
+
+  .badge.ready-for-pickup {
+    background: var(--uui-color-selected);
+    color: var(--uui-color-selected-contrast);
   }
 
   .badge.unfulfilled,
@@ -97,6 +103,6 @@ export const badgeStyles = css`
   .badge-default,
   .badge.default {
     background: var(--uui-color-text-alt);
-    color: #fff;
+    color: var(--uui-color-surface);
   }
 `;

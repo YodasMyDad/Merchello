@@ -160,6 +160,10 @@ export class MerchelloCustomersWorkspaceContext
       return this.#formatCustomerName(activeCustomer);
     }
 
+    if (this.#customerId) {
+      return localizeTerm(undefined, "merchelloCustomers_customer", "Customer");
+    }
+
     return (
       this.#segment.getValue()?.name ||
       (this.#isNew

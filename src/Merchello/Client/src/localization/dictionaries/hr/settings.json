@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Prikaži okvir privole za marketing putem e-pošte tijekom naplate.",
     "showMarketingOptInLabel": "Prikaži okvir marketinške privole",
     "showOrderNotesDescription": "Dopusti kupcima dodavanje napomene uz narudžbu (ispisuje se na otpremnicama, u e-pošti i 3PL podacima).",
-    "showOrderNotesLabel": "Omogući napomene narudžbe"
+    "showOrderNotesLabel": "Omogući napomene narudžbe",
+    "checkoutAdvancedHeadline": "Napredna preusmjeravanja i skripte",
+    "checkoutBrandingHeadline": "Brendiranje i izgled",
+    "checkoutConsentTermsHeadline": "Marketinška privola i uvjeti narudžbe",
+    "checkoutCustomerFieldsHeadline": "Polja za goste i kupce",
+    "checkoutOrderNotesHeadline": "Napomene uz narudžbu i opcije poklona",
+    "previewPolicyPage": "Pretpregled stranice",
+    "privacyPolicyHeadline": "Pravila privatnosti",
+    "refundPolicyHeadline": "Pravila povrata novca",
+    "shippingPolicyHeadline": "Pravila dostave",
+    "termsPolicyHeadline": "Uvjeti poslovanja"
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođenu e-poštu",

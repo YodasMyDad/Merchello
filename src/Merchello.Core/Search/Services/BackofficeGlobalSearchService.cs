@@ -89,7 +89,15 @@ public class BackofficeGlobalSearchService(
             if (searchProducts)
             {
                 var (productCount, productItems) = await SearchProductsAsync(
-                    db, lowerQuery, hasGuid ? parsedGuid : null, allowedProductRootIds, perDomainLimit, ct);
+                    db,
+                    lowerQuery,
+                    hasGuid ? parsedGuid : null,
+                    allowedProductRootIds,
+                    storeContext is { IsAllStoresScope: false } && storeContext.CurrentStoreId != Guid.Empty
+                        ? storeContext.CurrentStoreId
+                        : null,
+                    perDomainLimit,
+                    ct);
                 totalCount += productCount;
                 candidates.AddRange(productItems);
             }
@@ -150,6 +158,7 @@ public class BackofficeGlobalSearchService(
         string lowerQuery,
         Guid? parsedGuid,
         HashSet<Guid>? allowedProductRootIds,
+        Guid? activeStoreId,
         int limit,
         CancellationToken ct)
     {
@@ -162,7 +171,16 @@ public class BackofficeGlobalSearchService(
 
         if (allowedProductRootIds != null)
         {
-            query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
+            if (allowedProductRootIds.Count <= 500 || !activeStoreId.HasValue || activeStoreId.Value == Guid.Empty)
+            {
+                query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
+            }
+            else
+            {
+                var storeId = activeStoreId.Value;
+                query = query.Where(pr =>
+                    db.MerchelloStoreProducts.Any(sp => sp.StoreId == storeId && sp.ProductRootId == pr.Id));
+            }
         }
 
         query = query.Where(pr =>
@@ -184,14 +202,30 @@ public class BackofficeGlobalSearchService(
         }
 
         var rows = await query
-            .OrderBy(pr => pr.RootName)
+            .OrderBy(pr =>
+                parsedGuid.HasValue && (pr.Id == parsedGuid.Value || pr.Products.Any(p => p.Id == parsedGuid.Value)) ? 0 :
+                pr.Products.Any(p =>
+                    (p.Sku != null && p.Sku.ToLower() == lowerQuery) ||
+                    (p.Gtin != null && p.Gtin.ToLower() == lowerQuery) ||
+                    (p.SupplierSku != null && p.SupplierSku.ToLower() == lowerQuery)) ? 1 :
+                (pr.RootName != null && pr.RootName.ToLower() == lowerQuery) ? 2 :
+                pr.Products.Any(p => p.Name != null && p.Name.ToLower() == lowerQuery) ? 3 :
+                (pr.Products.Any(p =>
+                     (p.Sku != null && p.Sku.ToLower().StartsWith(lowerQuery)) ||
+                     (p.Gtin != null && p.Gtin.ToLower().StartsWith(lowerQuery)) ||
+                     (p.SupplierSku != null && p.SupplierSku.ToLower().StartsWith(lowerQuery)) ||
+                     (p.Name != null && p.Name.ToLower().StartsWith(lowerQuery))) ||
+                 (pr.RootName != null && pr.RootName.ToLower().StartsWith(lowerQuery))) ? 4 : 5)
+            .ThenBy(pr => pr.RootName)
             .Take(limit)
             .Select(pr => new
             {
                 pr.Id,
                 pr.RootName,
+                pr.RootUrl,
                 pr.Vendor,
                 pr.Status,
+                Tags = pr.ProductRootTags.Select(rt => rt.ProductTag.NormalizedName).ToList(),
                 Variants = pr.Products.Select(p => new
                 {
                     p.Id,
@@ -233,7 +267,15 @@ public class BackofficeGlobalSearchService(
                 subtitleParts.Add($"{row.Variants.Count} variants");
             }
 
-            var score = ComputeProductScore(row.Id, row.RootName, row.Vendor, row.Variants.Select(v => v.Sku), lowerQuery, parsedGuid);
+            var score = ComputeProductScore(
+                row.Id,
+                row.RootName,
+                row.RootUrl,
+                row.Vendor,
+                row.Tags,
+                row.Variants.Select(v => (v.Id, v.Sku, v.Gtin, v.SupplierSku, v.Name)),
+                lowerQuery,
+                parsedGuid);
             var (statusLabel, statusCss) = row.Status switch
             {
                 ProductStatus.Active => ("Active", "positive"),
@@ -285,7 +327,13 @@ public class BackofficeGlobalSearchService(
 
         var invoices = await query
             .Include(i => i.Payments)
-            .OrderByDescending(i => i.DateCreated)
+            .OrderBy(i =>
+                parsedGuid.HasValue && i.Id == parsedGuid.Value ? 0 :
+                i.InvoiceNumber.ToLower() == lowerQuery ? 1 :
+                i.InvoiceNumber.ToLower().StartsWith(lowerQuery) ? 2 :
+                (i.PurchaseOrder != null && i.PurchaseOrder.ToLower() == lowerQuery) ? 3 :
+                (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == lowerQuery) ? 4 : 5)
+            .ThenByDescending(i => i.DateCreated)
             .Take(limit)
             .ToListAsync(ct);
 
@@ -368,7 +416,14 @@ public class BackofficeGlobalSearchService(
         }
 
         var rows = await query
-            .OrderByDescending(c => c.DateUpdated)
+            .OrderBy(c =>
+                parsedGuid.HasValue && c.Id == parsedGuid.Value ? 0 :
+                c.Email.ToLower() == lowerQuery ? 1 :
+                (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower() == lowerQuery) ? 2 :
+                (c.Email.ToLower().StartsWith(lowerQuery) ||
+                 (c.FirstName != null && c.FirstName.ToLower().StartsWith(lowerQuery)) ||
+                 (c.LastName != null && c.LastName.ToLower().StartsWith(lowerQuery))) ? 3 : 4)
+            .ThenByDescending(c => c.DateUpdated)
             .Take(limit)
             .Select(c => new
             {
@@ -469,7 +524,14 @@ public class BackofficeGlobalSearchService(
         }
 
         var rows = await query
-            .OrderByDescending(d => d.DateUpdated)
+            .OrderBy(d =>
+                parsedGuid.HasValue && d.Id == parsedGuid.Value ? 0 :
+                (d.Code != null && d.Code.ToLower() == lowerQuery) ? 1 :
+                d.Name.ToLower() == lowerQuery ? 2 :
+                ((d.Code != null && d.Code.ToLower().StartsWith(lowerQuery)) ||
+                 d.Name.ToLower().StartsWith(lowerQuery) ||
+                 (poolMatchedDiscountIds.Count > 0 && poolMatchedDiscountIds.Contains(d.Id))) ? 3 : 4)
+            .ThenByDescending(d => d.DateUpdated)
             .Take(limit)
             .Select(d => new
             {
@@ -546,7 +608,13 @@ public class BackofficeGlobalSearchService(
         }
 
         var rows = await query
-            .OrderByDescending(d => d.DateCreated)
+            .OrderBy(d =>
+                parsedGuid.HasValue && d.Id == parsedGuid.Value ? 0 :
+                d.DraftNumber.ToLower() == lowerQuery ? 1 :
+                d.DraftNumber.ToLower().StartsWith(lowerQuery) ? 2 :
+                (d.PurchaseOrder != null && d.PurchaseOrder.ToLower() == lowerQuery) ? 3 :
+                (d.CustomerEmail != null && d.CustomerEmail.ToLower() == lowerQuery) ? 4 : 5)
+            .ThenByDescending(d => d.DateCreated)
             .Take(limit)
             .Select(d => new
             {
@@ -637,8 +705,10 @@ public class BackofficeGlobalSearchService(
     private static double ComputeProductScore(
         Guid id,
         string? rootName,
+        string? rootUrl,
         string? vendor,
-        IEnumerable<string?> skus,
+        IEnumerable<string> normalizedTags,
+        IEnumerable<(Guid Id, string? Sku, string? Gtin, string? SupplierSku, string? Name)> variants,
         string lowerQuery,
         Guid? parsedGuid)
     {
@@ -648,12 +718,27 @@ public class BackofficeGlobalSearchService(
         }
 
         double score = 10;
-        foreach (var sku in skus)
+        foreach (var variant in variants)
         {
-            if (string.IsNullOrWhiteSpace(sku)) continue;
-            if (sku.Equals(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 950);
-            else if (sku.StartsWith(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 800);
-            else if (sku.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 650);
+            if (parsedGuid.HasValue && variant.Id == parsedGuid.Value)
+            {
+                return 1000;
+            }
+
+            foreach (var code in new[] { variant.Sku, variant.Gtin, variant.SupplierSku })
+            {
+                if (string.IsNullOrWhiteSpace(code)) continue;
+                if (code.Equals(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 950);
+                else if (code.StartsWith(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 800);
+                else if (code.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 650);
+            }
+
+            if (!string.IsNullOrWhiteSpace(variant.Name))
+            {
+                if (variant.Name.Equals(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 850);
+                else if (variant.Name.StartsWith(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 700);
+                else if (variant.Name.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 520);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(rootName))
@@ -661,6 +746,12 @@ public class BackofficeGlobalSearchService(
             if (rootName.Equals(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 900);
             else if (rootName.StartsWith(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 750);
             else if (rootName.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)) score = Math.Max(score, 550);
+        }
+
+        if ((!string.IsNullOrWhiteSpace(rootUrl) && rootUrl.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)) ||
+            normalizedTags.Any(t => !string.IsNullOrWhiteSpace(t) && t.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase)))
+        {
+            score = Math.Max(score, 460);
         }
 
         if (!string.IsNullOrWhiteSpace(vendor) && vendor.Contains(lowerQuery, StringComparison.OrdinalIgnoreCase))

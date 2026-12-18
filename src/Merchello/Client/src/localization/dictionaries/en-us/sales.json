@@ -49,7 +49,8 @@
     "bulkCaptureConfirm": "Capture all authorized payments on the %0% selected orders? Orders without capturable authorized payments will be skipped.",
     "bulkFulfill": "Fulfill",
     "bulkFulfillConfirm": "Create and mark shipments as shipped for all remaining unfulfilled items on the %0% selected orders? Canceled, already fulfilled, or preparing orders will be skipped.",
-    "bulkFulfillHeadline": "Fulfill %0% selected orders"
+    "bulkFulfillHeadline": "Fulfill %0% selected orders",
+    "allPickupItemsAssignedDescription": "All items are being prepared for local pickup. Mark pickups as ready or collected to complete fulfillment."
   },
   "merchelloDraftOrders": {
     "draftCancelled": "Draft canceled",

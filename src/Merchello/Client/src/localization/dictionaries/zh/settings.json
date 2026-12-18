@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "在结账过程中显示邮件营销订阅复选框。",
     "showMarketingOptInLabel": "显示营销订阅复选框",
     "showOrderNotesDescription": "允许顾客在结账时添加订单备注（打印在装箱单、邮件及 3PL 数据中）。",
-    "showOrderNotesLabel": "启用订单备注"
+    "showOrderNotesLabel": "启用订单备注",
+    "checkoutAdvancedHeadline": "高级重定向与脚本",
+    "checkoutBrandingHeadline": "品牌与外观",
+    "checkoutConsentTermsHeadline": "营销同意与订单条款",
+    "checkoutCustomerFieldsHeadline": "访客与客户字段",
+    "checkoutOrderNotesHeadline": "订单备注与礼品选项",
+    "previewPolicyPage": "预览页面",
+    "privacyPolicyHeadline": "隐私政策",
+    "refundPolicyHeadline": "退款政策",
+    "shippingPolicyHeadline": "配送政策",
+    "termsPolicyHeadline": "条款与条件"
   },
   "merchelloEmail": {
     "addCustomEmail": "添加自定义邮件",

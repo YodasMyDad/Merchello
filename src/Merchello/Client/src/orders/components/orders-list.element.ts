@@ -24,6 +24,8 @@ import { getStoreSettings } from "@api/store-settings.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
+import "@shared/components/tag-input.element.js";
+import type { MerchelloTagInputElement } from "@shared/components/tag-input.element.js";
 import "@orders/components/order-table.element.js";
 import type { OrderSelectionChangeEventDetail } from "@orders/components/order-table.element.js";
 import type { OrderClickEventDetail } from "@orders/components/order-table.element.js";
@@ -51,15 +53,9 @@ const VALID_TABS = new Set<OrderListTab>(["all", "readyToShip", "unfulfilled", "
 const VALID_ARCHIVE_FILTERS = new Set<ArchiveViewFilter>(["active", "archived", "all"]);
 const VALID_SORT_BY = new Set<OrderSortBy>(["date", "total", "customer", "invoiceNumber"]);
 
-function parseTagInput(raw: string): string[] {
-  return Array.from(
-    new Set(
-      raw
-        .split(",")
-        .map((t) => t.trim())
-        .filter((t) => t.length > 0),
-    ),
-  );
+interface BulkFailureSummary {
+  actionLabel: string;
+  items: Array<{ invoiceId: string; invoiceNumber: string; message: string }>;
 }
 
 @customElement("merchello-orders-list")
@@ -104,10 +100,11 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   // Order Ops bulk actions state
   @state() private _isRunningBulkAction = false;
   @state() private _activeBulkPanel: BulkActionPanel = "none";
-  @state() private _bulkAddTagsInput = "";
-  @state() private _bulkRemoveTagsInput = "";
+  @state() private _bulkAddTags: string[] = [];
+  @state() private _bulkRemoveTags: string[] = [];
   @state() private _bulkCustomStatusId = "";
   @state() private _bulkCancelReason = "";
+  @state() private _bulkFailures: BulkFailureSummary | null = null;
 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #modalManager?: UmbModalManagerContext;
@@ -129,6 +126,12 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
   #handleStoreChanged = (): void => {
     this._selectedOrders = new Set();
     this._activeBulkPanel = "none";
+    this._bulkFailures = null;
+    this._customOrderStatusId = "";
+    this._warehouseIdFilter = "";
+    this._tagFilter = "";
+    this._paymentProviderFilter = "";
+    this._currencyFilter = "";
     this._page = 1;
     void this._initializeAndLoad();
     void this._loadDocumentTemplates();
@@ -615,10 +618,27 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
     this._notifyBulkActionResult(actionLabel, data);
     this._activeBulkPanel = "none";
-    this._bulkAddTagsInput = "";
-    this._bulkRemoveTagsInput = "";
+    this._bulkAddTags = [];
+    this._bulkRemoveTags = [];
     this._bulkCancelReason = "";
-    this._selectedOrders = new Set();
+
+    const failedItems = data.items.filter((i) => !i.succeeded && !i.skipped);
+    if (failedItems.length > 0) {
+      const orderMap = new Map(this._orders.map((o) => [o.id, o.invoiceNumber || o.id.substring(0, 8)]));
+      this._bulkFailures = {
+        actionLabel,
+        items: failedItems.map((i) => ({
+          invoiceId: i.invoiceId,
+          invoiceNumber: i.invoiceNumber || orderMap.get(i.invoiceId) || i.invoiceId.substring(0, 8),
+          message: i.message || localizeTerm(this, "merchelloCommon_errorOccurred", "An error occurred."),
+        })),
+      };
+      this._selectedOrders = new Set(failedItems.map((i) => i.invoiceId));
+    } else {
+      this._bulkFailures = null;
+      this._selectedOrders = new Set();
+    }
+
     void this._loadOrders();
     void this._loadStats();
     if (options?.refreshFilterOptions) {
@@ -626,9 +646,18 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _closeBulkMorePopover(): void {
+    const popover = this.shadowRoot?.querySelector<HTMLElement & { hidePopover?: () => void }>(
+      "#orders-bulk-more-actions",
+    );
+    popover?.hidePopover?.();
+  }
+
   private async _handleBulkApplyTags(): Promise<void> {
-    const addTags = parseTagInput(this._bulkAddTagsInput);
-    const removeTags = parseTagInput(this._bulkRemoveTagsInput);
+    const addInput = this.shadowRoot?.querySelector<MerchelloTagInputElement>("#bulk-add-tags-input");
+    const removeInput = this.shadowRoot?.querySelector<MerchelloTagInputElement>("#bulk-remove-tags-input");
+    const addTags = addInput ? addInput.commitPendingInput() : this._bulkAddTags;
+    const removeTags = removeInput ? removeInput.commitPendingInput() : this._bulkRemoveTags;
     if (addTags.length === 0 && removeTags.length === 0) return;
 
     await this._runBulkOperation(
@@ -657,7 +686,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         content: localizeTerm(
           this,
           "merchelloOrders_bulkFulfillConfirm",
-          "Create and mark shipments as shipped for all remaining unfulfilled items on the %0% selected orders? Cancelled, already fulfilled, or preparing orders will be skipped.",
+          "Create and mark shipments as shipped for all remaining unfulfilled items on the %0% selected orders? Cancelled, already fulfilled, or non-processing orders will be skipped.",
           count,
         ),
         confirmLabel: localizeTerm(this, "merchelloOrders_bulkFulfill", "Fulfill"),
@@ -1030,6 +1059,166 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     `;
   }
 
+  private _renderActiveFilterChips(): unknown {
+    const opts = this._filterOptions;
+    const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+
+    if (this._archivedFilter !== "active") {
+      const archiveLabel =
+        this._archivedFilter === "archived"
+          ? localizeTerm(this, "merchelloOrders_archiveFilterArchived", "Archived")
+          : localizeTerm(this, "merchelloOrders_archiveFilterAll", "All (incl. archived)");
+      chips.push({
+        key: "archived",
+        label: `${localizeTerm(this, "merchelloOrders_archiveFilterLabel", "Archive view")}: ${archiveLabel}`,
+        onClear: () => this._applyFilterChange(() => (this._archivedFilter = "active")),
+      });
+    }
+    if (this._dateFrom) {
+      chips.push({
+        key: "dateFrom",
+        label: `${localizeTerm(this, "merchelloOrders_filterDateFrom", "Date from")}: ${this._dateFrom}`,
+        onClear: () => this._applyFilterChange(() => (this._dateFrom = "")),
+      });
+    }
+    if (this._dateTo) {
+      chips.push({
+        key: "dateTo",
+        label: `${localizeTerm(this, "merchelloOrders_filterDateTo", "Date to")}: ${this._dateTo}`,
+        onClear: () => this._applyFilterChange(() => (this._dateTo = "")),
+      });
+    }
+    if (this._customOrderStatusId) {
+      const name =
+        opts?.customOrderStatuses.find((s) => s.id === this._customOrderStatusId)?.name ??
+        this._customOrderStatusId;
+      chips.push({
+        key: "customStatus",
+        label: `${localizeTerm(this, "merchelloOrders_filterCustomStatus", "Custom status")}: ${name}`,
+        onClear: () => this._applyFilterChange(() => (this._customOrderStatusId = "")),
+      });
+    }
+    if (this._channelFilter) {
+      chips.push({
+        key: "channel",
+        label: `${localizeTerm(this, "merchelloOrders_colChannel", "Channel")}: ${this._channelFilter}`,
+        onClear: () => this._applyFilterChange(() => (this._channelFilter = "")),
+      });
+    }
+    if (this._sourceTypeFilter) {
+      chips.push({
+        key: "source",
+        label: `${localizeTerm(this, "merchelloOrders_filterSource", "Source")}: ${this._sourceTypeFilter}`,
+        onClear: () => this._applyFilterChange(() => (this._sourceTypeFilter = "")),
+      });
+    }
+    if (this._warehouseIdFilter) {
+      const name =
+        opts?.warehouses.find((w) => w.id === this._warehouseIdFilter)?.name ?? this._warehouseIdFilter;
+      chips.push({
+        key: "warehouse",
+        label: `${localizeTerm(this, "merchelloOrders_filterWarehouse", "Warehouse")}: ${name}`,
+        onClear: () => this._applyFilterChange(() => (this._warehouseIdFilter = "")),
+      });
+    }
+    if (this._paymentProviderFilter) {
+      const name =
+        opts?.paymentProviders.find((p) => p.alias === this._paymentProviderFilter)?.displayName ??
+        this._paymentProviderFilter;
+      chips.push({
+        key: "paymentProvider",
+        label: `${localizeTerm(this, "merchelloOrders_filterPaymentProvider", "Payment provider")}: ${name}`,
+        onClear: () => this._applyFilterChange(() => (this._paymentProviderFilter = "")),
+      });
+    }
+    if (this._currencyFilter) {
+      chips.push({
+        key: "currency",
+        label: `${localizeTerm(this, "merchelloCommon_currency", "Currency")}: ${this._currencyFilter}`,
+        onClear: () => this._applyFilterChange(() => (this._currencyFilter = "")),
+      });
+    }
+    if (this._tagFilter) {
+      chips.push({
+        key: "tag",
+        label: `${localizeTerm(this, "merchelloOrders_filterTag", "Tag")}: ${this._tagFilter}`,
+        onClear: () => this._applyFilterChange(() => (this._tagFilter = "")),
+      });
+    }
+
+    if (chips.length === 0) return nothing;
+
+    return html`
+      <div class="active-filter-chips" role="region" aria-label=${localizeTerm(this, "merchelloOrders_activeFiltersRegion", "Active filters")}>
+        ${chips.map(
+          (chip) => html`
+            <span class="active-filter-chip">
+              <span>${chip.label}</span>
+              <button
+                type="button"
+                class="active-filter-chip-remove"
+                aria-label=${localizeTerm(this, "merchelloShared_removeNamedItem", "Remove %0%", chip.label)}
+                @click=${chip.onClear}
+              >
+                <uui-icon name="icon-remove"></uui-icon>
+              </button>
+            </span>
+          `,
+        )}
+        <uui-button
+          compact
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_clearAll", "Clear all")}
+          @click=${this._handleClearAllFilters}
+        >
+          ${localizeTerm(this, "merchelloCommon_clearAll", "Clear all")}
+        </uui-button>
+      </div>
+    `;
+  }
+
+  private _renderBulkFailuresBanner(): unknown {
+    if (!this._bulkFailures || this._bulkFailures.items.length === 0) return nothing;
+    return html`
+      <div class="bulk-failures-banner" role="alert">
+        <div class="bulk-failures-header">
+          <div class="bulk-failures-title">
+            <uui-icon name="icon-alert"></uui-icon>
+            <strong>
+              ${localizeTerm(
+                this,
+                "merchelloOrders_bulkFailuresHeadline",
+                "%0%: %1% order(s) could not be updated",
+                this._bulkFailures.actionLabel,
+                this._bulkFailures.items.length,
+              )}
+            </strong>
+          </div>
+          <uui-button
+            compact
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_dismiss", "Dismiss")}
+            @click=${() => (this._bulkFailures = null)}
+          >
+            ${localizeTerm(this, "merchelloCommon_dismiss", "Dismiss")}
+          </uui-button>
+        </div>
+        <ul class="bulk-failures-list">
+          ${this._bulkFailures.items.slice(0, 8).map(
+            (item) => html`
+              <li>
+                <strong>${item.invoiceNumber}</strong>: ${item.message}
+              </li>
+            `,
+          )}
+          ${this._bulkFailures.items.length > 8
+            ? html`<li class="muted">+${this._bulkFailures.items.length - 8} more</li>`
+            : nothing}
+        </ul>
+      </div>
+    `;
+  }
+
   private _renderAdvancedFilters(): unknown {
     if (!this._showFilters) return nothing;
     const opts = this._filterOptions;
@@ -1039,31 +1228,34 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
       <div class="advanced-filters-panel">
         <div class="filter-field">
           <label for="orders-filter-date-from">${localizeTerm(this, "merchelloOrders_filterDateFrom", "Date from")}</label>
-          <input
+          <uui-input
             id="orders-filter-date-from"
-            class="native-filter-input"
             type="date"
+            label=${localizeTerm(this, "merchelloOrders_filterDateFrom", "Date from")}
             .value=${this._dateFrom}
+            .max=${this._dateTo || ""}
             @change=${(e: Event) =>
               this._applyFilterChange(() => (this._dateFrom = (e.target as HTMLInputElement).value))}
-          />
+          ></uui-input>
         </div>
         <div class="filter-field">
           <label for="orders-filter-date-to">${localizeTerm(this, "merchelloOrders_filterDateTo", "Date to")}</label>
-          <input
+          <uui-input
             id="orders-filter-date-to"
-            class="native-filter-input"
             type="date"
+            label=${localizeTerm(this, "merchelloOrders_filterDateTo", "Date to")}
             .value=${this._dateTo}
+            .min=${this._dateFrom || ""}
             @change=${(e: Event) =>
               this._applyFilterChange(() => (this._dateTo = (e.target as HTMLInputElement).value))}
-          />
+          ></uui-input>
         </div>
         ${(opts?.customOrderStatuses.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloOrders_filterCustomStatus", "Custom status")}</label>
+                <label for="orders-filter-custom-status">${localizeTerm(this, "merchelloOrders_filterCustomStatus", "Custom status")}</label>
                 <uui-select
+                  id="orders-filter-custom-status"
                   label=${localizeTerm(this, "merchelloOrders_filterCustomStatus", "Custom status")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._customOrderStatusId },
@@ -1082,8 +1274,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ${(opts?.channels.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloOrders_colChannel", "Channel")}</label>
+                <label for="orders-filter-channel">${localizeTerm(this, "merchelloOrders_colChannel", "Channel")}</label>
                 <uui-select
+                  id="orders-filter-channel"
                   label=${localizeTerm(this, "merchelloOrders_colChannel", "Channel")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._channelFilter },
@@ -1102,8 +1295,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ${(opts?.sourceTypes.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloOrders_filterSource", "Source")}</label>
+                <label for="orders-filter-source">${localizeTerm(this, "merchelloOrders_filterSource", "Source")}</label>
                 <uui-select
+                  id="orders-filter-source"
                   label=${localizeTerm(this, "merchelloOrders_filterSource", "Source")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._sourceTypeFilter },
@@ -1122,8 +1316,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ${(opts?.warehouses.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloOrders_filterWarehouse", "Warehouse")}</label>
+                <label for="orders-filter-warehouse">${localizeTerm(this, "merchelloOrders_filterWarehouse", "Warehouse")}</label>
                 <uui-select
+                  id="orders-filter-warehouse"
                   label=${localizeTerm(this, "merchelloOrders_filterWarehouse", "Warehouse")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._warehouseIdFilter },
@@ -1142,8 +1337,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ${(opts?.paymentProviders.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloOrders_filterPaymentProvider", "Payment provider")}</label>
+                <label for="orders-filter-payment-provider">${localizeTerm(this, "merchelloOrders_filterPaymentProvider", "Payment provider")}</label>
                 <uui-select
+                  id="orders-filter-payment-provider"
                   label=${localizeTerm(this, "merchelloOrders_filterPaymentProvider", "Payment provider")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._paymentProviderFilter },
@@ -1162,8 +1358,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
         ${(opts?.currencies.length ?? 0) > 0
           ? html`
               <div class="filter-field">
-                <label>${localizeTerm(this, "merchelloCommon_currency", "Currency")}</label>
+                <label for="orders-filter-currency">${localizeTerm(this, "merchelloCommon_currency", "Currency")}</label>
                 <uui-select
+                  id="orders-filter-currency"
                   label=${localizeTerm(this, "merchelloCommon_currency", "Currency")}
                   .options=${[
                     { name: allOption, value: "", selected: !this._currencyFilter },
@@ -1180,8 +1377,9 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
             `
           : nothing}
         <div class="filter-field">
-          <label>${localizeTerm(this, "merchelloOrders_filterTag", "Tag")}</label>
+          <label for="orders-filter-tag">${localizeTerm(this, "merchelloOrders_filterTag", "Tag")}</label>
           <uui-select
+            id="orders-filter-tag"
             label=${localizeTerm(this, "merchelloOrders_filterTag", "Tag")}
             .options=${[
               { name: allOption, value: "", selected: !this._tagFilter },
@@ -1231,6 +1429,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     const hasArchivedSelected = selectedItems.some((o) => o.isArchived);
     const customStatuses = this._filterOptions?.customOrderStatuses ?? [];
     const availableTags = this._filterOptions?.tags ?? [];
+    const hasMoreActions = canWrite || canDelete;
 
     return html`
       <div class="bulk-actions-bar" role="region" aria-label=${localizeTerm(this, "merchelloOrders_bulkActionsRegion", "Bulk order actions")}>
@@ -1253,48 +1452,6 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="bulk-action-buttons">
-            ${canWrite
-              ? html`
-                  <uui-button
-                    compact
-                    look=${this._activeBulkPanel === "tags" ? "primary" : "secondary"}
-                    label=${localizeTerm(this, "merchelloOrders_bulkTag", "Tag")}
-                    ?disabled=${this._isRunningBulkAction}
-                    @click=${() => (this._activeBulkPanel = this._activeBulkPanel === "tags" ? "none" : "tags")}
-                  >
-                    <uui-icon name="icon-tags"></uui-icon>
-                    ${localizeTerm(this, "merchelloOrders_bulkTag", "Tag")}
-                  </uui-button>
-                `
-              : nothing}
-            ${canWrite && hasUnarchivedSelected
-              ? html`
-                  <uui-button
-                    compact
-                    look="secondary"
-                    label=${localizeTerm(this, "merchelloOrders_archive", "Archive")}
-                    ?disabled=${this._isRunningBulkAction}
-                    @click=${() => void this._handleBulkArchive(true)}
-                  >
-                    <uui-icon name="icon-box"></uui-icon>
-                    ${localizeTerm(this, "merchelloOrders_archive", "Archive")}
-                  </uui-button>
-                `
-              : nothing}
-            ${canWrite && hasArchivedSelected
-              ? html`
-                  <uui-button
-                    compact
-                    look="secondary"
-                    label=${localizeTerm(this, "merchelloOrders_unarchive", "Unarchive")}
-                    ?disabled=${this._isRunningBulkAction}
-                    @click=${() => void this._handleBulkArchive(false)}
-                  >
-                    <uui-icon name="icon-box-open"></uui-icon>
-                    ${localizeTerm(this, "merchelloOrders_unarchive", "Unarchive")}
-                  </uui-button>
-                `
-              : nothing}
             ${canFulfil
               ? html`
                   <uui-button
@@ -1321,37 +1478,19 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                     <uui-icon name="icon-coins"></uui-icon>
                     ${localizeTerm(this, "merchelloOrders_bulkCapture", "Capture")}
                   </uui-button>
-                `
-              : nothing}
-            ${canWrite && customStatuses.length > 0
-              ? html`
                   <uui-button
                     compact
-                    look=${this._activeBulkPanel === "customStatus" ? "primary" : "secondary"}
-                    label=${localizeTerm(this, "merchelloOrders_bulkCustomStatusShort", "Status")}
+                    look=${this._activeBulkPanel === "tags" ? "primary" : "secondary"}
+                    label=${localizeTerm(this, "merchelloOrders_bulkTag", "Tag")}
                     ?disabled=${this._isRunningBulkAction}
-                    @click=${() =>
-                      (this._activeBulkPanel = this._activeBulkPanel === "customStatus" ? "none" : "customStatus")}
+                    @click=${() => (this._activeBulkPanel = this._activeBulkPanel === "tags" ? "none" : "tags")}
                   >
-                    ${localizeTerm(this, "merchelloOrders_bulkCustomStatusShort", "Status")}
+                    <uui-icon name="icon-tags"></uui-icon>
+                    ${localizeTerm(this, "merchelloOrders_bulkTag", "Tag")}
                   </uui-button>
                 `
               : nothing}
-            ${canWrite
-              ? html`
-                  <uui-button
-                    compact
-                    look=${this._activeBulkPanel === "cancel" ? "primary" : "secondary"}
-                    color="danger"
-                    label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                    ?disabled=${this._isRunningBulkAction}
-                    @click=${() => (this._activeBulkPanel = this._activeBulkPanel === "cancel" ? "none" : "cancel")}
-                  >
-                    ${localizeTerm(this, "merchelloOrders_cancelOrders", "Cancel orders")}
-                  </uui-button>
-                `
-              : nothing}
-            ${canRead
+            ${canRead && this._printTemplates.length > 0
               ? html`
                   <div class="batch-doc-group">
                     <uui-select
@@ -1377,7 +1516,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                   </div>
                 `
               : nothing}
-            ${canExport
+            ${canExport && this._exportTemplates.length > 0
               ? html`
                   <div class="batch-doc-group">
                     <uui-select
@@ -1412,20 +1551,91 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 void this._loadOrders();
               }}
             ></merchello-bulk-actions-slot>
-            ${canDelete
+            ${hasMoreActions
               ? html`
                   <uui-button
                     compact
-                    look="primary"
-                    color="danger"
-                    label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                    ?disabled=${this._isDeleting}
-                    @click=${this._handleDeleteSelected}
+                    look="secondary"
+                    popovertarget="orders-bulk-more-actions"
+                    label=${localizeTerm(this, "merchelloCommon_moreActions", "More actions")}
+                    ?disabled=${this._isRunningBulkAction || this._isDeleting}
                   >
-                    ${this._isDeleting
-                      ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
-                      : localizeTerm(this, "merchelloOrders_deleteCount", "Delete (%0%)", count)}
+                    ${localizeTerm(this, "merchelloCommon_moreActions", "More actions")}
+                    <uui-symbol-expand></uui-symbol-expand>
                   </uui-button>
+                  <uui-popover-container id="orders-bulk-more-actions" placement="bottom-end">
+                    <div class="bulk-more-menu" role="menu">
+                      ${canWrite && customStatuses.length > 0
+                        ? html`
+                            <uui-menu-item
+                              label=${localizeTerm(this, "merchelloOrders_bulkCustomStatus", "Assign custom status")}
+                              @click=${() => {
+                                this._closeBulkMorePopover();
+                                this._activeBulkPanel =
+                                  this._activeBulkPanel === "customStatus" ? "none" : "customStatus";
+                              }}
+                            >
+                              <uui-icon slot="icon" name="icon-tag"></uui-icon>
+                            </uui-menu-item>
+                          `
+                        : nothing}
+                      ${canWrite && hasUnarchivedSelected
+                        ? html`
+                            <uui-menu-item
+                              label=${localizeTerm(this, "merchelloOrders_archiveOrders", "Archive orders")}
+                              @click=${() => {
+                                this._closeBulkMorePopover();
+                                void this._handleBulkArchive(true);
+                              }}
+                            >
+                              <uui-icon slot="icon" name="icon-box"></uui-icon>
+                            </uui-menu-item>
+                          `
+                        : nothing}
+                      ${canWrite && hasArchivedSelected
+                        ? html`
+                            <uui-menu-item
+                              label=${localizeTerm(this, "merchelloOrders_unarchiveOrders", "Unarchive orders")}
+                              @click=${() => {
+                                this._closeBulkMorePopover();
+                                void this._handleBulkArchive(false);
+                              }}
+                            >
+                              <uui-icon slot="icon" name="icon-box-open"></uui-icon>
+                            </uui-menu-item>
+                          `
+                        : nothing}
+                      ${(canWrite || canDelete) ? html`<div class="bulk-more-divider"></div>` : nothing}
+                      ${canWrite
+                        ? html`
+                            <uui-menu-item
+                              class="menu-item-danger"
+                              label=${localizeTerm(this, "merchelloOrders_cancelOrders", "Cancel orders")}
+                              @click=${() => {
+                                this._closeBulkMorePopover();
+                                this._activeBulkPanel = this._activeBulkPanel === "cancel" ? "none" : "cancel";
+                              }}
+                            >
+                              <uui-icon slot="icon" name="icon-block"></uui-icon>
+                            </uui-menu-item>
+                          `
+                        : nothing}
+                      ${canDelete
+                        ? html`
+                            <uui-menu-item
+                              class="menu-item-danger"
+                              label=${localizeTerm(this, "merchelloOrders_deleteCount", "Delete (%0%)", count)}
+                              @click=${() => {
+                                this._closeBulkMorePopover();
+                                void this._handleDeleteSelected();
+                              }}
+                            >
+                              <uui-icon slot="icon" name="icon-trash"></uui-icon>
+                            </uui-menu-item>
+                          `
+                        : nothing}
+                    </div>
+                  </uui-popover-container>
                 `
               : nothing}
           </div>
@@ -1433,51 +1643,45 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
 
         ${this._activeBulkPanel === "tags"
           ? html`
-              <div class="bulk-subpanel">
-                <uui-input
-                  label=${localizeTerm(this, "merchelloOrders_bulkAddTagsLabel", "Add tags (comma-separated)")}
-                  placeholder=${localizeTerm(this, "merchelloOrders_bulkAddTagsPlaceholder", "Add tags, e.g. vip, rush")}
-                  .value=${this._bulkAddTagsInput}
-                  @input=${(e: Event) => (this._bulkAddTagsInput = (e.target as HTMLInputElement).value)}
-                ></uui-input>
-                <uui-input
-                  label=${localizeTerm(this, "merchelloOrders_bulkRemoveTagsLabel", "Remove tags (comma-separated)")}
-                  placeholder=${localizeTerm(this, "merchelloOrders_bulkRemoveTagsPlaceholder", "Remove tags...")}
-                  .value=${this._bulkRemoveTagsInput}
-                  @input=${(e: Event) => (this._bulkRemoveTagsInput = (e.target as HTMLInputElement).value)}
-                ></uui-input>
+              <div class="bulk-subpanel bulk-subpanel--tags">
+                <div class="bulk-tag-field">
+                  <label for="bulk-add-tags-input">
+                    ${localizeTerm(this, "merchelloOrders_bulkAddTagsLabel", "Add tags")}
+                  </label>
+                  <merchello-tag-input
+                    id="bulk-add-tags-input"
+                    .tags=${this._bulkAddTags}
+                    .suggestions=${availableTags}
+                    placeholder=${localizeTerm(this, "merchelloOrders_bulkAddTagsPlaceholder", "Add tags, e.g. vip, rush")}
+                    @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
+                      this._bulkAddTags = e.detail.tags;
+                    }}
+                  ></merchello-tag-input>
+                </div>
+                <div class="bulk-tag-field">
+                  <label for="bulk-remove-tags-input">
+                    ${localizeTerm(this, "merchelloOrders_bulkRemoveTagsLabel", "Remove tags")}
+                  </label>
+                  <merchello-tag-input
+                    id="bulk-remove-tags-input"
+                    .tags=${this._bulkRemoveTags}
+                    .suggestions=${availableTags}
+                    placeholder=${localizeTerm(this, "merchelloOrders_bulkRemoveTagsPlaceholder", "Remove tags...")}
+                    @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
+                      this._bulkRemoveTags = e.detail.tags;
+                    }}
+                  ></merchello-tag-input>
+                </div>
                 <uui-button
                   compact
                   look="primary"
                   color="positive"
                   label=${localizeTerm(this, "merchelloOrders_applyTags", "Apply tags")}
-                  ?disabled=${this._isRunningBulkAction || (!this._bulkAddTagsInput.trim() && !this._bulkRemoveTagsInput.trim())}
+                  ?disabled=${this._isRunningBulkAction}
                   @click=${() => void this._handleBulkApplyTags()}
                 >
                   ${localizeTerm(this, "merchelloOrders_applyTags", "Apply tags")}
                 </uui-button>
-                ${availableTags.length > 0
-                  ? html`
-                      <div class="bulk-tag-suggestions">
-                        ${availableTags.slice(0, 12).map(
-                          (tag) => html`
-                            <button
-                              type="button"
-                              class="suggestion-chip"
-                              @click=${() => {
-                                const current = parseTagInput(this._bulkAddTagsInput);
-                                if (!current.includes(tag)) {
-                                  this._bulkAddTagsInput = [...current, tag].join(", ");
-                                }
-                              }}
-                            >
-                              + ${tag}
-                            </button>
-                          `,
-                        )}
-                      </div>
-                    `
-                  : nothing}
               </div>
             `
           : nothing}
@@ -1652,7 +1856,7 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
                 placeholder=${localizeTerm(
                   this,
                   "merchelloOrders_searchPlaceholder",
-                  "Search orders by invoice #, name, postcode, or email...",
+                  "Search orders by invoice #, PO #, name, postcode, or email...",
                 )}
                 .value=${this._pendingSearchTerm}
                 @input=${this._handleSearchInput}
@@ -1761,6 +1965,10 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
             </uui-tab>
           </uui-tab-group>
         </div>
+
+        ${this._renderActiveFilterChips()}
+
+        ${this._renderBulkFailuresBanner()}
 
         <!-- Contextual Bulk Actions Toolbar -->
         ${this._renderBulkActionsBar()}
@@ -1962,20 +2170,129 @@ export class MerchelloOrdersListElement extends UmbElementMixin(LitElement) {
     }
 
     .filter-field uui-select,
-    .native-filter-input {
+    .filter-field uui-input {
       width: 100%;
     }
 
-    .native-filter-input {
-      height: var(--uui-size-11, 33px);
-      padding: 0 var(--uui-size-space-2);
+    .active-filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .active-filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: 4px 10px;
       border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
+      border-radius: 999px;
       background: var(--uui-color-surface);
       color: var(--uui-color-text);
-      font: inherit;
+      font-size: 0.75rem;
+      line-height: 1.2;
+    }
+
+    .active-filter-chip-remove {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--uui-color-text-alt);
+      cursor: pointer;
+    }
+
+    .active-filter-chip-remove:hover {
+      color: var(--uui-color-danger);
+    }
+
+    .active-filter-chip-remove:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      border-radius: 999px;
+    }
+
+    .active-filter-chip-remove uui-icon {
+      font-size: 11px;
+    }
+
+    .bulk-failures-banner {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+      border: 1px solid var(--uui-color-danger);
+      border-inline-start: 4px solid var(--uui-color-danger);
+      border-radius: var(--uui-border-radius);
       font-size: 0.875rem;
-      box-sizing: border-box;
+    }
+
+    .bulk-failures-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+    }
+
+    .bulk-failures-title {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      color: var(--uui-color-danger);
+    }
+
+    .bulk-failures-list {
+      margin: 0;
+      padding-inline-start: var(--uui-size-space-5);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.8125rem;
+      color: var(--uui-color-text);
+    }
+
+    .bulk-more-menu {
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      box-shadow: var(--uui-shadow-depth-3);
+      min-width: 210px;
+      padding: var(--uui-size-space-2) 0;
+    }
+
+    .bulk-more-divider {
+      height: 1px;
+      background: var(--uui-color-border);
+      margin: var(--uui-size-space-2) 0;
+    }
+
+    .menu-item-danger {
+      color: var(--uui-color-danger);
+    }
+
+    .bulk-subpanel--tags {
+      align-items: flex-end;
+    }
+
+    .bulk-tag-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1 1 240px;
+      min-width: 220px;
+    }
+
+    .bulk-tag-field label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--uui-color-text-alt);
+    }
+
+    .muted {
+      color: var(--uui-color-text-alt);
     }
 
     .filter-field--actions {

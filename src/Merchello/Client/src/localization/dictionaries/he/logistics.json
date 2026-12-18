@@ -610,7 +610,14 @@
     "closed": "סגור",
     "openTime": "שעת פתיחה",
     "closeTime": "שעת סגירה",
-    "pickupBadge": "איסוף"
+    "pickupBadge": "איסוף",
+    "applyToAllOpenDays": "החל את שעות יום שני על כל הימים הפתוחים",
+    "copyMondayToWeekdays": "העתק את יום שני לימים ב'–ו'",
+    "pickupHoursInvalidRange": "%0%: שעת הסגירה חייבת להיות מאוחרת משעת הפתיחה.",
+    "pickupOnlyLocationHeadline": "נקודת איסוף בלבד",
+    "pickupOnlyOptionsInfo": "קונים כבר יכולים לאסוף כאן הזמנות בחינם באמצעות הזמן ואסוף. הוסף אפשרויות משלוח למטה רק אם מיקום זה אמור גם לשלוח חבילות.",
+    "pickupOnlyRegionsInfo": "מיקום זה מופעל עבור הזמן ואסוף (איסוף מקומי) ואינו דורש אזורי משלוח אלא אם ברצונך לשלוח ממנו גם חבילות.",
+    "viewNamedItem": "צפה ב-%0%"
   },
   "merchelloSuppliers": {
     "supplier": "ספק",

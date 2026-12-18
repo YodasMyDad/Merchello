@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Confirmă ridicarea din magazin",
     "collectedByPlaceholder": "Numele clientului sau al persoanei care ridică (opțional)",
     "localPickupHeading": "Click & Collect (Ridicare din magazin)",
-    "markAsReadyForPickupImmediately": "Marchează imediat ca pregătit pentru ridicare (notifică clientul)"
+    "markAsReadyForPickupImmediately": "Marchează imediat ca pregătit pentru ridicare (notifică clientul)",
+    "activeFiltersRegion": "Filtre active",
+    "allPickupItemsAssigned": "Toate articolele alocate pentru ridicare",
+    "allPickupItemsAssignedDescription": "Toate articolele sunt pregătite pentru ridicare locală. Marcați ridicarea ca pregătită sau ridicată pentru a finaliza onorarea.",
+    "allPickupItemsFulfilledDescription": "Toate articolele din această comandă au fost pregătite sau ridicate.",
+    "bulkFailuresHeadline": "%0%: %1% comandă/comenzi nu au putut fi actualizate",
+    "itemsForPickupHeading": "Articole pentru ridicare",
+    "itemsToPrepareCount": "%0% de pregătit",
+    "markReadyForPickupConfirm": "Confirmați că această comandă este ambalată și pregătită în magazin? Clientul va fi notificat că comanda este gata de ridicare.",
+    "markReadyForPickupHeadline": "Marchează ca pregătit pentru ridicare",
+    "minShippedQuantityHelper": "Min. %0% (expediate)",
+    "noPickupsCreatePrompt": "Pregătiți o ridicare pentru a ambala articolele și a notifica clientul când comanda este gata de ridicare.",
+    "noPickupsPreparedYet": "Nicio ridicare pregătită încă",
+    "order": "Comandă",
+    "orderLockedItemTooltip": "Această comandă este deja onorată și blocată",
+    "pickedUpBy": "Ridicat de %0%",
+    "pickupLocationHeading": "Locație de ridicare",
+    "preparePickup": "Pregătește ridicarea",
+    "preparePickupCountPlural": "Pregătește %0% ridicări (%1%)",
+    "preparePickupCountSingular": "Pregătește %0% ridicare (%1%)",
+    "shippedDiscountLockedTooltip": "Reducerile nu pot fi modificate după expedierea produselor"
   },
   "merchelloDraftOrders": {
     "headline": "Comenzi ciornă și oferte",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Total linie",
     "estimatedSubtotal": "Subtotal estimat (fără taxe)",
     "taxCalculatedOnSaveHint": "Taxele și totalurile finale sunt calculate la salvare.",
-    "viewConvertedOrder": "Vezi comanda convertită"
+    "viewConvertedOrder": "Vezi comanda convertită",
+    "draftOrder": "Schiță de comandă"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Zilnic",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Sfârșit probă",
     "cancelReasonLabel": "Motiv anulare (opțional)",
     "cancelReasonPlaceholder": "Motiv opțional de anulare...",
-    "estArr": "ARR est."
+    "estArr": "ARR est.",
+    "subscription": "Abonament"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factură marcată ca plătită cu avertismente",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Nu s-au putut încărca depozitele.",
     "unnamedWarehouse": "Depozit fără nume",
     "notRestockableDamaged": "Nu poate fi repus în stoc (Deteriorat/Defect)",
-    "notRestockableUnshipped": "Neexpediat"
+    "notRestockableUnshipped": "Neexpediat",
+    "return": "Retur"
   }
 }

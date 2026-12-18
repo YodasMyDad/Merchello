@@ -1,3 +1,8 @@
+using Examine;
+using Examine.Lucene;
+using Examine.Lucene.Directories;
+using Examine.Lucene.Providers;
+using Lucene.Net.Store;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Localization.Models;
@@ -10,12 +15,14 @@ using Merchello.Core.Settings.Services.Parameters;
 using Merchello.Core.Shared.Reflection;
 using Merchello.Search;
 using Merchello.Tests.TestInfrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Shouldly;
 using Umbraco.Cms.Core;
+using Umbraco.Cms.Core.Configuration.Models;
 using Umbraco.Cms.Core.DependencyInjection;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -26,7 +33,11 @@ using Umbraco.Cms.Search.Core.Models.Searching.Faceting;
 using Umbraco.Cms.Search.Core.Models.Searching.Filtering;
 using Umbraco.Cms.Search.Core.Models.Searching.Sorting;
 using Umbraco.Cms.Search.Core.Services;
+using Umbraco.Cms.Search.Provider.Examine.Configuration;
+using Umbraco.Cms.Search.Provider.Examine.Services;
 using Xunit;
+using SearchCoreIndexOptions = Umbraco.Cms.Search.Core.Configuration.IndexOptions;
+using UmbracoISearcher = Umbraco.Cms.Search.Core.Services.ISearcher;
 using UmbracoSearchResult = Umbraco.Cms.Search.Core.Models.Searching.SearchResult;
 
 namespace Merchello.Tests.Search;
@@ -145,8 +156,10 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
         indexedAlias.ShouldBe(MerchelloSearchConstants.DefaultIndexAlias);
         indexedId.ShouldBe(root.Id);
         capturedVariations.ShouldNotBeNull();
-        capturedVariations.ShouldContain(v => v.Culture == null && v.Segment == null);
-        capturedVariations.ShouldContain(v => v.Culture == "de-DE" && v.Segment == null);
+        // Single invariant variation prevents duplicate hits/totals/facets when searching culture=null in Examine
+        capturedVariations.Count.ShouldBe(1);
+        capturedVariations.Single().Culture.ShouldBeNull();
+        capturedVariations.Single().Segment.ShouldBeNull();
 
         capturedFields.ShouldNotBeNull();
         capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.MinPrice).Value.Decimals!.Single().ShouldBe(180m);
@@ -155,8 +168,10 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
         capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.AverageRating).Value.Decimals!.Single().ShouldBe(5m);
         capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.ReviewCount).Value.Integers!.Single().ShouldBe(1);
         capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.FeaturedOrder).Value.Integers!.Single().ShouldBe(4);
-        capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.Name && f.Culture == "de-DE")
-            .Value.TextsR1!.Single().ShouldBe("Sturm-Regenjacke");
+        capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.LocalizedNames && f.Culture == null)
+            .Value.TextsR1!.ShouldContain("Sturm-Regenjacke");
+        capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.LocalizedDescriptions && f.Culture == null)
+            .Value.Texts!.ShouldContain("Wasserdichte Jacke");
         capturedFields.Single(f => f.FieldName == MerchelloSearchFieldNames.Description && f.Culture == null)
             .Value.Texts!.Single().ShouldBe("Waterproof  3-layer  shell");
 
@@ -220,7 +235,7 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
         List<Sorter>? capturedSorters = null;
         List<Facet>? capturedFacets = null;
 
-        var searcherMock = new Mock<ISearcher>();
+        var searcherMock = new Mock<UmbracoISearcher>();
         searcherMock
             .Setup(s => s.SearchAsync(
                 MerchelloSearchConstants.DefaultIndexAlias,
@@ -271,7 +286,7 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
             MinPrice = 100m,
             MaxPrice = 200m,
             InStockOnly = true,
-            SortBy = SearchSortOptions.BestSelling,
+            SortBy = SearchSortOptions.PriceDesc,
             IncludeFacets = true
         });
 
@@ -281,7 +296,10 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
         result.Hits.Select(h => h.ProductRootId).ShouldBe([root2.Id, root1.Id]);
 
         capturedFilters.ShouldNotBeNull();
-        capturedFilters.OfType<KeywordFilter>().ShouldContain(f => f.FieldName == MerchelloSearchFieldNames.ProductRootId);
+        // Multi-store catalog restriction uses scalable StoreIds keyword filter (no ProductRootId allowlist cap)
+        capturedFilters.OfType<KeywordFilter>().ShouldContain(f =>
+            f.FieldName == MerchelloSearchFieldNames.StoreIds &&
+            f.Values.Contains(store.Id.ToString("D")));
         capturedFilters.OfType<KeywordFilter>().ShouldContain(f =>
             f.FieldName == MerchelloSearchFieldNames.InStockWarehouses &&
             f.Values.Contains(warehouse.Id.ToString("D")) &&
@@ -290,14 +308,25 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
         capturedFilters.OfType<DecimalRangeFilter>().ShouldContain(f => f.FieldName == MerchelloSearchFieldNames.MinPrice);
 
         capturedSorters.ShouldNotBeNull();
-        capturedSorters.First().ShouldBeOfType<IntegerSorter>()
-            .FieldName.ShouldBe(MerchelloSearchFieldNames.SalesCount);
+        // PriceDesc sorts by MinPrice to match DatabaseSearchProvider & LuceneSearchProvider parity
+        capturedSorters.First().ShouldBeOfType<DecimalSorter>()
+            .FieldName.ShouldBe(MerchelloSearchFieldNames.MinPrice);
 
         capturedFacets.ShouldNotBeNull();
         capturedFacets.Count.ShouldBe(3);
 
         result.Facets.Single(f => f.Key == "productType").Values.Single().Label.ShouldBe("Footwear");
         result.Facets.Single(f => f.Key == "collection").Values.Single().Label.ShouldBe("Trail");
+
+        // Global BestSelling uses IntegerSorter(SalesCount) directly on ISearcher
+        await provider.SearchAsync(new SearchQuery
+        {
+            SortBy = SearchSortOptions.BestSelling,
+            IncludeFacets = false
+        });
+        capturedSorters.ShouldNotBeNull();
+        capturedSorters.First().ShouldBeOfType<IntegerSorter>()
+            .FieldName.ShouldBe(MerchelloSearchFieldNames.SalesCount);
     }
 
     [Fact]
@@ -397,16 +426,256 @@ public class UmbracoSearchProviderTests : IClassFixture<ServiceTestFixture>
             AssemblyManager.SetAssemblies(previousAssemblies);
         }
 
-        // Verify AddMerchelloSearch registers the content index with IndexOptions
+        // Verify AddMerchelloSearch registers the content index with IndexOptions AND auto-configures Examine FieldOptions
         var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
         var builderMock = new Mock<IUmbracoBuilder>();
         builderMock.SetupGet(b => b.Services).Returns(services);
+        builderMock.SetupGet(b => b.Config).Returns(config);
 
         builderMock.Object.AddMerchelloSearch(opts => opts.IndexAlias = "Merchello_Test_Products");
 
         using var sp = services.BuildServiceProvider();
-        var indexOptions = sp.GetRequiredService<IOptions<IndexOptions>>().Value;
+        var indexOptions = sp.GetRequiredService<IOptions<SearchCoreIndexOptions>>().Value;
         var registrations = indexOptions.GetContentIndexRegistrations();
         registrations.ShouldContain(r => r.IndexAlias == "Merchello_Test_Products");
+
+        var fieldOptions = sp.GetRequiredService<IOptions<FieldOptions>>().Value;
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.ProductTypeId && f.Facetable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.CollectionIds && f.Facetable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.FilterIds && f.Facetable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.StoreIds);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.MinPrice && f.Sortable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.SalesCount && f.Sortable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.AverageRating && f.Sortable);
+        fieldOptions.Fields.ShouldContain(f => f.PropertyName == MerchelloSearchFieldNames.LocalizedNames);
+    }
+
+    [Fact]
+    public async Task RealExamineProvider_IndexesAndQueriesTranslatedMultiStoreProductsWithFacetsRangesAndSorts()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var warehouse = data.CreateWarehouse("EU Hub", "DE");
+        var typeOuterwear = data.CreateProductType("Outerwear", "outerwear");
+        var typeAccessories = data.CreateProductType("Accessories", "accessories");
+        var winterColl = data.CreateProductCollection("Winter Gear");
+
+        var jacketRoot = data.CreateProductRoot("Storm Shell Jacket", productType: typeOuterwear);
+        jacketRoot.RootUrl = "storm-shell-jacket";
+        jacketRoot.Description = "<p>Waterproof alpine shell</p>";
+        jacketRoot.Collections.Add(winterColl);
+        data.AddWarehouseToProductRoot(jacketRoot, warehouse);
+        var jacketVar = data.CreateProduct("Storm Shell M", jacketRoot, price: 180m, isDefault: true);
+        jacketVar.Sku = "STM-EXAM-M";
+        data.CreateProductWarehouse(jacketVar, warehouse, stock: 10, trackStock: true);
+
+        var beanieRoot = data.CreateProductRoot("Merino Ridge Beanie", productType: typeAccessories);
+        beanieRoot.RootUrl = "merino-ridge-beanie";
+        beanieRoot.Collections.Add(winterColl);
+        data.AddWarehouseToProductRoot(beanieRoot, warehouse);
+        var beanieVar = data.CreateProduct("Merino Ridge Beanie", beanieRoot, price: 45m, isDefault: true);
+        beanieVar.Sku = "BNI-EXAM-01";
+        data.CreateProductWarehouse(beanieVar, warehouse, stock: 15, trackStock: true);
+
+        await data.SaveChangesAsync();
+
+        var scopeProvider = _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>();
+        using (var scope = scopeProvider.CreateScope())
+        {
+            await scope.ExecuteWithContextAsync(async db =>
+            {
+                db.ProductRootTranslations.Add(new ProductRootTranslation
+                {
+                    ProductRootId = jacketRoot.Id,
+                    Culture = "de-DE",
+                    RootName = "Sturm-Regenjacke",
+                    RootUrl = "sturm-regenjacke",
+                    Description = "<p>Wasserdichte Alpinjacke</p>"
+                });
+                db.ProductReviews.AddRange(
+                    new ProductReview
+                    {
+                        Id = Guid.NewGuid(),
+                        ProductRootId = jacketRoot.Id,
+                        Rating = 5,
+                        AuthorName = "Anna",
+                        AuthorEmail = "anna@example.com",
+                        Title = "Super",
+                        Body = "Top quality",
+                        Status = ReviewStatus.Approved
+                    },
+                    new ProductReview
+                    {
+                        Id = Guid.NewGuid(),
+                        ProductRootId = beanieRoot.Id,
+                        Rating = 3,
+                        AuthorName = "Ben",
+                        AuthorEmail = "ben@example.com",
+                        Title = "Okay",
+                        Body = "Warm enough",
+                        Status = ReviewStatus.Approved
+                    });
+                await db.SaveChangesAsync();
+                return true;
+            });
+            scope.Complete();
+        }
+
+        var multiStore = _fixture.GetService<IMerchelloMultiStoreService>();
+        var storeRes = await multiStore.CreateStoreAsync(new CreateStoreParameters
+        {
+            StoreKey = "de-examine-store",
+            DisplayName = "DE Examine Store"
+        });
+        storeRes.Success.ShouldBeTrue();
+        var deStore = storeRes.ResultObject!;
+        (await multiStore.SetStoreProductsAsync(deStore.Id, true, [jacketRoot.Id])).Success.ShouldBeTrue();
+
+        // Wire AddMerchelloSearch() to populate FieldOptions via ExamineSearchProviderRegistrationHelper
+        const string indexAlias = "Merchello_RealExamine_Test";
+        var services = new ServiceCollection();
+        var config = new ConfigurationBuilder().Build();
+        var builderMock = new Mock<IUmbracoBuilder>();
+        builderMock.SetupGet(b => b.Services).Returns(services);
+        builderMock.SetupGet(b => b.Config).Returns(config);
+        builderMock.Object.AddMerchelloSearch(opts => opts.IndexAlias = indexAlias);
+
+        using var sp = services.BuildServiceProvider();
+        var fieldOptions = sp.GetRequiredService<IOptions<FieldOptions>>();
+
+        // Configure a REAL Examine LuceneIndex using Umbraco.Cms.Search.Provider.Examine's ConfigureIndexOptions
+        var configureType = typeof(FieldOptions).Assembly
+            .GetType("Umbraco.Cms.Search.Provider.Examine.Configuration.ConfigureIndexOptions", throwOnError: true)!;
+        var configureInstance = (IConfigureNamedOptions<LuceneDirectoryIndexOptions>)Activator.CreateInstance(
+            configureType,
+            fieldOptions,
+            Options.Create(new IndexCreatorSettings()))!;
+
+        var luceneOpts = new LuceneDirectoryIndexOptions();
+        configureInstance.Configure(indexAlias, luceneOpts);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"merchello-examine-test-{Guid.NewGuid():N}");
+        System.IO.Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            using var luceneDir = FSDirectory.Open(new DirectoryInfo(tempDir));
+            luceneOpts.DirectoryFactory = new GenericDirectoryFactory(_ => luceneDir);
+
+            var optionsMonitorMock = new Mock<IOptionsMonitor<LuceneDirectoryIndexOptions>>();
+            optionsMonitorMock.Setup(m => m.Get(indexAlias)).Returns(luceneOpts);
+            optionsMonitorMock.SetupGet(m => m.CurrentValue).Returns(luceneOpts);
+
+            using var luceneIndex = new SynchronousLuceneIndex(
+                NullLoggerFactory.Instance,
+                indexAlias,
+                optionsMonitorMock.Object);
+
+            var examineManagerMock = new Mock<IExamineManager>();
+            IIndex? outIndex = luceneIndex;
+            examineManagerMock.Setup(m => m.TryGetIndex(indexAlias, out outIndex)).Returns(true);
+            examineManagerMock.SetupGet(m => m.Indexes).Returns([luceneIndex]);
+
+            var activeIndexManagerMock = new Mock<IActiveIndexManager>();
+            activeIndexManagerMock.Setup(m => m.ResolveActiveIndexName(indexAlias)).Returns(indexAlias);
+            activeIndexManagerMock.Setup(m => m.ResolveShadowIndexName(indexAlias)).Returns(indexAlias);
+            activeIndexManagerMock.Setup(m => m.IsRebuilding(indexAlias)).Returns(false);
+
+            var realIndexer = new Indexer(examineManagerMock.Object, fieldOptions, activeIndexManagerMock.Object);
+            var realSearcher = new Searcher(
+                examineManagerMock.Object,
+                Options.Create(new SearcherOptions()),
+                activeIndexManagerMock.Object);
+
+            var indexerResolverMock = new Mock<IIndexerResolver>();
+            indexerResolverMock.Setup(r => r.GetIndexer(indexAlias)).Returns(realIndexer);
+            var searcherResolverMock = new Mock<ISearcherResolver>();
+            searcherResolverMock.Setup(r => r.GetSearcher(indexAlias)).Returns(realSearcher);
+
+            var provider = new UmbracoSearchProvider(
+                scopeProvider,
+                NullLogger<UmbracoSearchProvider>.Instance,
+                indexerResolver: indexerResolverMock.Object,
+                searcherResolver: searcherResolverMock.Object,
+                multiStoreService: multiStore,
+                options: Options.Create(new MerchelloSearchOptions { IndexAlias = indexAlias }));
+
+            await provider.RebuildIndexAsync();
+
+            // 1. German search on translated product returns TotalCount == 1 (NO 2x duplicate!) with localized Name & RootUrl + facet count 1
+            var deResult = await provider.SearchAsync(new SearchQuery
+            {
+                Query = "Sturm-Regenjacke",
+                Culture = "de-DE",
+                IncludeFacets = true
+            });
+            deResult.TotalCount.ShouldBe(1);
+            deResult.Hits.Count.ShouldBe(1);
+            deResult.Hits[0].ProductRootId.ShouldBe(jacketRoot.Id);
+            deResult.Hits[0].Name.ShouldBe("Sturm-Regenjacke");
+            deResult.Hits[0].RootUrl.ShouldBe("sturm-regenjacke");
+            deResult.Facets.Single(f => f.Key == "productType").Values.Single().Count.ShouldBe(1);
+            deResult.Facets.Single(f => f.Key == "collection").Values.Single().Count.ShouldBe(1);
+
+            // 2. Multi-store catalog restriction via StoreIds keyword filter isolates DE Store cleanly
+            var storeResult = await provider.SearchAsync(new SearchQuery
+            {
+                StoreId = deStore.Id,
+                IncludeFacets = true
+            });
+            storeResult.TotalCount.ShouldBe(1);
+            storeResult.Hits.Single().ProductRootId.ShouldBe(jacketRoot.Id);
+
+            // 3. Decimal range filter & numeric sorting work natively in Examine
+            var rangeResult = await provider.SearchAsync(new SearchQuery
+            {
+                MinPrice = 100m,
+                MaxPrice = 200m
+            });
+            rangeResult.TotalCount.ShouldBe(1);
+            rangeResult.Hits.Single().ProductRootId.ShouldBe(jacketRoot.Id);
+
+            var priceAsc = await provider.SearchAsync(new SearchQuery { SortBy = SearchSortOptions.PriceAsc });
+            priceAsc.Hits.Select(h => h.ProductRootId).ShouldBe([beanieRoot.Id, jacketRoot.Id]);
+
+            var ratingSort = await provider.SearchAsync(new SearchQuery { SortBy = SearchSortOptions.Rating });
+            ratingSort.Hits.Select(h => h.ProductRootId).ShouldBe([jacketRoot.Id, beanieRoot.Id]);
+
+            // 4. SuggestAsync returns localized German name
+            var suggestions = await provider.SuggestAsync("Sturm", maxResults: 5, culture: "de-DE");
+            suggestions.ShouldContain("Sturm-Regenjacke");
+
+            // 5. GetStatsAsync reports healthy index with 2 documents and populated rebuild timestamp
+            var stats = await provider.GetStatsAsync();
+            stats.IsHealthy.ShouldBeTrue();
+            stats.IndexedDocumentCount.ShouldBe(2);
+            stats.LastRebuiltUtc.ShouldNotBeNull();
+        }
+        finally
+        {
+            try
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                {
+                    System.IO.Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup lock contention on Windows
+            }
+        }
+    }
+
+    private sealed class SynchronousLuceneIndex : LuceneIndex
+    {
+        public SynchronousLuceneIndex(
+            Microsoft.Extensions.Logging.ILoggerFactory loggerFactory,
+            string name,
+            IOptionsMonitor<LuceneDirectoryIndexOptions> indexOptions)
+            : base(loggerFactory, name, indexOptions)
+        {
+            RunAsync = false;
+        }
     }
 }

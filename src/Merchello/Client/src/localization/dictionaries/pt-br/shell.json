@@ -64,7 +64,9 @@
     "searchEntityOrder": "Pedido",
     "searchEntityCustomer": "Cliente",
     "searchEntityDiscount": "Desconto",
-    "searchEntityDraftOrder": "Rascunho de pedido"
+    "searchEntityDraftOrder": "Rascunho de pedido",
+    "searchFailedHeadline": "Falha na busca",
+    "searchFailedMessage": "Não é possível pesquisar no Merchello no momento."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Falha ao carregar a visão geral da loja.",

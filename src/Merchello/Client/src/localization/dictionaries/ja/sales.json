@@ -914,7 +914,27 @@
     "confirmPickupHeading": "店舗での受取を確認",
     "collectedByPlaceholder": "お客様または受取人の氏名（任意）",
     "localPickupHeading": "クリック＆コレクト（店舗受取）",
-    "markAsReadyForPickupImmediately": "すぐに受取準備完了にする（お客様へ通知）"
+    "markAsReadyForPickupImmediately": "すぐに受取準備完了にする（お客様へ通知）",
+    "activeFiltersRegion": "適用中のフィルター",
+    "allPickupItemsAssigned": "すべての商品が受取に割り当てられました",
+    "allPickupItemsAssignedDescription": "すべての商品が店舗受取に向けて準備中です。フルフィルメントを完了するには、受取ステータスを「準備完了」または「受取済み」にしてください。",
+    "allPickupItemsFulfilledDescription": "この注文のすべての商品は、受取に向けて準備済みまたは受取済みです。",
+    "bulkFailuresHeadline": "%0%: %1% 件の注文を更新できませんでした",
+    "itemsForPickupHeading": "受取対象商品",
+    "itemsToPrepareCount": "準備対象 %0% 点",
+    "markReadyForPickupConfirm": "この注文が梱包され、店舗で引き渡し可能になったことを確認しますか？注文の受取準備が整ったことが顧客に通知されます。",
+    "markReadyForPickupHeadline": "受取準備完了にする",
+    "minShippedQuantityHelper": "最小 %0%（出荷済み）",
+    "noPickupsCreatePrompt": "商品を梱包し、受取準備が完了したら顧客に通知するために、受取を準備してください。",
+    "noPickupsPreparedYet": "まだ準備された受取はありません",
+    "order": "注文",
+    "orderLockedItemTooltip": "この注文はすでに出荷完了しておりロックされています",
+    "pickedUpBy": "受取者: %0%",
+    "pickupLocationHeading": "受取場所",
+    "preparePickup": "受取を準備",
+    "preparePickupCountPlural": "%0% 件の受取を準備 (%1%)",
+    "preparePickupCountSingular": "%0% 件の受取を準備 (%1%)",
+    "shippedDiscountLockedTooltip": "出荷済みの商品が含まれる場合、割引は変更できません"
   },
   "merchelloDraftOrders": {
     "headline": "下書き注文・見積書",
@@ -1014,7 +1034,8 @@
     "lineTotal": "行合計",
     "estimatedSubtotal": "概算小計（税抜）",
     "taxCalculatedOnSaveHint": "最終的な税額と合計は保存時に計算されます。",
-    "viewConvertedOrder": "変換済み注文を表示"
+    "viewConvertedOrder": "変換済み注文を表示",
+    "draftOrder": "下書き注文"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "毎日",
@@ -1095,7 +1116,8 @@
     "trialEnds": "トライアル終了",
     "cancelReasonLabel": "解約理由（任意）",
     "cancelReasonPlaceholder": "任意の解約理由...",
-    "estArr": "推定 ARR"
+    "estArr": "推定 ARR",
+    "subscription": "定期購入"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "警告付きで%0%件の請求書を支払済みにしました",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "倉庫を読み込めませんでした。",
     "unnamedWarehouse": "無名の倉庫",
     "notRestockableDamaged": "再入庫不可（破損/不良）",
-    "notRestockableUnshipped": "未発送"
+    "notRestockableUnshipped": "未発送",
+    "return": "返品"
   }
 }

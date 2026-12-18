@@ -471,6 +471,22 @@ public class ShipmentService(
 
                 await db.SaveChangesAsync(cancellationToken);
 
+                // Populate Warehouse snapshot after commit so email/notification handlers can render
+                // {{shipment.warehouse.name}}, PickupInstructions, and PickupOperatingHours.
+                var resolvedWarehouseId = candidateShipment.WarehouseId != Guid.Empty
+                    ? candidateShipment.WarehouseId
+                    : order.WarehouseId;
+                if (resolvedWarehouseId != Guid.Empty && candidateShipment.Warehouse == null)
+                {
+                    var loadedWarehouse = await db.Warehouses
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(w => w.Id == resolvedWarehouseId, cancellationToken);
+                    if (loadedWarehouse != null)
+                    {
+                        candidateShipment.Warehouse = loadedWarehouse;
+                    }
+                }
+
                 result.ResultObject = candidateShipment;
                 createdShipment = candidateShipment;
                 invoiceForNotification = order.Invoice;
@@ -701,6 +717,21 @@ public class ShipmentService(
                     return false;
                 }
 
+                if (candidateShipment.ShipmentType == ShipmentType.LocalPickup &&
+                    (parameters.Carrier != null ||
+                     parameters.TrackingNumber != null ||
+                     parameters.TrackingUrl != null ||
+                     parameters.ActualDeliveryDate.HasValue ||
+                     parameters.ClearActualDeliveryDate))
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Parcel carrier, tracking, and delivery date fields cannot be updated on a local pickup shipment",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
+                }
+
                 if (parameters.ActualDeliveryDate.HasValue && candidateShipment.Status == ShipmentStatus.Preparing)
                 {
                     result.Messages.Add(new ResultMessage
@@ -767,6 +798,21 @@ public class ShipmentService(
                     result.Messages.Add(new ResultMessage
                     {
                         Message = "Cannot update a cancelled shipment",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return false;
+                }
+
+                if (shipment.ShipmentType == ShipmentType.LocalPickup &&
+                    (parameters.Carrier != null ||
+                     parameters.TrackingNumber != null ||
+                     parameters.TrackingUrl != null ||
+                     parameters.ActualDeliveryDate.HasValue ||
+                     parameters.ClearActualDeliveryDate))
+                {
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "Parcel carrier, tracking, and delivery date fields cannot be updated on a local pickup shipment",
                         ResultMessageType = ResultMessageType.Error
                     });
                     return false;
@@ -914,6 +960,7 @@ public class ShipmentService(
                 candidateShipment = await db.Shipments
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
+                    .Include(s => s.Warehouse)
                     .Include(s => s.Order)
                         .ThenInclude(o => o!.Invoice)
                     .AsSplitQuery()
@@ -1004,6 +1051,7 @@ public class ShipmentService(
             {
                 var shipment = await db.Shipments
                     .ApplyStoreScope(storeContext, s => s.Order != null ? s.Order.StoreId : null)
+                    .Include(s => s.Warehouse)
                     .Include(s => s.Order)
                         .ThenInclude(o => o!.Shipments)
                     .Include(s => s.Order)

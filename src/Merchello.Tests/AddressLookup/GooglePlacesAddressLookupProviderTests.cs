@@ -250,10 +250,13 @@ public class GooglePlacesAddressLookupProviderTests
 
     [Theory]
     [InlineData("../etc/passwd")]
+    [InlineData(".")]
+    [InlineData("..")]
     [InlineData("places/abc")]
     [InlineData("abc\\def")]
     [InlineData("abc?key=leak")]
     [InlineData("abc#frag")]
+    [InlineData("abc def")]
     public async Task GetAddressAsync_RejectsPathTraversalAndMalformedPlaceIds(string maliciousPlaceId)
     {
         var httpCalled = false;
@@ -345,6 +348,89 @@ public class GooglePlacesAddressLookupProviderTests
         valOk.Details["Language"].ShouldBe("fr");
 
         loggedMessages.ShouldAllBe(m => !m.Contains(TestApiKey, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AllowedCountries_EnforcedOnAutocompleteAndResolve_AndUkPrefersPostalTownOverLocality()
+    {
+        var httpCalls = 0;
+        var usAddressJson = """
+            {
+              "id": "ChIJUSOnly",
+              "formattedAddress": "1 Infinite Loop, Cupertino, CA 95014, USA",
+              "types": ["street_address"],
+              "addressComponents": [
+                { "longText": "1", "shortText": "1", "types": ["street_number"] },
+                { "longText": "Infinite Loop", "shortText": "Infinite Loop", "types": ["route"] },
+                { "longText": "Cupertino", "shortText": "Cupertino", "types": ["locality"] },
+                { "longText": "California", "shortText": "CA", "types": ["administrative_area_level_1"] },
+                { "longText": "95014", "shortText": "95014", "types": ["postal_code"] },
+                { "longText": "United States", "shortText": "US", "types": ["country"] }
+              ]
+            }
+            """;
+
+        var gbOnlyProvider = await CreateConfiguredProviderAsync(
+            new Dictionary<string, string>
+            {
+                ["apiKey"] = TestApiKey,
+                ["allowedCountries"] = "GB"
+            },
+            (_, _) =>
+            {
+                httpCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(usAddressJson, Encoding.UTF8, "application/json")
+                });
+            });
+
+        // Autocomplete for disallowed country short-circuits without calling Google
+        var suggestDisallowed = await gbOnlyProvider.GetSuggestionsAsync(new AddressLookupSuggestionsRequest
+        {
+            Query = "1 Infinite Loop",
+            CountryCode = "US"
+        });
+        suggestDisallowed.Success.ShouldBeTrue();
+        suggestDisallowed.Suggestions.ShouldBeEmpty();
+        httpCalls.ShouldBe(0);
+
+        // Resolving a US placeId on a GB-only provider rejects the resolved address
+        var resolveDisallowed = await gbOnlyProvider.GetAddressAsync(new AddressLookupResolveRequest
+        {
+            Id = "ChIJUSOnly"
+        });
+        resolveDisallowed.Success.ShouldBeFalse();
+        httpCalls.ShouldBe(1);
+
+        // UK rural address with both locality (village) and postal_town (post town): TownCity = postal_town, AddressTwo = village
+        var ukRuralJson = """
+            {
+              "id": "ChIJUKRural",
+              "formattedAddress": "5 Church Lane, Cumnor, Oxford OX2 9QF, UK",
+              "types": ["street_address"],
+              "addressComponents": [
+                { "longText": "5", "shortText": "5", "types": ["street_number"] },
+                { "longText": "Church Lane", "shortText": "Church Ln", "types": ["route"] },
+                { "longText": "Cumnor", "shortText": "Cumnor", "types": ["locality"] },
+                { "longText": "Oxford", "shortText": "Oxford", "types": ["postal_town"] },
+                { "longText": "Oxfordshire", "shortText": "Oxfordshire", "types": ["administrative_area_level_2"] },
+                { "longText": "OX2 9QF", "shortText": "OX2 9QF", "types": ["postal_code"] },
+                { "longText": "United Kingdom", "shortText": "GB", "types": ["country"] }
+              ]
+            }
+            """;
+        var ukProvider = await CreateConfiguredProviderAsync(
+            new Dictionary<string, string> { ["apiKey"] = TestApiKey },
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(ukRuralJson, Encoding.UTF8, "application/json")
+            }));
+
+        var ruralRes = await ukProvider.GetAddressAsync(new AddressLookupResolveRequest { Id = "ChIJUKRural" });
+        ruralRes.Success.ShouldBeTrue();
+        ruralRes.Address!.TownCity.ShouldBe("Oxford");
+        ruralRes.Address.AddressTwo.ShouldBe("Cumnor");
     }
 
     private static async Task<GooglePlacesAddressLookupProvider> CreateConfiguredProviderAsync(

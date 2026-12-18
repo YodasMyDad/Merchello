@@ -62,6 +62,102 @@
         "warning" or "partial" or "awaiting" or "preparing" => "bg-amber-100 text-amber-900 border-amber-200",
         _ => "bg-gray-100 text-gray-800 border-gray-200"
     };
+
+    string LocalizeStatus(string? label, string? css)
+    {
+        var safeLabel = label ?? string.Empty;
+        var key = safeLabel.Trim().ToLowerInvariant() switch
+        {
+            "paid" => "checkout.statusPaid",
+            "unpaid" => "checkout.statusUnpaid",
+            "partially paid" => "checkout.statusPartiallyPaid",
+            "partially refunded" => "checkout.statusPartiallyRefunded",
+            "refunded" => "checkout.statusRefunded",
+            "disputed" => "checkout.statusDisputed",
+            "awaiting payment" => "checkout.statusAwaitingPayment",
+            "cancelled" => "checkout.statusCancelled",
+            "delivered" => "checkout.statusDelivered",
+            "picked up" => "checkout.statusPickedUp",
+            "ready for pickup" => "checkout.statusReadyForPickup",
+            "shipped" => "checkout.statusShipped",
+            "partially shipped" => "checkout.statusPartiallyShipped",
+            "preparing" => "checkout.statusPreparing",
+            "awaiting stock" => "checkout.statusAwaitingStock",
+            "order confirmed" => "checkout.statusConfirmed",
+            "unfulfilled" => "checkout.statusUnfulfilled",
+            _ => null
+        };
+        return key != null ? T(key, safeLabel) : safeLabel;
+    }
+
+    List<string> FormatGroupedPickupHours(IReadOnlyList<Merchello.Core.Warehouses.Models.WarehousePickupHoursEntry>? hours)
+    {
+        if (hours == null || hours.Count == 0)
+        {
+            return [];
+        }
+
+        // Order Monday..Sunday (1..6, 0) for natural display
+        var ordered = hours
+            .Where(h => h.IsOpen && !string.IsNullOrWhiteSpace(h.OpenTime) && !string.IsNullOrWhiteSpace(h.CloseTime))
+            .OrderBy(h => h.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)h.DayOfWeek)
+            .ToList();
+
+        if (ordered.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<string>();
+        int idx = 0;
+        while (idx < ordered.Count)
+        {
+            var start = ordered[idx];
+            var rangeText = $"{start.OpenTime}–{start.CloseTime}";
+            int endIdx = idx;
+            while (endIdx + 1 < ordered.Count)
+            {
+                var prevOrder = ordered[endIdx].DayOfWeek == DayOfWeek.Sunday ? 7 : (int)ordered[endIdx].DayOfWeek;
+                var nextOrder = ordered[endIdx + 1].DayOfWeek == DayOfWeek.Sunday ? 7 : (int)ordered[endIdx + 1].DayOfWeek;
+                var nextRange = $"{ordered[endIdx + 1].OpenTime}–{ordered[endIdx + 1].CloseTime}";
+                if (nextOrder == prevOrder + 1 && string.Equals(nextRange, rangeText, StringComparison.Ordinal))
+                {
+                    endIdx++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            var startLabel = formatCulture.DateTimeFormat.GetAbbreviatedDayName(start.DayOfWeek);
+            if (endIdx > idx)
+            {
+                var endLabel = formatCulture.DateTimeFormat.GetAbbreviatedDayName(ordered[endIdx].DayOfWeek);
+                result.Add($"{startLabel}–{endLabel}: {rangeText}");
+            }
+            else
+            {
+                result.Add($"{startLabel}: {rangeText}");
+            }
+
+            idx = endIdx + 1;
+        }
+
+        return result;
+    }
+
+    int ResolveProgressStep(Merchello.Core.Checkout.Dtos.OrderStatusViewDto o)
+    {
+        if (o.IsCancelled) return -1;
+        return o.FulfillmentStatusCssClass switch
+        {
+            "delivered" or "picked-up" => 3,
+            "shipped" or "ready-for-pickup" or "partial" => 2,
+            "preparing" => 1,
+            _ => 0
+        };
+    }
 }
 <!DOCTYPE html>
 <html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
@@ -144,6 +240,11 @@
             @if (Model.IsRateLimited)
             {
                 <div class="max-w-lg mx-auto text-center py-12">
+                    <div class="inline-flex items-center justify-center w-16 h-16 bg-amber-100 rounded-full mb-5">
+                        <svg class="w-8 h-8 text-amber-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M12 3a9 9 0 110 18 9 9 0 010-18z"></path>
+                        </svg>
+                    </div>
                     <h1 class="font-heading text-2xl font-semibold text-gray-900 mb-3">
                         @T("checkout.tooManyRequests", "Too many requests")
                     </h1>
@@ -195,10 +296,10 @@
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                         <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium border @BadgeClass(order.FulfillmentStatusCssClass)">
-                            @order.FulfillmentStatus
+                            @LocalizeStatus(order.FulfillmentStatus, order.FulfillmentStatusCssClass)
                         </span>
                         <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium border @BadgeClass(order.PaymentStatusCssClass)">
-                            @order.PaymentStatus
+                            @LocalizeStatus(order.PaymentStatus, order.PaymentStatusCssClass)
                         </span>
                     </div>
                 </div>
@@ -208,6 +309,50 @@
                     <div class="checkout-notice checkout-notice--error mb-6">
                         <p class="text-sm"><strong>@T("checkout.orderCancelled", "Order Cancelled"):</strong> @order.CancellationReason</p>
                     </div>
+                }
+                else if (!order.IsCancelled)
+                {
+                    var activeStep = ResolveProgressStep(order);
+                    var stepLabels = order.IsLocalPickup
+                        ? new[]
+                        {
+                            T("checkout.statusConfirmed", "Order confirmed"),
+                            T("checkout.statusPreparing", "Preparing"),
+                            T("checkout.statusReadyForPickup", "Ready for pickup"),
+                            T("checkout.statusPickedUp", "Picked up")
+                        }
+                        : new[]
+                        {
+                            T("checkout.statusConfirmed", "Order confirmed"),
+                            T("checkout.statusPreparing", "Preparing"),
+                            T("checkout.statusShipped", "Shipped"),
+                            T("checkout.statusDelivered", "Delivered")
+                        };
+
+                    <nav aria-label="@T("checkout.orderProgressAria", "Order progress")" class="mb-6 rounded-xl border border-gray-200 bg-surface p-5">
+                        <ol class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                            @for (var i = 0; i < stepLabels.Length; i++)
+                            {
+                                var isDone = i <= activeStep;
+                                var isCurrent = i == activeStep;
+                                <li class="flex items-center gap-2.5" aria-current="@(isCurrent ? "step" : null)">
+                                    <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold @(isDone ? "bg-emerald-600 text-white" : "bg-gray-100 text-gray-500 border border-gray-300")">
+                                        @if (isDone)
+                                        {
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path>
+                                            </svg>
+                                        }
+                                        else
+                                        {
+                                            @(i + 1)
+                                        }
+                                    </span>
+                                    <span class="text-xs sm:text-sm @(isDone ? "font-semibold text-gray-900" : "text-gray-500")">@stepLabels[i]</span>
+                                </li>
+                            }
+                        </ol>
+                    </nav>
                 }
 
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -225,10 +370,11 @@
                             {
                                 @foreach (var method in order.DeliveryMethods)
                                 {
+                                    var methodHours = FormatGroupedPickupHours(method.PickupOperatingHours);
                                     <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-3 last:mb-0">
                                         <div class="flex items-center justify-between gap-2 mb-1">
                                             <span class="text-sm font-semibold text-gray-900">@method.ShippingMethodName</span>
-                                            <span class="text-xs font-medium text-gray-600">@order.FulfillmentStatus</span>
+                                            <span class="text-xs font-medium text-gray-600">@LocalizeStatus(order.FulfillmentStatus, order.FulfillmentStatusCssClass)</span>
                                         </div>
                                         @if (method.IsLocalPickup)
                                         {
@@ -243,6 +389,13 @@
                                             @if (!string.IsNullOrWhiteSpace(method.PickupInstructions))
                                             {
                                                 <p class="text-xs text-gray-600 mt-2">@method.PickupInstructions</p>
+                                            }
+                                            @if (methodHours.Count > 0)
+                                            {
+                                                <p class="text-xs text-gray-600 mt-2">
+                                                    <span class="font-medium text-gray-800">@T("checkout.pickupHoursLabel", "Hours"):</span>
+                                                    @string.Join(" · ", methodHours)
+                                                </p>
                                             }
                                             <p class="text-xs text-gray-500 mt-2">
                                                 @T("checkout.pickupWaitForEmail", "We'll send you an email as soon as your order is ready for pickup.")
@@ -262,11 +415,12 @@
                                 <div class="space-y-4">
                                     @foreach (var shipment in order.Shipments)
                                     {
+                                        var shipmentHours = FormatGroupedPickupHours(shipment.PickupOperatingHours);
                                         <div class="rounded-lg border border-gray-200 p-4">
                                             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                                                 <div class="flex items-center gap-2">
                                                     <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border @BadgeClass(shipment.StatusCssClass)">
-                                                        @shipment.StatusLabel
+                                                        @LocalizeStatus(shipment.StatusLabel, shipment.StatusCssClass)
                                                     </span>
                                                     @if (shipment.IsLocalPickup && !string.IsNullOrWhiteSpace(shipment.PickupWarehouseName))
                                                     {
@@ -313,15 +467,29 @@
                                                 {
                                                     <p class="text-xs text-gray-600 mt-1.5">@shipment.PickupInstructions</p>
                                                 }
+                                                @if (shipmentHours.Count > 0)
+                                                {
+                                                    <p class="text-xs text-gray-600 mt-1.5">
+                                                        <span class="font-medium text-gray-800">@T("checkout.pickupHoursLabel", "Hours"):</span>
+                                                        @string.Join(" · ", shipmentHours)
+                                                    </p>
+                                                }
                                             }
                                             else if (!string.IsNullOrWhiteSpace(shipment.TrackingNumber) || !string.IsNullOrWhiteSpace(shipment.TrackingUrl))
                                             {
                                                 <div class="mt-2 flex flex-wrap items-center gap-3 text-sm">
                                                     @if (!string.IsNullOrWhiteSpace(shipment.TrackingNumber))
                                                     {
-                                                        <span class="text-gray-700">
+                                                        <span class="inline-flex items-center gap-1.5 text-gray-700">
                                                             @T("checkout.trackingNumberLabel", "Tracking #"):
                                                             <strong class="font-mono">@shipment.TrackingNumber</strong>
+                                                            <button type="button"
+                                                                    class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 transition-colors"
+                                                                    data-copy-tracking="@shipment.TrackingNumber"
+                                                                    data-copied-label="@T("checkout.copied", "Copied")"
+                                                                    aria-label="@T("checkout.copyTrackingNumber", "Copy tracking number")">
+                                                                @T("checkout.copy", "Copy")
+                                                            </button>
                                                         </span>
                                                     }
                                                     @if (!string.IsNullOrWhiteSpace(shipment.TrackingUrl))
@@ -329,8 +497,11 @@
                                                         <a href="@shipment.TrackingUrl"
                                                            target="_blank"
                                                            rel="noopener noreferrer"
-                                                           class="text-accent font-medium hover:underline">
-                                                            @T("checkout.trackPackage", "Track package") &rarr;
+                                                           class="inline-flex items-center gap-1 text-accent font-medium hover:underline">
+                                                            @T("checkout.trackPackage", "Track package")
+                                                            <svg class="w-4 h-4 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+                                                            </svg>
                                                         </a>
                                                     }
                                                 </div>
@@ -367,36 +538,68 @@
                                     }
                                 </div>
                                 <div>
-                                    @if (!order.IsLocalPickup && !string.IsNullOrWhiteSpace(order.ShippingAddress.AddressOne))
+                                    @if (!order.IsLocalPickup && (!string.IsNullOrWhiteSpace(order.ShippingAddress.TownCity) || !string.IsNullOrWhiteSpace(order.ShippingAddress.Country)))
                                     {
-                                        <h3 class="font-medium text-gray-900 mb-1">@T("checkout.shippingAddress", "Shipping address")</h3>
+                                        <h3 class="font-medium text-gray-900 mb-1">@T("checkout.shippingDestination", "Shipping destination")</h3>
                                         <p class="text-gray-600 leading-relaxed">
-                                            @order.ShippingAddress.Name<br />
-                                            @order.ShippingAddress.AddressOne<br />
-                                            @if (!string.IsNullOrWhiteSpace(order.ShippingAddress.AddressTwo))
+                                            @if (!string.IsNullOrWhiteSpace(order.ShippingAddress.Name))
                                             {
-                                                @order.ShippingAddress.AddressTwo<br />
+                                                @order.ShippingAddress.Name<br />
                                             }
-                                            @order.ShippingAddress.TownCity @order.ShippingAddress.PostalCode<br />
-                                            @order.ShippingAddress.Country
+                                            @string.Join(", ", new[] { order.ShippingAddress.TownCity, order.ShippingAddress.CountyState }.Where(v => !string.IsNullOrWhiteSpace(v)))
+                                            @if (!string.IsNullOrWhiteSpace(order.ShippingAddress.Country))
+                                            {
+                                                <br />@order.ShippingAddress.Country
+                                            }
                                         </p>
                                     }
-                                    @if (!string.IsNullOrWhiteSpace(order.BillingAddress.AddressOne))
+                                    @if (!string.IsNullOrWhiteSpace(order.BillingAddress.TownCity) || !string.IsNullOrWhiteSpace(order.BillingAddress.Country))
                                     {
-                                        <h3 class="font-medium text-gray-900 @(order.IsLocalPickup ? "" : "mt-4 ")mb-1">@T("checkout.billingAddress", "Billing address")</h3>
+                                        <h3 class="font-medium text-gray-900 @(order.IsLocalPickup ? "" : "mt-4 ")mb-1">@T("checkout.billingDetails", "Billing details")</h3>
                                         <p class="text-gray-600 leading-relaxed">
-                                            @order.BillingAddress.Name<br />
-                                            @order.BillingAddress.AddressOne<br />
-                                            @if (!string.IsNullOrWhiteSpace(order.BillingAddress.AddressTwo))
+                                            @if (!string.IsNullOrWhiteSpace(order.BillingAddress.Name))
                                             {
-                                                @order.BillingAddress.AddressTwo<br />
+                                                @order.BillingAddress.Name<br />
                                             }
-                                            @order.BillingAddress.TownCity @order.BillingAddress.PostalCode<br />
-                                            @order.BillingAddress.Country
+                                            @string.Join(", ", new[] { order.BillingAddress.TownCity, order.BillingAddress.CountyState }.Where(v => !string.IsNullOrWhiteSpace(v)))
+                                            @if (!string.IsNullOrWhiteSpace(order.BillingAddress.Country))
+                                            {
+                                                <br />@order.BillingAddress.Country
+                                            }
                                         </p>
                                     }
                                 </div>
                             </div>
+
+                            @if (order.IsGift || !string.IsNullOrWhiteSpace(order.CustomerNote) || (!order.IsLocalPickup && !string.IsNullOrWhiteSpace(order.DeliveryInstructions)))
+                            {
+                                <div class="mt-5 pt-4 border-t border-gray-100 space-y-2.5 text-sm">
+                                    @if (order.IsGift)
+                                    {
+                                        <div>
+                                            <h3 class="font-medium text-gray-900">@T("checkout.giftOrder", "Gift order")</h3>
+                                            @if (!string.IsNullOrWhiteSpace(order.GiftMessage))
+                                            {
+                                                <p class="text-gray-600 mt-0.5">@order.GiftMessage</p>
+                                            }
+                                        </div>
+                                    }
+                                    @if (!order.IsLocalPickup && !string.IsNullOrWhiteSpace(order.DeliveryInstructions))
+                                    {
+                                        <div>
+                                            <h3 class="font-medium text-gray-900">@T("checkout.deliveryInstructions", "Delivery instructions")</h3>
+                                            <p class="text-gray-600 mt-0.5">@order.DeliveryInstructions</p>
+                                        </div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(order.CustomerNote))
+                                    {
+                                        <div>
+                                            <h3 class="font-medium text-gray-900">@T("checkout.orderNote", "Order note")</h3>
+                                            <p class="text-gray-600 mt-0.5">@order.CustomerNote</p>
+                                        </div>
+                                    }
+                                </div>
+                            }
 
                             @if (order.HasDigitalProducts)
                             {
@@ -416,16 +619,30 @@
                             <ul class="divide-y divide-gray-200 mb-4">
                                 @foreach (var item in order.LineItems)
                                 {
-                                    <li class="py-3 flex items-start justify-between gap-3 text-sm">
-                                        <div class="min-w-0">
-                                            <p class="font-medium text-gray-900">@item.Name</p>
-                                            <p class="text-xs text-gray-500">
-                                                @Tf("checkout.qtyLabel", "Qty: {0}", item.Quantity.ToString(CultureInfo.InvariantCulture))
+                                    <li class="py-3 flex items-center justify-between gap-3 text-sm">
+                                        <div class="flex items-center gap-3 min-w-0">
+                                            <div class="relative h-12 w-12 shrink-0 rounded-lg border border-gray-200 bg-surface overflow-hidden flex items-center justify-center">
+                                                @if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+                                                {
+                                                    <img src="@item.ImageUrl" alt="@item.Name" class="h-full w-full object-cover" loading="lazy" />
+                                                }
+                                                else
+                                                {
+                                                    <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>
+                                                    </svg>
+                                                }
+                                                <span class="absolute -top-1.5 -end-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-gray-800 px-1 text-[11px] font-semibold text-white">
+                                                    @item.Quantity.ToString(CultureInfo.InvariantCulture)
+                                                </span>
+                                            </div>
+                                            <div class="min-w-0">
+                                                <p class="font-medium text-gray-900 truncate">@item.Name</p>
                                                 @if (!string.IsNullOrWhiteSpace(item.Sku))
                                                 {
-                                                    <text> &middot; @item.Sku</text>
+                                                    <p class="text-xs text-gray-500">@item.Sku</p>
                                                 }
-                                            </p>
+                                            </div>
                                         </div>
                                         <span class="font-medium text-gray-900 whitespace-nowrap">@item.FormattedDisplayLineTotal</span>
                                     </li>
@@ -446,7 +663,7 @@
                                 }
                                 <div class="flex justify-between text-gray-600">
                                     <dt>@(order.IsLocalPickup ? T("checkout.localPickup", "Local pickup") : T("checkout.shipping", "Shipping"))</dt>
-                                    <dd class="font-medium text-gray-900">@order.FormattedShipping</dd>
+                                    <dd class="font-medium text-gray-900">@(order.Shipping <= 0m ? T("checkout.free", "FREE") : order.FormattedShipping)</dd>
                                 </div>
                                 @if (order.PaymentFee > 0m)
                                 {
@@ -455,14 +672,23 @@
                                         <dd class="font-medium text-gray-900">@order.FormattedPaymentFee</dd>
                                     </div>
                                 }
-                                <div class="flex justify-between text-gray-600">
-                                    <dt>@T("checkout.tax", "Tax")</dt>
-                                    <dd class="font-medium text-gray-900">@order.FormattedTax</dd>
-                                </div>
+                                @if (!order.PricesIncludeTax)
+                                {
+                                    <div class="flex justify-between text-gray-600">
+                                        <dt>@T("checkout.tax", "Tax")</dt>
+                                        <dd class="font-medium text-gray-900">@order.FormattedTax</dd>
+                                    </div>
+                                }
                                 <div class="flex justify-between border-t border-gray-200 pt-3 text-base font-semibold text-gray-900">
                                     <dt>@T("checkout.total", "Total")</dt>
                                     <dd>@order.FormattedTotal</dd>
                                 </div>
+                                @if (order.PricesIncludeTax && order.Tax > 0m)
+                                {
+                                    <p class="text-xs text-gray-500 text-end">
+                                        @Tf("checkout.includingTaxAmount", "Including {0} in tax", order.FormattedTax)
+                                    </p>
+                                }
                             </dl>
                         </div>
                     </aside>
@@ -472,12 +698,62 @@
     </main>
 
     <footer class="checkout-footer border-t">
-        <div class="max-w-5xl mx-auto px-4 lg:px-8 py-6 text-center text-xs opacity-80">
+        <div class="max-w-5xl mx-auto px-4 lg:px-8 py-6 text-center text-xs opacity-80 space-y-2">
+            @{
+                var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
+                var safeTermsHref = CheckoutCssHelper.SanitizePolicyUrl(store.TermsUrl);
+                var safePrivacyHref = CheckoutCssHelper.SanitizePolicyUrl(store.PrivacyUrl);
+                var refundPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                    string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+                        ? $"{checkoutBaseTrimmed}/refund-policy"
+                        : store.RefundPolicyUrl);
+                var shippingPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                    string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+                        ? $"{checkoutBaseTrimmed}/shipping-policy"
+                        : store.ShippingPolicyUrl);
+            }
+            @if (!string.IsNullOrEmpty(safeTermsHref) || !string.IsNullOrEmpty(safePrivacyHref) || !string.IsNullOrEmpty(refundPolicyHref) || !string.IsNullOrEmpty(shippingPolicyHref))
+            {
+                <div class="flex flex-wrap items-center justify-center gap-4">
+                    @if (!string.IsNullOrEmpty(safeTermsHref))
+                    {
+                        <a href="@safeTermsHref" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(safePrivacyHref))
+                    {
+                        <a href="@safePrivacyHref" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(refundPolicyHref))
+                    {
+                        <a href="@refundPolicyHref" class="hover:underline">@T("checkout.refundPolicy", "Refund Policy")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(shippingPolicyHref))
+                    {
+                        <a href="@shippingPolicyHref" class="hover:underline">@T("checkout.shippingPolicy", "Shipping Policy")</a>
+                    }
+                </div>
+            }
             @if (!string.IsNullOrEmpty(store.Name))
             {
                 <p>&copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")</p>
             }
         </div>
     </footer>
+    <script>
+        (function () {
+            document.addEventListener("click", function (event) {
+                var btn = event.target && event.target.closest ? event.target.closest("[data-copy-tracking]") : null;
+                if (!btn || !navigator.clipboard) return;
+                var value = btn.getAttribute("data-copy-tracking");
+                if (!value) return;
+                var originalText = btn.textContent;
+                var copiedLabel = btn.getAttribute("data-copied-label") || "Copied";
+                navigator.clipboard.writeText(value).then(function () {
+                    btn.textContent = copiedLabel;
+                    window.setTimeout(function () { btn.textContent = originalText; }, 1800);
+                }).catch(function () {});
+            });
+        })();
+    </script>
 </body>
 </html>

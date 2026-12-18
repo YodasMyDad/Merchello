@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Vis avkrysningsboksen for e-postmarkedsføring i kassen.",
     "showMarketingOptInLabel": "Vis samtykke til markedsføring",
     "showOrderNotesDescription": "Tillat kunder å legge til et notat på ordren i kassen (vises på pakksedler, e-poster og 3PL-data).",
-    "showOrderNotesLabel": "Aktiver ordrenotater"
+    "showOrderNotesLabel": "Aktiver ordrenotater",
+    "checkoutAdvancedHeadline": "Avanserte videresendinger og skript",
+    "checkoutBrandingHeadline": "Merkevarebygging og utseende",
+    "checkoutConsentTermsHeadline": "Markedsføringssamtykke og ordrevilkår",
+    "checkoutCustomerFieldsHeadline": "Gjeste- og kundefelt",
+    "checkoutOrderNotesHeadline": "Ordrenotater og gavealternativer",
+    "previewPolicyPage": "Forhåndsvis side",
+    "privacyPolicyHeadline": "Personvernerklæring",
+    "refundPolicyHeadline": "Retur- og refusjonsvilkår",
+    "shippingPolicyHeadline": "Fraktvilkår",
+    "termsPolicyHeadline": "Vilkår og betingelser"
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

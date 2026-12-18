@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Cadarnhau Casgliad yn y Siop",
     "collectedByPlaceholder": "Enw'r cwsmer neu'r casglwr (dewisol)",
     "localPickupHeading": "Clicio a Chasglu (Casglu Lleol)",
-    "markAsReadyForPickupImmediately": "Marcio'n barod i'w gasglu ar unwaith (yn hysbysu'r cwsmer)"
+    "markAsReadyForPickupImmediately": "Marcio'n barod i'w gasglu ar unwaith (yn hysbysu'r cwsmer)",
+    "activeFiltersRegion": "Hidlau gweithredol",
+    "allPickupItemsAssigned": "Pob eitem wedi'i phennu i gasgliadau",
+    "allPickupItemsAssignedDescription": "Mae pob eitem yn cael ei pharatoi ar gyfer casglu lleol. Nodwch gasgliadau fel rhai parod neu wedi'u casglu i gwblhau'r cyflawniad.",
+    "allPickupItemsFulfilledDescription": "Mae pob eitem yn yr archeb hon wedi'i pharatoi neu ei chasglu.",
+    "bulkFailuresHeadline": "%0%: ni ellid diweddaru %1% archeb",
+    "itemsForPickupHeading": "Eitemau i'w casglu",
+    "itemsToPrepareCount": "%0% i'w paratoi",
+    "markReadyForPickupConfirm": "Cadarnhau bod yr archeb hon wedi'i phacio ac yn barod yn y siop? Caiff y cwsmer wybod bod ei archeb yn barod i'w chasglu.",
+    "markReadyForPickupHeadline": "Nodi'n barod i'w chasglu",
+    "minShippedQuantityHelper": "Lleiafswm %0% (wedi'i anfon)",
+    "noPickupsCreatePrompt": "Paratowch gasgliad i bacio eitemau a hysbysu'r cwsmer pan fydd yn barod i'w gasglu.",
+    "noPickupsPreparedYet": "Dim casgliadau wedi'u paratoi eto",
+    "order": "Archeb",
+    "orderLockedItemTooltip": "Mae'r archeb hon eisoes wedi'i chyflawni ac wedi'i chloi",
+    "pickedUpBy": "Casglwyd gan %0%",
+    "pickupLocationHeading": "Lleoliad casglu",
+    "preparePickup": "Paratoi casgliad",
+    "preparePickupCountPlural": "Paratoi %0% Casgliad (%1%)",
+    "preparePickupCountSingular": "Paratoi %0% Casgliad (%1%)",
+    "shippedDiscountLockedTooltip": "Ni ellir addasu gostyngiadau ar ôl i unedau gael eu hanfon"
   },
   "merchelloDraftOrders": {
     "headline": "Archebion Drafft a Dyfynbrisiau",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Cyfanswm y Llinell",
     "estimatedSubtotal": "Is-gyfanswm amcangyfrifedig (heb dreth)",
     "taxCalculatedOnSaveHint": "Cyfrifir y dreth a'r cyfansymiau terfynol wrth gadw.",
-    "viewConvertedOrder": "Gweld yr archeb wedi'i throsi"
+    "viewConvertedOrder": "Gweld yr archeb wedi'i throsi",
+    "draftOrder": "Archeb drafft"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Yn ddyddiol",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Diwedd y Treial",
     "cancelReasonLabel": "Rheswm canslo (dewisol)",
     "cancelReasonPlaceholder": "Rheswm canslo dewisol...",
-    "estArr": "ARR Amcangyfrifedig"
+    "estArr": "ARR Amcangyfrifedig",
+    "subscription": "Tanysgrifiad"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marcio %0% anfoneb fel un wedi'i thalu gyda rhybuddion",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Methu llwytho warysau.",
     "unnamedWarehouse": "Warws heb enw",
     "notRestockableDamaged": "Dim ail-stocio (Wedi'i ddifrodi/Diffygiol)",
-    "notRestockableUnshipped": "Heb ei anfon"
+    "notRestockableUnshipped": "Heb ei anfon",
+    "return": "Dychweliad"
   }
 }

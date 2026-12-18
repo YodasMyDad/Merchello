@@ -130,4 +130,18 @@ public interface ICustomerSegmentService
     /// </summary>
     Task<List<Guid>> GetAllMatchingCustomerIdsAsync(Guid segmentId, CancellationToken ct = default) =>
         Task.FromResult<List<Guid>>([]);
+
+    /// <summary>
+    /// Evaluates an unsaved automated criteria set once and returns both the requested page of matching customer IDs
+    /// and aggregate statistics over all matching customers.
+    /// </summary>
+    async Task<(PaginatedList<Guid> Page, SegmentStatisticsDto Statistics)> PreviewCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        int page = 1,
+        int pageSize = 50,
+        CancellationToken ct = default)
+    {
+        var stats = await GetStatisticsForCriteriaAsync(criteriaSet, ct);
+        return (new PaginatedList<Guid>([], stats.TotalMembers, Math.Max(1, page), Math.Clamp(pageSize, 1, 200)), stats);
+    }
 }

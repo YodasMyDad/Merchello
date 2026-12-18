@@ -64,7 +64,9 @@
     "searchEntityOrder": "Order",
     "searchEntityCustomer": "Customer",
     "searchEntityDiscount": "Discount",
-    "searchEntityDraftOrder": "Draft Order"
+    "searchEntityDraftOrder": "Draft Order",
+    "searchFailedHeadline": "Search failed",
+    "searchFailedMessage": "Unable to search Merchello right now."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Failed to load store overview.",

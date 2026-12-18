@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "הצג תיבת הסכמה לשיווק בדוא\"ל במהלך התשלום.",
     "showMarketingOptInLabel": "הצג תיבת הסכמה לשיווק",
     "showOrderNotesDescription": "אפשר ללקוחות לצרף הערה להזמנה (מודפסת בתעודות משלוח, אימיילים ונתוני 3PL).",
-    "showOrderNotesLabel": "הפעל הערות להזמנה"
+    "showOrderNotesLabel": "הפעל הערות להזמנה",
+    "checkoutAdvancedHeadline": "הפניות מתקדמות וסקריפטים",
+    "checkoutBrandingHeadline": "מיתוג ונראות",
+    "checkoutConsentTermsHeadline": "הסכמה שיווקית ותנאי הזמנה",
+    "checkoutCustomerFieldsHeadline": "שדות אורח ולקוח",
+    "checkoutOrderNotesHeadline": "הערות להזמנה ואפשרויות מתנה",
+    "previewPolicyPage": "תצוגה מקדימה של הדף",
+    "privacyPolicyHeadline": "מדיניות פרטיות",
+    "refundPolicyHeadline": "מדיניות החזרים",
+    "shippingPolicyHeadline": "מדיניות משלוחים",
+    "termsPolicyHeadline": "תנאים והגבלות"
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

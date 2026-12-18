@@ -11,6 +11,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Email.Handlers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.Notifications.Invoice;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Settings.Models;
@@ -111,12 +112,16 @@ public class Phase15OrderStatusLookupTests : IClassFixture<ServiceTestFixture>
         persistedStore.OrderStatusSigningSecret.ShouldNotBeNullOrWhiteSpace();
         persistedStore.OrderStatusSigningSecret!.Length.ShouldBeGreaterThanOrEqualTo(32);
 
-        // Token resolves full order status view
+        // Token resolves full order status view with masked guest PII (never full street/phone/raw email)
         var view = await dbSecretLookupService.GetOrderStatusByTokenAsync(token);
         view.ShouldNotBeNull();
         view!.InvoiceId.ShouldBe(invoice.Id);
         view.InvoiceNumber.ShouldBe("INV-15001");
-        view.CustomerEmail.ShouldBe("guest@example.com");
+        view.CustomerEmail.ShouldBe("g***@example.com");
+        view.BillingAddress.ShouldNotBeNull();
+        view.BillingAddress!.AddressOne.ShouldBeNull();
+        view.BillingAddress.Phone.ShouldBeNull();
+        view.BillingAddress.Email.ShouldBeNull();
         view.LineItems.Count.ShouldBe(1);
         view.OrderStatusUrl.ShouldNotBeNull();
         view.OrderStatusUrl!.ShouldContain($"/checkout/order-status/{token}");
@@ -290,5 +295,118 @@ public class Phase15OrderStatusLookupTests : IClassFixture<ServiceTestFixture>
         };
         tokenResolver.ResolveTokens("{{orderStatusUrl}}", fallbackModel)
             .ShouldBe("https://shop.example.com/checkout/order-lookup");
+
+        // Reminder, Overdue, and CustomStatus notifications are also enriched with {{orderStatusUrl}}
+        var reminderNotification = new InvoiceReminderNotification(invoice, daysUntilDue: 3);
+        await handler.HandleAsync(reminderNotification, CancellationToken.None);
+        reminderNotification.State.TryGetValue(Constants.NotificationStateKeys.OrderStatusUrl, out var reminderUrl).ShouldBeTrue();
+        (reminderUrl as string)!.ShouldStartWith("https://shop.example.com/checkout/order-status/v1.");
+
+        var overdueNotification = new InvoiceOverdueNotification(invoice, daysOverdue: 7, reminderNumber: 1);
+        await handler.HandleAsync(overdueNotification, CancellationToken.None);
+        overdueNotification.State.TryGetValue(Constants.NotificationStateKeys.OrderStatusUrl, out var overdueUrl).ShouldBeTrue();
+        (overdueUrl as string)!.ShouldStartWith("https://shop.example.com/checkout/order-status/v1.");
+
+        var customStatusNotification = new OrderCustomStatusChangedNotification(order, null, new CustomOrderStatus { Alias = "engraving", Name = "Engraving" });
+        await handler.HandleAsync(customStatusNotification, CancellationToken.None);
+        customStatusNotification.State.TryGetValue(Constants.NotificationStateKeys.OrderStatusUrl, out var customUrl).ShouldBeTrue();
+        (customUrl as string)!.ShouldStartWith("https://shop.example.com/checkout/order-status/v1.");
+    }
+
+    [Fact]
+    public async Task GetOrderStatusByToken_WithNullSecretDoesNotWriteDb_ReturnsHttp404OnInvalidToken_AndBindsStoreId()
+    {
+        // Ensure default store starts with NULL OrderStatusSigningSecret
+        var store = await _fixture.DbContext.MerchelloStores.FirstOrDefaultAsync();
+        if (store == null)
+        {
+            store = new MerchelloStore
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Default Store",
+                StoreKey = "default",
+                IsDefault = true,
+                OrderStatusSigningSecret = null
+            };
+            _fixture.DbContext.MerchelloStores.Add(store);
+        }
+        else
+        {
+            store.OrderStatusSigningSecret = null;
+        }
+
+        var builder = _fixture.CreateDataBuilder();
+        var customer = builder.CreateCustomer(email: "sec@example.com");
+        var warehouse = builder.CreateWarehouse("Sec Hub", "GB");
+        var shipping = builder.CreateShippingOption("Standard", warehouse, fixedCost: 0m);
+        var invoice = builder.CreateInvoice(customerEmail: "sec@example.com", total: 20m, customer: customer);
+        invoice.InvoiceNumber = "INV-15099";
+        invoice.StoreId = store.Id;
+        builder.CreateOrder(invoice, warehouse, shipping, OrderStatus.Processing);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var storeContext = _fixture.GetService<IStoreContext>();
+        var dbSecretLookupService = new OrderStatusLookupService(
+            _fixture.GetService<IEFCoreScopeProvider<MerchelloDbContext>>(),
+            _fixture.GetService<IPaymentService>(),
+            _fixture.GetService<ICurrencyService>(),
+            Options.Create(new MerchelloSettings()),
+            NullLogger<OrderStatusLookupService>.Instance,
+            _fixture.GetService<IMerchelloStoreSettingsService>(),
+            storeContext);
+
+        string validToken;
+        using (storeContext.BeginScope(store.Id, isDefaultStore: true))
+        {
+            // 1. GET with fake token while store secret is NULL MUST NOT create/persist a DB secret
+            var invalidResult = await dbSecretLookupService.GetOrderStatusByTokenAsync($"v1.{invoice.Id:N}.AAAA");
+            invalidResult.ShouldBeNull();
+
+            _fixture.DbContext.ChangeTracker.Clear();
+            (await _fixture.DbContext.MerchelloStores.SingleAsync(s => s.Id == store.Id)).OrderStatusSigningSecret.ShouldBeNull();
+
+            // 2. OrderStatusController.Status returns HTTP 404 when order is not found / token invalid
+            var settingsMock = new Mock<IMerchelloStoreSettingsService>();
+            settingsMock
+                .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new MerchelloStoreRuntimeSettings());
+            var controller = new OrderStatusController(
+                dbSecretLookupService,
+                settingsMock.Object,
+                new AtomicRateLimiter(),
+                NullLogger<OrderStatusController>.Instance,
+                Options.Create(new MerchelloSettings { EnableCheckout = true }))
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            var notFoundView = await controller.Status($"v1.{invoice.Id:N}.AAAA");
+            notFoundView.ShouldBeOfType<ViewResult>();
+            controller.Response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+
+            // 3. Token minted for Store A resolves cleanly under Store A
+            validToken = await dbSecretLookupService.GenerateOrderStatusTokenAsync(invoice);
+            (await dbSecretLookupService.GetOrderStatusByTokenAsync(validToken)).ShouldNotBeNull();
+        }
+
+        // Move invoice to Store B sharing the exact same signing secret -> StoreId binding still rejects token
+        var otherStore = new MerchelloStore
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Other Store",
+            StoreKey = "other",
+            IsDefault = false,
+            OrderStatusSigningSecret = (await _fixture.DbContext.MerchelloStores.AsNoTracking().SingleAsync(s => s.Id == store.Id)).OrderStatusSigningSecret
+        };
+        _fixture.DbContext.MerchelloStores.Add(otherStore);
+        var trackedInvoice = await _fixture.DbContext.Invoices.SingleAsync(i => i.Id == invoice.Id);
+        trackedInvoice.StoreId = otherStore.Id;
+        await _fixture.DbContext.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        using (storeContext.BeginScope(otherStore.Id, isDefaultStore: false))
+        {
+            (await dbSecretLookupService.GetOrderStatusByTokenAsync(validToken)).ShouldBeNull();
+        }
     }
 }

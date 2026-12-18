@@ -22,6 +22,9 @@ public class DatabaseSearchProvider(
 {
     public const string ProviderKey = "database";
     private const int SqlChunkSize = 500;
+    private const int MaxFuzzyFallbackCandidates = 1_500;
+    private const int MaxFuzzyQueryTokens = 6;
+    private const int MaxFuzzyTokenLength = 32;
 
     public override SearchProviderMetadata Metadata { get; } = new(
         Key: ProviderKey,
@@ -57,7 +60,7 @@ public class DatabaseSearchProvider(
 
         var rawTerm = query.Query?.Trim();
         var hasRawQuery = !string.IsNullOrWhiteSpace(rawTerm);
-        var analyzedTokens = SearchTextAnalyzer.AnalyzeQuery(rawTerm);
+        var analyzedTokens = SearchTextAnalyzer.AnalyzeQuery(rawTerm, query.Culture);
 
         // Non-empty query containing only punctuation/unindexable characters must return 0 hits, never the full catalog
         if (hasRawQuery && analyzedTokens.Count == 0)
@@ -122,13 +125,16 @@ public class DatabaseSearchProvider(
 
                     if (matchedTotal == 0)
                     {
-                        if (analyzedTokens.Count > 0 && analyzedTokens.Any(t => t.MaxFuzzyDistance > 0))
+                        if (analyzedTokens.Count > 0 &&
+                            analyzedTokens.Count <= MaxFuzzyQueryTokens &&
+                            analyzedTokens.Any(t => t.MaxFuzzyDistance > 0 && t.Raw.Length <= MaxFuzzyTokenLength))
                         {
-                            // Fuzzy typo fallback over the non-text-filtered candidate pool
+                            // Bounded fuzzy typo fallback over the non-text-filtered candidate pool
                             usedFuzzyFallback = true;
                             allCandidateIds = await baseFilteredQuery
                                 .OrderBy(pr => pr.Id)
                                 .Select(pr => pr.Id)
+                                .Take(MaxFuzzyFallbackCandidates)
                                 .ToListAsync(ct);
 
                             if (allCandidateIds.Count == 0)
@@ -346,7 +352,7 @@ public class DatabaseSearchProvider(
         }
 
         var normalized = prefix.Trim().ToLowerInvariant();
-        var analyzed = SearchTextAnalyzer.AnalyzeQuery(prefix);
+        var analyzed = SearchTextAnalyzer.AnalyzeQuery(prefix, culture);
         var stemmedPrefix = analyzed.Count == 1 && analyzed[0].Stem.Length >= 3 ? analyzed[0].Stem : null;
         var limit = Math.Clamp(maxResults, 1, 20);
         var nowUtc = DateTime.UtcNow;
@@ -361,27 +367,44 @@ public class DatabaseSearchProvider(
                 .Where(pr => !pr.NoIndex &&
                              pr.Status == ProductStatus.Active &&
                              (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                             (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc));
+                             (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc) &&
+                             pr.Products.Any());
 
             if (allowedProductIds != null)
             {
-                var allowedList = allowedProductIds.ToList();
-                baseQuery = baseQuery.Where(pr => allowedList.Contains(pr.Id));
+                if (allowedProductIds.Count <= SqlChunkSize || !storeId.HasValue || storeId.Value == Guid.Empty)
+                {
+                    var allowedList = allowedProductIds.ToList();
+                    baseQuery = baseQuery.Where(pr => allowedList.Contains(pr.Id));
+                }
+                else
+                {
+                    var activeStoreId = storeId.Value;
+                    baseQuery = baseQuery.Where(pr =>
+                        db.MerchelloStoreProducts.Any(sp => sp.StoreId == activeStoreId && sp.ProductRootId == pr.Id));
+                }
             }
 
             var rootMatches = await baseQuery
                 .Where(pr => pr.RootName != null &&
                              (pr.RootName.ToLower().Contains(normalized) ||
                               (stemmedPrefix != null && pr.RootName.ToLower().Contains(stemmedPrefix))))
-                .Select(pr => pr.RootName!)
-                .Distinct()
+                .Select(pr => new { pr.Id, Name = pr.RootName! })
                 .Take(limit * 3)
                 .ToListAsync(ct);
+
+            var displayByRootId = new Dictionary<Guid, string>(rootMatches.Count);
+            foreach (var r in rootMatches)
+            {
+                displayByRootId[r.Id] = r.Name;
+            }
 
             if (!string.IsNullOrWhiteSpace(normalizedCulture))
             {
                 var neutral = neutralCulture!;
                 var neutralPrefix = neutral + "-";
+
+                // 1. Load translations whose localized name directly matches the prefix
                 var trMatches = await db.ProductRootTranslations
                     .AsNoTracking()
                     .Where(t =>
@@ -391,14 +414,57 @@ public class DatabaseSearchProvider(
                         (t.Culture == normalizedCulture ||
                          t.Culture == neutral ||
                          t.Culture.StartsWith(neutralPrefix)))
-                    .Join(baseQuery, t => t.ProductRootId, pr => pr.Id, (t, _) => t.RootName!)
-                    .Distinct()
+                    .Join(baseQuery, t => t.ProductRootId, pr => pr.Id, (t, _) => new { t.ProductRootId, t.Culture, Name = t.RootName! })
                     .Take(limit * 3)
                     .ToListAsync(ct);
-                rootMatches.AddRange(trMatches);
+
+                foreach (var group in trMatches.GroupBy(t => t.ProductRootId))
+                {
+                    var chosen = group.FirstOrDefault(t =>
+                            string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                        ?? group.FirstOrDefault(t =>
+                            string.Equals(t.Culture, neutral, StringComparison.OrdinalIgnoreCase))
+                        ?? group.First();
+                    displayByRootId[group.Key] = chosen.Name;
+                }
+
+                // 2. For roots matched by default English name, prefer their localized name if translated
+                var defaultMatchedRootIds = rootMatches
+                    .Select(r => r.Id)
+                    .Where(id => !trMatches.Any(tm => tm.ProductRootId == id))
+                    .Distinct()
+                    .ToList();
+
+                if (defaultMatchedRootIds.Count > 0)
+                {
+                    var localizedOverrides = await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t =>
+                            defaultMatchedRootIds.Contains(t.ProductRootId) &&
+                            t.RootName != null &&
+                            t.RootName != string.Empty &&
+                            (t.Culture == normalizedCulture ||
+                             t.Culture == neutral ||
+                             t.Culture.StartsWith(neutralPrefix)))
+                        .Select(t => new { t.ProductRootId, t.Culture, Name = t.RootName! })
+                        .ToListAsync(ct);
+
+                    foreach (var group in localizedOverrides.GroupBy(t => t.ProductRootId))
+                    {
+                        var chosen = group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, normalizedCulture, StringComparison.OrdinalIgnoreCase))
+                            ?? group.FirstOrDefault(t =>
+                                string.Equals(t.Culture, neutral, StringComparison.OrdinalIgnoreCase))
+                            ?? group.First();
+                        if (!string.IsNullOrWhiteSpace(chosen.Name))
+                        {
+                            displayByRootId[group.Key] = chosen.Name;
+                        }
+                    }
+                }
             }
 
-            return rootMatches;
+            return displayByRootId.Values.ToList();
         });
         scope.Complete();
 
@@ -478,8 +544,17 @@ public class DatabaseSearchProvider(
 
         if (allowedProductIds != null)
         {
-            var allowedList = allowedProductIds.ToList();
-            q = q.Where(pr => allowedList.Contains(pr.Id));
+            if (allowedProductIds.Count <= SqlChunkSize || !query.StoreId.HasValue || query.StoreId.Value == Guid.Empty)
+            {
+                var allowedList = allowedProductIds.ToList();
+                q = q.Where(pr => allowedList.Contains(pr.Id));
+            }
+            else
+            {
+                var activeStoreId = query.StoreId.Value;
+                q = q.Where(pr =>
+                    db.MerchelloStoreProducts.Any(sp => sp.StoreId == activeStoreId && sp.ProductRootId == pr.Id));
+            }
         }
 
         if (query.ProductTypeIds is { Count: > 0 } typeIds)
@@ -579,41 +654,42 @@ public class DatabaseSearchProvider(
             var v1 = variants.Count > 1 ? variants[1] : v0;
             var v2 = variants.Count > 2 ? variants[2] : v0;
             var v3 = variants.Count > 3 ? variants[3] : v0;
+            var v4 = variants.Count > 4 ? variants[4] : v0;
 
             if (!string.IsNullOrWhiteSpace(normalizedCulture))
             {
                 var neutral = neutralCulture!;
                 var neutralPrefix = neutral + "-";
                 q = q.Where(pr =>
-                    (pr.RootName != null && (pr.RootName.ToLower().Contains(v0) || pr.RootName.ToLower().Contains(v1) || pr.RootName.ToLower().Contains(v2) || pr.RootName.ToLower().Contains(v3))) ||
-                    (pr.Description != null && (pr.Description.ToLower().Contains(v0) || pr.Description.ToLower().Contains(v1) || pr.Description.ToLower().Contains(v2) || pr.Description.ToLower().Contains(v3))) ||
-                    (pr.Vendor != null && (pr.Vendor.ToLower().Contains(v0) || pr.Vendor.ToLower().Contains(v1) || pr.Vendor.ToLower().Contains(v2) || pr.Vendor.ToLower().Contains(v3))) ||
-                    (pr.ProductType != null && pr.ProductType.Name != null && (pr.ProductType.Name.ToLower().Contains(v0) || pr.ProductType.Name.ToLower().Contains(v1) || pr.ProductType.Name.ToLower().Contains(v2) || pr.ProductType.Name.ToLower().Contains(v3))) ||
-                    pr.Collections.Any(c => c.Name != null && (c.Name.ToLower().Contains(v0) || c.Name.ToLower().Contains(v1) || c.Name.ToLower().Contains(v2) || c.Name.ToLower().Contains(v3))) ||
-                    pr.ProductRootTags.Any(prt => prt.ProductTag != null && (prt.ProductTag.Name.ToLower().Contains(v0) || prt.ProductTag.Name.ToLower().Contains(v1) || prt.ProductTag.Name.ToLower().Contains(v2) || prt.ProductTag.Name.ToLower().Contains(v3))) ||
+                    (pr.RootName != null && (pr.RootName.ToLower().Contains(v0) || pr.RootName.ToLower().Contains(v1) || pr.RootName.ToLower().Contains(v2) || pr.RootName.ToLower().Contains(v3) || pr.RootName.ToLower().Contains(v4))) ||
+                    (pr.Description != null && (pr.Description.ToLower().Contains(v0) || pr.Description.ToLower().Contains(v1) || pr.Description.ToLower().Contains(v2) || pr.Description.ToLower().Contains(v3) || pr.Description.ToLower().Contains(v4))) ||
+                    (pr.Vendor != null && (pr.Vendor.ToLower().Contains(v0) || pr.Vendor.ToLower().Contains(v1) || pr.Vendor.ToLower().Contains(v2) || pr.Vendor.ToLower().Contains(v3) || pr.Vendor.ToLower().Contains(v4))) ||
+                    (pr.ProductType != null && pr.ProductType.Name != null && (pr.ProductType.Name.ToLower().Contains(v0) || pr.ProductType.Name.ToLower().Contains(v1) || pr.ProductType.Name.ToLower().Contains(v2) || pr.ProductType.Name.ToLower().Contains(v3) || pr.ProductType.Name.ToLower().Contains(v4))) ||
+                    pr.Collections.Any(c => c.Name != null && (c.Name.ToLower().Contains(v0) || c.Name.ToLower().Contains(v1) || c.Name.ToLower().Contains(v2) || c.Name.ToLower().Contains(v3) || c.Name.ToLower().Contains(v4))) ||
+                    pr.ProductRootTags.Any(prt => prt.ProductTag != null && (prt.ProductTag.Name.ToLower().Contains(v0) || prt.ProductTag.Name.ToLower().Contains(v1) || prt.ProductTag.Name.ToLower().Contains(v2) || prt.ProductTag.Name.ToLower().Contains(v3) || prt.ProductTag.Name.ToLower().Contains(v4))) ||
                     pr.Products.Any(p =>
                         (p.Sku != null && (p.Sku.ToLower().Contains(v0) || p.Sku.ToLower().Contains(v1))) ||
-                        (p.Name != null && (p.Name.ToLower().Contains(v0) || p.Name.ToLower().Contains(v1) || p.Name.ToLower().Contains(v2) || p.Name.ToLower().Contains(v3)))) ||
+                        (p.Name != null && (p.Name.ToLower().Contains(v0) || p.Name.ToLower().Contains(v1) || p.Name.ToLower().Contains(v2) || p.Name.ToLower().Contains(v3) || p.Name.ToLower().Contains(v4)))) ||
                     db.ProductRootTranslations.Any(t =>
                         t.ProductRootId == pr.Id &&
                         (t.Culture == normalizedCulture ||
                          t.Culture == neutral ||
                          t.Culture.StartsWith(neutralPrefix)) &&
-                        ((t.RootName != null && (t.RootName.ToLower().Contains(v0) || t.RootName.ToLower().Contains(v1) || t.RootName.ToLower().Contains(v2) || t.RootName.ToLower().Contains(v3))) ||
-                         (t.Description != null && (t.Description.ToLower().Contains(v0) || t.Description.ToLower().Contains(v1) || t.Description.ToLower().Contains(v2) || t.Description.ToLower().Contains(v3))))));
+                        ((t.RootName != null && (t.RootName.ToLower().Contains(v0) || t.RootName.ToLower().Contains(v1) || t.RootName.ToLower().Contains(v2) || t.RootName.ToLower().Contains(v3) || t.RootName.ToLower().Contains(v4))) ||
+                         (t.Description != null && (t.Description.ToLower().Contains(v0) || t.Description.ToLower().Contains(v1) || t.Description.ToLower().Contains(v2) || t.Description.ToLower().Contains(v3) || t.Description.ToLower().Contains(v4))))));
             }
             else
             {
                 q = q.Where(pr =>
-                    (pr.RootName != null && (pr.RootName.ToLower().Contains(v0) || pr.RootName.ToLower().Contains(v1) || pr.RootName.ToLower().Contains(v2) || pr.RootName.ToLower().Contains(v3))) ||
-                    (pr.Description != null && (pr.Description.ToLower().Contains(v0) || pr.Description.ToLower().Contains(v1) || pr.Description.ToLower().Contains(v2) || pr.Description.ToLower().Contains(v3))) ||
-                    (pr.Vendor != null && (pr.Vendor.ToLower().Contains(v0) || pr.Vendor.ToLower().Contains(v1) || pr.Vendor.ToLower().Contains(v2) || pr.Vendor.ToLower().Contains(v3))) ||
-                    (pr.ProductType != null && pr.ProductType.Name != null && (pr.ProductType.Name.ToLower().Contains(v0) || pr.ProductType.Name.ToLower().Contains(v1) || pr.ProductType.Name.ToLower().Contains(v2) || pr.ProductType.Name.ToLower().Contains(v3))) ||
-                    pr.Collections.Any(c => c.Name != null && (c.Name.ToLower().Contains(v0) || c.Name.ToLower().Contains(v1) || c.Name.ToLower().Contains(v2) || c.Name.ToLower().Contains(v3))) ||
-                    pr.ProductRootTags.Any(prt => prt.ProductTag != null && (prt.ProductTag.Name.ToLower().Contains(v0) || prt.ProductTag.Name.ToLower().Contains(v1) || prt.ProductTag.Name.ToLower().Contains(v2) || prt.ProductTag.Name.ToLower().Contains(v3))) ||
+                    (pr.RootName != null && (pr.RootName.ToLower().Contains(v0) || pr.RootName.ToLower().Contains(v1) || pr.RootName.ToLower().Contains(v2) || pr.RootName.ToLower().Contains(v3) || pr.RootName.ToLower().Contains(v4))) ||
+                    (pr.Description != null && (pr.Description.ToLower().Contains(v0) || pr.Description.ToLower().Contains(v1) || pr.Description.ToLower().Contains(v2) || pr.Description.ToLower().Contains(v3) || pr.Description.ToLower().Contains(v4))) ||
+                    (pr.Vendor != null && (pr.Vendor.ToLower().Contains(v0) || pr.Vendor.ToLower().Contains(v1) || pr.Vendor.ToLower().Contains(v2) || pr.Vendor.ToLower().Contains(v3) || pr.Vendor.ToLower().Contains(v4))) ||
+                    (pr.ProductType != null && pr.ProductType.Name != null && (pr.ProductType.Name.ToLower().Contains(v0) || pr.ProductType.Name.ToLower().Contains(v1) || pr.ProductType.Name.ToLower().Contains(v2) || pr.ProductType.Name.ToLower().Contains(v3) || pr.ProductType.Name.ToLower().Contains(v4))) ||
+                    pr.Collections.Any(c => c.Name != null && (c.Name.ToLower().Contains(v0) || c.Name.ToLower().Contains(v1) || c.Name.ToLower().Contains(v2) || c.Name.ToLower().Contains(v3) || c.Name.ToLower().Contains(v4))) ||
+                    pr.ProductRootTags.Any(prt => prt.ProductTag != null && (prt.ProductTag.Name.ToLower().Contains(v0) || prt.ProductTag.Name.ToLower().Contains(v1) || prt.ProductTag.Name.ToLower().Contains(v2) || prt.ProductTag.Name.ToLower().Contains(v3) || prt.ProductTag.Name.ToLower().Contains(v4))) ||
                     pr.Products.Any(p =>
                         (p.Sku != null && (p.Sku.ToLower().Contains(v0) || p.Sku.ToLower().Contains(v1))) ||
-                        (p.Name != null && (p.Name.ToLower().Contains(v0) || p.Name.ToLower().Contains(v1) || p.Name.ToLower().Contains(v2) || p.Name.ToLower().Contains(v3)))));
+                        (p.Name != null && (p.Name.ToLower().Contains(v0) || p.Name.ToLower().Contains(v1) || p.Name.ToLower().Contains(v2) || p.Name.ToLower().Contains(v3) || p.Name.ToLower().Contains(v4)))));
             }
         }
 
@@ -646,7 +722,8 @@ public class DatabaseSearchProvider(
                     {
                         Id = pr.Id,
                         RootName = pr.RootName,
-                        Description = pr.Description,
+                        // Skip loading/tokenizing heavy HTML Descriptions during broad fuzzy fallback scans
+                        Description = allowFuzzyMatch ? null : pr.Description,
                         Vendor = pr.Vendor,
                         TypeName = pr.ProductType != null ? pr.ProductType.Name : null
                     })
@@ -747,7 +824,7 @@ public class DatabaseSearchProvider(
                                 (t.Culture == normalizedCulture ||
                                  t.Culture == neutral ||
                                  t.Culture.StartsWith(neutralPrefix)))
-                    .Select(t => new { t.ProductRootId, t.Culture, t.RootName, t.Description })
+                    .Select(t => new { t.ProductRootId, t.Culture, t.RootName, Description = allowFuzzyMatch ? null : t.Description })
                     .ToListAsync(ct);
 
                 foreach (var group in trStubs.GroupBy(t => t.ProductRootId))

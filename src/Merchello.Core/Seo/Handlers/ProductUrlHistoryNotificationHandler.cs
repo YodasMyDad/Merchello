@@ -9,6 +9,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Core.Seo.Handlers;
 
@@ -24,7 +25,8 @@ public class ProductUrlHistoryNotificationHandler(
     ICacheService cacheService,
     ILogger<ProductUrlHistoryNotificationHandler> logger,
     ISeedDataInstallationState? seedDataInstallationState = null,
-    IHttpContextAccessor? httpContextAccessor = null) :
+    IHttpContextAccessor? httpContextAccessor = null,
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) :
     INotificationAsyncHandler<ProductCreatedNotification>,
     INotificationAsyncHandler<ProductSavedNotification>,
     INotificationAsyncHandler<ProductDeletedNotification>
@@ -75,7 +77,8 @@ public class ProductUrlHistoryNotificationHandler(
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, cancellationToken);
 
-            var actorName = httpContextAccessor?.HttpContext?.User?.Identity?.Name;
+            var actorName = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser?.Name
+                ?? httpContextAccessor?.HttpContext?.User?.Identity?.Name;
 
             // 1. RootUrl changed on ProductRoot
             if (TryGetStringState(notification.State, Constants.NotificationStateKeys.PreviousRootUrl, out var previousRootUrl))

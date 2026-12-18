@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Potwierdź odbiór w sklepie",
     "collectedByPlaceholder": "Imię i nazwisko klienta lub odbierającego (opcjonalnie)",
     "localPickupHeading": "Click & Collect (Odbiór osobisty)",
-    "markAsReadyForPickupImmediately": "Oznacz od razu jako gotowe do odbioru (powiadamia klienta)"
+    "markAsReadyForPickupImmediately": "Oznacz od razu jako gotowe do odbioru (powiadamia klienta)",
+    "activeFiltersRegion": "Aktywne filtry",
+    "allPickupItemsAssigned": "Wszystkie pozycje przypisane do odbiorów",
+    "allPickupItemsAssignedDescription": "Wszystkie pozycje są przygotowywane do odbioru osobistego. Oznacz odbiory jako gotowe lub odebrane, aby zakończyć realizację.",
+    "allPickupItemsFulfilledDescription": "Wszystkie pozycje w tym zamówieniu zostały przygotowane lub odebrane.",
+    "bulkFailuresHeadline": "%0%: nie udało się zaktualizować %1% zamówień",
+    "itemsForPickupHeading": "Pozycje do odbioru",
+    "itemsToPrepareCount": "%0% do przygotowania",
+    "markReadyForPickupConfirm": "Potwierdzić, że zamówienie jest spakowane i gotowe do odbioru w sklepie? Klient otrzyma powiadomienie o gotowości do odbioru.",
+    "markReadyForPickupHeadline": "Oznacz jako gotowe do odbioru",
+    "minShippedQuantityHelper": "Min. %0% (wysłano)",
+    "noPickupsCreatePrompt": "Przygotuj odbiór, aby spakować pozycje i powiadomić klienta, gdy będą gotowe.",
+    "noPickupsPreparedYet": "Nie przygotowano jeszcze żadnych odbiorów",
+    "order": "Zamówienie",
+    "orderLockedItemTooltip": "To zamówienie zostało już zrealizowane i zablokowane",
+    "pickedUpBy": "Odebrane przez %0%",
+    "pickupLocationHeading": "Punkt odbioru",
+    "preparePickup": "Przygotuj odbiór",
+    "preparePickupCountPlural": "Przygotuj %0% odbiorów (%1%)",
+    "preparePickupCountSingular": "Przygotuj %0% odbiór (%1%)",
+    "shippedDiscountLockedTooltip": "Rabatów nie można modyfikować po wysłaniu produktów"
   },
   "merchelloDraftOrders": {
     "headline": "Wersje robocze zamówień i oferty",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Wartość pozycji",
     "estimatedSubtotal": "Szacowana suma częściowa (bez podatku)",
     "taxCalculatedOnSaveHint": "Ostateczny podatek i sumy są obliczane podczas zapisywania.",
-    "viewConvertedOrder": "Zobacz przekonwertowane zamówienie"
+    "viewConvertedOrder": "Zobacz przekonwertowane zamówienie",
+    "draftOrder": "Szkic zamówienia"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Codziennie",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Koniec okresu próbnego",
     "cancelReasonLabel": "Powód anulowania (opcjonalnie)",
     "cancelReasonPlaceholder": "Opcjonalny powód anulowania...",
-    "estArr": "Szac. ARR"
+    "estArr": "Szac. ARR",
+    "subscription": "Subskrypcja"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Oznaczono %0% fakturę jako opłaconą z ostrzeżeniami",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Nie udało się wczytać magazynów.",
     "unnamedWarehouse": "Magazyn bez nazwy",
     "notRestockableDamaged": "Nie podlega przywróceniu (Uszkodzony/Wadliwy)",
-    "notRestockableUnshipped": "Niewysłane"
+    "notRestockableUnshipped": "Niewysłane",
+    "return": "Zwrot"
   }
 }

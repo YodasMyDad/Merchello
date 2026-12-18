@@ -64,7 +64,9 @@
     "searchEntityOrder": "Заказ",
     "searchEntityCustomer": "Клиент",
     "searchEntityDiscount": "Скидка",
-    "searchEntityDraftOrder": "Черновик заказа"
+    "searchEntityDraftOrder": "Черновик заказа",
+    "searchFailedHeadline": "Ошибка поиска",
+    "searchFailedMessage": "Сейчас не удаётся выполнить поиск в Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Не удалось загрузить обзор магазина.",

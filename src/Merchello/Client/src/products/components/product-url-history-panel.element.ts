@@ -23,6 +23,7 @@ import {
   MERCHELLO_STORE_CHANGED_EVENT,
 } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import "@shared/components/merchello-empty-state.element.js";
 
 export interface PendingUrlCountChangeDetail {
   pendingCount: number;
@@ -84,7 +85,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
     this.#isConnected = true;
     this._syncStoreScope();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
-    if (this.productRootId) {
+    if (this.hasUpdated && this.productRootId) {
       void this._loadData();
     }
   }
@@ -205,7 +206,9 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloStatus_error", "Error"),
-          message: error?.message ?? localizeTerm(this, "merchelloSeo_failedToLoadSeo", "Failed to load SEO data"),
+          message:
+            error?.message ??
+            localizeTerm(this, "merchelloSeo_failedToActivateRedirect", "Failed to activate redirect."),
         },
       });
       return;
@@ -461,17 +464,9 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                     )}
                   </p>
                 </div>
-                <div class="warning-actions">
-                  <uui-button
-                    compact
-                    look="secondary"
-                    label=${localizeTerm(this, "merchelloSeo_exportCsv", "Export CSV")}
-                    ?disabled=${this._isExporting}
-                    @click=${() => void this._exportHistoryCsv()}>
-                    ${localizeTerm(this, "merchelloSeo_exportCsv", "Export CSV")}
-                  </uui-button>
-                  ${canMutate
-                    ? html`
+                ${canMutate
+                  ? html`
+                      <div class="warning-actions">
                         <uui-button
                           compact
                           look="secondary"
@@ -480,9 +475,9 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                           @click=${() => void this._dismissAllPending(pendingCount)}>
                           ${localizeTerm(this, "merchelloSeo_dismissAll", "Dismiss all")}
                         </uui-button>
-                      `
-                    : nothing}
-                </div>
+                      </div>
+                    `
+                  : nothing}
               </div>
             `
           : nothing}
@@ -531,12 +526,14 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
             ? html`<div class="loader-wrap"><uui-loader></uui-loader></div>`
             : this._history.length === 0
               ? html`
-                  <p class="empty-note">
-                    ${localizeTerm(this, "merchelloSeo_noHistoryEmpty", "No URL changes recorded yet.")}
-                  </p>
+                  <merchello-empty-state
+                    icon="icon-sitemap"
+                    headline=${localizeTerm(this, "merchelloSeo_urlHistoryHeading", "URL Change History")}
+                    message=${localizeTerm(this, "merchelloSeo_noHistoryEmpty", "No URL changes recorded yet.")}>
+                  </merchello-empty-state>
                 `
               : html`
-                  <div class="table-wrap">
+                  <div class="table-container">
                     <uui-table>
                       <uui-table-head>
                         <uui-table-head-cell>${localizeTerm(this, "merchelloSeo_columnPreviousPath", "Previous URL")}</uui-table-head-cell>
@@ -605,23 +602,25 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                                               look="primary"
                                               color="positive"
                                               label=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
+                                              title=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
                                               ?disabled=${isBusy}
                                               @click=${() => void this._activateRedirect(item, 301)}>
-                                              ${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
+                                              301
                                             </uui-button>
                                             <uui-button
                                               compact
                                               look="secondary"
                                               label=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
+                                              title=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
                                               ?disabled=${isBusy}
                                               @click=${() => void this._activateRedirect(item, 302)}>
-                                              ${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
+                                              302
                                             </uui-button>
                                             ${isPending
                                               ? html`
                                                   <uui-button
                                                     compact
-                                                    look="secondary"
+                                                    look="default"
                                                     label=${localizeTerm(this, "merchelloSeo_dismiss", "Dismiss")}
                                                     ?disabled=${isBusy}
                                                     @click=${() => void this._dismissHistoryItem(item)}>
@@ -649,6 +648,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                   slot="header-actions"
                   compact
                   look="primary"
+                  color="positive"
                   label=${localizeTerm(this, "merchelloSeo_addRedirect", "Add Redirect")}
                   @click=${() => void this._openRedirectModal()}>
                   <uui-icon name="icon-add"></uui-icon>
@@ -669,12 +669,27 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
             ? html`<div class="loader-wrap"><uui-loader></uui-loader></div>`
             : this._redirects.length === 0
               ? html`
-                  <p class="empty-note">
-                    ${localizeTerm(this, "merchelloSeo_noRedirectsEmpty", "No active redirects configured.")}
-                  </p>
+                  <merchello-empty-state
+                    icon="icon-directions-alt"
+                    headline=${localizeTerm(this, "merchelloSeo_activeRedirectsHeading", "Active Redirects")}
+                    message=${localizeTerm(this, "merchelloSeo_noRedirectsEmpty", "No active redirects configured.")}>
+                    ${canMutate
+                      ? html`
+                          <uui-button
+                            slot="actions"
+                            look="primary"
+                            color="positive"
+                            label=${localizeTerm(this, "merchelloSeo_addRedirect", "Add Redirect")}
+                            @click=${() => void this._openRedirectModal()}>
+                            <uui-icon name="icon-add"></uui-icon>
+                            ${localizeTerm(this, "merchelloSeo_addRedirect", "Add Redirect")}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </merchello-empty-state>
                 `
               : html`
-                  <div class="table-wrap">
+                  <div class="table-container">
                     <uui-table>
                       <uui-table-head>
                         <uui-table-head-cell>${localizeTerm(this, "merchelloSeo_columnSourcePath", "From Path")}</uui-table-head-cell>
@@ -835,16 +850,6 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
         padding: var(--uui-size-space-5);
       }
 
-      .empty-note {
-        margin: 0;
-        color: var(--uui-color-text-alt);
-        font-size: var(--uui-type-small-size);
-      }
-
-      .table-wrap {
-        overflow-x: auto;
-      }
-
       .path-cell code {
         font-family: var(--uui-font-monospace, monospace);
         font-size: var(--uui-type-small-size);
@@ -876,7 +881,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
       .row-actions {
         display: flex;
         justify-content: flex-end;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         gap: var(--uui-size-space-2);
       }
     `,

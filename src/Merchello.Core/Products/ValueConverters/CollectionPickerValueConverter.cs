@@ -1,5 +1,6 @@
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
@@ -95,7 +96,9 @@ public class CollectionPickerValueConverter(IServiceScopeFactory serviceScopeFac
         {
             Id = c.Id,
             Name = c.Name,
-            Slug = c.Slug,
+            Slug = !string.IsNullOrWhiteSpace(c.Slug)
+                ? c.Slug
+                : ProductCollectionService.NormalizeCollectionSlug(c.Name) ?? $"collection-{c.Id:N}"[..20],
             Description = c.Description,
             ImageMediaKey = c.ImageMediaKey,
             ImageUrl = c.ImageMediaKey.HasValue

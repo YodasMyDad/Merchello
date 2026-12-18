@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "إظهار مربع موافقة التسويق عبر البريد الإلكتروني أثناء الدفع.",
     "showMarketingOptInLabel": "إظهار مربع موافقة التسويق",
     "showOrderNotesDescription": "السماح بإرفاق ملاحظة للطلب أثناء الدفع (تُطبع على قسائم التعبئة والرسائل وبيانات 3PL).",
-    "showOrderNotesLabel": "تفعيل ملاحظات الطلب"
+    "showOrderNotesLabel": "تفعيل ملاحظات الطلب",
+    "checkoutAdvancedHeadline": "عمليات إعادة التوجيه والنصوص البرمجية المتقدمة",
+    "checkoutBrandingHeadline": "الهوية البصرية والمظهر",
+    "checkoutConsentTermsHeadline": "موافقة التسويق وشروط الطلب",
+    "checkoutCustomerFieldsHeadline": "حقول الضيف والعميل",
+    "checkoutOrderNotesHeadline": "ملاحظات الطلب وخيارات الهدايا",
+    "previewPolicyPage": "معاينة الصفحة",
+    "privacyPolicyHeadline": "سياسة الخصوصية",
+    "refundPolicyHeadline": "سياسة الاسترداد",
+    "shippingPolicyHeadline": "سياسة الشحن",
+    "termsPolicyHeadline": "الشروط والأحكام"
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

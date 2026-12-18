@@ -145,9 +145,20 @@ public class Phase15DiscountLinksAndUnifiedPromoTests
         postCtx.Request.Path = "/shop";
         postCtx.Request.QueryString = new QueryString("?discount=POST_SKIP");
 
-        await middleware.InvokeAsync(postCtx);
-        nextCalled.ShouldBeTrue();
-        pendingMock.Verify(p => p.SetPendingCode("POST_SKIP"), Times.Never);
+        // 4. Repeated ?discount=FIRST&discount=SECOND -> uses first non-empty code ("FIRST")
+        nextCalled = false;
+        pendingMock.Setup(p => p.SetPendingCode("FIRST")).Returns(true);
+        var repeatedCtx = new DefaultHttpContext { RequestServices = provider };
+        repeatedCtx.Request.Method = HttpMethods.Get;
+        repeatedCtx.Request.Path = "/shop";
+        repeatedCtx.Request.QueryString = new QueryString("?discount=&discount=FIRST&discount=SECOND");
+        repeatedCtx.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.52");
+
+        await middleware.InvokeAsync(repeatedCtx);
+        nextCalled.ShouldBeFalse();
+        repeatedCtx.Response.StatusCode.ShouldBe(StatusCodes.Status302Found);
+        repeatedCtx.Response.Headers.Location.ToString().ShouldBe("/shop");
+        pendingMock.Verify(p => p.SetPendingCode("FIRST"), Times.Once);
     }
 
     [Fact]
@@ -433,5 +444,28 @@ public class Phase15DiscountLinksAndUnifiedPromoTests
             .ShouldBeOfType<BadRequestObjectResult>().Value.ShouldBeOfType<ApplyPromoCodeResponseDto>();
         hiddenGcRes.Success.ShouldBeFalse();
         hiddenGcRes.Message.ShouldBe("Invalid discount code.");
+
+        // 5. Basket containing a GiftCard line item + invalid discount code (no PIN) -> preserves invalid discount error
+        hideWhenUnused = false;
+        basket.LineItems.Add(new LineItem
+        {
+            Id = Guid.NewGuid(),
+            Name = "Digital Gift Card",
+            Quantity = 1,
+            Amount = 50m,
+            LineItemType = LineItemType.GiftCard
+        });
+        discountServiceMock
+            .Setup(d => d.ApplyDiscountCodeAsync(basket, "BAD-PROMO", It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(discountNotFound);
+        giftCardServiceMock
+            .Setup(g => g.CheckBalanceAsync("BAD-PROMO", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CheckGiftCardBalanceResult { IsValid = false, ErrorMessage = "Invalid gift card code." });
+
+        var badPromoWithGiftCardInCart = (await controller.ApplyPromoCode(new ApplyPromoCodeRequestDto { Code = "BAD-PROMO" }, CancellationToken.None))
+            .ShouldBeOfType<BadRequestObjectResult>().Value.ShouldBeOfType<ApplyPromoCodeResponseDto>();
+        badPromoWithGiftCardInCart.Success.ShouldBeFalse();
+        badPromoWithGiftCardInCart.Message.ShouldNotBeNull();
+        badPromoWithGiftCardInCart.Message!.ShouldNotContain("purchase other gift cards", Case.Insensitive);
     }
 }

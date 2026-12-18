@@ -319,11 +319,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
                           ${s.hasPickupLocations
                             ? html`
                                 <div
-                                  class="checkout-choice-group mb-5"
+                                  class="checkout-choice-cards mb-5"
                                   role="radiogroup"
                                   aria-label=${this.engine.t("checkout.deliveryMethod", "Delivery method")}
                                 >
-                                  <label class="checkout-choice ${!this.engine.isLocalPickup ? "checkout-choice--selected" : ""}">
+                                  <label class="checkout-choice-card ${!this.engine.isLocalPickup ? "checkout-choice-card--selected" : ""}">
                                     <input
                                       id="checkout-fulfillment-ship"
                                       type="radio"
@@ -333,14 +333,16 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                       ?disabled=${s.isUpdatingFulfillmentMode}
                                       @change=${() => void this.engine!.setFulfillmentMode("ship")}
                                     />
-                                    <span class="checkout-choice-title flex-1 min-w-0">${this.engine.t("checkout.shipToAddress", "Ship")}</span>
+                                    <span class="checkout-choice-card-meta">
+                                      <span class="checkout-choice-title">${this.engine.t("checkout.shipToAddress", "Ship")}</span>
+                                    </span>
                                     <span class="checkout-choice-icon">
                                       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 16.5v-9A1.5 1.5 0 014.5 6h9A1.5 1.5 0 0115 7.5V16.5m0 0h4.5a1.5 1.5 0 001.5-1.5v-3.172a1.5 1.5 0 00-.44-1.06l-2.328-2.329A1.5 1.5 0 0017.172 8H15m0 8.5a2 2 0 11-4 0m4 0H9m0 0a2 2 0 11-4 0m4 0H5"></path>
                                       </svg>
                                     </span>
                                   </label>
-                                  <label class="checkout-choice ${this.engine.isLocalPickup ? "checkout-choice--selected" : ""}">
+                                  <label class="checkout-choice-card ${this.engine.isLocalPickup ? "checkout-choice-card--selected" : ""}">
                                     <input
                                       id="checkout-fulfillment-pickup"
                                       type="radio"
@@ -350,7 +352,10 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                       ?disabled=${s.isUpdatingFulfillmentMode}
                                       @change=${() => void this.engine!.setFulfillmentMode("pickup")}
                                     />
-                                    <span class="checkout-choice-title flex-1 min-w-0">${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
+                                    <span class="checkout-choice-card-meta">
+                                      <span class="checkout-choice-title">${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
+                                      <span class="checkout-choice-card-badge">${this.engine.t("checkout.free", "FREE")}</span>
+                                    </span>
                                     <span class="checkout-choice-icon">
                                       <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9.75L4.5 4.5h15L21 9.75M3 9.75v9.75A1.5 1.5 0 004.5 21h15a1.5 1.5 0 001.5-1.5V9.75M3 9.75h18M9 21v-6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 15v6"></path>
@@ -500,6 +505,11 @@ export class MerchelloCheckoutElement extends LightDomElement {
                   ${isAvailable && loc.expectedReadyTimeLabel
                     ? html`<p class="checkout-choice-description font-medium !text-gray-700">${loc.expectedReadyTimeLabel}</p>`
                     : nothing}
+                  ${isAvailable && loc.hasBackorderedItems
+                    ? html`<p class="checkout-choice-description font-medium !text-amber-700">
+                        ${this.engine!.t("checkout.pickupBackorderNotice", "Some items are on backorder — ready time may be longer")}
+                      </p>`
+                    : nothing}
                   ${!isAvailable && loc.unavailableReason
                     ? html`<p class="checkout-choice-description !text-error">${loc.unavailableReason}</p>`
                     : nothing}
@@ -533,10 +543,55 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
   private _formatPickupHours(hours?: WarehousePickupHoursEntryDto[] | null): string[] {
     if (!hours || hours.length === 0) return [];
-    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    return hours
+    const locale = this.engine?.state.culture || undefined;
+    let formatter: Intl.DateTimeFormat | null = null;
+    try {
+      formatter = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+    } catch {
+      formatter = null;
+    }
+
+    const fallbackDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const formatDay = (dayOfWeek: number): string => {
+      if (formatter && dayOfWeek >= 0 && dayOfWeek <= 6) {
+        // 2024-01-07 is a Sunday (UTC); offset by dayOfWeek gives exact weekday name in locale.
+        return formatter.format(new Date(Date.UTC(2024, 0, 7 + dayOfWeek)));
+      }
+      return fallbackDays[dayOfWeek] ?? "";
+    };
+
+    const ordered = hours
       .filter((h) => h.isOpen && h.openTime && h.closeTime)
-      .map((h) => `${dayNames[h.dayOfWeek] ?? ""}: ${h.openTime}–${h.closeTime}`);
+      .sort((a, b) => {
+        const rankA = a.dayOfWeek === 0 ? 7 : a.dayOfWeek;
+        const rankB = b.dayOfWeek === 0 ? 7 : b.dayOfWeek;
+        return rankA - rankB;
+      });
+
+    const lines: string[] = [];
+    let idx = 0;
+    while (idx < ordered.length) {
+      const start = ordered[idx];
+      const range = `${start.openTime}–${start.closeTime}`;
+      let endIdx = idx;
+      while (endIdx + 1 < ordered.length) {
+        const prev = ordered[endIdx];
+        const next = ordered[endIdx + 1];
+        const prevRank = prev.dayOfWeek === 0 ? 7 : prev.dayOfWeek;
+        const nextRank = next.dayOfWeek === 0 ? 7 : next.dayOfWeek;
+        if (nextRank === prevRank + 1 && `${next.openTime}–${next.closeTime}` === range) {
+          endIdx++;
+        } else {
+          break;
+        }
+      }
+
+      const startLabel = formatDay(start.dayOfWeek);
+      const endLabel = formatDay(ordered[endIdx].dayOfWeek);
+      lines.push(endIdx > idx ? `${startLabel}–${endLabel}: ${range}` : `${startLabel}: ${range}`);
+      idx = endIdx + 1;
+    }
+    return lines;
   }
 
   private _renderInterstitialUpsells(suggestions: UpsellSuggestionDto[]): TemplateResult {

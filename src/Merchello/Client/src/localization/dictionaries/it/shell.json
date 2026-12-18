@@ -64,7 +64,9 @@
     "searchEntityOrder": "Ordine",
     "searchEntityCustomer": "Cliente",
     "searchEntityDiscount": "Sconto",
-    "searchEntityDraftOrder": "Ordine in bozza"
+    "searchEntityDraftOrder": "Ordine in bozza",
+    "searchFailedHeadline": "Ricerca non riuscita",
+    "searchFailedMessage": "Impossibile eseguire la ricerca in Merchello in questo momento."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Impossibile caricare la panoramica del negozio.",

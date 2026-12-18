@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Toon het selectievakje voor e-mailmarketingtoestemming tijdens het afrekenen.",
     "showMarketingOptInLabel": "Marketing opt-in selectievakje tonen",
     "showOrderNotesDescription": "Laat klanten een notitie toevoegen aan hun bestelling (op pakbonnen, in e-mails en 3PL-data).",
-    "showOrderNotesLabel": "Bestelnotities inschakelen"
+    "showOrderNotesLabel": "Bestelnotities inschakelen",
+    "checkoutAdvancedHeadline": "Geavanceerde omleidingen & scripts",
+    "checkoutBrandingHeadline": "Huisstijl & weergave",
+    "checkoutConsentTermsHeadline": "Marketingtoestemming & bestelvoorwaarden",
+    "checkoutCustomerFieldsHeadline": "Gast- & klantvelden",
+    "checkoutOrderNotesHeadline": "Bestelnotities & cadeau-opties",
+    "previewPolicyPage": "Pagina voorvertonen",
+    "privacyPolicyHeadline": "Privacybeleid",
+    "refundPolicyHeadline": "Retour- en terugbetalingsbeleid",
+    "shippingPolicyHeadline": "Verzendbeleid",
+    "termsPolicyHeadline": "Algemene voorwaarden"
   },
   "merchelloEmail": {
     "addCustomEmail": "Aangepaste e-mail toevoegen",

@@ -199,30 +199,43 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     });
   }
 
+  private readonly _onLocationChanged = () => {
+    this._consumeDraftIdFromUrl();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("merchello:store-changed", this._onStoreChanged);
+    window.addEventListener("popstate", this._onLocationChanged);
+    window.addEventListener("changestate", this._onLocationChanged);
     void this._loadStoreDefaults();
     void this._loadDrafts();
-
-    const params = new URLSearchParams(window.location.search);
-    const initialDraftId = params.get("draftId")?.trim();
-    if (initialDraftId) {
-      void this._selectDraft(initialDraftId);
-      params.delete("draftId");
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
-      history.replaceState(history.state, "", nextUrl);
-    }
+    this._consumeDraftIdFromUrl();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener("merchello:store-changed", this._onStoreChanged);
+    window.removeEventListener("popstate", this._onLocationChanged);
+    window.removeEventListener("changestate", this._onLocationChanged);
     if (this.#searchTimer !== null) {
       window.clearTimeout(this.#searchTimer);
       this.#searchTimer = null;
     }
+  }
+
+  private _consumeDraftIdFromUrl(): void {
+    const params = new URLSearchParams(window.location.search);
+    const initialDraftId = params.get("draftId")?.trim();
+    if (!initialDraftId) {
+      return;
+    }
+
+    void this._selectDraft(initialDraftId);
+    params.delete("draftId");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    history.replaceState(history.state, "", nextUrl);
   }
 
   private get _canWrite(): boolean {

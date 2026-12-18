@@ -1,5 +1,6 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
@@ -12,6 +13,24 @@ import type {
   UrlRedirectModalData,
   UrlRedirectModalValue,
 } from "@products/modals/url-redirect-modal.token.js";
+
+const REDIRECT_FORM_ID = "url-redirect-form";
+
+function normalizeRedirectPathPreview(raw: string, allowRoot: boolean): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("://") || trimmed.startsWith("//") || trimmed.includes("?") || trimmed.includes("#")) {
+    return null;
+  }
+  const segments = trimmed
+    .split("/")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (segments.length === 0) {
+    return allowRoot ? "/" : null;
+  }
+  return `/${segments.join("/")}`;
+}
 
 @customElement("merchello-url-redirect-modal")
 export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
@@ -67,11 +86,6 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
     super.disconnectedCallback();
   }
 
-  protected override firstUpdated(): void {
-    const input = this.shadowRoot?.querySelector<HTMLElement>("#redirect-source-path");
-    input?.focus();
-  }
-
   private async _loadLanguages(): Promise<void> {
     const { data } = await MerchelloApi.getConfiguredLanguages();
     if (!this.#isConnected || !data) return;
@@ -80,17 +94,12 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
 
   private _handleFormSubmit(e: Event): void {
     e.preventDefault();
-    void this._handleSave();
-  }
-
-  private _handleFormKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter" && !e.defaultPrevented) {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "UUI-INPUT" || target.tagName === "INPUT")) {
-        e.preventDefault();
-        void this._handleSave();
-      }
+    const form = this.shadowRoot?.querySelector<HTMLFormElement>(`#${REDIRECT_FORM_ID}`);
+    if (form && !form.checkValidity()) {
+      form.reportValidity();
+      return;
     }
+    void this._handleSave();
   }
 
   private async _openProductPicker(): Promise<void> {
@@ -138,6 +147,17 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const normalizedSource = normalizeRedirectPathPreview(sourcePath, false);
+    const normalizedTarget = normalizeRedirectPathPreview(targetPath, true);
+    if (normalizedSource && normalizedTarget && normalizedSource === normalizedTarget) {
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloSeo_selfRedirectError",
+        "Source path and target path cannot be the same.",
+      );
+      return;
+    }
+
     this._isSaving = true;
     this._errorMessage = null;
 
@@ -160,7 +180,7 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
     if (response.error || !response.data) {
       this._errorMessage =
         response.error?.message ||
-        localizeTerm(this, "merchelloSeo_failedToLoadSeo", "Failed to save redirect.");
+        localizeTerm(this, "merchelloSeo_failedToSaveRedirect", "Failed to save redirect.");
       return;
     }
 
@@ -216,158 +236,195 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
       });
     }
 
+    const normalizedSourcePreview = normalizeRedirectPathPreview(this._sourcePath, false);
+    const normalizedTargetPreview = normalizeRedirectPathPreview(this._targetPath, true);
+    const isSelfRedirect =
+      Boolean(normalizedSourcePreview) &&
+      Boolean(normalizedTargetPreview) &&
+      normalizedSourcePreview === normalizedTargetPreview;
+
     return html`
       <umb-body-layout headline=${headline}>
         <uui-form>
           <form
-            id="url-redirect-form"
+            id=${REDIRECT_FORM_ID}
             class="modal-body"
-            @submit=${this._handleFormSubmit}
-            @keydown=${this._handleFormKeydown}>
-            <p class="intro">
-              ${localizeTerm(
-                this,
-                "merchelloSeo_redirectModalIntro",
-                "Redirects only run when no live Umbraco page or published product matches the incoming URL.",
-              )}
-            </p>
-
+            @submit=${this._handleFormSubmit}>
             ${this._errorMessage
-              ? html`<div class="error-banner" role="alert">${this._errorMessage}</div>`
-              : nothing}
-
-            <uui-form-layout-item>
-              <uui-label slot="label" for="redirect-source-path" required>
-                ${localizeTerm(this, "merchelloSeo_sourcePath", "Source Path")}
-              </uui-label>
-              <span slot="description">
-                ${localizeTerm(
-                  this,
-                  "merchelloSeo_sourcePathDesc",
-                  "Old relative path to redirect from (for example, /old-product-slug).",
-                )}
-              </span>
-              <uui-input
-                id="redirect-source-path"
-                label=${localizeTerm(this, "merchelloSeo_sourcePath", "Source Path")}
-                type="text"
-                required
-                placeholder=${localizeTerm(this, "merchelloSeo_sourcePathPlaceholder", "/old-product-slug")}
-                .value=${this._sourcePath}
-                @input=${(e: Event) => {
-                  this._sourcePath = (e.target as HTMLInputElement).value;
-                }}>
-              </uui-input>
-            </uui-form-layout-item>
-
-            <uui-form-layout-item>
-              <uui-label slot="label" for="redirect-target-path" required>
-                ${localizeTerm(this, "merchelloSeo_targetPath", "Target Path")}
-              </uui-label>
-              <span slot="description">
-                ${localizeTerm(
-                  this,
-                  "merchelloSeo_targetPathDesc",
-                  "Destination relative path on this store (for example, /new-product-slug).",
-                )}
-              </span>
-              <uui-input
-                id="redirect-target-path"
-                label=${localizeTerm(this, "merchelloSeo_targetPath", "Target Path")}
-                type="text"
-                required
-                placeholder=${localizeTerm(this, "merchelloSeo_targetPathPlaceholder", "/new-product-slug")}
-                .value=${this._targetPath}
-                @input=${(e: Event) => {
-                  this._targetPath = (e.target as HTMLInputElement).value;
-                }}>
-              </uui-input>
-            </uui-form-layout-item>
-
-            <uui-form-layout-item>
-              <uui-label slot="label" for="redirect-status-code">
-                ${localizeTerm(this, "merchelloSeo_statusCode", "Redirect Type")}
-              </uui-label>
-              <uui-select
-                id="redirect-status-code"
-                label=${localizeTerm(this, "merchelloSeo_statusCode", "Redirect Type")}
-                .options=${statusOptions}
-                @change=${(e: Event) => {
-                  const val = Number.parseInt((e.target as HTMLSelectElement).value, 10);
-                  this._statusCode = val === 302 ? 302 : 301;
-                }}>
-              </uui-select>
-            </uui-form-layout-item>
-
-            ${showCultureSelect
               ? html`
-                  <uui-form-layout-item>
-                    <uui-label slot="label" for="redirect-culture">
-                      ${localizeTerm(this, "merchelloSeo_culture", "Language")}
-                    </uui-label>
-                    <span slot="description">
-                      ${localizeTerm(
-                        this,
-                        "merchelloSeo_cultureDesc",
-                        "Optional: limit this redirect to a single language, or leave blank to match all languages.",
-                      )}
-                    </span>
-                    <uui-select
-                      id="redirect-culture"
-                      label=${localizeTerm(this, "merchelloSeo_culture", "Language")}
-                      .options=${cultureOptions}
-                      @change=${(e: Event) => {
-                        this._culture = (e.target as HTMLSelectElement).value;
-                      }}>
-                    </uui-select>
-                  </uui-form-layout-item>
+                  <div class="error-banner" role="alert">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${this._errorMessage}</span>
+                  </div>
                 `
               : nothing}
 
-            <uui-form-layout-item>
-              <uui-label slot="label">
-                ${localizeTerm(this, "merchelloSeo_linkedProduct", "Linked Product (optional)")}
-              </uui-label>
-              <span slot="description">
+            <uui-box headline=${localizeTerm(this, "merchelloSeo_redirectDetailsHeading", "Redirect Rule")}>
+              <p class="intro">
                 ${localizeTerm(
                   this,
-                  "merchelloSeo_linkedProductDesc",
-                  "Optional: associate this redirect with a product so it also appears on that product's SEO tab.",
+                  "merchelloSeo_redirectModalIntro",
+                  "Redirects only run when no live Umbraco page or published product matches the incoming URL.",
                 )}
-              </span>
-              <div class="linked-product-row">
-                <span class="linked-product-name">
-                  ${this._productRootId
-                    ? this._productName || localizeTerm(this, "merchelloProducts_columnProduct", "Product")
-                    : localizeTerm(this, "merchelloSeo_noProductLinked", "No product linked")}
+              </p>
+
+              <uui-form-layout-item>
+                <uui-label slot="label" for="redirect-source-path" required>
+                  ${localizeTerm(this, "merchelloSeo_sourcePath", "Source Path")}
+                </uui-label>
+                <span slot="description">
+                  ${localizeTerm(
+                    this,
+                    "merchelloSeo_sourcePathDesc",
+                    "Old relative path to redirect from (for example, /old-product-slug).",
+                  )}
                 </span>
-                <div class="linked-product-actions">
-                  <uui-button
-                    compact
-                    look="secondary"
-                    label=${this._productRootId
-                      ? localizeTerm(this, "merchelloSeo_changeProduct", "Change product")
-                      : localizeTerm(this, "merchelloSeo_selectProduct", "Select product")}
-                    @click=${() => void this._openProductPicker()}>
+                <uui-input
+                  id="redirect-source-path"
+                  ${umbFocus()}
+                  label=${localizeTerm(this, "merchelloSeo_sourcePath", "Source Path")}
+                  type="text"
+                  required
+                  placeholder=${localizeTerm(this, "merchelloSeo_sourcePathPlaceholder", "/old-product-slug")}
+                  .value=${this._sourcePath}
+                  @input=${(e: Event) => {
+                    this._sourcePath = (e.target as HTMLInputElement).value;
+                    this._errorMessage = null;
+                  }}>
+                </uui-input>
+                ${normalizedSourcePreview && normalizedSourcePreview !== this._sourcePath.trim()
+                  ? html`
+                      <span class="path-preview">
+                        ${localizeTerm(this, "merchelloSeo_normalizedPreview", "Saved as: %0%", normalizedSourcePreview)}
+                      </span>
+                    `
+                  : nothing}
+              </uui-form-layout-item>
+
+              <uui-form-layout-item>
+                <uui-label slot="label" for="redirect-target-path" required>
+                  ${localizeTerm(this, "merchelloSeo_targetPath", "Target Path")}
+                </uui-label>
+                <span slot="description">
+                  ${localizeTerm(
+                    this,
+                    "merchelloSeo_targetPathDesc",
+                    "Destination relative path on this store (for example, /new-product-slug).",
+                  )}
+                </span>
+                <uui-input
+                  id="redirect-target-path"
+                  label=${localizeTerm(this, "merchelloSeo_targetPath", "Target Path")}
+                  type="text"
+                  required
+                  placeholder=${localizeTerm(this, "merchelloSeo_targetPathPlaceholder", "/new-product-slug")}
+                  .value=${this._targetPath}
+                  @input=${(e: Event) => {
+                    this._targetPath = (e.target as HTMLInputElement).value;
+                    this._errorMessage = null;
+                  }}>
+                </uui-input>
+                ${normalizedTargetPreview && normalizedTargetPreview !== this._targetPath.trim()
+                  ? html`
+                      <span class="path-preview">
+                        ${localizeTerm(this, "merchelloSeo_normalizedPreview", "Saved as: %0%", normalizedTargetPreview)}
+                      </span>
+                    `
+                  : nothing}
+                ${isSelfRedirect
+                  ? html`
+                      <span class="inline-warning" role="alert">
+                        ${localizeTerm(this, "merchelloSeo_selfRedirectError", "Source path and target path cannot be the same.")}
+                      </span>
+                    `
+                  : nothing}
+              </uui-form-layout-item>
+
+              <uui-form-layout-item>
+                <uui-label slot="label" for="redirect-status-code">
+                  ${localizeTerm(this, "merchelloSeo_statusCode", "Redirect Type")}
+                </uui-label>
+                <uui-select
+                  id="redirect-status-code"
+                  label=${localizeTerm(this, "merchelloSeo_statusCode", "Redirect Type")}
+                  .options=${statusOptions}
+                  @change=${(e: Event) => {
+                    const val = Number.parseInt((e.target as HTMLSelectElement).value, 10);
+                    this._statusCode = val === 302 ? 302 : 301;
+                  }}>
+                </uui-select>
+              </uui-form-layout-item>
+
+              ${showCultureSelect
+                ? html`
+                    <uui-form-layout-item>
+                      <uui-label slot="label" for="redirect-culture">
+                        ${localizeTerm(this, "merchelloSeo_culture", "Language")}
+                      </uui-label>
+                      <span slot="description">
+                        ${localizeTerm(
+                          this,
+                          "merchelloSeo_cultureDesc",
+                          "Optional: limit this redirect to a single language, or leave blank to match all languages.",
+                        )}
+                      </span>
+                      <uui-select
+                        id="redirect-culture"
+                        label=${localizeTerm(this, "merchelloSeo_culture", "Language")}
+                        .options=${cultureOptions}
+                        @change=${(e: Event) => {
+                          this._culture = (e.target as HTMLSelectElement).value;
+                        }}>
+                      </uui-select>
+                    </uui-form-layout-item>
+                  `
+                : nothing}
+
+              <uui-form-layout-item>
+                <uui-label slot="label">
+                  ${localizeTerm(this, "merchelloSeo_linkedProduct", "Linked Product (optional)")}
+                </uui-label>
+                <span slot="description">
+                  ${localizeTerm(
+                    this,
+                    "merchelloSeo_linkedProductDesc",
+                    "Optional: associate this redirect with a product so it also appears on that product's SEO tab.",
+                  )}
+                </span>
+                <div class="linked-product-row">
+                  <span class="linked-product-name">
                     ${this._productRootId
-                      ? localizeTerm(this, "merchelloSeo_changeProduct", "Change product")
-                      : localizeTerm(this, "merchelloSeo_selectProduct", "Select product")}
-                  </uui-button>
-                  ${this._productRootId
-                    ? html`
-                        <uui-button
-                          compact
-                          look="secondary"
-                          color="danger"
-                          label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
-                          @click=${this._clearLinkedProduct}>
-                          ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
-                        </uui-button>
-                      `
-                    : nothing}
+                      ? this._productName || localizeTerm(this, "merchelloProducts_columnProduct", "Product")
+                      : localizeTerm(this, "merchelloSeo_noProductLinked", "No product linked")}
+                  </span>
+                  <div class="linked-product-actions">
+                    <uui-button
+                      compact
+                      look="secondary"
+                      label=${this._productRootId
+                        ? localizeTerm(this, "merchelloSeo_changeProduct", "Change product")
+                        : localizeTerm(this, "merchelloSeo_selectProduct", "Select product")}
+                      @click=${() => void this._openProductPicker()}>
+                      ${this._productRootId
+                        ? localizeTerm(this, "merchelloSeo_changeProduct", "Change product")
+                        : localizeTerm(this, "merchelloSeo_selectProduct", "Select product")}
+                    </uui-button>
+                    ${this._productRootId
+                      ? html`
+                          <uui-button
+                            compact
+                            look="secondary"
+                            color="danger"
+                            label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                            @click=${this._clearLinkedProduct}>
+                            ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </div>
                 </div>
-              </div>
-            </uui-form-layout-item>
+              </uui-form-layout-item>
+            </uui-box>
           </form>
         </uui-form>
 
@@ -381,13 +438,15 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
         </uui-button>
         <uui-button
           slot="actions"
+          type="submit"
+          form=${REDIRECT_FORM_ID}
           look="primary"
           color="positive"
           label=${this._isSaving
             ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
             : localizeTerm(this, "merchelloCommon_save", "Save")}
-          @click=${() => void this._handleSave()}
-          ?disabled=${this._isSaving}>
+          @click=${this._handleFormSubmit}
+          ?disabled=${this._isSaving || isSelfRedirect}>
           ${this._isSaving
             ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
             : localizeTerm(this, "merchelloCommon_save", "Save")}
@@ -411,9 +470,24 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
       }
 
       .intro {
-        margin: 0;
+        margin: 0 0 var(--uui-size-space-4);
         color: var(--uui-color-text-alt);
         font-size: var(--uui-type-small-size);
+      }
+
+      .path-preview {
+        display: block;
+        margin-top: var(--uui-size-space-1);
+        font-family: var(--uui-font-monospace, monospace);
+        font-size: 0.75rem;
+        color: var(--uui-color-text-alt);
+      }
+
+      .inline-warning {
+        display: block;
+        margin-top: var(--uui-size-space-1);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-danger);
       }
 
       uui-input,
@@ -447,10 +521,14 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
       }
 
       .error-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
         padding: var(--uui-size-space-3);
         background: var(--uui-color-danger-standalone);
         color: var(--uui-color-danger-contrast);
         border-radius: var(--uui-border-radius);
+        font-size: var(--uui-type-small-size);
       }
     `,
   ];

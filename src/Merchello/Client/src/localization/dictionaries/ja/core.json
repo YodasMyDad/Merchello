@@ -353,7 +353,14 @@
     "wednesday": "水曜日",
     "thursday": "木曜日",
     "friday": "金曜日",
-    "saturday": "土曜日"
+    "saturday": "土曜日",
+    "allTypes": "すべての種類",
+    "clearAll": "すべてクリア",
+    "days": "日",
+    "discardChanges": "変更を破棄",
+    "dismiss": "閉じる",
+    "other": "その他",
+    "unsavedChangesHeadline": "未保存の変更"
   },
   "merchelloStatus": {
     "paid": "支払い済み",
@@ -419,6 +426,11 @@
     "backordered": "取り寄せ中",
     "backorderOpen": "取り寄せ可",
     "readyForPickup": "受取準備完了",
-    "pickedUp": "受取済み"
+    "pickedUp": "受取済み",
+    "account": "アカウント",
+    "flagged": "フラグ付き",
+    "linkSent": "リンク送信済み",
+    "open": "未処理",
+    "taxExempt": "免税"
   }
 }

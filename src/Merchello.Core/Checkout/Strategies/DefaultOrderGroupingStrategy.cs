@@ -325,7 +325,7 @@ public class DefaultOrderGroupingStrategy(
 
         foreach (var warehouse in pickupWarehouses)
         {
-            var canFulfillAll = await CanWarehouseFulfillAllItemsForPickupAsync(
+            var (canFulfillAll, hasBackorderedItems) = await CanWarehouseFulfillAllItemsForPickupAsync(
                 warehouse,
                 physicalLineItems,
                 context.ReleasableReservations,
@@ -347,29 +347,31 @@ public class DefaultOrderGroupingStrategy(
                 PickupWarehouseId = warehouse.Id,
                 PickupAddressSummary = FormatWarehouseAddressSummary(warehouse.Address),
                 PickupInstructions = warehouse.PickupInstructions,
-                ExpectedReadyTimeLabel = warehouse.ExpectedReadyTimeLabel,
+                ExpectedReadyTimeLabel = hasBackorderedItems ? null : warehouse.ExpectedReadyTimeLabel,
                 PickupOperatingHours = warehouse.PickupOperatingHours,
                 IsAvailable = canFulfillAll,
-                UnavailableReason = canFulfillAll ? null : "Out of stock for one or more items"
+                UnavailableReason = canFulfillAll ? null : "Out of stock for one or more items",
+                HasBackorderedItems = canFulfillAll && hasBackorderedItems
             });
         }
 
         return locations;
     }
 
-    private async Task<bool> CanWarehouseFulfillAllItemsForPickupAsync(
+    private async Task<(bool CanFulfill, bool HasBackorderedItems)> CanWarehouseFulfillAllItemsForPickupAsync(
         Warehouse warehouse,
         List<(LineItem LineItem, Product? Product)> physicalLineItems,
         IReadOnlyDictionary<(Guid ProductId, Guid WarehouseId), int>? releasableReservations,
         CancellationToken cancellationToken)
     {
         var consumedAtWarehouse = new Dictionary<(Guid ProductId, Guid WarehouseId), int>();
+        var usedBackorder = false;
 
         foreach (var (lineItem, product) in physicalLineItems)
         {
             if (product == null)
             {
-                return false;
+                return (false, false);
             }
 
             var quantity = Math.Max(0, lineItem.Quantity);
@@ -383,7 +385,7 @@ public class DefaultOrderGroupingStrategy(
                 .Any(prw => prw.WarehouseId == warehouse.Id) == true;
             if (!isAssignedToWarehouse)
             {
-                return false;
+                return (false, false);
             }
 
             var isExplodedBundle = product.IsBundle &&
@@ -404,14 +406,20 @@ public class DefaultOrderGroupingStrategy(
                     ? int.MaxValue
                     : Math.Max(0, bundleCapacity.ImmediateAvailable - bundleAlreadyAllocated);
 
-                var canFulfillBundle = immediateAvailable >= quantity ||
+                var hasImmediateBundle = immediateAvailable >= quantity;
+                var canFulfillBundle = hasImmediateBundle ||
                     (bundleCapacity.AllowsBackorder &&
                      (!bundleCapacity.MaxOrderableQuantity.HasValue ||
                       (bundleCapacity.MaxOrderableQuantity.Value - bundleAlreadyAllocated) >= quantity));
 
                 if (!canFulfillBundle)
                 {
-                    return false;
+                    return (false, false);
+                }
+
+                if (!hasImmediateBundle)
+                {
+                    usedBackorder = true;
                 }
 
                 await RecordConsumedStockForProductAsync(consumedAtWarehouse, product, warehouse.Id, quantity, cancellationToken);
@@ -422,7 +430,7 @@ public class DefaultOrderGroupingStrategy(
                 .FirstOrDefault(pw => pw.WarehouseId == warehouse.Id);
             if (productWarehouse == null)
             {
-                return false;
+                return (false, false);
             }
 
             if (productWarehouse.TrackStock)
@@ -443,14 +451,19 @@ public class DefaultOrderGroupingStrategy(
 
                 if (!hasImmediateStock && !hasBackorderCapacity)
                 {
-                    return false;
+                    return (false, false);
+                }
+
+                if (!hasImmediateStock)
+                {
+                    usedBackorder = true;
                 }
             }
 
             RecordConsumedStock(consumedAtWarehouse, product.Id, warehouse.Id, quantity);
         }
 
-        return true;
+        return (true, usedBackorder);
     }
 
     private static OrderGroupingResult BuildPickupGroupingResult(

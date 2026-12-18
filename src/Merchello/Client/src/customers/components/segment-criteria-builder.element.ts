@@ -12,6 +12,7 @@ import type {
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 interface CriteriaRow extends SegmentCriteriaDto {
@@ -25,6 +26,7 @@ const PURCHASE_FIELDS = new Set(["PurchasedProduct", "PurchasedSku", "PurchasedC
 export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitElement) {
   @property({ type: Array }) criteria: SegmentCriteriaDto[] = [];
   @property({ type: String }) matchMode: SegmentMatchMode = "All";
+  @property({ type: Boolean }) readonly = false;
 
   @state() private _criteriaRows: CriteriaRow[] = [];
   @state() private _availableFields: CriteriaFieldMetadataDto[] = [];
@@ -51,9 +53,14 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     });
   }
 
+  #handleStoreChanged = (): void => {
+    void this._loadMetadata();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._loadMetadata();
     this._syncCriteriaRowsFromProperty();
   }
@@ -61,6 +68,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this.#blurTimer) {
       clearTimeout(this.#blurTimer);
       this.#blurTimer = undefined;
@@ -128,6 +136,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
   }
 
   private _resolveSavedProductNames(): void {
+    const idsToResolve: string[] = [];
     for (const row of this._criteriaRows) {
       if (row.field !== "PurchasedProduct") continue;
       const productId = typeof row.value === "string" ? row.value.trim() : "";
@@ -135,15 +144,52 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
         continue;
       }
       this.#pendingProductLookups.add(productId);
-      void MerchelloApi.getProductDetail(productId).then(({ data }) => {
-        this.#pendingProductLookups.delete(productId);
-        if (!this.#isConnected || !data) return;
-        this._resolvedProductNames = {
-          ...this._resolvedProductNames,
-          [productId]: data.rootName,
-        };
-      });
+      idsToResolve.push(productId);
     }
+
+    if (idsToResolve.length === 0) return;
+
+    void (async () => {
+      const unresolvedVariantIds: string[] = [];
+      const resolvedBatch: Record<string, string> = {};
+
+      await Promise.all(
+        idsToResolve.map(async (productId) => {
+          const { data } = await MerchelloApi.getProductDetail(productId);
+          if (data?.rootName) {
+            resolvedBatch[productId] = data.rootName;
+          } else {
+            unresolvedVariantIds.push(productId);
+          }
+        }),
+      );
+
+      if (unresolvedVariantIds.length > 0 && typeof MerchelloApi.getVariantsByIds === "function") {
+        const { data: variants } = await MerchelloApi.getVariantsByIds(unresolvedVariantIds);
+        if (variants) {
+          for (const v of variants) {
+            if (!v.found) continue;
+            const displayName =
+              v.rootName && v.name && v.name !== v.rootName
+                ? `${v.rootName} — ${v.name}`
+                : v.rootName || v.name || v.sku;
+            if (displayName) {
+              resolvedBatch[v.id] = displayName;
+            }
+          }
+        }
+      }
+
+      for (const id of idsToResolve) {
+        this.#pendingProductLookups.delete(id);
+      }
+
+      if (!this.#isConnected || Object.keys(resolvedBatch).length === 0) return;
+      this._resolvedProductNames = {
+        ...this._resolvedProductNames,
+        ...resolvedBatch,
+      };
+    })();
   }
 
   private _getFieldMetadata(fieldName: string): CriteriaFieldMetadataDto | undefined {
@@ -394,6 +440,21 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     return pool.filter((item) => item.toLowerCase().includes(query)).slice(0, 10);
   }
 
+  private _getCategoryLabel(category?: string | null): string {
+    switch (category?.trim().toLowerCase()) {
+      case "orders":
+        return localizeTerm(this, "merchello_orders", "Orders");
+      case "purchases":
+        return localizeTerm(this, "merchelloCustomers_categoryPurchases", "Purchases");
+      case "customer":
+        return localizeTerm(this, "merchelloCustomers_customer", "Customer");
+      case "engagement":
+        return localizeTerm(this, "merchelloCustomers_categoryEngagement", "Engagement");
+      default:
+        return category || "";
+    }
+  }
+
   private _renderAutocompleteInput(
     row: CriteriaRow,
     inputHint: string,
@@ -401,16 +462,29 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     placeholder: string,
   ): unknown {
     const suggestions = this._getAutocompleteSuggestions(row, inputHint);
-    const isOpen = this._openAutocompleteRowId === row.id && suggestions.length > 0;
+    const isOpen = !this.readonly && this._openAutocompleteRowId === row.id && suggestions.length > 0;
+    const listboxId = `seg-ac-list-${row.id}`;
+    const activeOptionId =
+      isOpen && this._highlightedSuggestionIndex >= 0
+        ? `seg-ac-opt-${row.id}-${this._highlightedSuggestionIndex}`
+        : undefined;
 
     return html`
       <div class="autocomplete-wrapper">
         <uui-input
           label=${inputLabel}
           type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded=${isOpen ? "true" : "false"}
+          aria-controls=${listboxId}
+          aria-activedescendant=${activeOptionId ?? ""}
           .value=${String(row.value ?? "")}
+          ?readonly=${this.readonly}
+          ?disabled=${this.readonly}
           placeholder=${placeholder}
           @focus=${() => {
+            if (this.readonly) return;
             if (this.#blurTimer) {
               clearTimeout(this.#blurTimer);
               this.#blurTimer = undefined;
@@ -429,13 +503,14 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
             }, 180);
           }}
           @input=${(e: Event) => {
+            if (this.readonly) return;
             const val = (e.target as HTMLInputElement).value;
             this._openAutocompleteRowId = row.id;
             this._highlightedSuggestionIndex = -1;
             this._updateCriterion(row.id, { value: val });
           }}
           @keydown=${(e: KeyboardEvent) => {
-            if (!isOpen) return;
+            if (this.readonly || !isOpen) return;
             if (e.key === "ArrowDown") {
               e.preventDefault();
               this._highlightedSuggestionIndex = Math.min(this._highlightedSuggestionIndex + 1, suggestions.length - 1);
@@ -455,10 +530,11 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
         </uui-input>
         ${isOpen
           ? html`
-              <div class="autocomplete-dropdown" role="listbox">
+              <div id=${listboxId} class="autocomplete-dropdown" role="listbox">
                 ${suggestions.map(
                   (item, index) => html`
                     <button
+                      id="seg-ac-opt-${row.id}-${index}"
                       type="button"
                       role="option"
                       aria-selected=${index === this._highlightedSuggestionIndex ? "true" : "false"}
@@ -486,8 +562,9 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     return html`
       <uui-select
         label=${localizeTerm(this, "merchelloCustomers_criterionFieldLabel", "Criterion %0% field", rowIndex + 1)}
+        ?disabled=${this.readonly}
         .options=${selectableFields.map((f) => ({
-          name: this._getFieldLabel(f),
+          name: f.category ? `${this._getCategoryLabel(f.category)} — ${this._getFieldLabel(f)}` : this._getFieldLabel(f),
           value: f.field,
           selected: f.field === row.field,
         }))}
@@ -505,6 +582,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
     return html`
       <uui-select
         label=${localizeTerm(this, "merchelloCustomers_criterionOperatorLabel", "Criterion %0% operator", rowIndex + 1)}
+        ?disabled=${this.readonly}
         .options=${operators.map((op) => ({
           name: this._getOperatorLabel(row.field, op),
           value: op,
@@ -535,6 +613,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
       return html`
         <uui-select
           label=${valueLabel}
+          ?disabled=${this.readonly}
           .options=${[
             { name: localizeTerm(this, "merchelloCommon_yes", "Yes"), value: "true", selected: normalizedBool === "true" },
             { name: localizeTerm(this, "merchelloCommon_no", "No"), value: "false", selected: normalizedBool === "false" },
@@ -555,6 +634,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
       return html`
         <uui-select
           label=${valueLabel}
+          ?disabled=${this.readonly}
           .options=${[
             {
               name: localizeTerm(this, "merchelloCustomers_selectCountryPlaceholder", "Select country..."),
@@ -584,6 +664,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
       return html`
         <uui-select
           label=${valueLabel}
+          ?disabled=${this.readonly}
           .options=${[
             {
               name: localizeTerm(this, "merchelloCustomers_selectCollectionPlaceholder", "Select collection..."),
@@ -615,6 +696,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
       return html`
         <uui-select
           label=${valueLabel}
+          ?disabled=${this.readonly}
           .options=${[
             {
               name: localizeTerm(this, "merchelloCustomers_selectLanguagePlaceholder", "Select language..."),
@@ -645,6 +727,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
         return html`
           <uui-select
             label=${valueLabel}
+            ?disabled=${this.readonly}
             .options=${[
               {
                 name: localizeTerm(this, "merchelloCustomers_selectCurrencyPlaceholder", "Select currency..."),
@@ -681,28 +764,36 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
                 <span class="selected-product-chip">
                   <uui-icon name="icon-box"></uui-icon>
                   <span>${productName}</span>
-                  <button
-                    type="button"
-                    class="chip-clear"
-                    aria-label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                    @click=${() => this._updateCriterion(row.id, { value: null })}>
-                    <uui-icon name="icon-wrong"></uui-icon>
-                  </button>
+                  ${!this.readonly
+                    ? html`
+                        <button
+                          type="button"
+                          class="chip-clear"
+                          aria-label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                          @click=${() => this._updateCriterion(row.id, { value: null })}>
+                          <uui-icon name="icon-wrong"></uui-icon>
+                        </button>
+                      `
+                    : nothing}
                 </span>
               `
             : nothing}
-          <uui-button
-            look="secondary"
-            compact
-            label=${selectedId
-              ? localizeTerm(this, "merchelloCustomers_changeProduct", "Change product")
-              : localizeTerm(this, "merchelloCustomers_chooseProduct", "Choose product")}
-            @click=${() => void this._handlePickProduct(row)}>
-            <uui-icon name="icon-search"></uui-icon>
-            ${selectedId
-              ? localizeTerm(this, "merchelloCustomers_changeProduct", "Change product")
-              : localizeTerm(this, "merchelloCustomers_chooseProduct", "Choose product")}
-          </uui-button>
+          ${!this.readonly
+            ? html`
+                <uui-button
+                  look="secondary"
+                  compact
+                  label=${selectedId
+                    ? localizeTerm(this, "merchelloCustomers_changeProduct", "Change product")
+                    : localizeTerm(this, "merchelloCustomers_chooseProduct", "Choose product")}
+                  @click=${() => void this._handlePickProduct(row)}>
+                  <uui-icon name="icon-search"></uui-icon>
+                  ${selectedId
+                    ? localizeTerm(this, "merchelloCustomers_changeProduct", "Change product")
+                    : localizeTerm(this, "merchelloCustomers_chooseProduct", "Choose product")}
+                </uui-button>
+              `
+            : nothing}
         </div>
       `;
     }
@@ -743,18 +834,32 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
             ? localizeTerm(this, "merchelloCustomers_selectDate", "Select date")
             : localizeTerm(this, "merchelloCommon_value", "Value");
 
+    const numberStep = valueType === "Currency" ? "any" : "1";
+
     const renderInput = (value: unknown, onInput: (val: unknown) => void, inputLabel: string) => html`
       <uui-input
         label=${inputLabel}
         type=${inputType}
+        step=${inputType === "number" ? numberStep : nothing}
+        ?readonly=${this.readonly}
+        ?disabled=${this.readonly}
         .value=${value ?? ""}
         @input=${(e: Event) => {
           const input = e.target as HTMLInputElement;
-          let val: unknown = input.value;
+          const raw = input.value;
           if (inputType === "number") {
-            val = input.value !== "" ? Number(input.value) : null;
+            if (raw.trim() === "") {
+              onInput(null);
+              return;
+            }
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed)) {
+              return;
+            }
+            onInput(parsed);
+            return;
           }
-          onInput(val);
+          onInput(raw);
         }}
         placeholder=${placeholder}>
       </uui-input>
@@ -796,13 +901,18 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
           ${this._renderOperatorSelect(row, index)}
           ${this._renderValueInput(row, index)}
         </div>
-        <uui-button
-          compact
-          look="secondary"
-          label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-          @click=${() => this._removeCriterion(row.id)}>
-          <uui-icon name="icon-delete"></uui-icon>
-        </uui-button>
+        ${!this.readonly
+          ? html`
+              <uui-button
+                compact
+                look="secondary"
+                color="danger"
+                label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                @click=${() => this._removeCriterion(row.id)}>
+                <uui-icon name="icon-delete"></uui-icon>
+              </uui-button>
+            `
+          : nothing}
       </div>
     `;
   }
@@ -854,16 +964,20 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
                 </div>
               `}
 
-          <div class="add-criterion">
-            <uui-button
-              look="primary"
-              label=${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
-              ?disabled=${this._availableFields.length === 0}
-              @click=${this._addCriterion}>
-              <uui-icon name="icon-add"></uui-icon>
-              ${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
-            </uui-button>
-          </div>
+          ${!this.readonly
+            ? html`
+                <div class="add-criterion">
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
+                    ?disabled=${this._availableFields.length === 0}
+                    @click=${this._addCriterion}>
+                    <uui-icon name="icon-add"></uui-icon>
+                    ${localizeTerm(this, "merchelloCustomers_addCondition", "Add condition")}
+                  </uui-button>
+                </div>
+              `
+            : nothing}
         </div>
       </uui-box>
     `;
@@ -952,8 +1066,7 @@ export class MerchelloSegmentCriteriaBuilderElement extends UmbElementMixin(LitE
       .autocomplete-dropdown {
         position: absolute;
         top: 100%;
-        left: 0;
-        right: 0;
+        inset-inline: 0;
         z-index: 1000;
         background: var(--uui-color-surface);
         border: 1px solid var(--uui-color-border);

@@ -20,9 +20,12 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { formatNumber } from "@shared/utils/formatting.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type CollectionTypeFilter = "All" | CollectionType;
+type CollectionSortColumn = "name" | "products";
+type SortDirection = "asc" | "desc";
 
 @customElement("merchello-collections-workspace")
 export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitElement) {
@@ -32,6 +35,8 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
   @state() private _isDeletingCollectionId: string | null = null;
   @state() private _searchTerm: string = "";
   @state() private _typeFilter: CollectionTypeFilter = "All";
+  @state() private _sortColumn: CollectionSortColumn = "name";
+  @state() private _sortDirection: SortDirection = "asc";
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -86,8 +91,7 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
   }
 
   private get _filteredCollections(): ProductCollectionDto[] {
-    const sortedCollections = [...this._collections].sort((a, b) => a.name.localeCompare(b.name));
-    return sortedCollections.filter((collection) => {
+    const filtered = this._collections.filter((collection) => {
       if (this._typeFilter !== "All") {
         const type = collection.collectionType ?? "Manual";
         if (type !== this._typeFilter) {
@@ -105,6 +109,24 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         (collection.slug ?? "").toLowerCase().includes(term)
       );
     });
+
+    const dir = this._sortDirection === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (this._sortColumn === "products") {
+        const delta = (a.productCount - b.productCount) * dir;
+        return delta !== 0 ? delta : a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name) * dir;
+    });
+  }
+
+  private _handleSort(column: CollectionSortColumn): void {
+    if (this._sortColumn === column) {
+      this._sortDirection = this._sortDirection === "asc" ? "desc" : "asc";
+    } else {
+      this._sortColumn = column;
+      this._sortDirection = column === "products" ? "desc" : "asc";
+    }
   }
 
   private _handleSearchInput(event: Event): void {
@@ -112,6 +134,10 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
   }
 
   private _handleSearchClear(): void {
+    this._searchTerm = "";
+  }
+
+  private _handleClearAllFilters(): void {
     this._searchTerm = "";
     this._typeFilter = "All";
   }
@@ -280,10 +306,10 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         <uui-button
           slot="actions"
           look="secondary"
-          label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
-          @click=${this._handleSearchClear}
+          label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+          @click=${this._handleClearAllFilters}
         >
-          ${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
+          ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
         </uui-button>
       </merchello-empty-state>
     `;
@@ -293,34 +319,62 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
     const filteredCollections = this._filteredCollections;
     const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
     const canDeleteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogDelete);
+    const hasActiveFilter = Boolean(this._searchTerm.trim()) || this._typeFilter !== "All";
 
     return html`
-      <uui-box class="table-box">
-        <div class="table-container">
-          <uui-table class="collection-table">
-            <uui-table-head>
-              <uui-table-head-cell>
+      ${hasActiveFilter
+        ? html`
+            <div class="results-summary">
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloCollections_showingFiltered",
+                  "Showing %0% of %1% collections",
+                  formatNumber(filteredCollections.length, 0),
+                  formatNumber(this._collections.length, 0),
+                )}
+              </span>
+              <uui-button
+                compact
+                look="secondary"
+                label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+                @click=${this._handleClearAllFilters}
+              >
+                ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+              </uui-button>
+            </div>
+          `
+        : nothing}
+      <div class="table-container">
+        <uui-table class="collection-table">
+          <uui-table-head>
+            <uui-table-head-cell aria-sort=${this._sortColumn === "name" ? (this._sortDirection === "asc" ? "ascending" : "descending") : "none"}>
+              <button type="button" class="sort-header-btn" @click=${() => this._handleSort("name")}>
                 ${localizeTerm(this, "merchelloCollections_columnCollection", "Collection")}
-              </uui-table-head-cell>
-              <uui-table-head-cell>
-                ${localizeTerm(this, "merchelloCollections_columnType", "Type")}
-              </uui-table-head-cell>
-              <uui-table-head-cell>
-                ${localizeTerm(this, "merchelloCollections_columnDefaultSort", "Default sort")}
-              </uui-table-head-cell>
-              <uui-table-head-cell class="numeric-col">
+                <uui-icon name=${this._sortColumn === "name" ? (this._sortDirection === "asc" ? "icon-arrow-up" : "icon-arrow-down") : "icon-navigation-vertical"}></uui-icon>
+              </button>
+            </uui-table-head-cell>
+            <uui-table-head-cell>
+              ${localizeTerm(this, "merchelloCollections_columnType", "Type")}
+            </uui-table-head-cell>
+            <uui-table-head-cell>
+              ${localizeTerm(this, "merchelloCollections_columnDefaultSort", "Default sort")}
+            </uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col" aria-sort=${this._sortColumn === "products" ? (this._sortDirection === "asc" ? "ascending" : "descending") : "none"}>
+              <button type="button" class="sort-header-btn numeric" @click=${() => this._handleSort("products")}>
                 ${localizeTerm(this, "merchello_products", "Products")}
-              </uui-table-head-cell>
-              <uui-table-head-cell class="actions-col">
-                ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
-              </uui-table-head-cell>
-            </uui-table-head>
-            ${filteredCollections.map((collection) =>
-              this._renderCollectionRow(collection, canWriteCatalog, canDeleteCatalog),
-            )}
-          </uui-table>
-        </div>
-      </uui-box>
+                <uui-icon name=${this._sortColumn === "products" ? (this._sortDirection === "asc" ? "icon-arrow-up" : "icon-arrow-down") : "icon-navigation-vertical"}></uui-icon>
+              </button>
+            </uui-table-head-cell>
+            <uui-table-head-cell class="actions-col">
+              ${localizeTerm(this, "merchelloCommon_actions", "Actions")}
+            </uui-table-head-cell>
+          </uui-table-head>
+          ${filteredCollections.map((collection) =>
+            this._renderCollectionRow(collection, canWriteCatalog, canDeleteCatalog),
+          )}
+        </uui-table>
+      </div>
     `;
   }
 
@@ -380,7 +434,7 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
           <span class="sort-label">${localizeTerm(this, sortInfo.key, sortInfo.fallback)}</span>
         </uui-table-cell>
 
-        <uui-table-cell class="numeric-col">${collection.productCount}</uui-table-cell>
+        <uui-table-cell class="numeric-col">${formatNumber(collection.productCount, 0)}</uui-table-cell>
 
         <uui-table-cell class="actions-col">
           <div class="actions-cell">
@@ -520,18 +574,22 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
             </div>
           </div>
 
-          <uui-box>
-            <div class="helper-banner">
-              <uui-icon name="icon-info"></uui-icon>
-              <p class="helper-text">
-                ${localizeTerm(
-                  this,
-                  "merchelloCollections_helperBanner",
-                  "Collections group products for merchandising, filtering, and storefront browsing. Create manual collections or rule-driven automated collections.",
-                )}
-              </p>
-            </div>
-          </uui-box>
+          ${this._collections.length === 0 && !this._isLoading && !this._errorMessage
+            ? html`
+                <uui-box>
+                  <div class="helper-banner">
+                    <uui-icon name="icon-info"></uui-icon>
+                    <p class="helper-text">
+                      ${localizeTerm(
+                        this,
+                        "merchelloCollections_helperBanner",
+                        "Collections group products for merchandising, filtering, and storefront browsing. Create manual collections or rule-driven automated collections.",
+                      )}
+                    </p>
+                  </div>
+                </uui-box>
+              `
+            : nothing}
 
           ${this._renderContent()}
         </div>
@@ -570,9 +628,37 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         color: var(--uui-color-text-alt);
       }
 
-      .table-box {
-        --uui-box-default-padding: 0;
-        overflow: hidden;
+      .results-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+      }
+
+      .sort-header-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--uui-size-space-1);
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-weight: inherit;
+        cursor: pointer;
+        padding: 0;
+      }
+
+      .sort-header-btn.numeric {
+        justify-content: flex-end;
+        width: 100%;
+      }
+
+      .sort-header-btn:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
       }
 
       .collection-table {
@@ -583,10 +669,8 @@ export class MerchelloCollectionsWorkspaceElement extends UmbElementMixin(LitEle
         cursor: pointer;
       }
 
-      uui-table-row.clickable:hover,
-      uui-table-row.clickable:focus-visible {
+      uui-table-row.clickable:hover {
         background: var(--uui-color-surface-emphasis);
-        outline: none;
       }
 
       .collection-cell {

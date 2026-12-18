@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Подтвердить самовывоз из магазина",
     "collectedByPlaceholder": "Имя клиента или получателя (необязательно)",
     "localPickupHeading": "Самовывоз из магазина (Click & Collect)",
-    "markAsReadyForPickupImmediately": "Сразу отметить готовым к получению (уведомит клиента)"
+    "markAsReadyForPickupImmediately": "Сразу отметить готовым к получению (уведомит клиента)",
+    "activeFiltersRegion": "Активные фильтры",
+    "allPickupItemsAssigned": "Все позиции назначены для самовывоза",
+    "allPickupItemsAssignedDescription": "Все позиции подготавливаются к самовывозу. Отметьте заказы на самовывоз как готовые или полученные, чтобы завершить выполнение.",
+    "allPickupItemsFulfilledDescription": "Все позиции в этом заказе уже подготовлены или получены при самовывозе.",
+    "bulkFailuresHeadline": "%0%: не удалось обновить заказов: %1%",
+    "itemsForPickupHeading": "Позиции для самовывоза",
+    "itemsToPrepareCount": "К подготовке: %0%",
+    "markReadyForPickupConfirm": "Подтвердить, что заказ упакован и готов к выдаче в магазине? Покупатель получит уведомление о готовности заказа.",
+    "markReadyForPickupHeadline": "Отметить как готовый к выдаче",
+    "minShippedQuantityHelper": "Мин. %0% (отгружено)",
+    "noPickupsCreatePrompt": "Подготовьте выдачу для самовывоза, чтобы упаковать позиции и уведомить покупателя о готовности.",
+    "noPickupsPreparedYet": "Выдачи для самовывоза ещё не подготовлены",
+    "order": "Заказ",
+    "orderLockedItemTooltip": "Этот заказ уже выполнен и заблокирован",
+    "pickedUpBy": "Получил(а): %0%",
+    "pickupLocationHeading": "Пункт самовывоза",
+    "preparePickup": "Подготовить к выдаче",
+    "preparePickupCountPlural": "Подготовить выдачи (%0%): %1%",
+    "preparePickupCountSingular": "Подготовить выдачу (%0%): %1%",
+    "shippedDiscountLockedTooltip": "Скидки нельзя изменять после отгрузки товаров"
   },
   "merchelloDraftOrders": {
     "headline": "Черновики заказов и коммерческие предложения",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Сумма строки",
     "estimatedSubtotal": "Предварительный итог (без налога)",
     "taxCalculatedOnSaveHint": "Итоговый налог и суммы рассчитываются при сохранении.",
-    "viewConvertedOrder": "Открыть созданный заказ"
+    "viewConvertedOrder": "Открыть созданный заказ",
+    "draftOrder": "Черновик заказа"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Ежедневно",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Окончание пробного периода",
     "cancelReasonLabel": "Причина отмены (необязательно)",
     "cancelReasonPlaceholder": "Необязательная причина отмены...",
-    "estArr": "Оцен. ARR"
+    "estArr": "Оцен. ARR",
+    "subscription": "Подписка"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Счёт (%0%) отмечен как оплаченный с предупреждениями",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Не удалось загрузить склады.",
     "unnamedWarehouse": "Склад без названия",
     "notRestockableDamaged": "Не возвращается на склад (Повреждён/Брак)",
-    "notRestockableUnshipped": "Не отправлен"
+    "notRestockableUnshipped": "Не отправлен",
+    "return": "Возврат"
   }
 }

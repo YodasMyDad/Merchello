@@ -610,7 +610,14 @@
     "closed": "Ar gau",
     "openTime": "Amser agor",
     "closeTime": "Amser cau",
-    "pickupBadge": "Casglu"
+    "pickupBadge": "Casglu",
+    "applyToAllOpenDays": "Defnyddio oriau dydd Llun ar gyfer pob diwrnod agored",
+    "copyMondayToWeekdays": "Copïo dydd Llun i Llun–Gwen",
+    "pickupHoursInvalidRange": "%0%: rhaid i'r amser cau fod yn hwyrach na'r amser agor.",
+    "pickupOnlyLocationHeadline": "Lleoliad casglu yn unig",
+    "pickupOnlyOptionsInfo": "Gall siopwyr eisoes gasglu archebion yma am ddim trwy Clicio a Chasglu. Ychwanegwch opsiynau cludo isod dim ond os dylai'r lleoliad hwn anfon parseli hefyd.",
+    "pickupOnlyRegionsInfo": "Mae'r lleoliad hwn wedi'i alluogi ar gyfer Clicio a Chasglu (Casglu Lleol) ac nid oes angen rhanbarthau cludo arno oni bai eich bod hefyd am anfon parseli ohono.",
+    "viewNamedItem": "Gweld %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Cyflenwr",

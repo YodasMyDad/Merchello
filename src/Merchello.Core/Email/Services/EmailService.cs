@@ -114,15 +114,38 @@ public class EmailService(
         typeof(IEmailAttachmentResolver).GetMethod(nameof(IEmailAttachmentResolver.GenerateAttachmentsAsync))
         ?? throw new InvalidOperationException("Could not locate GenerateAttachmentsAsync<TNotification> method");
 
-    public async Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+    public Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
         EmailConfiguration config,
         TNotification notification,
         Guid? entityId = null,
         string? entityType = null,
+        CancellationToken ct = default) where TNotification : MerchelloNotification =>
+        QueueDeliveryAsync(
+            config,
+            notification,
+            entityId,
+            entityType,
+            toOverride: null,
+            suppressReviewAfs: false,
+            ct);
+
+    public async Task<OutboundDelivery> QueueDeliveryAsync<TNotification>(
+        EmailConfiguration config,
+        TNotification notification,
+        Guid? entityId,
+        string? entityType,
+        string? toOverride,
+        bool suppressReviewAfs,
         CancellationToken ct = default) where TNotification : MerchelloNotification
     {
         var context = await CreateRuntimeEmailContextAsync(config, notification, ct);
-        var resolved = await ResolveEmailFieldsAsync(config, context, ct: ct);
+        var hasToOverride = !string.IsNullOrWhiteSpace(toOverride);
+        var resolved = await ResolveEmailFieldsAsync(
+            config,
+            context,
+            toOverride: hasToOverride ? toOverride!.Trim() : null,
+            includeCcBcc: !hasToOverride,
+            ct: ct);
 
         // Validate recipient email(s), subject, and optional Cc/Bcc/ReplyTo upfront so broken expressions fail immediately
         var validationError = ValidateEmailFields(resolved);
@@ -145,7 +168,7 @@ public class EmailService(
 
         // Enrich order/shipment emails with Automatic Feedback Service (e.g., Trustpilot AFS BCC + JSON-LD) when active
         var effectiveBcc = resolved.Bcc;
-        if (failureError == null && reviewProviderManager != null)
+        if (failureError == null && !suppressReviewAfs && reviewProviderManager != null)
         {
             (effectiveBcc, body) = await TryApplyReviewProviderAfsAsync(notification, effectiveBcc, body, ct);
         }

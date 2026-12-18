@@ -5,6 +5,7 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 }));
 
 import { MerchelloApi } from "@api/merchello-api.js";
+import { localizeStatusLabel } from "@localization/utils/localize.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
   ALL_MERCHELLO_GLOBAL_SEARCH_ENTITY_TYPES,
@@ -169,7 +170,10 @@ describe("Backoffice Global Search", () => {
         paging: { skip: 5, take: 10 },
       });
 
-      expect(spy).toHaveBeenCalledWith({ query: "INV-1001", skip: 5, take: 10 });
+      expect(spy).toHaveBeenCalledWith(
+        { query: "INV-1001", skip: 5, take: 10 },
+        { signal: expect.any(AbortSignal) },
+      );
       expect(response.data?.total).toBe(2);
       expect(response.data?.items).toHaveLength(2);
       expect(response.data?.items[0].href).toBe(
@@ -178,6 +182,95 @@ describe("Backoffice Global Search", () => {
       expect(response.data?.items[1].href).toBe(
         "section/merchello/workspace/merchello-draft-orders/edit/draft-orders?draftId=draft-1",
       );
+    });
+
+    it("aborts superseded in-flight searches and ignores aborted responses without toast", async () => {
+      const capturedSignals: AbortSignal[] = [];
+      let resolveFirst!: (val: { aborted?: boolean }) => void;
+
+      vi.spyOn(MerchelloApi, "searchBackofficeGlobal").mockImplementation((params, options) => {
+        if (options?.signal) {
+          capturedSignals.push(options.signal);
+        }
+        if (params.query === "first") {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            total: 1,
+            items: [
+              {
+                id: "prod-2",
+                entityType: MERCHELLO_GLOBAL_SEARCH_ENTITY_TYPES.product,
+                name: "Second Result",
+                icon: "icon-box",
+                score: 900,
+              },
+            ],
+          },
+        });
+      });
+
+      const peek = vi.fn();
+      const hostWithNotify = {
+        addUmbController: vi.fn(),
+        removeUmbController: vi.fn(),
+        getHostElement: vi.fn(),
+        consumeContext: vi.fn((_token: unknown, cb: (ctx: { peek: typeof peek }) => void) => cb({ peek })),
+      } as never;
+
+      const provider = new MerchelloSearchProvider(hostWithNotify);
+      const firstPromise = provider.search({ query: "first" });
+      const secondPromise = provider.search({ query: "second" });
+
+      expect(capturedSignals[0]?.aborted).toBe(true);
+      expect(capturedSignals[1]?.aborted).toBe(false);
+
+      resolveFirst({ aborted: true });
+      const [firstRes, secondRes] = await Promise.all([firstPromise, secondPromise]);
+
+      expect(firstRes.data).toEqual({ total: 0, items: [] });
+      expect(firstRes.error).toBeUndefined();
+      expect(secondRes.data?.items[0]?.unique).toBe("prod-2");
+      expect(peek).not.toHaveBeenCalled();
+
+      provider.destroy();
+      expect(capturedSignals[1]?.aborted).toBe(true);
+    });
+
+    it("shows a danger toast via notification context on non-abort API errors", async () => {
+      vi.spyOn(MerchelloApi, "searchBackofficeGlobal").mockResolvedValue({
+        error: new Error("Service unavailable"),
+      });
+
+      const peek = vi.fn();
+      vi.spyOn(
+        MerchelloSearchProvider.prototype,
+        "consumeContext",
+      ).mockImplementation(((_token: unknown, callback?: (ctx: unknown) => void) => {
+        callback?.({ peek });
+        return undefined as never;
+      }) as typeof MerchelloSearchProvider.prototype.consumeContext);
+
+      const provider = new MerchelloSearchProvider(fakeHost);
+      const response = await provider.search({ query: "hoodie" });
+
+      expect(response.error).toBeInstanceOf(Error);
+      expect(peek).toHaveBeenCalledWith("danger", {
+        data: {
+          headline: "Search failed",
+          message: "Service unavailable",
+        },
+      });
+    });
+
+    it("does not overwrite unrecognized or custom status labels with generic CSS badge classes", () => {
+      expect(localizeStatusLabel(undefined, "Custom QA Hold", "warning")).toBe("Custom QA Hold");
+      expect(localizeStatusLabel(undefined, "Flagged", "warning")).toBe("Flagged");
+      expect(localizeStatusLabel(undefined, "Link Sent", "info")).toBe("Link Sent");
+      expect(localizeStatusLabel(undefined, "Open", "info")).toBe("Open");
     });
   });
 

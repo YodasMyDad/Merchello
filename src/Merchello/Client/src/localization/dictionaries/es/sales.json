@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Confirmar recogida en tienda",
     "collectedByPlaceholder": "Nombre del cliente o quien recoge (opcional)",
     "localPickupHeading": "Click & Collect (Recogida en tienda)",
-    "markAsReadyForPickupImmediately": "Marcar como listo para recoger inmediatamente (notifica al cliente)"
+    "markAsReadyForPickupImmediately": "Marcar como listo para recoger inmediatamente (notifica al cliente)",
+    "activeFiltersRegion": "Filtros activos",
+    "allPickupItemsAssigned": "Todos los artículos asignados a recogidas",
+    "allPickupItemsAssignedDescription": "Todos los artículos se están preparando para recogida en tienda. Marca las recogidas como listas o recogidas para completar la preparación.",
+    "allPickupItemsFulfilledDescription": "Todos los artículos de este pedido han sido preparados o recogidos.",
+    "bulkFailuresHeadline": "%0%: no se pudieron actualizar %1% pedido(s)",
+    "itemsForPickupHeading": "Artículos para recoger",
+    "itemsToPrepareCount": "%0% por preparar",
+    "markReadyForPickupConfirm": "¿Confirmas que este pedido está empaquetado y listo en la tienda? Se notificará al cliente que su pedido está listo para recoger.",
+    "markReadyForPickupHeadline": "Marcar como listo para recoger",
+    "minShippedQuantityHelper": "Mín. %0% (enviado)",
+    "noPickupsCreatePrompt": "Prepara una recogida para empaquetar los artículos y notificar al cliente cuando esté lista para recoger.",
+    "noPickupsPreparedYet": "Aún no hay recogidas preparadas",
+    "order": "Pedido",
+    "orderLockedItemTooltip": "Este pedido ya está completado y bloqueado",
+    "pickedUpBy": "Recogido por %0%",
+    "pickupLocationHeading": "Ubicación de recogida",
+    "preparePickup": "Preparar recogida",
+    "preparePickupCountPlural": "Preparar %0% recogidas (%1%)",
+    "preparePickupCountSingular": "Preparar %0% recogida (%1%)",
+    "shippedDiscountLockedTooltip": "Los descuentos no se pueden modificar una vez que se han enviado unidades"
   },
   "merchelloDraftOrders": {
     "headline": "Borradores de pedidos y presupuestos",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Total de línea",
     "estimatedSubtotal": "Subtotal estimado (sin impuestos)",
     "taxCalculatedOnSaveHint": "Los impuestos y totales finales se calculan al guardar.",
-    "viewConvertedOrder": "Ver pedido convertido"
+    "viewConvertedOrder": "Ver pedido convertido",
+    "draftOrder": "Borrador de pedido"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Diaria",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Fin de prueba",
     "cancelReasonLabel": "Motivo de cancelación (opcional)",
     "cancelReasonPlaceholder": "Motivo de cancelación opcional...",
-    "estArr": "ARR est."
+    "estArr": "ARR est.",
+    "subscription": "Suscripción"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Se marcó %0% factura como pagada con advertencias",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "No se pudieron cargar los almacenes.",
     "unnamedWarehouse": "Almacén sin nombre",
     "notRestockableDamaged": "No reponible (Dañado/Defectuoso)",
-    "notRestockableUnshipped": "No enviado"
+    "notRestockableUnshipped": "No enviado",
+    "return": "Devolución"
   }
 }

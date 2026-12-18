@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Kontrollkästchen für E-Mail-Marketing-Einwilligung im Checkout anzeigen.",
     "showMarketingOptInLabel": "Marketing-Opt-in-Kontrollkästchen anzeigen",
     "showOrderNotesDescription": "Kunden erlauben, im Checkout eine Bestellnotiz hinzuzufügen (auf Lieferscheinen, in E-Mails und 3PL-Daten).",
-    "showOrderNotesLabel": "Bestellnotizen aktivieren"
+    "showOrderNotesLabel": "Bestellnotizen aktivieren",
+    "checkoutAdvancedHeadline": "Erweiterte Weiterleitungen & Skripte",
+    "checkoutBrandingHeadline": "Branding & Erscheinungsbild",
+    "checkoutConsentTermsHeadline": "Marketing-Einwilligung & Bestellbedingungen",
+    "checkoutCustomerFieldsHeadline": "Gast- & Kundenfelder",
+    "checkoutOrderNotesHeadline": "Bestellhinweise & Geschenkoptionen",
+    "previewPolicyPage": "Seite anzeigen",
+    "privacyPolicyHeadline": "Datenschutzerklärung",
+    "refundPolicyHeadline": "Widerrufs- & Erstattungsrichtlinie",
+    "shippingPolicyHeadline": "Versandbedingungen",
+    "termsPolicyHeadline": "Allgemeine Geschäftsbedingungen"
   },
   "merchelloEmail": {
     "addCustomEmail": "Benutzerdefinierte E-Mail hinzufügen",

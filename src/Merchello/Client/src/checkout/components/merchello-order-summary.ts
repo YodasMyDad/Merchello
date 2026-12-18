@@ -135,8 +135,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                   const successMsg = s.discountSuccess || s.giftCardSuccess;
                   return html`
                     <div class="space-y-2">
-                      <div class="flex gap-2">
-                        <div class="flex-1 min-w-0">
+                      <div class="flex flex-wrap sm:flex-nowrap gap-2">
+                        <div class="flex-1 min-w-[10rem]">
                           <label for="checkout-discount-code" class="sr-only">${promoInputLabel}</label>
                           <input
                             id="checkout-discount-code"
@@ -326,12 +326,20 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ${s.requiresShipping
                 ? html`
                     <div class="flex justify-between">
-                      <span class="text-gray-600">${this.engine.t("checkout.shipping", "Shipping")}</span>
+                      <span class="text-gray-600">
+                        ${this.engine.isLocalPickup
+                          ? this.engine.t("checkout.localPickup", "Local pickup")
+                          : this.engine.t("checkout.shipping", "Shipping")}
+                      </span>
                       ${b.displayShipping > 0
                         ? html`<span class="font-medium text-gray-900">${formattedShipping}</span>`
                         : this.engine.allShippingSelected
                           ? html`<span class="font-semibold checkout-text-success">${this.engine.t("checkout.free", "FREE")}</span>`
-                          : html`<span class="text-[0.8125rem] text-gray-500">${this.engine.t("checkout.enterShippingAddress", "Enter shipping address")}</span>`}
+                          : html`<span class="text-[0.8125rem] text-gray-500">
+                              ${this.engine.isLocalPickup
+                                ? this.engine.t("checkout.selectPickupLocation", "Select pickup location")
+                                : this.engine.t("checkout.enterShippingAddress", "Enter shipping address")}
+                            </span>`}
                     </div>
                   `
                 : nothing}

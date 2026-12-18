@@ -452,6 +452,11 @@ public class WarehouseService(
     {
         var result = new CrudResult<Warehouse>();
 
+        if (!ValidatePickupOperatingHours(parameters.PickupOperatingHours, result))
+        {
+            return result;
+        }
+
         var warehouse = warehouseFactory.Create(parameters.Name, parameters.Address);
         warehouse.Code = parameters.Code;
         warehouse.SupplierId = parameters.SupplierId;
@@ -591,6 +596,11 @@ public class WarehouseService(
                 Message = "Warehouse not found",
                 ResultMessageType = Shared.Models.Enums.ResultMessageType.Error
             });
+            return result;
+        }
+
+        if (!ValidatePickupOperatingHours(parameters.PickupOperatingHours, result))
+        {
             return result;
         }
 
@@ -734,6 +744,61 @@ public class WarehouseService(
 
         var trimmed = value.Trim();
         return trimmed.Length > maxLength ? trimmed[..maxLength] : trimmed;
+    }
+
+    private static bool ValidatePickupOperatingHours(
+        List<WarehousePickupHoursEntry>? entries,
+        CrudResult<Warehouse> result)
+    {
+        if (entries == null || entries.Count == 0)
+        {
+            return true;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (!Enum.IsDefined(typeof(DayOfWeek), entry.DayOfWeek))
+            {
+                result.AddErrorMessage($"Invalid pickup operating hours day of week: {(int)entry.DayOfWeek}.");
+                return false;
+            }
+
+            if (!entry.IsOpen)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.OpenTime) || string.IsNullOrWhiteSpace(entry.CloseTime))
+            {
+                result.AddErrorMessage($"Pickup open and close times are required for {entry.DayOfWeek}.");
+                return false;
+            }
+
+            if (!TimeOnly.TryParseExact(
+                    entry.OpenTime.Trim(),
+                    "HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var openTime) ||
+                !TimeOnly.TryParseExact(
+                    entry.CloseTime.Trim(),
+                    "HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out var closeTime))
+            {
+                result.AddErrorMessage($"Pickup hours for {entry.DayOfWeek} must use HH:mm format (e.g. 09:00 to 17:00).");
+                return false;
+            }
+
+            if (openTime >= closeTime)
+            {
+                result.AddErrorMessage($"Pickup opening time must be earlier than closing time for {entry.DayOfWeek}.");
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static List<WarehousePickupHoursEntry>? NormalizePickupOperatingHours(List<WarehousePickupHoursEntry>? entries)

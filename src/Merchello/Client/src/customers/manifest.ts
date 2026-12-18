@@ -61,6 +61,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/modals/customer-edit-modal.element.js"),
   },
 
+  // Customer address modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Address.Modal",
+    name: "Customer Address Modal",
+    js: () => import("@customers/modals/customer-address-modal.element.js"),
+  },
+
   // Customer DSAR export modal
   {
     type: "modal",

@@ -38,7 +38,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
-import { formatDateTime } from "@shared/utils/formatting.js";
+import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@collections/components/collection-rules-builder.element.js";
 import "@localization/components/simple-translation-panel.element.js";
@@ -123,8 +123,9 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
 
     this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
-      canSave: () => this._canWrite && !this._isSaving && !this._isLoading,
+      canSave: () => this._canWrite && !this._isSaving && !this._isLoading && (this._isNew || this._isDirty),
       isDirty: () => this._isDirty,
+      sameWorkspacePrefix: () => (this._collection?.id ? `edit/collections/${this._collection.id}` : undefined),
     });
 
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
@@ -201,6 +202,11 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
     if (this.#reorderDebounceHandle !== undefined) {
       window.clearTimeout(this.#reorderDebounceHandle);
       this.#reorderDebounceHandle = undefined;
+      if (this.#pendingReorderIds && this._collection?.id) {
+        const pendingIds = this.#pendingReorderIds;
+        this.#pendingReorderIds = null;
+        void MerchelloApi.reorderCollectionProducts(this._collection.id, pendingIds);
+      }
     }
     super.disconnectedCallback();
   }
@@ -474,6 +480,48 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
       return;
     }
 
+    // Confirm when switching an existing Manual collection with products to Automated
+    if (
+      !this._isNew &&
+      this._collection?.collectionType === "Manual" &&
+      this._form.collectionType === "Automated" &&
+      this._collection.productCount > 0 &&
+      this.#modalManager
+    ) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloCollections_switchToAutomatedHeadline",
+            "Switch to automated collection",
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloCollections_switchToAutomatedConfirm",
+            "Converting this manual collection to automated will replace its manually added products with products matching your rules. Products that do not match the rules will be removed.",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCollections_switchToAutomatedAction", "Convert and save"),
+          color: "warning",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.#isConnected) return;
+    }
+
+    // Flush any queued drag/button reorder before saving metadata
+    if (this.#reorderDebounceHandle !== undefined) {
+      window.clearTimeout(this.#reorderDebounceHandle);
+      this.#reorderDebounceHandle = undefined;
+    }
+    if (this.#pendingReorderIds) {
+      await this._flushReorderQueue();
+      if (!this.#isConnected) return;
+    }
+
     this._isSaving = true;
 
     if (this._isNew || !this._collection?.id) {
@@ -504,7 +552,6 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
         return;
       }
 
-      this.#saveShortcut.allowNextNavigation();
       this.#workspaceContext?.updateCollection(data);
       replaceToCollectionDetail(data.id);
 
@@ -554,8 +601,21 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
     });
   }
 
+  private _handleDiscardChanges(): void {
+    if (!this._collection) return;
+    this._hydrateForm(this._collection);
+  }
+
   private async _handleRefreshSmartCollection(): Promise<void> {
-    if (!this._collection?.id || this._isRefreshing || !this._canWrite) return;
+    if (
+      !this._collection?.id ||
+      this._collection.collectionType !== "Automated" ||
+      this._isRefreshing ||
+      !this._canWrite ||
+      this._isDirty
+    ) {
+      return;
+    }
     this._isRefreshing = true;
 
     const { data, error } = await MerchelloApi.refreshSmartCollection(this._collection.id);
@@ -579,14 +639,19 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
           this,
           "merchelloCollections_refreshedMessage",
           "Evaluated rules: %0% added, %1% removed (%2% total).",
-          String(data.addedCount),
-          String(data.removedCount),
-          String(data.totalProductCount),
+          formatNumber(data.addedCount, 0),
+          formatNumber(data.removedCount, 0),
+          formatNumber(data.totalProductCount, 0),
         ),
       },
     });
 
-    await this.#workspaceContext?.reload();
+    this._collection = {
+      ...this._collection,
+      productCount: data.totalProductCount,
+      lastEvaluatedAtUtc: data.evaluatedAtUtc,
+    };
+    await this._loadCollectionProducts(this._collection.id, false);
   }
 
   private async _handleDelete(): Promise<void> {
@@ -720,6 +785,28 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
   private async _handleRemoveProduct(product: CollectionProductItemDto): Promise<void> {
     if (!this._collection?.id || !this._canWrite || this._removingProductId) return;
 
+    if (this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(this, "merchelloCollections_removeProductHeadline", "Remove product"),
+          content: localizeTerm(
+            this,
+            "merchelloCollections_removeProductConfirm",
+            'Remove "%0%" from this collection? The product itself will not be deleted.',
+            product.rootName,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCommon_remove", "Remove"),
+          color: "danger",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.#isConnected) return;
+    }
+
     this._removingProductId = product.productRootId;
     const { data, error } = await MerchelloApi.removeProductFromCollection(
       this._collection.id,
@@ -758,6 +845,18 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
         void this._loadCollectionProducts(this._collection.id);
       }
     }, 250);
+  }
+
+  private _handleProductsSearchClear(): void {
+    if (this.#searchDebounceHandle !== undefined) {
+      window.clearTimeout(this.#searchDebounceHandle);
+      this.#searchDebounceHandle = undefined;
+    }
+    this._productsSearch = "";
+    if (this._collection?.id) {
+      this._productsPage = 1;
+      void this._loadCollectionProducts(this._collection.id);
+    }
   }
 
   private _moveProduct(index: number, delta: -1 | 1): void {
@@ -814,15 +913,35 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
     }
   }
 
-  private _handleProductsPageChange(nextPage: number): void {
+  private async _handleProductsPageChange(nextPage: number): Promise<void> {
     if (!this._collection?.id || nextPage < 1 || nextPage > this._productsTotalPages) return;
+    if (this.#reorderDebounceHandle !== undefined) {
+      window.clearTimeout(this.#reorderDebounceHandle);
+      this.#reorderDebounceHandle = undefined;
+    }
+    if (this.#pendingReorderIds) {
+      await this._flushReorderQueue();
+      if (!this.#isConnected) return;
+    }
     this._productsPage = nextPage;
     void this._loadCollectionProducts(this._collection.id);
   }
 
+  private _handleTypeCardKeydown(event: KeyboardEvent, currentType: CollectionType): void {
+    if (!this._canWrite) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const nextType: CollectionType = currentType === "Manual" ? "Automated" : "Manual";
+      this._handleCollectionTypeChange(nextType);
+      const nextBtn = this.shadowRoot?.querySelector<HTMLButtonElement>(`button[data-collection-type="${nextType}"]`);
+      nextBtn?.focus();
+    }
+  }
+
   private _renderProductsSection(): unknown {
     const isCreate = this._isNew || !this._collection?.id;
-    const isManual = this._form.collectionType === "Manual";
+    const isPersistedManual = this._collection?.collectionType === "Manual";
+    const isTypePendingChange = !isCreate && this._collection != null && this._form.collectionType !== this._collection.collectionType;
     const isFeatured = this._form.defaultSortOrder === "Featured";
     const sortOptions = COLLECTION_SORT_ORDERS.map((order) => {
       const info = getCollectionSortOrderKey(order);
@@ -839,12 +958,12 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
           this,
           "merchelloCollections_productsCountHeadline",
           "Products (%0%)",
-          String(this._productsTotalItems),
+          formatNumber(this._productsTotalItems, 0),
         );
 
     return html`
       <uui-box headline=${boxHeadline}>
-        ${!isCreate && isManual && this._canWrite
+        ${!isCreate && isPersistedManual && !isTypePendingChange && this._canWrite
           ? html`
               <div slot="header-actions">
                 <uui-button
@@ -887,6 +1006,19 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                   @input=${this._handleProductsSearchInput}
                 >
                   <uui-icon name="icon-search" slot="prepend"></uui-icon>
+                  ${this._productsSearch
+                    ? html`
+                        <uui-button
+                          slot="append"
+                          compact
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
+                          @click=${this._handleProductsSearchClear}
+                        >
+                          <uui-icon name="icon-wrong"></uui-icon>
+                        </uui-button>
+                      `
+                    : nothing}
                 </uui-input>
 
                 <div class="sort-picker">
@@ -926,7 +1058,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                           : localizeTerm(this, "merchelloCollections_noProductsYet", "No products in this collection yet")}
                         message=${this._productsSearch.trim()
                           ? localizeTerm(this, "merchelloCollections_noMatchingProductsMessage", "Try a different search term.")
-                          : isManual
+                          : isPersistedManual
                             ? localizeTerm(
                                 this,
                                 "merchelloCollections_noManualProductsMessage",
@@ -1005,7 +1137,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloCollections_moveUp", "Move up")}
+                            label=${localizeTerm(this, "merchelloCollections_moveProductUp", "Move %0% up", product.rootName)}
                             ?disabled=${index === 0}
                             @click=${() => this._moveProduct(index, -1)}
                           >
@@ -1014,7 +1146,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloCollections_moveDown", "Move down")}
+                            label=${localizeTerm(this, "merchelloCollections_moveProductDown", "Move %0% down", product.rootName)}
                             ?disabled=${index === this._products.length - 1}
                             @click=${() => this._moveProduct(index, 1)}
                           >
@@ -1024,7 +1156,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                       `
                     : nothing}
 
-                  ${isManual && this._canWrite
+                  ${isPersistedManual && !isTypePendingChange && this._canWrite
                     ? html`
                         <uui-button
                           compact
@@ -1119,7 +1251,11 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                 <uui-box>
                   <div class="error-banner" role="alert">
                     <uui-icon name="icon-alert"></uui-icon>
-                    <span>${this._loadError}</span>
+                    <span>
+                      ${this._loadError === "NOT_FOUND"
+                        ? localizeTerm(this, "merchelloCollections_notFound", "Collection not found.")
+                        : this._loadError}
+                    </span>
                     <uui-button
                       look="secondary"
                       label=${localizeTerm(this, "merchelloCollections_backToCollections", "Back to collections")}
@@ -1206,13 +1342,16 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
 
               <!-- Collection Type & Smart Rules -->
               <uui-box headline=${localizeTerm(this, "merchelloCollections_typeHeadline", "Collection type")}>
-                ${!this._isNew && this._form.collectionType === "Automated" && this._canWrite
+                ${!this._isNew && this._collection?.collectionType === "Automated" && this._form.collectionType === "Automated" && this._canWrite
                   ? html`
                       <div slot="header-actions">
                         <uui-button
                           look="secondary"
                           label=${localizeTerm(this, "merchelloCollections_refreshNow", "Refresh now")}
-                          ?disabled=${this._isRefreshing}
+                          title=${this._isDirty
+                            ? localizeTerm(this, "merchelloCollections_saveBeforeRefresh", "Save changes before refreshing")
+                            : ""}
+                          ?disabled=${this._isRefreshing || this._isDirty}
                           @click=${() => void this._handleRefreshSmartCollection()}
                         >
                           <uui-icon name="icon-sync"></uui-icon>
@@ -1228,10 +1367,13 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                   <button
                     type="button"
                     role="radio"
+                    data-collection-type="Manual"
+                    tabindex=${this._form.collectionType === "Manual" ? "0" : "-1"}
                     aria-checked=${this._form.collectionType === "Manual" ? "true" : "false"}
                     class="type-card ${this._form.collectionType === "Manual" ? "selected" : ""}"
                     ?disabled=${!this._canWrite}
                     @click=${() => this._handleCollectionTypeChange("Manual")}
+                    @keydown=${(e: KeyboardEvent) => this._handleTypeCardKeydown(e, "Manual")}
                   >
                     <div class="type-card-header">
                       <uui-icon name="icon-hand-pointer"></uui-icon>
@@ -1249,10 +1391,13 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                   <button
                     type="button"
                     role="radio"
+                    data-collection-type="Automated"
+                    tabindex=${this._form.collectionType === "Automated" ? "0" : "-1"}
                     aria-checked=${this._form.collectionType === "Automated" ? "true" : "false"}
                     class="type-card ${this._form.collectionType === "Automated" ? "selected" : ""}"
                     ?disabled=${!this._canWrite}
                     @click=${() => this._handleCollectionTypeChange("Automated")}
+                    @keydown=${(e: KeyboardEvent) => this._handleTypeCardKeydown(e, "Automated")}
                   >
                     <div class="type-card-header">
                       <uui-icon name="icon-wand"></uui-icon>
@@ -1267,6 +1412,27 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                     </p>
                   </button>
                 </div>
+
+                ${!this._isNew && this._collection && this._form.collectionType !== this._collection.collectionType
+                  ? html`
+                      <div class="type-change-notice" role="status">
+                        <uui-icon name="icon-info"></uui-icon>
+                        <span>
+                          ${this._form.collectionType === "Automated"
+                            ? localizeTerm(
+                                this,
+                                "merchelloCollections_pendingSwitchToAutomatedNotice",
+                                "Save to switch to Automated: products will be populated automatically from your rules.",
+                              )
+                            : localizeTerm(
+                                this,
+                                "merchelloCollections_pendingSwitchToManualNotice",
+                                "Save to switch to Manual: current products will be kept and can be managed manually.",
+                              )}
+                        </span>
+                      </div>
+                    `
+                  : nothing}
 
                 ${this._form.collectionType === "Automated"
                   ? html`
@@ -1358,10 +1524,33 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
               <!-- SEO Settings -->
               <uui-box headline=${localizeTerm(this, "merchelloCollections_seoHeadline", "Search engine optimisation")}>
                 <div class="form-stack">
+                  <div class="serp-preview">
+                    <div class="serp-title">
+                      ${this._form.pageTitle.trim() || this._form.name.trim() || localizeTerm(this, "merchelloCollections_untitledCollection", "Untitled collection")}
+                    </div>
+                    <div class="serp-url">
+                      /collections/${this._form.slug.trim() || generateCollectionSlugPreview(this._form.name) || "collection"}
+                    </div>
+                    <div class="serp-desc">
+                      ${this._form.metaDescription.trim() ||
+                        this._form.description.trim() ||
+                        localizeTerm(
+                          this,
+                          "merchelloCollections_metaDescriptionPlaceholder",
+                          "Summary displayed in search engine results (recommended 150-160 characters)",
+                        )}
+                    </div>
+                  </div>
+
                   <uui-form-layout-item>
-                    <uui-label slot="label" for="collection-page-title">
-                      ${localizeTerm(this, "merchelloCollections_pageTitleLabel", "Page title")}
-                    </uui-label>
+                    <div class="label-with-counter" slot="label">
+                      <uui-label for="collection-page-title">
+                        ${localizeTerm(this, "merchelloCollections_pageTitleLabel", "Page title")}
+                      </uui-label>
+                      <span class="char-counter ${this._form.pageTitle.length > 60 ? "over-recommended" : ""}">
+                        ${this._form.pageTitle.length}/60
+                      </span>
+                    </div>
                     <uui-input
                       id="collection-page-title"
                       label=${localizeTerm(this, "merchelloCollections_pageTitleLabel", "Page title")}
@@ -1376,9 +1565,14 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                   </uui-form-layout-item>
 
                   <uui-form-layout-item>
-                    <uui-label slot="label" for="collection-meta-description">
-                      ${localizeTerm(this, "merchelloCollections_metaDescriptionLabel", "Meta description")}
-                    </uui-label>
+                    <div class="label-with-counter" slot="label">
+                      <uui-label for="collection-meta-description">
+                        ${localizeTerm(this, "merchelloCollections_metaDescriptionLabel", "Meta description")}
+                      </uui-label>
+                      <span class="char-counter ${this._form.metaDescription.length > 160 ? "over-recommended" : ""}">
+                        ${this._form.metaDescription.length}/160
+                      </span>
+                    </div>
                     <uui-textarea
                       id="collection-meta-description"
                       label=${localizeTerm(this, "merchelloCollections_metaDescriptionLabel", "Meta description")}
@@ -1444,6 +1638,20 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
             `
           : nothing}
 
+        ${showBody && !this._isNew && this._isDirty && this._canWrite
+          ? html`
+              <uui-button
+                slot="actions"
+                look="secondary"
+                label=${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
+                ?disabled=${this._isSaving}
+                @click=${this._handleDiscardChanges}
+              >
+                ${localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes")}
+              </uui-button>
+            `
+          : nothing}
+
         ${showBody && this._canWrite
           ? html`
               <uui-button
@@ -1451,7 +1659,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                 look="primary"
                 color="positive"
                 label=${saveLabel}
-                ?disabled=${this._isSaving}
+                ?disabled=${this._isSaving || (!this._isNew && !this._isDirty)}
                 @click=${() => void this._handleSave()}
               >
                 ${saveLabel}
@@ -1565,9 +1773,83 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
       box-shadow: inset 0 0 0 1px var(--uui-color-selected);
     }
 
+    .type-card:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: 2px;
+    }
+
     .type-card:disabled {
       opacity: 0.65;
       cursor: not-allowed;
+    }
+
+    .type-change-notice {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      margin-top: var(--uui-size-space-3);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      border: 1px solid var(--uui-color-border);
+      border-inline-start: 3px solid var(--uui-color-interactive);
+      background: var(--uui-color-surface-alt);
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text);
+    }
+
+    .serp-preview {
+      padding: var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .serp-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--uui-color-interactive);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .serp-url {
+      font-size: 0.78rem;
+      color: var(--uui-color-positive-standalone);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .serp-desc {
+      font-size: 0.8rem;
+      color: var(--uui-color-text-alt);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .label-with-counter {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-2);
+      width: 100%;
+    }
+
+    .char-counter {
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .char-counter.over-recommended {
+      color: var(--merchello-color-warning-status-background, #8a6500);
+      font-weight: 600;
     }
 
     .type-card-header {

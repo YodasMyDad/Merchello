@@ -704,7 +704,7 @@ public class ShippingService(
             ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello.StoreCurrencyCode
             : _settings.StoreCurrencyCode;
         var flatRateWarehouseConfigs = warehouseProviderConfigService != null
-            ? (await warehouseProviderConfigService.GetByProviderAsync("flat-rate", cancellationToken))
+            ? (await warehouseProviderConfigService.GetByProviderAsync("flat-rate", cancellationToken) ?? [])
                 .ToDictionary(c => c.WarehouseId)
             : [];
 
@@ -723,6 +723,39 @@ public class ShippingService(
 
             if (string.IsNullOrEmpty(selectionKey))
             {
+                continue;
+            }
+
+            // Handle Click & Collect local pickup selection keys ("pickup:{warehouseId}")
+            if (Extensions.SelectionKeyExtensions.TryParseLocalPickup(selectionKey, out var pickupWarehouseId))
+            {
+                var matchedPickup = warehouseGroup.AvailableShippingOptions.FirstOrDefault(o =>
+                    o.IsLocalPickup &&
+                    (o.PickupWarehouseId == pickupWarehouseId ||
+                     string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase)))
+                    ?? shippingResult.AvailablePickupLocations.FirstOrDefault(o =>
+                        o.PickupWarehouseId == pickupWarehouseId ||
+                        string.Equals(o.SelectionKey, selectionKey, StringComparison.OrdinalIgnoreCase));
+
+                var pickupLabel = !string.IsNullOrWhiteSpace(matchedPickup?.ServiceName)
+                    ? matchedPickup.ServiceName
+                    : (!string.IsNullOrWhiteSpace(matchedPickup?.Name)
+                        ? $"Local Pickup — {matchedPickup.Name}"
+                        : "Local Pickup");
+
+                shipmentSummaries.Add(new ShipmentSummary
+                {
+                    ShippingMethodName = pickupLabel,
+                    DeliveryTimeDescription = matchedPickup?.ExpectedReadyTimeLabel ?? string.Empty,
+                    ShippingCost = 0m,
+                    LineItems = warehouseGroup.LineItems.Select(li => new ShipmentLineItemSummary
+                    {
+                        Name = li.Name,
+                        Sku = li.Sku,
+                        Quantity = li.Quantity,
+                        Amount = li.Amount
+                    }).ToList()
+                });
                 continue;
             }
 

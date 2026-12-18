@@ -1,6 +1,7 @@
 using System.Net.Mail;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -1176,7 +1177,8 @@ public class OrderOpsService(
             case OrderEmailType.OrderConfirmation:
             {
                 emailLabel = "Order Confirmation";
-                var configs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoiceCreated, ct);
+                var configs = FilterCustomerFacingConfigs(
+                    await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoiceCreated, ct));
                 if (configs.Count > 0)
                 {
                     resolvedTopic = Constants.EmailTopics.InvoiceCreated;
@@ -1186,11 +1188,12 @@ public class OrderOpsService(
                 }
                 else
                 {
-                    var orderConfigs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.OrderCreated, ct);
+                    var orderConfigs = FilterCustomerFacingConfigs(
+                        await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.OrderCreated, ct));
                     var firstOrder = invoice.Orders?.FirstOrDefault();
                     if (orderConfigs.Count == 0 || firstOrder == null)
                     {
-                        result.AddErrorMessage("No enabled Order Confirmation email configuration was found. Enable an 'invoice.created' email under Settings > Emails.");
+                        result.AddErrorMessage("No enabled customer-facing Order Confirmation email configuration was found. Enable an 'invoice.created' email under Settings > Emails.");
                         return result;
                     }
 
@@ -1214,7 +1217,8 @@ public class OrderOpsService(
                 IReadOnlyList<EmailConfiguration> configs = [];
                 if (latestPayment != null)
                 {
-                    configs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoicePaid, ct);
+                    configs = FilterCustomerFacingConfigs(
+                        await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoicePaid, ct));
                     if (configs.Count > 0)
                     {
                         resolvedTopic = Constants.EmailTopics.InvoicePaid;
@@ -1224,7 +1228,8 @@ public class OrderOpsService(
                         break;
                     }
 
-                    configs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.PaymentCreated, ct);
+                    configs = FilterCustomerFacingConfigs(
+                        await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.PaymentCreated, ct));
                     if (configs.Count > 0)
                     {
                         resolvedTopic = Constants.EmailTopics.PaymentCreated;
@@ -1235,10 +1240,11 @@ public class OrderOpsService(
                     }
                 }
 
-                configs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoiceCreated, ct);
+                configs = FilterCustomerFacingConfigs(
+                    await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.InvoiceCreated, ct));
                 if (configs.Count == 0)
                 {
-                    result.AddErrorMessage("No enabled Invoice or Payment Receipt email configuration was found. Enable an 'invoice.paid', 'payment.created', or 'invoice.created' email under Settings > Emails.");
+                    result.AddErrorMessage("No enabled customer-facing Invoice or Payment Receipt email configuration was found. Enable an 'invoice.paid', 'payment.created', or 'invoice.created' email under Settings > Emails.");
                     return result;
                 }
 
@@ -1252,41 +1258,70 @@ public class OrderOpsService(
             case OrderEmailType.ShippingConfirmation:
             {
                 emailLabel = "Shipping Confirmation";
-                var allShipments = (invoice.Orders ?? [])
+                var dispatchedShipments = (invoice.Orders ?? [])
                     .SelectMany(o => o.Shipments ?? [])
-                    .Where(s => s.Status != ShipmentStatus.Cancelled)
+                    .Where(s => s.Status is ShipmentStatus.Shipped
+                        or ShipmentStatus.Delivered
+                        or ShipmentStatus.ReadyForPickup
+                        or ShipmentStatus.PickedUp)
                     .ToList();
 
                 var targetShipment = parameters.ShipmentId.HasValue
-                    ? allShipments.FirstOrDefault(s => s.Id == parameters.ShipmentId.Value)
-                    : allShipments
-                        .OrderByDescending(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered)
-                        .ThenByDescending(s => s.ShippedDate ?? s.DateCreated)
+                    ? dispatchedShipments.FirstOrDefault(s => s.Id == parameters.ShipmentId.Value)
+                    : dispatchedShipments
+                        .OrderByDescending(s => s.ShippedDate ?? s.ActualDeliveryDate ?? s.DateCreated)
                         .FirstOrDefault();
 
                 if (targetShipment == null)
                 {
-                    result.AddErrorMessage("No active shipment exists on this order to resend a shipping confirmation for.");
+                    result.AddErrorMessage("No dispatched or ready-for-pickup shipment exists on this order to resend a confirmation for.");
                     return result;
                 }
 
-                var shippedConfigs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ShipmentShipped, ct);
+                if (targetShipment.ShipmentType == ShipmentType.LocalPickup)
+                {
+                    var isPickedUp = targetShipment.Status == ShipmentStatus.PickedUp;
+                    emailLabel = isPickedUp ? "Pickup Confirmation" : "Ready for Pickup";
+                    var pickupTopic = isPickedUp
+                        ? Constants.EmailTopics.ShipmentPickedUp
+                        : Constants.EmailTopics.ShipmentReadyForPickup;
+                    var pickupConfigs = FilterCustomerFacingConfigs(
+                        await emailConfigurationService.GetEnabledByTopicAsync(pickupTopic, ct));
+                    if (pickupConfigs.Count == 0)
+                    {
+                        result.AddErrorMessage($"No enabled customer-facing '{pickupTopic}' email configuration was found under Settings > Emails.");
+                        return result;
+                    }
+
+                    resolvedTopic = pickupTopic;
+                    var pickupNotification = new ShipmentStatusChangedNotification(
+                        targetShipment,
+                        isPickedUp ? ShipmentStatus.ReadyForPickup : ShipmentStatus.Preparing,
+                        targetShipment.Status);
+                    (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
+                        pickupConfigs, pickupNotification, targetShipment.Id, "Shipment", recipientOverride, ct);
+                    break;
+                }
+
+                var shippedConfigs = FilterCustomerFacingConfigs(
+                    await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ShipmentShipped, ct));
                 if (shippedConfigs.Count > 0)
                 {
                     resolvedTopic = Constants.EmailTopics.ShipmentShipped;
                     var notification = new ShipmentStatusChangedNotification(
                         targetShipment,
                         ShipmentStatus.Preparing,
-                        targetShipment.Status == ShipmentStatus.Preparing ? ShipmentStatus.Shipped : targetShipment.Status);
+                        targetShipment.Status);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         shippedConfigs, notification, targetShipment.Id, "Shipment", recipientOverride, ct);
                 }
                 else
                 {
-                    var createdConfigs = await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ShipmentCreated, ct);
+                    var createdConfigs = FilterCustomerFacingConfigs(
+                        await emailConfigurationService.GetEnabledByTopicAsync(Constants.EmailTopics.ShipmentCreated, ct));
                     if (createdConfigs.Count == 0)
                     {
-                        result.AddErrorMessage("No enabled Shipping Confirmation email configuration was found. Enable a 'shipment.shipped' or 'shipment.created' email under Settings > Emails.");
+                        result.AddErrorMessage("No enabled customer-facing Shipping Confirmation email configuration was found. Enable a 'shipment.shipped' or 'shipment.created' email under Settings > Emails.");
                         return result;
                     }
 
@@ -1430,8 +1465,10 @@ public class OrderOpsService(
             invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
             taxExemptVal.UnwrapJsonElement() is bool b && b;
 
-        var totalShipping = orders.Sum(o => o.ShippingCost);
+        // Resolve raw pre-VAT-adjusted shipping so gross tax-exempt / cross-border orders never double-strip VAT
+        var totalShipping = InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders).Sum();
         var singleOrder = orders.Count == 1 ? orders[0] : null;
+        var hadOriginalDiscounts = invoice.Discount > 0m;
 
         var notesParts = new List<string> { $"Duplicated from {invoice.InvoiceNumber}" };
         if (!string.IsNullOrWhiteSpace(invoice.CustomerNote))
@@ -1449,6 +1486,8 @@ public class OrderOpsService(
                 : $"Gift message: {invoice.GiftMessage.Trim()}");
         }
 
+        // Do not blindly copy original coupons/discounts onto the new draft (they may be expired, single-use,
+        // or shipping-only); warn the operator so they can re-apply any still-valid discount intentionally.
         var createDto = new CreateDraftOrderDto
         {
             CustomerId = customerActive ? invoice.CustomerId : null,
@@ -1461,8 +1500,8 @@ public class OrderOpsService(
             SelectedShippingOptionId = singleOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
             ShippingName = singleOrder?.ShippingServiceName,
             ShippingAmount = Math.Max(0m, totalShipping),
-            DiscountAmount = Math.Max(0m, invoice.Discount),
-            DiscountDescription = invoice.Discount > 0m ? $"Copied from {invoice.InvoiceNumber}" : null,
+            DiscountAmount = 0m,
+            DiscountDescription = null,
             ReserveInventory = false,
             PurchaseOrder = invoice.PurchaseOrder,
             Notes = string.Join("\n", notesParts),
@@ -1497,8 +1536,52 @@ public class OrderOpsService(
             parameters.AuthorName,
             ct);
 
+        if (hadOriginalDiscounts)
+        {
+            result.AddWarningMessage(
+                $"Original discounts on {invoice.InvoiceNumber} were not copied automatically. Re-apply any still-valid discounts on the new draft order.");
+        }
+
         result.ResultObject = createResult.ResultObject;
         return result;
+    }
+
+    private static IReadOnlyList<EmailConfiguration> FilterCustomerFacingConfigs(IReadOnlyList<EmailConfiguration> configs)
+    {
+        if (configs.Count == 0)
+        {
+            return configs;
+        }
+
+        // Only resend email configurations targeting the customer/order recipient (token-based customer emails),
+        // excluding static internal admin/staff/supplier alert addresses so override resends never leak staff alerts.
+        return configs
+            .Where(IsCustomerFacingEmailConfiguration)
+            .ToList();
+    }
+
+    private static bool IsCustomerFacingEmailConfiguration(EmailConfiguration config)
+    {
+        var to = config.ToExpression?.Trim();
+        if (string.IsNullOrWhiteSpace(to))
+        {
+            return false;
+        }
+
+        if (!to.Contains("{{", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Exclude store/admin/supplier recipient expressions
+        if (to.Contains("store.email", StringComparison.OrdinalIgnoreCase) ||
+            to.Contains("supplier.", StringComparison.OrdinalIgnoreCase) ||
+            to.Contains("warehouse.", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private async Task<(List<OutboundDelivery> Queued, int Delivered)> QueueAndDeliverAsync<TNotification>(
@@ -1515,15 +1598,13 @@ public class OrderOpsService(
 
         foreach (var config in configs)
         {
-            var effectiveConfig = string.IsNullOrWhiteSpace(recipientOverride)
-                ? config
-                : CloneConfigWithRecipientOverride(config, recipientOverride);
-
             var delivery = await emailService.QueueDeliveryAsync(
-                effectiveConfig,
+                config,
                 notification,
                 entityId,
                 entityType,
+                toOverride: recipientOverride,
+                suppressReviewAfs: true,
                 ct);
             queued.Add(delivery);
 
@@ -1545,33 +1626,6 @@ public class OrderOpsService(
 
         return (queued, delivered);
     }
-
-    private static EmailConfiguration CloneConfigWithRecipientOverride(EmailConfiguration source, string recipientEmail) =>
-        new()
-        {
-            Id = source.Id,
-            StoreId = source.StoreId,
-            Name = source.Name,
-            Topic = source.Topic,
-            Enabled = source.Enabled,
-            TemplatePath = source.TemplatePath,
-            ToExpression = recipientEmail,
-            CcExpression = null,
-            BccExpression = null,
-            FromExpression = source.FromExpression,
-            ReplyToExpression = source.ReplyToExpression,
-            SubjectExpression = source.SubjectExpression,
-            Description = source.Description,
-            ExtendedData = new Dictionary<string, object>(source.ExtendedData),
-            AttachmentAliases = [.. source.AttachmentAliases],
-            UseCustomCopy = source.UseCustomCopy,
-            HeadingExpression = source.HeadingExpression,
-            BodyContent = source.BodyContent,
-            CtaLabelExpression = source.CtaLabelExpression,
-            CtaUrlExpression = source.CtaUrlExpression,
-            FooterCopyExpression = source.FooterCopyExpression,
-            IncludeOrderSummary = source.IncludeOrderSummary
-        };
 
     private async Task AppendTimelineNoteAsync(
         Guid invoiceId,

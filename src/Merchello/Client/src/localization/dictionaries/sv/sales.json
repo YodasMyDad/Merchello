@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Bekräfta upphämtning i butik",
     "collectedByPlaceholder": "Namn på kund eller hämtare (valfritt)",
     "localPickupHeading": "Click & Collect (Hämta i butik)",
-    "markAsReadyForPickupImmediately": "Markera genast som klar för upphämtning (meddelar kunden)"
+    "markAsReadyForPickupImmediately": "Markera genast som klar för upphämtning (meddelar kunden)",
+    "activeFiltersRegion": "Aktiva filter",
+    "allPickupItemsAssigned": "Alla artiklar har tilldelats upphämtningar",
+    "allPickupItemsAssignedDescription": "Alla artiklar förbereds för lokal upphämtning. Markera upphämtningar som redo eller utlämnade för att slutföra expedieringen.",
+    "allPickupItemsFulfilledDescription": "Alla artiklar i den här beställningen har förberetts eller hämtats ut.",
+    "bulkFailuresHeadline": "%0%: %1% beställning(ar) kunde inte uppdateras",
+    "itemsForPickupHeading": "Artiklar för upphämtning",
+    "itemsToPrepareCount": "%0% att förbereda",
+    "markReadyForPickupConfirm": "Bekräfta att den här beställningen är packad och klar i butiken? Kunden meddelas att beställningen är redo för upphämtning.",
+    "markReadyForPickupHeadline": "Markera som redo för upphämtning",
+    "minShippedQuantityHelper": "Minst %0% (skickade)",
+    "noPickupsCreatePrompt": "Förbered en upphämtning för att packa artiklar och meddela kunden när de är redo att hämtas.",
+    "noPickupsPreparedYet": "Inga upphämtningar förberedda ännu",
+    "order": "Beställning",
+    "orderLockedItemTooltip": "Den här beställningen är redan expedierad och låst",
+    "pickedUpBy": "Hämtad av %0%",
+    "pickupLocationHeading": "Upphämtningsplats",
+    "preparePickup": "Förbered upphämtning",
+    "preparePickupCountPlural": "Förbered %0% upphämtningar (%1%)",
+    "preparePickupCountSingular": "Förbered %0% upphämtning (%1%)",
+    "shippedDiscountLockedTooltip": "Rabatter kan inte ändras när varor har skickats"
   },
   "merchelloDraftOrders": {
     "headline": "Beställningsutkast och offerter",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Radsumma",
     "estimatedSubtotal": "Beräknad delsumma (exkl. moms)",
     "taxCalculatedOnSaveHint": "Slutlig moms och totalsummor beräknas när du sparar.",
-    "viewConvertedOrder": "Visa konverterad beställning"
+    "viewConvertedOrder": "Visa konverterad beställning",
+    "draftOrder": "Orderutkast"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagligen",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Provperiod slutar",
     "cancelReasonLabel": "Avslutningsorsak (valfritt)",
     "cancelReasonPlaceholder": "Valfri avslutningsorsak...",
-    "estArr": "Ber. ARR"
+    "estArr": "Ber. ARR",
+    "subscription": "Prenumeration"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Markerade %0% faktura som betald med varningar",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Kunde inte ladda lager.",
     "unnamedWarehouse": "Namnlöst lager",
     "notRestockableDamaged": "Ej återlagerförbar (Skadad/Defekt)",
-    "notRestockableUnshipped": "Ej skickad"
+    "notRestockableUnshipped": "Ej skickad",
+    "return": "Retur"
   }
 }

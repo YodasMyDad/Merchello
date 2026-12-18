@@ -9,7 +9,11 @@
     var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name)
         ? invoice.BillingAddress.Name
         : (!string.IsNullOrWhiteSpace(shipment.Address?.Name) ? shipment.Address.Name : "there");
-    var pickupAddress = shipment.Address ?? invoice?.ShippingAddress;
+    var warehouse = shipment.Warehouse;
+    var pickupAddress = warehouse?.Address ?? shipment.Address ?? invoice?.ShippingAddress;
+    var openHours = (warehouse?.PickupOperatingHours ?? [])
+        .Where(h => h.IsOpen && !string.IsNullOrWhiteSpace(h.OpenTime) && !string.IsNullOrWhiteSpace(h.CloseTime))
+        .ToList();
 }
 
 @Html.Mjml().EmailStart(
@@ -23,7 +27,7 @@
     @Html.Mjml().Heading("Your Order Is Ready for Pickup!")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      Great news! Your order <strong>#@orderNumber</strong> is packed and ready for collection. Please bring your order number when you come to pick it up.
+      Great news! Your order <strong>#@orderNumber</strong> is packed and ready for collection@if (!string.IsNullOrWhiteSpace(warehouse?.Name)) { <text> at <strong>@warehouse!.Name</strong></text> }. Please bring your order number when you come to pick it up.
     </mj-text>
   </mj-column>
 </mj-section>
@@ -42,7 +46,30 @@
 {
 <mj-section>
   <mj-column>
-    @Html.Mjml().AddressBlock(pickupAddress, "Pickup Location")
+    @Html.Mjml().AddressBlock(pickupAddress, !string.IsNullOrWhiteSpace(warehouse?.Name) ? $"Pickup Location — {warehouse.Name}" : "Pickup Location")
+  </mj-column>
+</mj-section>
+}
+
+@if (!string.IsNullOrWhiteSpace(warehouse?.PickupInstructions) || !string.IsNullOrWhiteSpace(warehouse?.ExpectedReadyTimeLabel) || openHours.Count > 0)
+{
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    @if (!string.IsNullOrWhiteSpace(warehouse?.ExpectedReadyTimeLabel))
+    {
+    <mj-text><strong>Ready Time:</strong> @warehouse.ExpectedReadyTimeLabel</mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(warehouse?.PickupInstructions))
+    {
+    <mj-text><strong>Pickup Instructions:</strong> @warehouse.PickupInstructions</mj-text>
+    }
+    @if (openHours.Count > 0)
+    {
+    <mj-text>
+      <strong>Opening Hours:</strong>
+      @string.Join(" · ", openHours.Select(h => $"{h.DayOfWeek.ToString()[..3]}: {h.OpenTime}–{h.CloseTime}"))
+    </mj-text>
+    }
   </mj-column>
 </mj-section>
 }

@@ -51,7 +51,8 @@ public class ProductService(
     InventoryMovementFactory? inventoryMovementFactory = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     IStoreContext? storeContext = null,
-    ProductTagFactory? productTagFactory = null) : IProductService
+    ProductTagFactory? productTagFactory = null,
+    ProductCollectionFactory? productCollectionFactory = null) : IProductService
 {
     private const int MaxVariantsPerProduct = 500;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -62,6 +63,7 @@ public class ProductService(
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
     private readonly InventoryMovementFactory _movementFactory = inventoryMovementFactory ?? new InventoryMovementFactory();
     private readonly ProductTagFactory _tagFactory = productTagFactory ?? new ProductTagFactory();
+    private readonly ProductCollectionFactory _collectionFactory = productCollectionFactory ?? new ProductCollectionFactory();
 
     /// <summary>
     /// Updates stock levels for a variant at a specific warehouse.
@@ -1011,9 +1013,27 @@ public class ProductService(
             var dbCollections = db.ProductCollections
                 .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                 .ToList();
-            foreach (var dbCol in dbCollections)
+            if (dbCollections.Count > 0)
             {
-                productRootDb.Collections.Add(dbCol);
+                var targetIds = dbCollections.Select(c => c.Id).ToList();
+                var existingSortRows = db.ProductRootCollections
+                    .AsNoTracking()
+                    .Where(prc => targetIds.Contains(prc.CollectionId))
+                    .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                    .ToList();
+                var nextSortByCol = existingSortRows
+                    .GroupBy(x => x.CollectionId)
+                    .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                foreach (var dbCol in dbCollections)
+                {
+                    var nextSort = nextSortByCol.GetValueOrDefault(dbCol.Id, 0);
+                    nextSortByCol[dbCol.Id] = nextSort + 1;
+                    var link = _collectionFactory.CreateMembership(dbCol.Id, productRootDb.Id, sortOrder: nextSort, isAutomatic: false);
+                    link.Collection = dbCol;
+                    link.ProductRoot = productRootDb;
+                    db.ProductRootCollections.Add(link);
+                }
             }
         }
     }
@@ -1604,7 +1624,8 @@ public class ProductService(
                             .Where(prc => prc.CollectionId == featuredCollectionId)
                             .Select(prc => prc.SortOrder)
                             .FirstOrDefault())
-                        .ThenBy(p => p.ProductRoot.RootName);
+                        .ThenBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.Id);
                 }
                 else
                 {
@@ -1891,7 +1912,8 @@ public class ProductService(
                             .Where(prc => prc.CollectionId == featuredCollectionId)
                             .Select(prc => prc.SortOrder)
                             .FirstOrDefault())
-                        .ThenBy(p => p.ProductRoot.RootName);
+                        .ThenBy(p => p.ProductRoot.RootName)
+                        .ThenBy(p => p.Id);
                 }
                 else
                 {
@@ -2151,7 +2173,7 @@ public class ProductService(
                 rootUrl: slugHelper.GenerateSlug(request.RootName),
                 taxGroup: taxGroup,
                 productType: productType,
-                collections: collections,
+                collections: [],
                 isDigitalProduct: request.IsDigitalProduct,
                 rootImages: request.RootImages?.Select(g => g.ToString()).ToList());
 
@@ -2224,6 +2246,29 @@ public class ProductService(
             }
 
             db.RootProducts.Add(productRoot);
+
+            if (collections.Count > 0)
+            {
+                var colIds = collections.Select(c => c.Id).ToList();
+                var existingSorts = await db.ProductRootCollections
+                    .AsNoTracking()
+                    .Where(prc => colIds.Contains(prc.CollectionId))
+                    .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                    .ToListAsync(cancellationToken);
+                var nextSortByCol = existingSorts
+                    .GroupBy(x => x.CollectionId)
+                    .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                foreach (var col in collections)
+                {
+                    var nextSort = nextSortByCol.GetValueOrDefault(col.Id, 0);
+                    nextSortByCol[col.Id] = nextSort + 1;
+                    var link = _collectionFactory.CreateMembership(col.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                    link.Collection = col;
+                    link.ProductRoot = productRoot;
+                    db.ProductRootCollections.Add(link);
+                }
+            }
 
             if (request.Tags is { Count: > 0 })
             {
@@ -2645,9 +2690,27 @@ public class ProductService(
                     var manualToAdd = await db.ProductCollections
                         .Where(c => idsToAdd.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
                         .ToListAsync(cancellationToken);
-                    foreach (var collection in manualToAdd)
+                    if (manualToAdd.Count > 0)
                     {
-                        productRoot.Collections.Add(collection);
+                        var addIds = manualToAdd.Select(c => c.Id).ToList();
+                        var existingSorts = await db.ProductRootCollections
+                            .AsNoTracking()
+                            .Where(prc => addIds.Contains(prc.CollectionId))
+                            .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                            .ToListAsync(cancellationToken);
+                        var nextSortByCol = existingSorts
+                            .GroupBy(x => x.CollectionId)
+                            .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                        foreach (var collection in manualToAdd)
+                        {
+                            var nextSort = nextSortByCol.GetValueOrDefault(collection.Id, 0);
+                            nextSortByCol[collection.Id] = nextSort + 1;
+                            var link = _collectionFactory.CreateMembership(collection.Id, productRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                            link.Collection = collection;
+                            link.ProductRoot = productRoot;
+                            db.ProductRootCollections.Add(link);
+                        }
                     }
                 }
             }

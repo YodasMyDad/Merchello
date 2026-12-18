@@ -353,7 +353,14 @@
     "wednesday": "Середа",
     "thursday": "Четвер",
     "friday": "П'ятниця",
-    "saturday": "Субота"
+    "saturday": "Субота",
+    "allTypes": "Усі типи",
+    "clearAll": "Очистити все",
+    "days": "дн.",
+    "discardChanges": "Скасувати зміни",
+    "dismiss": "Закрити",
+    "other": "Інше",
+    "unsavedChangesHeadline": "Незбережені зміни"
   },
   "merchelloStatus": {
     "paid": "Оплачено",
@@ -419,6 +426,11 @@
     "backordered": "Під замовлення",
     "backorderOpen": "Дозамовлення відкрито",
     "readyForPickup": "Готово до отримання",
-    "pickedUp": "Отримано"
+    "pickedUp": "Отримано",
+    "account": "Обліковий запис",
+    "flagged": "Позначено",
+    "linkSent": "Посилання надіслано",
+    "open": "Відкрито",
+    "taxExempt": "Звільнено від податку"
   }
 }

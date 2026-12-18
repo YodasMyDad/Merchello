@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Confirmer le retrait en magasin",
     "collectedByPlaceholder": "Nom du client ou de la personne qui retire (facultatif)",
     "localPickupHeading": "Click & Collect (Retrait en magasin)",
-    "markAsReadyForPickupImmediately": "Marquer immédiatement prêt pour le retrait (notifie le client)"
+    "markAsReadyForPickupImmediately": "Marquer immédiatement prêt pour le retrait (notifie le client)",
+    "activeFiltersRegion": "Filtres actifs",
+    "allPickupItemsAssigned": "Tous les articles sont affectés aux retraits",
+    "allPickupItemsAssignedDescription": "Tous les articles sont en cours de préparation pour un retrait en magasin. Marquez les retraits comme prêts ou retirés pour finaliser le traitement.",
+    "allPickupItemsFulfilledDescription": "Tous les articles de cette commande ont été préparés ou retirés.",
+    "bulkFailuresHeadline": "%0% : %1% commande(s) n'ont pas pu être mises à jour",
+    "itemsForPickupHeading": "Articles à retirer",
+    "itemsToPrepareCount": "%0% à préparer",
+    "markReadyForPickupConfirm": "Confirmer que cette commande est emballée et prête en magasin ? Le client sera informé que sa commande est prête pour le retrait.",
+    "markReadyForPickupHeadline": "Marquer comme prêt pour le retrait",
+    "minShippedQuantityHelper": "Min. %0% (expédié)",
+    "noPickupsCreatePrompt": "Préparez un retrait pour emballer les articles et avertir le client lorsqu'ils sont prêts.",
+    "noPickupsPreparedYet": "Aucun retrait préparé pour le moment",
+    "order": "Commande",
+    "orderLockedItemTooltip": "Cette commande est déjà traitée et verrouillée",
+    "pickedUpBy": "Retiré par %0%",
+    "pickupLocationHeading": "Point de retrait",
+    "preparePickup": "Préparer le retrait",
+    "preparePickupCountPlural": "Préparer %0% retraits (%1%)",
+    "preparePickupCountSingular": "Préparer %0% retrait (%1%)",
+    "shippedDiscountLockedTooltip": "Les remises ne peuvent pas être modifiées une fois les articles expédiés"
   },
   "merchelloDraftOrders": {
     "headline": "Commandes brouillons et devis",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Total ligne",
     "estimatedSubtotal": "Sous-total estimé (HT)",
     "taxCalculatedOnSaveHint": "Les taxes et totaux finaux sont calculés lors de l'enregistrement.",
-    "viewConvertedOrder": "Voir la commande convertie"
+    "viewConvertedOrder": "Voir la commande convertie",
+    "draftOrder": "Brouillon de commande"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Quotidien",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Fin d'essai",
     "cancelReasonLabel": "Motif d'annulation (facultatif)",
     "cancelReasonPlaceholder": "Motif d'annulation facultatif...",
-    "estArr": "ARR est."
+    "estArr": "ARR est.",
+    "subscription": "Abonnement"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% facture marquée comme payée avec des avertissements",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Impossible de charger les entrepôts.",
     "unnamedWarehouse": "Entrepôt sans nom",
     "notRestockableDamaged": "Non réapprovisionnable (Endommagé/Défectueux)",
-    "notRestockableUnshipped": "Non expédié"
+    "notRestockableUnshipped": "Non expédié",
+    "return": "Retour"
   }
 }

@@ -353,7 +353,14 @@
     "wednesday": "Çarşamba",
     "thursday": "Perşembe",
     "friday": "Cuma",
-    "saturday": "Cumartesi"
+    "saturday": "Cumartesi",
+    "allTypes": "Tüm türler",
+    "clearAll": "Tümünü temizle",
+    "days": "gün",
+    "discardChanges": "Değişiklikleri yoksay",
+    "dismiss": "Kapat",
+    "other": "Diğer",
+    "unsavedChangesHeadline": "Kaydedilmemiş değişiklikler"
   },
   "merchelloStatus": {
     "paid": "Ödendi",
@@ -419,6 +426,11 @@
     "backordered": "Ön Siparişte",
     "backorderOpen": "Stoksuz Sipariş Açık",
     "readyForPickup": "Teslim Alınmaya Hazır",
-    "pickedUp": "Teslim Alındı"
+    "pickedUp": "Teslim Alındı",
+    "account": "Hesap",
+    "flagged": "İşaretli",
+    "linkSent": "Bağlantı Gönderildi",
+    "open": "Açık",
+    "taxExempt": "Vergiden Muaf"
   }
 }

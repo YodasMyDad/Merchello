@@ -37,11 +37,13 @@ public class ProductCatalogOpsService(
     ICurrencyService? currencyService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IProductCatalogOpsService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ProductCollectionFactory? productCollectionFactory = null) : IProductCatalogOpsService
 {
     public const int MaxBulkEditProducts = 200;
     private const int MaxVendorLength = 200;
     private const int MaxSkuLength = 150;
+    private readonly ProductCollectionFactory _collectionFactory = productCollectionFactory ?? new ProductCollectionFactory();
 
     private Task<HashSet<Guid>?> GetAllowedProductRootIdsAsync(CancellationToken ct) =>
         storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
@@ -253,7 +255,7 @@ public class ProductCatalogOpsService(
                     rootUrl: uniqueRootSlug,
                     taxGroup: taxGroup,
                     productType: productType,
-                    collections: collections,
+                    collections: [],
                     isDigitalProduct: source.IsDigitalProduct,
                     rootImages: parameters.CopyMedia ? [.. source.RootImages] : []);
 
@@ -553,6 +555,29 @@ public class ProductCatalogOpsService(
                 }
 
                 db.RootProducts.Add(clonedRoot);
+
+                if (collections.Count > 0)
+                {
+                    var colIds = collections.Select(c => c.Id).ToList();
+                    var existingSorts = await db.ProductRootCollections
+                        .AsNoTracking()
+                        .Where(prc => colIds.Contains(prc.CollectionId))
+                        .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                        .ToListAsync(cancellationToken);
+                    var nextSortByCol = existingSorts
+                        .GroupBy(x => x.CollectionId)
+                        .ToDictionary(g => g.Key, g => g.Max(x => x.SortOrder) + 1);
+
+                    foreach (var col in collections)
+                    {
+                        var nextSort = nextSortByCol.GetValueOrDefault(col.Id, 0);
+                        nextSortByCol[col.Id] = nextSort + 1;
+                        var link = _collectionFactory.CreateMembership(col.Id, clonedRoot.Id, sortOrder: nextSort, isAutomatic: false);
+                        link.Collection = col;
+                        link.ProductRoot = clonedRoot;
+                        db.ProductRootCollections.Add(link);
+                    }
+                }
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
                 return result.Success;
             });
@@ -825,6 +850,22 @@ public class ProductCatalogOpsService(
 
                         var nowUtc = DateTime.UtcNow;
 
+                        // Preload next SortOrder per collection being added so bulk-added products append cleanly
+                        var nextSortByCollectionId = new Dictionary<Guid, int>();
+                        if (collectionsToAdd.Count > 0)
+                        {
+                            var addColIds = collectionsToAdd.Keys.ToList();
+                            var existingSortRows = await db.ProductRootCollections
+                                .AsNoTracking()
+                                .Where(prc => addColIds.Contains(prc.CollectionId))
+                                .Select(prc => new { prc.CollectionId, prc.SortOrder })
+                                .ToListAsync(cancellationToken);
+                            foreach (var grp in existingSortRows.GroupBy(x => x.CollectionId))
+                            {
+                                nextSortByCollectionId[grp.Key] = grp.Max(x => x.SortOrder) + 1;
+                            }
+                        }
+
                         foreach (var root in scopedRoots)
                         {
                             // Guard against removing warehouses that still hold active reserved stock on any variant
@@ -897,6 +938,8 @@ public class ProductCatalogOpsService(
                                 }
                             }
 
+                            var addedCollectionLinks = new List<ProductRootCollection>();
+
                             // Collections: remove then add (Manual collections only; Automated collections refresh on save)
                             if (removeCollectionIds.Count > 0)
                             {
@@ -915,7 +958,13 @@ public class ProductCatalogOpsService(
                                 {
                                     if (!currentColIds.Contains(col.Id))
                                     {
-                                        root.Collections.Add(col);
+                                        var nextSort = nextSortByCollectionId.GetValueOrDefault(col.Id, 0);
+                                        nextSortByCollectionId[col.Id] = nextSort + 1;
+                                        var link = _collectionFactory.CreateMembership(col.Id, root.Id, sortOrder: nextSort, isAutomatic: false);
+                                        link.Collection = col;
+                                        link.ProductRoot = root;
+                                        db.ProductRootCollections.Add(link);
+                                        addedCollectionLinks.Add(link);
                                         currentColIds.Add(col.Id);
                                     }
                                 }
@@ -1042,6 +1091,11 @@ public class ProductCatalogOpsService(
                                 {
                                     db.Entry(removedLink).State = EntityState.Unchanged;
                                     root.ProductRootTags.Add(removedLink);
+                                }
+
+                                foreach (var addedColLink in addedCollectionLinks)
+                                {
+                                    db.Entry(addedColLink).State = EntityState.Detached;
                                 }
 
                                 root.Collections.Clear();

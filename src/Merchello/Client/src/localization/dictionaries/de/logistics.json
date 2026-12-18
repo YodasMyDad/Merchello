@@ -610,7 +610,14 @@
     "closed": "Geschlossen",
     "openTime": "Öffnungszeit",
     "closeTime": "Schließzeit",
-    "pickupBadge": "Abholung"
+    "pickupBadge": "Abholung",
+    "applyToAllOpenDays": "Montagszeiten auf alle geöffneten Tage anwenden",
+    "copyMondayToWeekdays": "Montag auf Mo–Fr kopieren",
+    "pickupHoursInvalidRange": "%0%: Die Schließzeit muss nach der Öffnungszeit liegen.",
+    "pickupOnlyLocationHeadline": "Reiner Abholstandort",
+    "pickupOnlyOptionsInfo": "Kunden können Bestellungen hier bereits kostenlos per Click & Collect abholen. Fügen Sie unten nur dann Versandoptionen hinzu, wenn dieser Standort auch Pakete versenden soll.",
+    "pickupOnlyRegionsInfo": "Dieser Standort ist für Click & Collect (Abholung vor Ort) aktiviert und benötigt keine Versandregionen, sofern Sie von hier aus keine Pakete versenden möchten.",
+    "viewNamedItem": "%0% anzeigen"
   },
   "merchelloSuppliers": {
     "supplier": "Lieferant",

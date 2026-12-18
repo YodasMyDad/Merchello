@@ -4398,12 +4398,23 @@ public class CheckoutService(
 
                 Address? nextShippingAddress = null;
                 Guid? resolvedPickupWarehouseId = null;
+                var previousShippingCountry = updatedBasket.ShippingAddress.CountryCode;
+                var wasPickupMode = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
 
                 if (normalizedMode == "ship")
                 {
-                    // Switching back to shipping: never leave the pickup warehouse's street address in the shopper's shipping address.
-                    var hasBillingAddress = !string.IsNullOrWhiteSpace(workingSession.BillingAddress.CountryCode);
-                    if (hasBillingAddress)
+                    // Switching back to shipping: restore stashed shopper shipping address when available
+                    // so Ship -> Pickup -> Ship never wipes a separate delivery address or leaks warehouse street address.
+                    var hasStashedAddress = session.StashedShippingAddress != null &&
+                        (!string.IsNullOrWhiteSpace(session.StashedShippingAddress.CountryCode) ||
+                         !string.IsNullOrWhiteSpace(session.StashedShippingAddress.AddressOne));
+
+                    if (hasStashedAddress)
+                    {
+                        nextShippingAddress = BuildClonedAddress(session.StashedShippingAddress!);
+                        workingSession.ShippingSameAsBilling = session.StashedShippingSameAsBilling ?? false;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(workingSession.BillingAddress.CountryCode))
                     {
                         nextShippingAddress = BuildClonedAddress(workingSession.BillingAddress);
                         workingSession.ShippingSameAsBilling = true;
@@ -4423,6 +4434,12 @@ public class CheckoutService(
 
                     workingSession.ShippingAddress = nextShippingAddress;
                     updatedBasket.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                }
+                else
+                {
+                    // Entering/updating pickup mode: never carry stale courier delivery instructions onto pickup orders
+                    workingSession.DeliveryInstructions = null;
+                    updatedBasket.DeliveryInstructions = null;
                 }
 
                 var groupingResult = await GetOrderGroupsAsync(
@@ -4550,6 +4567,19 @@ public class CheckoutService(
                 // Recalculate totals using effective shipping address (pickup warehouse jurisdiction in pickup mode)
                 var effectiveCountryCode = updatedBasket.ShippingAddress.CountryCode;
                 var effectiveRegionCode = updatedBasket.ShippingAddress.CountyState?.RegionCode;
+                var countryChanged = !string.Equals(previousShippingCountry, effectiveCountryCode, StringComparison.OrdinalIgnoreCase);
+                var isDraftLocked = IsDraftLockedBasket(updatedBasket);
+
+                if (countryChanged && !isDraftLocked)
+                {
+                    var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
+                    updatedBasket.MarketId = null;
+                    updatedBasket.PricesIncludeTax = effectiveSettings.PricesIncludeTax;
+                    await RefreshBasketLineItemPricesAsync(
+                        updatedBasket,
+                        cancellationToken,
+                        forceCountryResolution: true);
+                }
 
                 await CalculateBasketAsync(new CalculateBasketParameters
                 {
@@ -4557,7 +4587,8 @@ public class CheckoutService(
                     CountryCode = effectiveCountryCode,
                     RegionCode = effectiveRegionCode,
                     ShippingAmountOverride = combinedShippingTotal,
-                    TaxableShippingAmountOverride = taxableShippingTotal
+                    TaxableShippingAmountOverride = taxableShippingTotal,
+                    OriginWarehouseIdOverride = normalizedMode == "pickup" ? resolvedPickupWarehouseId : null
                 }, cancellationToken);
 
                 await checkoutSessionService.SaveFulfillmentModeAsync(
@@ -4578,7 +4609,6 @@ public class CheckoutService(
                     }, cancellationToken);
                 }
 
-                var isDraftLocked = IsDraftLockedBasket(updatedBasket);
                 if (checkoutDiscountService != null && !isDraftLocked)
                 {
                     var refreshResult = await checkoutDiscountService.Value.RefreshPromotionalDiscountsAsync(
@@ -4626,6 +4656,22 @@ public class CheckoutService(
                 if (httpContextAccessor.HttpContext != null)
                 {
                     httpContextAccessor.HttpContext.Items[BasketCacheKey] = updatedBasket;
+                }
+
+                if (normalizedMode == "pickup")
+                {
+                    if (!wasPickupMode)
+                    {
+                        session.StashedShippingAddress = BuildClonedAddress(session.ShippingAddress);
+                        session.StashedShippingSameAsBilling = session.ShippingSameAsBilling;
+                    }
+
+                    session.DeliveryInstructions = null;
+                }
+                else if (wasPickupMode)
+                {
+                    session.StashedShippingAddress = null;
+                    session.StashedShippingSameAsBilling = null;
                 }
 
                 session.FulfillmentMode = normalizedMode;
@@ -5365,10 +5411,24 @@ public class CheckoutService(
         var result = new CrudResult<Basket>();
         var basket = parameters.Basket;
 
-        var customerNote = string.IsNullOrWhiteSpace(parameters.CustomerNote) ? null : parameters.CustomerNote.Trim();
-        var deliveryInstructions = string.IsNullOrWhiteSpace(parameters.DeliveryInstructions) ? null : parameters.DeliveryInstructions.Trim();
-        var isGift = parameters.IsGift;
-        var giftMessage = isGift && !string.IsNullOrWhiteSpace(parameters.GiftMessage) ? parameters.GiftMessage.Trim() : null;
+        // Enforce runtime Store Settings toggles so disabled fields cannot be persisted via direct API calls
+        var runtimeCheckout = _storeSettingsService != null
+            ? (await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
+            : null;
+        var allowOrderNotes = runtimeCheckout?.ShowOrderNotes ?? true;
+        var allowDeliveryInstructions = runtimeCheckout?.ShowDeliveryInstructions ?? true;
+        var allowGiftOptions = runtimeCheckout?.ShowGiftOptions ?? true;
+
+        var customerNote = allowOrderNotes && !string.IsNullOrWhiteSpace(parameters.CustomerNote)
+            ? parameters.CustomerNote.Trim()
+            : null;
+        var deliveryInstructions = allowDeliveryInstructions && !string.IsNullOrWhiteSpace(parameters.DeliveryInstructions)
+            ? parameters.DeliveryInstructions.Trim()
+            : null;
+        var isGift = allowGiftOptions && parameters.IsGift;
+        var giftMessage = isGift && !string.IsNullOrWhiteSpace(parameters.GiftMessage)
+            ? parameters.GiftMessage.Trim()
+            : null;
 
         if (customerNote is { Length: > 2000 })
         {

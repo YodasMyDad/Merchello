@@ -545,4 +545,139 @@ public class SmartAndRichCollectionIntegrationTests
         var persisted = await _fixture.DbContext.ProductCollections.SingleAsync(c => c.Id == legacyId);
         persisted.Slug.ShouldBe("legacy-classics");
     }
+
+    [Fact]
+    public async Task ReorderCollectionProducts_Page2Subset_PreservesPage1SlotPositions()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var taxGroup = data.CreateTaxGroup("Standard", 20m);
+        var productType = data.CreateProductType("Apparel", "apparel");
+
+        var roots = Enumerable.Range(1, 5)
+            .Select(i =>
+            {
+                var r = data.CreateProductRoot($"Item {i}", taxGroup: taxGroup, productType: productType);
+                r.RootUrl = $"item-{i}";
+                data.CreateProduct($"Item {i} - Default", r, price: 10m * i);
+                return r;
+            })
+            .ToList();
+        await data.SaveChangesAsync();
+
+        var created = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+        {
+            Name = "Featured Catalog",
+            CollectionType = CollectionType.Manual,
+            DefaultSortOrder = CollectionSortOrder.Featured
+        });
+        created.Success.ShouldBeTrue();
+        var colId = created.ResultObject!.Id;
+
+        var added = await _collectionService.AddProductsToCollectionAsync(colId, roots.Select(r => r.Id));
+        added.Success.ShouldBeTrue();
+
+        // Simulate Page 2 reordering slots [3, 4] without submitting Page 1 slots [0, 1, 2]
+        var reorderResult = await _collectionService.ReorderCollectionProductsAsync(colId, [roots[4].Id, roots[3].Id]);
+        reorderResult.Success.ShouldBeTrue();
+
+        var page = await _collectionService.GetCollectionProductsAsync(new CollectionProductsQueryParameters
+        {
+            CollectionId = colId,
+            SortOrder = CollectionSortOrder.Featured,
+            Page = 1,
+            PageSize = 10
+        });
+        page.ShouldNotBeNull();
+        page.Items.Select(i => i.ProductRootId).ToList().ShouldBe(
+        [
+            roots[0].Id,
+            roots[1].Id,
+            roots[2].Id,
+            roots[4].Id,
+            roots[3].Id
+        ]);
+    }
+
+    [Fact]
+    public async Task CreateAndUpdateCollection_RejectsDotSegmentSlugsAndNullRuleValuesWithoutThrowing()
+    {
+        foreach (var badSlug in new[] { ".", "..", "---", "_" })
+        {
+            var res = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+            {
+                Name = "Bad Slug Test",
+                Slug = badSlug
+            });
+            res.Success.ShouldBeFalse($"Slug '{badSlug}' must be rejected.");
+        }
+
+        var nullRuleCreate = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+        {
+            Name = "Null Rule Create",
+            CollectionType = CollectionType.Automated,
+            Rules = [null!, new CollectionRule { Field = CollectionRuleField.Tag, Operator = CollectionRuleOperator.Equals, Value = null! }]
+        });
+        nullRuleCreate.Success.ShouldBeFalse();
+
+        var validManual = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+        {
+            Name = "Manual To Invalid Auto",
+            CollectionType = CollectionType.Manual
+        });
+        validManual.Success.ShouldBeTrue();
+
+        var nullRuleUpdate = await _collectionService.UpdateCollectionAsync(new UpdateProductCollectionParameters
+        {
+            Id = validManual.ResultObject!.Id,
+            Name = "Manual To Invalid Auto",
+            CollectionType = CollectionType.Automated,
+            Rules = [new CollectionRule { Field = CollectionRuleField.Tag, Operator = CollectionRuleOperator.Equals, Value = null! }]
+        });
+        nullRuleUpdate.Success.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SmartCollection_MixedTrackedZeroAndUntrackedWarehouse_EvaluatesInStockTrue()
+    {
+        var data = _fixture.CreateDataBuilder();
+        var whTracked = data.CreateWarehouse("Tracked Warehouse", "GB");
+        var whUnlimited = data.CreateWarehouse("Unlimited Warehouse", "GB");
+        var taxGroup = data.CreateTaxGroup("Standard", 20m);
+        var productType = data.CreateProductType("Goods", "goods");
+
+        var root = data.CreateProductRoot("Always Available Item", taxGroup: taxGroup, productType: productType);
+        root.RootUrl = "always-available";
+        var variant = data.CreateProduct("Always Available - Default", root, price: 20m);
+        data.CreateProductWarehouse(variant, whTracked, stock: 0, trackStock: true);
+        data.CreateProductWarehouse(variant, whUnlimited, stock: 0, trackStock: false);
+        await data.SaveChangesAsync();
+
+        var preview = await _smartCollectionService.PreviewRulesAsync(
+            CollectionRuleMatchMode.All,
+            [new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "true" }]);
+
+        preview.SampleProducts.Any(p => p.ProductRootId == root.Id).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task StorefrontCatalog_GetCollectionAsync_PrefersExactSlugOverName()
+    {
+        var first = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+        {
+            Name = "Sale",
+            Slug = "winter-sale"
+        });
+        first.Success.ShouldBeTrue();
+
+        var second = await _collectionService.CreateCollectionAsync(new CreateProductCollectionParameters
+        {
+            Name = "Summer Deals",
+            Slug = "sale"
+        });
+        second.Success.ShouldBeTrue();
+
+        var matched = await _storefrontCatalogService.GetCollectionAsync("sale");
+        matched.ShouldNotBeNull();
+        matched.Id.ShouldBe(second.ResultObject!.Id);
+    }
 }

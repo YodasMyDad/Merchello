@@ -353,7 +353,14 @@
     "wednesday": "Wednesday",
     "thursday": "Thursday",
     "friday": "Friday",
-    "saturday": "Saturday"
+    "saturday": "Saturday",
+    "allTypes": "All types",
+    "clearAll": "Clear all",
+    "days": "days",
+    "discardChanges": "Discard changes",
+    "dismiss": "Dismiss",
+    "other": "Other",
+    "unsavedChangesHeadline": "Unsaved changes"
   },
   "merchelloStatus": {
     "paid": "Paid",
@@ -419,6 +426,11 @@
     "backordered": "Backordered",
     "backorderOpen": "Backorder Open",
     "readyForPickup": "Ready for Pickup",
-    "pickedUp": "Picked Up"
+    "pickedUp": "Picked Up",
+    "account": "Account",
+    "flagged": "Flagged",
+    "linkSent": "Link Sent",
+    "open": "Open",
+    "taxExempt": "Tax Exempt"
   }
 }

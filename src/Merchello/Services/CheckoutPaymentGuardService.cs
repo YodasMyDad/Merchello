@@ -618,11 +618,44 @@ public class CheckoutPaymentGuardService(
     /// <inheritdoc />
     public (bool IsValid, string? ErrorMessage) ValidateCheckoutSession(CheckoutSession session)
     {
+        var cachedCheckout = storeSettingsService?.TryGetCachedRuntimeSettings()?.Checkout;
+        return ValidateCheckoutSessionCore(
+            session,
+            cachedCheckout?.BillingPhoneRequired ?? false,
+            cachedCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+    }
+
+    /// <inheritdoc />
+    public async Task<(bool IsValid, string? ErrorMessage)> ValidateCheckoutSessionAsync(
+        CheckoutSession session,
+        CancellationToken cancellationToken = default)
+    {
+        var runtimeCheckout = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Checkout
+            : null;
+        return ValidateCheckoutSessionCore(
+            session,
+            runtimeCheckout?.BillingPhoneRequired ?? false,
+            runtimeCheckout?.CompanyFieldMode ?? CheckoutFieldRequirement.Optional);
+    }
+
+    private static (bool IsValid, string? ErrorMessage) ValidateCheckoutSessionCore(
+        CheckoutSession session,
+        bool billingPhoneRequired,
+        CheckoutFieldRequirement companyFieldMode)
+    {
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Email))
             return (false, "Email is required. Please complete the checkout information step first.");
 
         if (string.IsNullOrWhiteSpace(session.BillingAddress.Name))
             return (false, "Billing name is required. Please complete the checkout information step first.");
+
+        if (companyFieldMode == CheckoutFieldRequirement.Required &&
+            string.IsNullOrWhiteSpace(session.BillingAddress.Company))
+            return (false, "Company name is required. Please complete the checkout information step first.");
+
+        if (billingPhoneRequired && string.IsNullOrWhiteSpace(session.BillingAddress.Phone))
+            return (false, "Phone number is required. Please complete the checkout information step first.");
 
         if (string.IsNullOrWhiteSpace(session.BillingAddress.AddressOne))
             return (false, "Billing address is required. Please complete the checkout information step first.");
@@ -633,10 +666,19 @@ public class CheckoutPaymentGuardService(
         if (string.IsNullOrWhiteSpace(session.BillingAddress.CountryCode))
             return (false, "Billing country is required. Please complete the checkout information step first.");
 
-        if (!session.ShippingSameAsBilling)
+        if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.BillingAddress.CountryCode) &&
+            string.IsNullOrWhiteSpace(session.BillingAddress.PostalCode))
+            return (false, "Billing postal code is required. Please complete the checkout information step first.");
+
+        var isLocalPickup = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
+        if (!session.ShippingSameAsBilling && !isLocalPickup)
         {
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.Name))
                 return (false, "Shipping name is required. Please complete the checkout information step first.");
+
+            if (companyFieldMode == CheckoutFieldRequirement.Required &&
+                string.IsNullOrWhiteSpace(session.ShippingAddress.Company))
+                return (false, "Shipping company name is required. Please complete the checkout information step first.");
 
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.AddressOne))
                 return (false, "Shipping address is required. Please complete the checkout information step first.");
@@ -646,6 +688,10 @@ public class CheckoutPaymentGuardService(
 
             if (string.IsNullOrWhiteSpace(session.ShippingAddress.CountryCode))
                 return (false, "Shipping country is required. Please complete the checkout information step first.");
+
+            if (!Core.Checkout.Services.CheckoutValidator.PostalCodeOptionalCountries.Contains(session.ShippingAddress.CountryCode) &&
+                string.IsNullOrWhiteSpace(session.ShippingAddress.PostalCode))
+                return (false, "Shipping postal code is required. Please complete the checkout information step first.");
         }
 
         return (true, null);

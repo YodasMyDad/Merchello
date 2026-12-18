@@ -613,6 +613,10 @@ public class CustomerPrivacyService(
                     ItemCount = b.LineItems?.Sum(li => li.Quantity) ?? 0,
                     BillingAddress = b.BillingAddress != null ? MapAddressToDto(b.BillingAddress) : null,
                     ShippingAddress = b.ShippingAddress != null ? MapAddressToDto(b.ShippingAddress) : null,
+                    CustomerNote = b.CustomerNote,
+                    DeliveryInstructions = b.DeliveryInstructions,
+                    IsGift = b.IsGift,
+                    GiftMessage = b.GiftMessage,
                     DateCreatedUtc = b.DateCreated,
                     DateUpdatedUtc = b.DateUpdated
                 }).ToList();
@@ -1441,6 +1445,17 @@ public class CustomerPrivacyService(
             var shipmentsScrubbed = 0;
             var paymentsScrubbed = 0;
 
+            // Collect distinct third-party pickup collector names BEFORE clearing shipment.PickedUpBy
+            // so invoice notes / order internal notes / ExtendedData redact delegate collector PII too.
+            var pickedUpByTokens = invoices
+                .SelectMany(inv => inv.Orders ?? [])
+                .SelectMany(ord => ord.Shipments ?? [])
+                .Select(s => s.PickedUpBy?.Trim())
+                .Where(name => !string.IsNullOrWhiteSpace(name) && name!.Length >= 3)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Cast<string>()
+                .ToList();
+
             foreach (var invoice in invoices)
             {
                 CollectInvoiceExternalSystems(invoice, externalChecklist, seenExternalRefs);
@@ -1479,7 +1494,7 @@ public class CustomerPrivacyService(
                         AuthorId = note.AuthorId,
                         Author = note.Author,
                         VisibleToCustomer = note.VisibleToCustomer,
-                        Description = RedactCustomerTokens(note.Description, historicalEmails, originalFullName)
+                        Description = RedactCustomerTokens(note.Description, historicalEmails, originalFullName, pickedUpByTokens)
                     }).ToList();
                 }
 
@@ -1498,10 +1513,10 @@ public class CustomerPrivacyService(
                         filteredExtended[kvp.Key] = kvp.Value;
                     }
 
-                    invoice.ExtendedData = ScrubPiiExtendedData(filteredExtended, historicalEmails, originalFullName);
+                    invoice.ExtendedData = ScrubPiiExtendedData(filteredExtended, historicalEmails, originalFullName, pickedUpByTokens);
                 }
 
-                invoice.CancellationReason = RedactCustomerTokens(invoice.CancellationReason, historicalEmails, originalFullName);
+                invoice.CancellationReason = RedactCustomerTokens(invoice.CancellationReason, historicalEmails, originalFullName, pickedUpByTokens);
                 invoice.DateUpdated = anonymizedAtUtc;
 
                 // Scrub Orders & Shipments
@@ -1516,11 +1531,11 @@ public class CustomerPrivacyService(
                     }
                     else
                     {
-                        order.InternalNotes = RedactCustomerTokens(order.InternalNotes, historicalEmails, originalFullName);
+                        order.InternalNotes = RedactCustomerTokens(order.InternalNotes, historicalEmails, originalFullName, pickedUpByTokens);
                     }
 
-                    order.CancellationReason = RedactCustomerTokens(order.CancellationReason, historicalEmails, originalFullName);
-                    order.FulfilmentErrorMessage = RedactCustomerTokens(order.FulfilmentErrorMessage, historicalEmails, originalFullName);
+                    order.CancellationReason = RedactCustomerTokens(order.CancellationReason, historicalEmails, originalFullName, pickedUpByTokens);
+                    order.FulfilmentErrorMessage = RedactCustomerTokens(order.FulfilmentErrorMessage, historicalEmails, originalFullName, pickedUpByTokens);
 
                     if (!string.IsNullOrWhiteSpace(order.CustomPropertiesJson))
                     {
@@ -1531,7 +1546,7 @@ public class CustomerPrivacyService(
                     order.ProtectedExtendedDataJson = null;
                     if (order.ExtendedData is { Count: > 0 })
                     {
-                        order.ExtendedData = ScrubPiiExtendedData(order.ExtendedData, historicalEmails, originalFullName);
+                        order.ExtendedData = ScrubPiiExtendedData(order.ExtendedData, historicalEmails, originalFullName, pickedUpByTokens);
                     }
 
                     foreach (var li in order.LineItems ?? [])
@@ -1571,7 +1586,7 @@ public class CustomerPrivacyService(
                         shipment.PickedUpBy = null;
                         if (shipment.ExtendedData is { Count: > 0 })
                         {
-                            shipment.ExtendedData = ScrubPiiExtendedData(shipment.ExtendedData, historicalEmails, originalFullName);
+                            shipment.ExtendedData = ScrubPiiExtendedData(shipment.ExtendedData, historicalEmails, originalFullName, pickedUpByTokens);
                         }
 
                         // Shipment.LineItems is a standalone JSON snapshot — scrub CustomPropertiesJson, ProtectedExtendedDataJson, and ExtendedData
@@ -3266,7 +3281,11 @@ public class CustomerPrivacyService(
     internal static string? RedactCustomerTokens(string? input, string originalEmail, string originalFullName) =>
         RedactCustomerTokens(input, string.IsNullOrWhiteSpace(originalEmail) ? [] : [originalEmail], originalFullName);
 
-    internal static string? RedactCustomerTokens(string? input, IEnumerable<string> emails, string originalFullName)
+    internal static string? RedactCustomerTokens(
+        string? input,
+        IEnumerable<string> emails,
+        string originalFullName,
+        IEnumerable<string>? additionalPiiTokens = null)
     {
         if (string.IsNullOrEmpty(input))
         {
@@ -3274,30 +3293,43 @@ public class CustomerPrivacyService(
         }
 
         var output = input;
+        var tokens = new List<string>();
         foreach (var email in emails)
         {
-            if (string.IsNullOrWhiteSpace(email))
+            if (!string.IsNullOrWhiteSpace(email))
             {
-                continue;
-            }
-
-            output = output.Replace(email, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
-
-            var jsonEncodedEmail = GetJsonEncodedToken(email);
-            if (!string.Equals(jsonEncodedEmail, email, StringComparison.OrdinalIgnoreCase))
-            {
-                output = output.Replace(jsonEncodedEmail, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+                tokens.Add(email);
             }
         }
 
         if (!string.IsNullOrWhiteSpace(originalFullName) && originalFullName.Length >= 3)
         {
-            output = output.Replace(originalFullName, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+            tokens.Add(originalFullName);
+        }
 
-            var jsonEncodedName = GetJsonEncodedToken(originalFullName);
-            if (!string.Equals(jsonEncodedName, originalFullName, StringComparison.OrdinalIgnoreCase))
+        if (additionalPiiTokens != null)
+        {
+            foreach (var token in additionalPiiTokens)
             {
-                output = output.Replace(jsonEncodedName, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrWhiteSpace(token) && token.Length >= 3)
+                {
+                    tokens.Add(token);
+                }
+            }
+        }
+
+        // Replace longest tokens first so composite PII strings (e.g. "Sam Collector (Driving Licence)")
+        // are fully redacted before shorter substrings (e.g. "Sam Collector") match partially.
+        foreach (var token in tokens
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .OrderByDescending(t => t.Length))
+        {
+            output = output.Replace(token, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+
+            var jsonEncodedToken = GetJsonEncodedToken(token);
+            if (!string.Equals(jsonEncodedToken, token, StringComparison.OrdinalIgnoreCase))
+            {
+                output = output.Replace(jsonEncodedToken, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -3307,7 +3339,8 @@ public class CustomerPrivacyService(
     internal static Dictionary<string, object> ScrubPiiExtendedData(
         Dictionary<string, object> extendedData,
         IEnumerable<string> emails,
-        string originalFullName)
+        string originalFullName,
+        IEnumerable<string>? additionalPiiTokens = null)
     {
         var scrubbed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in extendedData)
@@ -3320,7 +3353,7 @@ public class CustomerPrivacyService(
             var unwrapped = kvp.Value.UnwrapJsonElement();
             if (unwrapped is string strVal)
             {
-                scrubbed[kvp.Key] = RedactCustomerTokens(strVal, emails, originalFullName) ?? string.Empty;
+                scrubbed[kvp.Key] = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens) ?? string.Empty;
             }
             else if (kvp.Value is JsonElement jsonEl &&
                      jsonEl.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
@@ -3328,7 +3361,7 @@ public class CustomerPrivacyService(
                 var node = JsonNode.Parse(jsonEl.GetRawText());
                 if (node != null)
                 {
-                    RedactJsonNodeStrings(node, emails, originalFullName);
+                    RedactJsonNodeStrings(node, emails, originalFullName, additionalPiiTokens);
                     scrubbed[kvp.Key] = JsonSerializer.Deserialize<JsonElement>(node.ToJsonString());
                 }
                 else
@@ -3348,7 +3381,8 @@ public class CustomerPrivacyService(
     private static void RedactJsonNodeStrings(
         JsonNode node,
         IEnumerable<string> emails,
-        string originalFullName)
+        string originalFullName,
+        IEnumerable<string>? additionalPiiTokens = null)
     {
         if (node is JsonObject obj)
         {
@@ -3357,7 +3391,7 @@ public class CustomerPrivacyService(
                 var child = obj[key];
                 if (child is JsonValue val && val.TryGetValue<string>(out var strVal))
                 {
-                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName);
+                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens);
                     if (!string.Equals(redacted, strVal, StringComparison.Ordinal))
                     {
                         obj[key] = redacted;
@@ -3365,7 +3399,7 @@ public class CustomerPrivacyService(
                 }
                 else if (child != null)
                 {
-                    RedactJsonNodeStrings(child, emails, originalFullName);
+                    RedactJsonNodeStrings(child, emails, originalFullName, additionalPiiTokens);
                 }
             }
         }
@@ -3376,7 +3410,7 @@ public class CustomerPrivacyService(
                 var child = arr[i];
                 if (child is JsonValue val && val.TryGetValue<string>(out var strVal))
                 {
-                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName);
+                    var redacted = RedactCustomerTokens(strVal, emails, originalFullName, additionalPiiTokens);
                     if (!string.Equals(redacted, strVal, StringComparison.Ordinal))
                     {
                         arr[i] = redacted;
@@ -3384,7 +3418,7 @@ public class CustomerPrivacyService(
                 }
                 else if (child != null)
                 {
-                    RedactJsonNodeStrings(child, emails, originalFullName);
+                    RedactJsonNodeStrings(child, emails, originalFullName, additionalPiiTokens);
                 }
             }
         }

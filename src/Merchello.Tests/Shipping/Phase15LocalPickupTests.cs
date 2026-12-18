@@ -50,6 +50,7 @@ public class Phase15LocalPickupTests : IClassFixture<ServiceTestFixture>
     private readonly IInvoiceService _invoiceService;
     private readonly IShipmentService _shipmentService;
     private readonly IFulfilmentSubmissionService _fulfilmentSubmissionService;
+    private readonly IFulfilmentService _fulfilmentService;
     private readonly ICustomerPrivacyService _customerPrivacyService;
 
     public Phase15LocalPickupTests(ServiceTestFixture fixture)
@@ -63,6 +64,7 @@ public class Phase15LocalPickupTests : IClassFixture<ServiceTestFixture>
         _invoiceService = fixture.GetService<IInvoiceService>();
         _shipmentService = fixture.GetService<IShipmentService>();
         _fulfilmentSubmissionService = fixture.GetService<IFulfilmentSubmissionService>();
+        _fulfilmentService = fixture.GetService<IFulfilmentService>();
         _customerPrivacyService = fixture.GetService<ICustomerPrivacyService>();
     }
 
@@ -305,6 +307,25 @@ public class Phase15LocalPickupTests : IClassFixture<ServiceTestFixture>
         pickupShipment.ReadyForPickupDate.ShouldNotBeNull();
         pickupShipment.Carrier.ShouldBeNull();
         pickupShipment.TrackingNumber.ShouldBeNull();
+        pickupShipment.Warehouse.ShouldNotBeNull();
+        pickupShipment.Warehouse!.Name.ShouldBe("Covent Garden Store");
+
+        // Direct 3PL IFulfilmentService also rejects LocalPickup orders on Submit, Retry, and Retry-Queue query
+        var directSubmit = await _fulfilmentService.SubmitOrderAsync(order.Id);
+        directSubmit.Success.ShouldBeFalse();
+        var directRetry = await _fulfilmentService.RetrySubmissionAsync(order.Id);
+        directRetry.Success.ShouldBeFalse();
+        var readyForRetry = await _fulfilmentService.GetOrdersReadyForRetryAsync();
+        readyForRetry.ShouldNotContain(o => o.Id == order.Id);
+
+        // Parcel tracking edits on LocalPickup shipments are rejected
+        var blockedTrackingEdit = await _shipmentService.UpdateShipmentAsync(new UpdateShipmentParameters
+        {
+            ShipmentId = pickupShipment.Id,
+            Carrier = "UPS",
+            TrackingNumber = "1Z999"
+        });
+        blockedTrackingEdit.Success.ShouldBeFalse();
 
         _fixture.DbContext.ChangeTracker.Clear();
         (await _fixture.DbContext.Orders.SingleAsync(o => o.Id == order.Id)).Status.ShouldBe(OrderStatus.Processing);
@@ -342,19 +363,135 @@ public class Phase15LocalPickupTests : IClassFixture<ServiceTestFixture>
         updatedInvoice.Notes.ShouldContain(n => n.Description != null && n.Description.Contains("ready for collection", StringComparison.OrdinalIgnoreCase));
         updatedInvoice.Notes.ShouldContain(n => n.Description != null && n.Description.Contains("collected by customer", StringComparison.OrdinalIgnoreCase) && n.Description.Contains("Store Manager", StringComparison.OrdinalIgnoreCase));
 
-        // 8. GDPR Right to Erasure scrubs Shipment.PickedUpBy PII while keeping financial order intact
+        // 8. GDPR Right to Erasure scrubs Shipment.PickedUpBy PII AND redacts collector name from Invoice.Notes even when ScrubInvoiceStaffNotes=false
         var erase = await _customerPrivacyService.EraseCustomerAsync(new EraseCustomerParameters
         {
             CustomerId = customer.Id,
             Reason = "GDPR erasure",
             ConfirmationEmail = "collector@example.com",
-            AllowEraseWithOpenOrders = true
+            AllowEraseWithOpenOrders = true,
+            ScrubInvoiceStaffNotes = false
         });
         erase.Success.ShouldBeTrue();
 
         _fixture.DbContext.ChangeTracker.Clear();
         var scrubbedShipment = await _fixture.DbContext.Shipments.SingleAsync(s => s.Id == pickupShipment.Id);
         scrubbedShipment.PickedUpBy.ShouldBeNull();
+
+        var scrubbedInvoice = await _fixture.DbContext.Invoices.AsNoTracking().SingleAsync(i => i.Id == invoice.Id);
+        scrubbedInvoice.Notes.ShouldAllBe(n => n.Description == null || !n.Description.Contains("Driving Licence", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task LocalPickup_AuditRegressions_HoursValidation_AddressStashRestore_ReviewSummary_AndBackorderNotice()
+    {
+        // 1. WarehouseService rejects inverted pickup hours (open >= close)
+        var invalidHoursCreate = await _warehouseService.CreateWarehouse(new CreateWarehouseParameters
+        {
+            Name = "Inverted Hours Store",
+            Address = new Address { AddressOne = "1 High St", TownCity = "Bath", PostalCode = "BA1 1AA", CountryCode = "GB" },
+            AllowLocalPickup = true,
+            PickupOperatingHours =
+            [
+                new WarehousePickupHoursEntry { DayOfWeek = DayOfWeek.Monday, IsOpen = true, OpenTime = "17:00", CloseTime = "09:00" }
+            ]
+        });
+        invalidHoursCreate.Success.ShouldBeFalse();
+
+        // 2. Backordered pickup warehouse sets HasBackorderedItems = true and suppresses ExpectedReadyTimeLabel
+        var builder = _fixture.CreateDataBuilder();
+        var backorderPickup = builder.CreateWarehouse("Backorder Boutique", "GB");
+        backorderPickup.AllowLocalPickup = true;
+        backorderPickup.ExpectedReadyTimeLabel = "Ready in 2 hours";
+        backorderPickup.Address.AddressOne = "88 High Street";
+        backorderPickup.Address.TownCity = "Oxford";
+        backorderPickup.Address.PostalCode = "OX1 4BG";
+        builder.AddServiceRegion(backorderPickup, "GB");
+        var flatOption = builder.CreateShippingOption("Standard UK", backorderPickup, fixedCost: 6m);
+
+        var taxGroup = builder.CreateTaxGroup("VAT", 20m);
+        var productRoot = builder.CreateProductRoot("Custom Lamp", taxGroup);
+        var product = builder.CreateProduct("Custom Lamp - Brass", productRoot, price: 80m);
+        product.CanPurchase = true;
+        builder.AddWarehouseToProductRoot(productRoot, backorderPickup);
+        var pw = builder.CreateProductWarehouse(product, backorderPickup, stock: 0);
+        pw.TrackStock = true;
+        pw.AllowBackorder = true;
+        product.ShippingOptions.Add(flatOption);
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var basket = builder.CreateBasket(currencyCode: "GBP", currencySymbol: "£");
+        basket.LineItems.Add(builder.CreateBasketLineItem(product, quantity: 1));
+        var shopperAddress = new Address
+        {
+            Name = "Dana Shopper",
+            Email = "dana@example.com",
+            AddressOne = "12 River Road",
+            TownCity = "Bristol",
+            PostalCode = "BS1 5AB",
+            Country = "United Kingdom",
+            CountryCode = "GB"
+        };
+        basket.BillingAddress = shopperAddress;
+        basket.ShippingAddress = shopperAddress;
+        await _checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket });
+
+        var shippingOptions = await _shippingService.GetShippingOptionsForBasket(new GetShippingOptionsParameters
+        {
+            Basket = basket,
+            ShippingAddress = shopperAddress
+        });
+        var pickupOption = shippingOptions.AvailablePickupLocations.Single(p => p.PickupWarehouseId == backorderPickup.Id);
+        pickupOption.IsAvailable.ShouldBeTrue();
+        pickupOption.HasBackorderedItems.ShouldBeTrue();
+        pickupOption.ExpectedReadyTimeLabel.ShouldBeNull();
+
+        // 3. Ship -> Pickup stashes shopper shipping address & clears DeliveryInstructions; Pickup -> Ship restores it
+        var session = new CheckoutSession
+        {
+            BasketId = basket.Id,
+            BillingAddress = shopperAddress,
+            ShippingAddress = shopperAddress,
+            ShippingSameAsBilling = true,
+            DeliveryInstructions = "Leave behind green gate"
+        };
+
+        var toPickup = await _checkoutService.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
+        {
+            Basket = basket,
+            Session = session,
+            FulfillmentMode = "pickup",
+            PickupWarehouseId = backorderPickup.Id
+        });
+        toPickup.Success.ShouldBeTrue();
+        session.DeliveryInstructions.ShouldBeNull();
+        session.StashedShippingAddress.ShouldNotBeNull();
+        session.StashedShippingAddress!.AddressOne.ShouldBe("12 River Road");
+        toPickup.ResultObject!.Basket.ShippingAddress.AddressOne.ShouldBe("88 High Street");
+
+        // 4. ShippingService.GetShippingSummaryForReview handles pickup:{warehouseId} cleanly
+        var reviewSummary = await _shippingService.GetShippingSummaryForReview(
+            toPickup.ResultObject.Basket,
+            toPickup.ResultObject.Basket.ShippingAddress,
+            session.SelectedShippingOptions);
+        reviewSummary.Shipments.ShouldContain(s =>
+            s.ShippingMethodName != null &&
+            s.ShippingMethodName.Contains("Backorder Boutique", StringComparison.OrdinalIgnoreCase));
+        reviewSummary.TotalShippingCost.ShouldBe(0m);
+
+        // Return to Ship restores stashed shopper address & ShippingSameAsBilling
+        var backToShip = await _checkoutService.SetFulfillmentModeAsync(new SetFulfillmentModeParameters
+        {
+            Basket = toPickup.ResultObject.Basket,
+            Session = session,
+            FulfillmentMode = "ship"
+        });
+        backToShip.Success.ShouldBeTrue();
+        backToShip.ResultObject!.Basket.ShippingAddress.AddressOne.ShouldBe("12 River Road");
+        session.ShippingAddress.AddressOne.ShouldBe("12 River Road");
+        session.ShippingSameAsBilling.ShouldBeTrue();
+        session.StashedShippingAddress.ShouldBeNull();
     }
 
     [Fact]

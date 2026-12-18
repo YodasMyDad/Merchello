@@ -13,6 +13,12 @@ public static partial class CollectionRuleEvaluator
 {
     public const int MaxRulesPerCollection = 50;
 
+    private const NumberStyles RuleDecimalNumberStyles =
+        NumberStyles.AllowDecimalPoint |
+        NumberStyles.AllowLeadingSign |
+        NumberStyles.AllowLeadingWhite |
+        NumberStyles.AllowTrailingWhite;
+
     [GeneratedRegex(@"^-?(?<days>\d{1,5})d$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RelativeDaysRegex();
 
@@ -96,7 +102,7 @@ public static partial class CollectionRuleEvaluator
             {
                 case CollectionRuleField.Price:
                 case CollectionRuleField.CompareAtPrice:
-                    if (!decimal.TryParse(rawValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var numericValue) ||
+                    if (!decimal.TryParse(rawValue, RuleDecimalNumberStyles, CultureInfo.InvariantCulture, out var numericValue) ||
                         numericValue < 0m)
                     {
                         errors.Add($"Rule {index}: '{rule.Field}' requires a valid non-negative number.");
@@ -195,7 +201,7 @@ public static partial class CollectionRuleEvaluator
         string rawValue)
     {
         if (variants.Count == 0 ||
-            !decimal.TryParse(rawValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var target))
+            !decimal.TryParse(rawValue, RuleDecimalNumberStyles, CultureInfo.InvariantCulture, out var target))
         {
             return false;
         }
@@ -216,17 +222,17 @@ public static partial class CollectionRuleEvaluator
         string rawValue)
     {
         if (variants.Count == 0 ||
-            !decimal.TryParse(rawValue, NumberStyles.Number, CultureInfo.InvariantCulture, out var target))
+            !decimal.TryParse(rawValue, RuleDecimalNumberStyles, CultureInfo.InvariantCulture, out var target))
         {
             return false;
         }
 
         return op switch
         {
-            CollectionRuleOperator.Equals => variants.Any(v => v.PreviousPrice.HasValue && v.PreviousPrice.Value == target),
-            CollectionRuleOperator.NotEquals => variants.All(v => !v.PreviousPrice.HasValue || v.PreviousPrice.Value != target),
-            CollectionRuleOperator.GreaterThan => variants.Any(v => v.PreviousPrice.HasValue && v.PreviousPrice.Value > target),
-            CollectionRuleOperator.LessThan => variants.Any(v => v.PreviousPrice.HasValue && v.PreviousPrice.Value < target),
+            CollectionRuleOperator.Equals => variants.Any(v => v.OnSale && v.PreviousPrice.HasValue && v.PreviousPrice.Value == target),
+            CollectionRuleOperator.NotEquals => variants.All(v => !v.OnSale || !v.PreviousPrice.HasValue || v.PreviousPrice.Value != target),
+            CollectionRuleOperator.GreaterThan => variants.Any(v => v.OnSale && v.PreviousPrice.HasValue && v.PreviousPrice.Value > target),
+            CollectionRuleOperator.LessThan => variants.Any(v => v.OnSale && v.PreviousPrice.HasValue && v.PreviousPrice.Value < target),
             _ => false
         };
     }
@@ -236,7 +242,7 @@ public static partial class CollectionRuleEvaluator
         CollectionRuleOperator op,
         string rawValue)
     {
-        var isOnSale = variants.Any(v => v.OnSale || (v.PreviousPrice.HasValue && v.PreviousPrice.Value > v.Price));
+        var isOnSale = variants.Any(v => v.OnSale);
         return EvaluateBoolean(isOnSale, op, rawValue);
     }
 

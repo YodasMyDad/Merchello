@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Ödeme sırasında e-posta pazarlama izni onay kutusunu gösterin.",
     "showMarketingOptInLabel": "Pazarlama İzni Kutusunu Göster",
     "showOrderNotesDescription": "Müşterilerin siparişlerine not eklemesine izin verin (sevk irsaliyeleri, e-postalar ve 3PL verilerinde yer alır).",
-    "showOrderNotesLabel": "Sipariş Notlarını Etkinleştir"
+    "showOrderNotesLabel": "Sipariş Notlarını Etkinleştir",
+    "checkoutAdvancedHeadline": "Gelişmiş Yönlendirmeler ve Komut Dosyaları",
+    "checkoutBrandingHeadline": "Marka ve Görünüm",
+    "checkoutConsentTermsHeadline": "Pazarlama İzni ve Sipariş Koşulları",
+    "checkoutCustomerFieldsHeadline": "Misafir ve Müşteri Alanları",
+    "checkoutOrderNotesHeadline": "Sipariş Notları ve Hediye Seçenekleri",
+    "previewPolicyPage": "Sayfayı önizle",
+    "privacyPolicyHeadline": "Gizlilik Politikası",
+    "refundPolicyHeadline": "İade ve Geri Ödeme Politikası",
+    "shippingPolicyHeadline": "Kargo Politikası",
+    "termsPolicyHeadline": "Şartlar ve Koşullar"
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

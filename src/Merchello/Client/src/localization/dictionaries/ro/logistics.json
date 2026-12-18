@@ -610,7 +610,14 @@
     "closed": "Închis",
     "openTime": "Ora deschiderii",
     "closeTime": "Ora închiderii",
-    "pickupBadge": "Ridicare"
+    "pickupBadge": "Ridicare",
+    "applyToAllOpenDays": "Aplică programul de luni tuturor zilelor deschise",
+    "copyMondayToWeekdays": "Copiază ziua de luni pentru lun–vin",
+    "pickupHoursInvalidRange": "%0%: ora de închidere trebuie să fie după ora de deschidere.",
+    "pickupOnlyLocationHeadline": "Locație exclusivă pentru ridicare",
+    "pickupOnlyOptionsInfo": "Clienții pot ridica deja comenzile gratuit de aici prin Click & Collect. Adăugați opțiuni de livrare mai jos numai dacă această locație trebuie să expedieze și colete.",
+    "pickupOnlyRegionsInfo": "Această locație este activată pentru Click & Collect (ridicare din magazin) și nu necesită regiuni de livrare decât dacă doriți să expediați și colete din ea.",
+    "viewNamedItem": "Vezi %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Furnizor",

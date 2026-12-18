@@ -496,6 +496,7 @@ export class CheckoutEngine extends EventTarget {
         setAsDefaultMethod: this._state.setAsDefaultMethod,
       }),
       getCustomerContext: (): PaymentCustomerContext => this.getPaymentCustomerContext(),
+      flushPendingCheckoutData: (): Promise<boolean> => this.flushOrderNotes(),
     });
     installGlobalPaymentHost(this._paymentHost);
 
@@ -721,7 +722,7 @@ export class CheckoutEngine extends EventTarget {
         return false;
       }
     }
-    if (s.requiresShipping) {
+    if (s.requiresShipping && !this.isLocalPickup) {
       if (!this.allItemsShippable || !this.allShippingSelected) {
         return false;
       }
@@ -733,8 +734,13 @@ export class CheckoutEngine extends EventTarget {
       if (!s.billingSameAsShipping && !hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, requireCompany)) {
         return false;
       }
-    } else if (!hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, this.isCompanyRequired)) {
-      return false;
+    } else {
+      if (this.isLocalPickup && (!this.allItemsShippable || !this.allShippingSelected)) {
+        return false;
+      }
+      if (!hasCompleteAddress(s.billingAddress, s.isBillingPhoneRequired, this.isCompanyRequired)) {
+        return false;
+      }
     }
 
     if (!this.isZeroTotalOrder && !this.selectedPaymentMethod && !this.selectedSavedMethod) {
@@ -814,6 +820,10 @@ export class CheckoutEngine extends EventTarget {
     if (this._emailCaptureTimer !== null) {
       window.clearTimeout(this._emailCaptureTimer);
       this._emailCaptureTimer = null;
+    }
+    if (this._orderNotesDebounceTimer !== null) {
+      window.clearTimeout(this._orderNotesDebounceTimer);
+      this._orderNotesDebounceTimer = null;
     }
     if (this._lookupDebounceTimers.shipping !== null) window.clearTimeout(this._lookupDebounceTimers.shipping);
     if (this._lookupDebounceTimers.billing !== null) window.clearTimeout(this._lookupDebounceTimers.billing);
@@ -1584,7 +1594,7 @@ export class CheckoutEngine extends EventTarget {
 
   public async captureCurrentAddresses(): Promise<void> {
     const payload = this._buildSaveAddressesPayload(null);
-    const primary = !this._state.requiresShipping ? payload.billingAddress : payload.shippingAddress;
+    const primary = !this._state.requiresShipping || this.isLocalPickup ? payload.billingAddress : payload.shippingAddress;
     if (!primary.countryCode || (!primary.addressOne && !primary.postalCode && !primary.name)) {
       return;
     }
@@ -1720,6 +1730,29 @@ export class CheckoutEngine extends EventTarget {
       const groups = response.shippingGroups ?? [];
       const selections = extractShippingSelections(groups, {});
       const deliveryDates = extractDeliveryDates(groups, {}, selections);
+      const prevShippingCountry = this._state.shippingAddress.countryCode.toUpperCase();
+      const hasRestoredShippingAddress =
+        nextMode === "ship" &&
+        Boolean(
+          response.shippingAddress &&
+            (response.shippingAddress.addressOne ||
+              response.shippingAddress.townCity ||
+              response.shippingAddress.postalCode ||
+              response.shippingAddress.countryCode),
+        );
+      const restoredShippingAddress = hasRestoredShippingAddress
+        ? mergeAddressDto(
+            response.shippingAddress,
+            this._state.shippingAddress.countryCode,
+            this._state.shippingAddress.regionCode,
+          )
+        : null;
+      const nextBillingSameAsShipping =
+        nextMode === "pickup"
+          ? false
+          : typeof response.shippingSameAsBilling === "boolean"
+            ? response.shippingSameAsBilling
+            : this._state.billingSameAsShipping;
 
       this._patch({
         phase: "idle",
@@ -1731,7 +1764,9 @@ export class CheckoutEngine extends EventTarget {
         hasPickupLocations: nextHasPickup,
         selectedPickupWarehouseId: nextWarehouseId,
         pickupLocations: nextPickupLocations,
-        billingSameAsShipping: nextMode === "pickup" ? false : this._state.billingSameAsShipping,
+        billingSameAsShipping: nextBillingSameAsShipping,
+        ...(restoredShippingAddress ? { shippingAddress: restoredShippingAddress } : {}),
+        ...(nextMode === "pickup" ? { deliveryInstructions: "" } : {}),
         shippingGroups: groups,
         shippingSelections: selections,
         deliveryDates,
@@ -1748,10 +1783,16 @@ export class CheckoutEngine extends EventTarget {
         void this.loadRegions("billing", this._state.billingAddress.countryCode);
       }
 
+      if (
+        restoredShippingAddress?.countryCode &&
+        restoredShippingAddress.countryCode.toUpperCase() !== prevShippingCountry
+      ) {
+        await this.loadRegions("shipping", restoredShippingAddress.countryCode);
+      }
+
       if (nextMode === "ship" && this._state.shippingAddress.countryCode) {
-        // Pickup replaced the session's shipping address, so the server has just quoted delivery from the
-        // billing address (or the pickup location's country). Re-quote for the address the delivery form
-        // shows; that pass also refreshes gift cards, express amounts and upsells.
+        // Re-quote delivery for the restored or currently displayed shipping address;
+        // that pass also refreshes gift cards, express amounts and upsells.
         await this.recalculateShipping();
       } else {
         await this.refreshAppliedGiftCards();
@@ -2129,6 +2170,7 @@ export class CheckoutEngine extends EventTarget {
           discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
           ...(response.basket ? { basket: response.basket } : {}),
         });
+        await this.refreshAppliedGiftCards();
         this._syncExpressConfigAmounts();
         this._invalidatePaymentSessionAndScheduleReinit();
         return;
@@ -2145,8 +2187,8 @@ export class CheckoutEngine extends EventTarget {
         ...(response.basket ? { basket: response.basket } : {}),
       });
 
-      this._syncExpressConfigAmounts();
       await this.refreshAppliedGiftCards();
+      this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
 
       const discountValue = response.discountDelta ?? this._state.basket.displayDiscount;
@@ -2291,7 +2333,7 @@ export class CheckoutEngine extends EventTarget {
 
   /** A signed-in customer who has not typed a delivery address yet starts from their default saved one. */
   private async _prefillDefaultShippingAddress(): Promise<void> {
-    if (!this._state.requiresShipping) {
+    if (!this._state.requiresShipping || this.isLocalPickup) {
       return;
     }
 
@@ -2345,7 +2387,7 @@ export class CheckoutEngine extends EventTarget {
     if (countryChanged && nextCountry) {
       await this.loadRegions(addressType, nextCountry);
     }
-    if (addressType === "shipping" && this._state.requiresShipping) {
+    if (addressType === "shipping" && this._state.requiresShipping && !this.isLocalPickup) {
       await this.recalculateShipping();
     }
     void this.captureCurrentAddresses();
@@ -2400,6 +2442,7 @@ export class CheckoutEngine extends EventTarget {
           discountWarnings: warnings.length > 1 ? warnings.slice(1) : [],
           ...(response.basket ? { basket: response.basket } : {}),
         });
+        await this.refreshAppliedGiftCards();
         this._syncExpressConfigAmounts();
         this._invalidatePaymentSessionAndScheduleReinit();
         return;
@@ -2414,8 +2457,8 @@ export class CheckoutEngine extends EventTarget {
         ...(response.basket ? { basket: response.basket } : {}),
       });
 
-      this._syncExpressConfigAmounts();
       await this.refreshAppliedGiftCards();
+      this._syncExpressConfigAmounts();
       this._invalidatePaymentSessionAndScheduleReinit();
 
       const discountValue = response.discountDelta ?? this._state.basket.displayDiscount;
@@ -2776,9 +2819,12 @@ export class CheckoutEngine extends EventTarget {
         return null;
       }
 
-      // For HostedFields / Widget / invoice-backed DirectForm, persist complete addresses so session validation passes cleanly
+      // For HostedFields / Widget / invoice-backed DirectForm, persist complete addresses and pending notes so session validation passes cleanly
       if (!this._isDeferredDirectForm(method)) {
         await this.captureCurrentAddresses();
+      }
+      if (this._orderNotesDirty) {
+        await this.flushOrderNotes();
       }
 
       if (requestId !== this._paymentInitRequestId || this._isDisposed || this._isSubmittingOrRedirecting()) {
@@ -2882,11 +2928,15 @@ export class CheckoutEngine extends EventTarget {
   public async openTermsModal(key: string): Promise<void> {
     const cleanKey = key.replace(/[^a-zA-Z]/g, "").toLowerCase() || "terms";
     const title =
-      cleanKey === "privacy"
+      cleanKey === "privacy" || cleanKey === "privacypolicy"
         ? this.t("checkout.privacyPolicy", "Privacy Policy")
-        : cleanKey === "terms"
+        : cleanKey === "terms" || cleanKey === "termsandconditions"
           ? this.t("checkout.termsAndConditions", "Terms & Conditions")
-          : cleanKey.charAt(0).toUpperCase() + cleanKey.slice(1);
+          : cleanKey === "refund" || cleanKey === "refundpolicy" || cleanKey === "returnpolicy" || cleanKey === "returns"
+            ? this.t("checkout.refundPolicy", "Refund Policy")
+            : cleanKey === "shipping" || cleanKey === "shippingpolicy"
+              ? this.t("checkout.shippingPolicy", "Shipping Policy")
+              : cleanKey.charAt(0).toUpperCase() + cleanKey.slice(1);
 
     this._patch({
       isTermsModalOpen: true,
@@ -3954,9 +4004,6 @@ export class CheckoutEngine extends EventTarget {
     if (this._announceTimer !== null) {
       window.clearTimeout(this._announceTimer);
     }
-    if (this._orderNotesDebounceTimer !== null) {
-      window.clearTimeout(this._orderNotesDebounceTimer);
-    }
     this._announceTimer = window.setTimeout(() => {
       this._announceTimer = null;
       if (!this._isDisposed) {
@@ -4033,6 +4080,9 @@ export class CheckoutEngine extends EventTarget {
     });
 
     try {
+      if (this._orderNotesDirty) {
+        await this.flushOrderNotes();
+      }
       const expressPayload: ExpressProcessPayload = {
         providerAlias,
         methodAlias,

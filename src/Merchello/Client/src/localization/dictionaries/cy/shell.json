@@ -64,7 +64,9 @@
     "searchEntityOrder": "Archeb",
     "searchEntityCustomer": "Cwsmer",
     "searchEntityDiscount": "Gostyngiad",
-    "searchEntityDraftOrder": "Archeb Drafft"
+    "searchEntityDraftOrder": "Archeb Drafft",
+    "searchFailedHeadline": "Methodd y chwiliad",
+    "searchFailedMessage": "Methu chwilio Merchello ar hyn o bryd."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Methodd â llwytho trosolwg y siop.",

@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Xác nhận nhận tại cửa hàng",
     "collectedByPlaceholder": "Tên khách hàng hoặc người nhận (không bắt buộc)",
     "localPickupHeading": "Đặt trước và nhận tại cửa hàng",
-    "markAsReadyForPickupImmediately": "Đánh dấu sẵn sàng nhận ngay lập tức (thông báo cho khách hàng)"
+    "markAsReadyForPickupImmediately": "Đánh dấu sẵn sàng nhận ngay lập tức (thông báo cho khách hàng)",
+    "activeFiltersRegion": "Bộ lọc đang hoạt động",
+    "allPickupItemsAssigned": "Tất cả mặt hàng đã được gán để nhận tại cửa hàng",
+    "allPickupItemsAssignedDescription": "Tất cả mặt hàng đang được chuẩn bị để nhận tại cửa hàng. Đánh dấu đơn nhận hàng là sẵn sàng hoặc đã lấy để hoàn tất xử lý.",
+    "allPickupItemsFulfilledDescription": "Tất cả mặt hàng trong đơn hàng này đã được chuẩn bị hoặc khách đã nhận tại cửa hàng.",
+    "bulkFailuresHeadline": "%0%: không thể cập nhật %1% đơn hàng",
+    "itemsForPickupHeading": "Sản phẩm nhận tại cửa hàng",
+    "itemsToPrepareCount": "Cần chuẩn bị %0%",
+    "markReadyForPickupConfirm": "Xác nhận đơn hàng này đã được đóng gói và sẵn sàng tại cửa hàng? Khách hàng sẽ nhận được thông báo đơn hàng đã sẵn sàng để đến nhận.",
+    "markReadyForPickupHeadline": "Đánh dấu sẵn sàng nhận hàng",
+    "minShippedQuantityHelper": "Tối thiểu %0% (đã giao)",
+    "noPickupsCreatePrompt": "Chuẩn bị đơn nhận tại cửa hàng để đóng gói sản phẩm và thông báo cho khách hàng khi sẵn sàng.",
+    "noPickupsPreparedYet": "Chưa có đơn nhận hàng nào được chuẩn bị",
+    "order": "Đơn hàng",
+    "orderLockedItemTooltip": "Đơn hàng này đã được xử lý và khóa",
+    "pickedUpBy": "Người nhận: %0%",
+    "pickupLocationHeading": "Điểm nhận hàng",
+    "preparePickup": "Chuẩn bị nhận hàng",
+    "preparePickupCountPlural": "Chuẩn bị %0% lượt nhận hàng (%1%)",
+    "preparePickupCountSingular": "Chuẩn bị %0% lượt nhận hàng (%1%)",
+    "shippedDiscountLockedTooltip": "Không thể chỉnh sửa giảm giá sau khi sản phẩm đã được giao"
   },
   "merchelloDraftOrders": {
     "headline": "Đơn hàng nháp & Báo giá",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Thành tiền dòng",
     "estimatedSubtotal": "Tạm tính ước lượng (chưa thuế)",
     "taxCalculatedOnSaveHint": "Thuế và tổng cộng cuối cùng được tính khi lưu.",
-    "viewConvertedOrder": "Xem đơn hàng đã chuyển đổi"
+    "viewConvertedOrder": "Xem đơn hàng đã chuyển đổi",
+    "draftOrder": "Đơn hàng nháp"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Hàng ngày",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Kết thúc dùng thử",
     "cancelReasonLabel": "Lý do hủy (tùy chọn)",
     "cancelReasonPlaceholder": "Lý do hủy tùy chọn...",
-    "estArr": "ARR ước tính"
+    "estArr": "ARR ước tính",
+    "subscription": "Gói đăng ký"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Đã đánh dấu %0% hóa đơn là đã thanh toán kèm cảnh báo",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Không thể tải danh sách kho.",
     "unnamedWarehouse": "Kho chưa đặt tên",
     "notRestockableDamaged": "Không thể nhập kho lại (Hư hỏng/Lỗi)",
-    "notRestockableUnshipped": "Chưa giao hàng"
+    "notRestockableUnshipped": "Chưa giao hàng",
+    "return": "Trả hàng"
   }
 }

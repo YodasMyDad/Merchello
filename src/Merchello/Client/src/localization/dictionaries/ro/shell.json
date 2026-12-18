@@ -64,7 +64,9 @@
     "searchEntityOrder": "Comandă",
     "searchEntityCustomer": "Client",
     "searchEntityDiscount": "Reducere",
-    "searchEntityDraftOrder": "Schiță de comandă"
+    "searchEntityDraftOrder": "Schiță de comandă",
+    "searchFailedHeadline": "Căutare eșuată",
+    "searchFailedMessage": "Nu se poate căuta în Merchello în acest moment."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nu s-a putut încărca prezentarea generală a magazinului.",

@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Muestra la casilla de consentimiento de marketing por correo durante el checkout.",
     "showMarketingOptInLabel": "Mostrar casilla de marketing",
     "showOrderNotesDescription": "Permite a los compradores añadir una nota a su pedido en el checkout (incluida en albaranes, correos y datos 3PL).",
-    "showOrderNotesLabel": "Activar notas del pedido"
+    "showOrderNotesLabel": "Activar notas del pedido",
+    "checkoutAdvancedHeadline": "Redirecciones y scripts avanzados",
+    "checkoutBrandingHeadline": "Marca y apariencia",
+    "checkoutConsentTermsHeadline": "Consentimiento de marketing y condiciones del pedido",
+    "checkoutCustomerFieldsHeadline": "Campos de invitado y cliente",
+    "checkoutOrderNotesHeadline": "Notas del pedido y opciones de regalo",
+    "previewPolicyPage": "Previsualizar página",
+    "privacyPolicyHeadline": "Política de privacidad",
+    "refundPolicyHeadline": "Política de reembolso",
+    "shippingPolicyHeadline": "Política de envío",
+    "termsPolicyHeadline": "Términos y condiciones"
   },
   "merchelloEmail": {
     "addCustomEmail": "Añadir correo personalizado",

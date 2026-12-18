@@ -1,3 +1,4 @@
+using System.Text;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
@@ -7,6 +8,8 @@ using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
+using Merchello.Core.Search.Providers.BuiltIn;
+using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -28,12 +31,14 @@ public class ProductCollectionService(
     ICacheService? cacheService = null,
     ISmartCollectionService? smartCollectionService = null,
     ICurrencyService? currencyService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IProductCollectionService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IProductSearchService? productSearchService = null) : IProductCollectionService
 {
     private const int MaxNameLength = 500;
     private const int MaxSlugLength = 500;
     private const int MaxPageTitleLength = 200;
     private const int MaxMetaDescriptionLength = 500;
+    private const int MaxSearchIndividualReindexCount = 200;
 
     private readonly SlugHelper _slugHelper = slugHelper ?? new SlugHelper();
 
@@ -93,6 +98,24 @@ public class ProductCollectionService(
             return result;
         }
 
+        if (!Enum.IsDefined(parameters.CollectionType))
+        {
+            result.AddErrorMessage("Unsupported collection type.");
+            return result;
+        }
+
+        if (!Enum.IsDefined(parameters.DefaultSortOrder))
+        {
+            result.AddErrorMessage("Unsupported default sort order.");
+            return result;
+        }
+
+        if (!Enum.IsDefined(parameters.RuleMatchMode))
+        {
+            result.AddErrorMessage("Unsupported rule match mode.");
+            return result;
+        }
+
         List<CollectionRule>? normalizedRules = null;
         if (parameters.CollectionType == CollectionType.Automated)
         {
@@ -111,62 +134,107 @@ public class ProductCollectionService(
                 {
                     Field = r.Field,
                     Operator = r.Operator,
-                    Value = r.Value.Trim()
+                    Value = r.Value?.Trim() ?? string.Empty
                 })
                 .ToList();
         }
 
         ProductCollection? collection = null;
         var createdNew = false;
+        var hasExplicitSlug = !string.IsNullOrWhiteSpace(parameters.Slug);
+        const int maxSlugRetryAttempts = 3;
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        for (var attempt = 1; attempt <= maxSlugRetryAttempts; attempt++)
         {
-            await scope.ExecuteWriteWithContextAsync<bool>(async db =>
+            result = new CrudResult<ProductCollection>();
+            collection = null;
+            createdNew = false;
+            string? attemptedSlug = null;
+
+            try
             {
-                if (parameters.Id.HasValue && parameters.Id.Value != Guid.Empty)
+                using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    var existing = await db.ProductCollections.FindAsync([parameters.Id.Value], cancellationToken);
-                    if (existing != null)
+                    await scope.ExecuteWriteWithContextAsync<bool>(async db =>
                     {
-                        collection = existing;
+                        if (parameters.Id.HasValue && parameters.Id.Value != Guid.Empty)
+                        {
+                            var existing = await db.ProductCollections.FindAsync([parameters.Id.Value], cancellationToken);
+                            if (existing != null)
+                            {
+                                collection = existing;
+                                return true;
+                            }
+                        }
+
+                        var (resolvedSlug, slugError) = await ResolveUniqueSlugAsync(
+                            db,
+                            explicitSlug: parameters.Slug,
+                            fallbackName: trimmedName,
+                            excludeCollectionId: null,
+                            cancellationToken);
+
+                        if (slugError != null)
+                        {
+                            result.AddErrorMessage(slugError);
+                            return false;
+                        }
+
+                        attemptedSlug = resolvedSlug;
+                        collection = productCollectionFactory.Create(
+                            name: trimmedName,
+                            slug: resolvedSlug,
+                            description: NormalizeOptionalString(parameters.Description),
+                            imageMediaKey: parameters.ImageMediaKey,
+                            pageTitle: pageTitle,
+                            metaDescription: metaDescription,
+                            noIndex: parameters.NoIndex,
+                            defaultSortOrder: parameters.DefaultSortOrder,
+                            collectionType: parameters.CollectionType,
+                            ruleMatchMode: parameters.RuleMatchMode,
+                            rules: normalizedRules,
+                            id: parameters.Id);
+
+                        db.ProductCollections.Add(collection);
+                        await db.SaveChangesAsync(cancellationToken);
+                        createdNew = true;
                         return true;
-                    }
+                    }, cancellationToken);
+
+                    scope.Complete();
                 }
 
-                var (resolvedSlug, slugError) = await ResolveUniqueSlugAsync(
-                    db,
-                    explicitSlug: parameters.Slug,
-                    fallbackName: trimmedName,
-                    excludeCollectionId: null,
-                    cancellationToken);
-
-                if (slugError != null)
+                break;
+            }
+            catch (DbUpdateException ex) when (IsSlugUniqueConstraintViolation(ex))
+            {
+                if (hasExplicitSlug)
                 {
-                    result.AddErrorMessage(slugError);
-                    return false;
+                    result.AddErrorMessage($"A collection with slug '{attemptedSlug ?? parameters.Slug?.Trim()}' already exists.");
+                    return result;
                 }
 
-                collection = productCollectionFactory.Create(
-                    name: trimmedName,
-                    slug: resolvedSlug,
-                    description: NormalizeOptionalString(parameters.Description),
-                    imageMediaKey: parameters.ImageMediaKey,
-                    pageTitle: pageTitle,
-                    metaDescription: metaDescription,
-                    noIndex: parameters.NoIndex,
-                    defaultSortOrder: parameters.DefaultSortOrder,
-                    collectionType: parameters.CollectionType,
-                    ruleMatchMode: parameters.RuleMatchMode,
-                    rules: normalizedRules,
-                    id: parameters.Id);
+                if (attempt < maxSlugRetryAttempts)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Concurrent collection auto-slug collision for '{Name}'. Retry {Attempt}/{MaxAttempts}.",
+                        trimmedName,
+                        attempt,
+                        maxSlugRetryAttempts);
+                    continue;
+                }
 
-                db.ProductCollections.Add(collection);
-                await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
-                createdNew = result.Success;
-                return result.Success;
-            }, cancellationToken);
-
-            scope.Complete();
+                logger.LogError(ex, "Failed to save collection '{Name}' due to repeated slug collisions.", trimmedName);
+                result.AddErrorMessage("Could not generate a unique collection slug. Please try again.");
+                return result;
+            }
+            catch (DbUpdateException ex)
+            {
+                logger.LogError(ex, "Failed to create collection '{Name}'.", trimmedName);
+                result.AddErrorMessage("Failed to save collection.");
+                return result;
+            }
         }
 
         if (!result.Success || collection == null)
@@ -238,8 +306,28 @@ public class ProductCollectionService(
             return result;
         }
 
+        if (parameters.CollectionType.HasValue && !Enum.IsDefined(parameters.CollectionType.Value))
+        {
+            result.AddErrorMessage("Unsupported collection type.");
+            return result;
+        }
+
+        if (parameters.DefaultSortOrder.HasValue && !Enum.IsDefined(parameters.DefaultSortOrder.Value))
+        {
+            result.AddErrorMessage("Unsupported default sort order.");
+            return result;
+        }
+
+        if (parameters.RuleMatchMode.HasValue && !Enum.IsDefined(parameters.RuleMatchMode.Value))
+        {
+            result.AddErrorMessage("Unsupported rule match mode.");
+            return result;
+        }
+
         ProductCollection? updatedCollection = null;
         var shouldRefreshAutomated = false;
+        var nameChanged = false;
+        List<Guid> memberRootIdsForSearchSync = [];
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -254,21 +342,18 @@ public class ProductCollectionService(
                     return false;
                 }
 
+                var previousName = collection.Name;
                 var previousType = collection.CollectionType;
                 var targetType = parameters.CollectionType ?? collection.CollectionType;
                 var targetMatchMode = parameters.RuleMatchMode ?? collection.RuleMatchMode;
-                var targetRules = parameters.Rules != null
-                    ? parameters.Rules.Select(r => new CollectionRule
-                    {
-                        Field = r.Field,
-                        Operator = r.Operator,
-                        Value = r.Value.Trim()
-                    }).ToList()
+                IReadOnlyCollection<CollectionRule>? candidateRules = parameters.Rules != null
+                    ? parameters.Rules
                     : collection.Rules;
 
+                List<CollectionRule>? targetRules = null;
                 if (targetType == CollectionType.Automated)
                 {
-                    var validation = CollectionRuleEvaluator.ValidateRules(targetRules);
+                    var validation = CollectionRuleEvaluator.ValidateRules(candidateRules);
                     if (!validation.IsValid)
                     {
                         foreach (var error in validation.Errors)
@@ -277,6 +362,15 @@ public class ProductCollectionService(
                         }
                         return false;
                     }
+
+                    targetRules = candidateRules!
+                        .Select(r => new CollectionRule
+                        {
+                            Field = r.Field,
+                            Operator = r.Operator,
+                            Value = r.Value?.Trim() ?? string.Empty
+                        })
+                        .ToList();
                 }
 
                 // Resolve slug: explicit value validates uniqueness; legacy null slug auto-fills cleanly
@@ -310,6 +404,7 @@ public class ProductCollectionService(
                 }
 
                 collection.Name = trimmedName;
+                nameChanged = !string.Equals(previousName, trimmedName, StringComparison.Ordinal);
 
                 if (parameters.Description != null)
                 {
@@ -377,6 +472,17 @@ public class ProductCollectionService(
                                          (previousType != CollectionType.Automated ||
                                           parameters.RuleMatchMode.HasValue ||
                                           parameters.Rules != null);
+
+                if (nameChanged)
+                {
+                    memberRootIdsForSearchSync = await db.ProductRootCollections
+                        .AsNoTracking()
+                        .Where(prc => prc.CollectionId == collection.Id)
+                        .Select(prc => prc.ProductRootId)
+                        .Distinct()
+                        .ToListAsync(cancellationToken);
+                }
+
                 return true;
             }, cancellationToken);
 
@@ -397,7 +503,26 @@ public class ProductCollectionService(
             }
         }
 
-        await InvalidateCatalogCacheAsync(cancellationToken);
+        if (nameChanged)
+        {
+            // When renamed after a smart refresh, also re-index surviving members so CollectionNames stays current
+            if (shouldRefreshAutomated)
+            {
+                using var readScope = efCoreScopeProvider.CreateScope();
+                memberRootIdsForSearchSync = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.ProductRootCollections
+                        .AsNoTracking()
+                        .Where(prc => prc.CollectionId == updatedCollection.Id)
+                        .Select(prc => prc.ProductRootId)
+                        .Distinct()
+                        .ToListAsync(cancellationToken));
+                readScope.Complete();
+            }
+
+            await SyncSearchIndexAsync(memberRootIdsForSearchSync, cancellationToken);
+        }
+
+        await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: nameChanged || shouldRefreshAutomated);
         result.ResultObject = updatedCollection;
         return result;
     }
@@ -410,12 +535,13 @@ public class ProductCollectionService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+        List<Guid> affectedProductRootIds = [];
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var collection = await db.ProductCollections
-                    .Include(c => c.Products)
                     .FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
 
                 if (collection == null)
@@ -424,8 +550,15 @@ public class ProductCollectionService(
                     return false;
                 }
 
-                // Remove collection from all products (clear the relationship)
-                collection.Products.Clear();
+                var links = await db.ProductRootCollections
+                    .Where(prc => prc.CollectionId == id)
+                    .ToListAsync(cancellationToken);
+                affectedProductRootIds = links.Select(l => l.ProductRootId).Distinct().ToList();
+
+                if (links.Count > 0)
+                {
+                    db.ProductRootCollections.RemoveRange(links);
+                }
 
                 db.ProductCollections.Remove(collection);
                 await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -438,7 +571,8 @@ public class ProductCollectionService(
 
         if (result.Success)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(affectedProductRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return result;
@@ -520,7 +654,7 @@ public class ProductCollectionService(
             Name = pc.Name ?? string.Empty,
             Slug = !string.IsNullOrWhiteSpace(pc.Slug)
                 ? pc.Slug
-                : _slugHelper.GenerateSlug(pc.Name ?? pc.Id.ToString("N")),
+                : GenerateSafeBaseSlug(pc.Name, pc.Id),
             Description = pc.Description,
             ImageMediaKey = pc.ImageMediaKey,
             DefaultSortOrder = pc.DefaultSortOrder,
@@ -631,7 +765,7 @@ public class ProductCollectionService(
                 .ToListAsync(cancellationToken);
 
             return legacyRows.FirstOrDefault(c =>
-                string.Equals(_slugHelper.GenerateSlug(c.Name ?? string.Empty), normalized, StringComparison.OrdinalIgnoreCase));
+                string.Equals(GenerateSafeBaseSlug(c.Name, c.Id), normalized, StringComparison.OrdinalIgnoreCase));
         });
         scope.Complete();
         return match;
@@ -686,6 +820,9 @@ public class ProductCollectionService(
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, 200);
         var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(
+            multiStoreService,
+            cancellationToken);
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(
             multiStoreService,
             cancellationToken);
 
@@ -751,6 +888,17 @@ public class ProductCollectionService(
                 }
 
                 var rootIds = links.Select(l => l.ProductRootId).Distinct().ToList();
+                var rootWarehouseRows = await QueryInChunksAsync(
+                    rootIds,
+                    chunk => db.ProductRootWarehouses
+                        .AsNoTracking()
+                        .Where(prw => chunk.Contains(prw.ProductRootId))
+                        .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
+                        .ToListAsync(cancellationToken));
+                var rootWarehousesByRoot = rootWarehouseRows
+                    .GroupBy(x => x.ProductRootId)
+                    .ToDictionary(g => g.Key, g => g.Select(x => x.WarehouseId).Distinct().ToList());
+
                 var variantRows = await QueryInChunksAsync(
                     rootIds,
                     chunk => db.Products
@@ -768,11 +916,43 @@ public class ProductCollectionService(
                             p.AvailableForPurchase,
                             p.CanPurchase,
                             p.DateCreated,
-                            p.Images,
-                            HasStock = !p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                                       p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock)
+                            p.IsBundle,
+                            p.BundleFulfilmentMode,
+                            p.Images
                         })
                         .ToListAsync(cancellationToken));
+
+                var variantIds = variantRows.Select(v => v.Id).Distinct().ToList();
+                var variantWarehouseRows = await QueryInChunksAsync(
+                    variantIds,
+                    chunk => db.ProductWarehouses
+                        .AsNoTracking()
+                        .Where(pw => chunk.Contains(pw.ProductId))
+                        .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock, pw.ReservedStock })
+                        .ToListAsync(cancellationToken));
+                var warehousesByVariant = variantWarehouseRows
+                    .GroupBy(x => x.ProductId)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => (IReadOnlyList<SearchBundleAvailabilityHelper.ProjectedVariantWarehouse>)g
+                            .Select(x => new SearchBundleAvailabilityHelper.ProjectedVariantWarehouse(
+                                x.WarehouseId,
+                                x.TrackStock,
+                                x.Stock,
+                                x.ReservedStock))
+                            .ToList());
+
+                var explodeBundleIds = variantRows
+                    .Where(v => v.IsBundle && v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                    .Select(v => v.Id)
+                    .Distinct()
+                    .ToList();
+                var explodedBundleInStockWarehouses = explodeBundleIds.Count > 0
+                    ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(
+                        db,
+                        explodeBundleIds,
+                        cancellationToken)
+                    : new Dictionary<Guid, HashSet<Guid>>();
 
                 var variantsByRoot = variantRows
                     .GroupBy(v => v.ProductRootId)
@@ -792,8 +972,13 @@ public class ProductCollectionService(
                                          li.ProductId != null &&
                                          chunk.Contains(li.ProductId.Value) &&
                                          li.Order != null &&
-                                         li.Order.Status == OrderStatus.Completed)
-                            .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
+                                         li.Order.Status == OrderStatus.Completed &&
+                                         li.Order.Invoice != null &&
+                                         !li.Order.Invoice.IsDeleted &&
+                                         !li.Order.Invoice.IsCancelled)
+                            .ApplyStoreScope(storeContext, li => li.Order!.StoreId)
+                            .GroupBy(li => li.ProductId!.Value)
+                            .Select(g => new { ProductId = g.Key, Quantity = g.Sum(li => li.Quantity) })
                             .ToListAsync(cancellationToken));
 
                     foreach (var sale in lineItemSales)
@@ -811,9 +996,22 @@ public class ProductCollectionService(
                     var defaultVariant = variants?.FirstOrDefault(v => v.Default) ?? variants?.FirstOrDefault();
                     var minPrice = variants is { Count: > 0 } ? variants.Min(v => v.Price) : 0m;
                     var maxPrice = variants is { Count: > 0 } ? variants.Max(v => v.Price) : 0m;
-                    var onSale = variants?.Any(v => v.OnSale || (v.PreviousPrice.HasValue && v.PreviousPrice.Value > v.Price)) ?? false;
-                    var inStock = l.IsDigitalProduct ||
-                                  (variants?.Any(v => v.AvailableForPurchase && v.CanPurchase && v.HasStock) ?? false);
+                    var onSale = variants?.Any(v => v.OnSale) ?? false;
+                    var projectedVariants = variants is { Count: > 0 }
+                        ? variants.Select(v => new SearchBundleAvailabilityHelper.ProjectedVariantAvailability(
+                            v.Id,
+                            v.AvailableForPurchase,
+                            v.CanPurchase,
+                            v.IsBundle,
+                            v.BundleFulfilmentMode,
+                            warehousesByVariant.GetValueOrDefault(v.Id) ?? [])).ToList()
+                        : [];
+                    var inStock = SearchBundleAvailabilityHelper.IsProjectedRootInStock(
+                        l.IsDigitalProduct,
+                        rootWarehousesByRoot.GetValueOrDefault(l.ProductRootId) ?? [],
+                        projectedVariants,
+                        allowedWarehouseIds,
+                        explodedBundleInStockWarehouses);
                     var createdUtc = variants is { Count: > 0 }
                         ? variants.Min(v => v.DateCreated)
                         : DateTime.MinValue;
@@ -965,6 +1163,8 @@ public class ProductCollectionService(
             ? requestedIds
             : requestedIds.Where(allowedProductRootIds.Contains).ToList();
 
+        var addedRootIds = new List<Guid>();
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -1013,6 +1213,7 @@ public class ProductCollectionService(
                         rootId,
                         sortOrder: nextSort++,
                         isAutomatic: false));
+                    addedRootIds.Add(rootId);
                     added++;
                 }
 
@@ -1042,9 +1243,10 @@ public class ProductCollectionService(
             scope.Complete();
         }
 
-        if (result.Success && result.ResultObject?.AffectedCount > 0)
+        if (result.Success && addedRootIds.Count > 0)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(addedRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return result;
@@ -1074,6 +1276,8 @@ public class ProductCollectionService(
             ? requestedIds
             : requestedIds.Where(allowedProductRootIds.Contains).ToList();
 
+        var removedRootIds = new List<Guid>();
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -1100,6 +1304,7 @@ public class ProductCollectionService(
 
                 if (toRemove.Count > 0)
                 {
+                    removedRootIds = toRemove.Select(r => r.ProductRootId).Distinct().ToList();
                     db.ProductRootCollections.RemoveRange(toRemove);
                     collection.DateUpdatedUtc = DateTime.UtcNow;
                     await db.SaveChangesAsyncLogged(logger, result, cancellationToken);
@@ -1141,9 +1346,10 @@ public class ProductCollectionService(
             scope.Complete();
         }
 
-        if (result.Success && result.ResultObject?.AffectedCount > 0)
+        if (result.Success && removedRootIds.Count > 0)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(removedRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return result;
@@ -1169,6 +1375,8 @@ public class ProductCollectionService(
             multiStoreService,
             cancellationToken);
 
+        var reorderedRootIds = new List<Guid>();
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             await scope.ExecuteWriteWithContextAsync<bool>(async db =>
@@ -1188,8 +1396,8 @@ public class ProductCollectionService(
                     .ToListAsync(cancellationToken);
 
                 var linkByRootId = links.ToDictionary(l => l.ProductRootId);
-                var assigned = new HashSet<Guid>();
-                var sortIndex = 0;
+                var submittedSet = new HashSet<Guid>();
+                var submittedLinks = new List<ProductRootCollection>();
 
                 foreach (var rootId in orderedProductRootIds)
                 {
@@ -1198,18 +1406,40 @@ public class ProductCollectionService(
                         continue;
                     }
 
-                    if (linkByRootId.TryGetValue(rootId, out var link) && assigned.Add(rootId))
+                    if (linkByRootId.TryGetValue(rootId, out var link) && submittedSet.Add(rootId))
                     {
-                        link.SortOrder = sortIndex++;
+                        submittedLinks.Add(link);
                     }
                 }
 
-                // Keep any unsubmitted or out-of-store rows in their existing relative order after the submitted slice
-                foreach (var link in links)
+                if (submittedLinks.Count == 0)
                 {
-                    if (!assigned.Contains(link.ProductRootId))
+                    result.ResultObject = true;
+                    return true;
+                }
+
+                // Preserve the exact slot positions of unsubmitted rows (e.g., other pages or other stores)
+                // by splicing submitted items strictly back into the slots they previously occupied.
+                var slots = new List<int>(submittedLinks.Count);
+                for (var i = 0; i < links.Count; i++)
+                {
+                    if (submittedSet.Contains(links[i].ProductRootId))
                     {
-                        link.SortOrder = sortIndex++;
+                        slots.Add(i);
+                    }
+                }
+
+                for (var i = 0; i < slots.Count; i++)
+                {
+                    links[slots[i]] = submittedLinks[i];
+                }
+
+                for (var i = 0; i < links.Count; i++)
+                {
+                    if (links[i].SortOrder != i)
+                    {
+                        links[i].SortOrder = i;
+                        reorderedRootIds.Add(links[i].ProductRootId);
                     }
                 }
 
@@ -1224,7 +1454,8 @@ public class ProductCollectionService(
 
         if (result.Success)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(reorderedRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return result;
@@ -1313,7 +1544,7 @@ public class ProductCollectionService(
 
         if (!string.IsNullOrWhiteSpace(explicitSlug))
         {
-            var normalized = _slugHelper.GenerateSlug(explicitSlug.Trim());
+            var normalized = NormalizeCollectionSlug(explicitSlug, _slugHelper);
             if (string.IsNullOrWhiteSpace(normalized))
             {
                 return (null, "Collection slug must contain at least one letter or number.");
@@ -1347,13 +1578,62 @@ public class ProductCollectionService(
 
     private string GenerateSafeBaseSlug(string? name, Guid fallbackId)
     {
-        var generated = _slugHelper.GenerateSlug(name ?? string.Empty);
+        var generated = NormalizeCollectionSlug(name, _slugHelper);
         if (string.IsNullOrWhiteSpace(generated))
         {
             generated = $"collection-{fallbackId:N}"[..20];
         }
 
         return generated.Length > MaxSlugLength ? generated[..MaxSlugLength] : generated;
+    }
+
+    internal static string? NormalizeCollectionSlug(string? raw, SlugHelper? slugHelper = null)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var helper = slugHelper ?? new SlugHelper();
+        var prelim = helper.GenerateSlug(raw.Trim()).ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(prelim))
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder(prelim.Length);
+        var lastWasHyphen = false;
+        var hasAlnum = false;
+
+        foreach (var ch in prelim)
+        {
+            if (char.IsAsciiLetterOrDigit(ch))
+            {
+                sb.Append(ch);
+                lastWasHyphen = false;
+                hasAlnum = true;
+            }
+            else if (sb.Length > 0 && !lastWasHyphen)
+            {
+                sb.Append('-');
+                lastWasHyphen = true;
+            }
+        }
+
+        if (!hasAlnum)
+        {
+            return null;
+        }
+
+        var trimmed = sb.ToString().Trim('-');
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private static bool IsSlugUniqueConstraintViolation(DbUpdateException ex)
+    {
+        var msg = ex.InnerException?.Message ?? ex.Message;
+        return msg.Contains("IX_merchelloProductCollections_Slug", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("UNIQUE constraint failed: merchelloProductCollections.Slug", StringComparison.OrdinalIgnoreCase);
     }
 
     private ProductCollectionDetailDto MapToDetailDto(ProductCollection entity, int productCount) =>
@@ -1363,7 +1643,7 @@ public class ProductCollectionService(
             Name = entity.Name ?? string.Empty,
             Slug = !string.IsNullOrWhiteSpace(entity.Slug)
                 ? entity.Slug
-                : _slugHelper.GenerateSlug(entity.Name ?? entity.Id.ToString("N")),
+                : GenerateSafeBaseSlug(entity.Name, entity.Id),
             Description = entity.Description,
             ImageMediaKey = entity.ImageMediaKey,
             PageTitle = entity.PageTitle,
@@ -1405,7 +1685,43 @@ public class ProductCollectionService(
         return ("$", 2);
     }
 
-    private async Task InvalidateCatalogCacheAsync(CancellationToken cancellationToken)
+    private async Task SyncSearchIndexAsync(
+        IReadOnlyCollection<Guid> productRootIds,
+        CancellationToken cancellationToken)
+    {
+        if (productSearchService == null || productRootIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var distinctIds = productRootIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (distinctIds.Count == 0)
+            {
+                return;
+            }
+
+            if (distinctIds.Count > MaxSearchIndividualReindexCount)
+            {
+                await productSearchService.RebuildIndexAsync(cancellationToken);
+                return;
+            }
+
+            foreach (var rootId in distinctIds)
+            {
+                await productSearchService.IndexProductAsync(rootId, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to synchronize search index after collection mutation.");
+        }
+    }
+
+    private async Task InvalidateCatalogCacheAsync(
+        CancellationToken cancellationToken,
+        bool includeSearchTag = false)
     {
         if (cacheService == null)
         {
@@ -1415,6 +1731,10 @@ public class ProductCollectionService(
         try
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, cancellationToken);
+            if (includeSearchTag)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, cancellationToken);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

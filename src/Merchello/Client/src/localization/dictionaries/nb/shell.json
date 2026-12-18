@@ -64,7 +64,9 @@
     "searchEntityOrder": "Ordre",
     "searchEntityCustomer": "Kunde",
     "searchEntityDiscount": "Rabatt",
-    "searchEntityDraftOrder": "Ordreutkast"
+    "searchEntityDraftOrder": "Ordreutkast",
+    "searchFailedHeadline": "Søk mislyktes",
+    "searchFailedMessage": "Kan ikke søke i Merchello akkurat nå."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kunne ikke laste inn butikkoversikten.",

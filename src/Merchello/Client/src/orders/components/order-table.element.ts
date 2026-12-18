@@ -19,6 +19,7 @@ import {
 } from "@shared/utils/formatting.js";
 import { getOrderDetailHref } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
@@ -289,12 +290,13 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
     }
 
     const columnLabel = this._getColumnLabel(column);
+    const isNumeric = column === "total" || column === "itemCount";
     const sortKey = this.sortable ? SORTABLE_COLUMN_MAP[column] : undefined;
     if (sortKey) {
       const isActive = this.sortBy === sortKey;
       const ariaSort = isActive ? (this.sortDir === "asc" ? "ascending" : "descending") : "none";
       return html`
-        <uui-table-head-cell aria-sort=${ariaSort}>
+        <uui-table-head-cell class=${isNumeric ? "numeric-col" : ""} aria-sort=${ariaSort}>
           <button
             type="button"
             class="sort-header-btn ${isActive ? "active" : ""}"
@@ -311,7 +313,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return html`<uui-table-head-cell>${columnLabel}</uui-table-head-cell>`;
+    return html`<uui-table-head-cell class=${isNumeric ? "numeric-col" : ""}>${columnLabel}</uui-table-head-cell>`;
   }
 
   private _renderCell(order: OrderListItemDto, column: OrderColumnKey): unknown {
@@ -529,17 +531,11 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     badgeStyles,
     css`
       :host {
         display: block;
-      }
-
-      .table-container {
-        overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
       }
 
       .order-table {
@@ -555,6 +551,10 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       .numeric-col {
         text-align: end;
         font-variant-numeric: tabular-nums;
+      }
+
+      .numeric-col .sort-header-btn {
+        justify-content: flex-end;
       }
 
       uui-table-row.clickable {
@@ -695,6 +695,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
         font-weight: 500;
         color: var(--uui-color-interactive);
         text-decoration: none;
+        white-space: nowrap;
       }
 
       .order-number a:hover {
@@ -724,6 +725,7 @@ export class MerchelloOrderTableElement extends UmbElementMixin(LitElement) {
       .total-primary {
         display: flex;
         align-items: center;
+        justify-content: flex-end;
       }
 
       .total-store-equivalent {

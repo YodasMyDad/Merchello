@@ -46,7 +46,9 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloCustomersWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #saveShortcut?: MerchelloSaveShortcutController;
   #isConnected = false;
+  #initialSnapshot = "";
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -57,9 +59,12 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
-    new MerchelloSaveShortcutController(this, {
+    this.#saveShortcut = new MerchelloSaveShortcutController(this, {
       onSave: () => this._handleSave(),
-      canSave: () => !this._isSaving && this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite),
+      canSave: () => !this._isSaving && this._canWrite && (this._isNew || this._isDirty()),
+      isDirty: () => this._canWrite && this._isDirty(),
+      sameWorkspacePrefix: () =>
+        this._segment?.id ? `edit/customers/segment/${this._segment.id}` : "edit/customers/segment/create",
     });
 
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
@@ -69,11 +74,16 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       this.observe(
         this.#workspaceContext.segment,
         (segment) => {
+          const previousId = this._segment?.id;
           this._segment = segment;
           // Update isNew state reactively when segment changes
           this._isNew = this.#workspaceContext?.isNew ?? true;
           if (segment) {
-            this._formData = { ...segment };
+            // Preserve unsaved form edits if this was only a background reload (e.g. manual member added/removed)
+            if (segment.id !== previousId || !this._isDirty()) {
+              this._formData = { ...segment };
+              this.#initialSnapshot = this._serializeFormSnapshot(this._formData);
+            }
           }
         },
         "_segment",
@@ -106,6 +116,38 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+  }
+
+  private get _canWrite(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite);
+  }
+
+  private _serializeFormSnapshot(data: Partial<CustomerSegmentDetailDto>): string {
+    return JSON.stringify({
+      name: data.name ?? "",
+      description: data.description ?? null,
+      segmentType: data.segmentType ?? "Manual",
+      matchMode: data.matchMode ?? "All",
+      isActive: data.isActive ?? true,
+      criteria: (data.criteria ?? []).map(({ field, operator, value, value2 }) => ({
+        field,
+        operator,
+        value: value ?? null,
+        value2: value2 ?? null,
+      })),
+    });
+  }
+
+  private _isDirty(): boolean {
+    if (!this._segment) return false;
+    return this._serializeFormSnapshot(this._formData) !== this.#initialSnapshot;
+  }
+
+  private _handleDiscardChanges(): void {
+    if (!this._segment) return;
+    this._formData = { ...this._segment };
+    this._fieldErrors = {};
+    this.#initialSnapshot = this._serializeFormSnapshot(this._formData);
   }
 
   private _handleNameChange(e: Event): void {
@@ -239,6 +281,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         }
 
         if (data) {
+          this._formData = { ...data };
+          this.#initialSnapshot = this._serializeFormSnapshot(this._formData);
           this.#workspaceContext?.updateSegment(data);
           this.#notificationContext?.peek("positive", {
             data: {
@@ -252,6 +296,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             },
           });
           // Replace create URL with edit URL so browser Back returns to segments list
+          this.#saveShortcut?.allowNextNavigation();
           replaceToSegmentDetail(data.id);
         }
       } else {
@@ -276,6 +321,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         }
 
         if (data) {
+          this._formData = { ...data };
+          this.#initialSnapshot = this._serializeFormSnapshot(this._formData);
           this.#workspaceContext?.updateSegment(data);
           this.#notificationContext?.peek("positive", {
             data: {
@@ -302,7 +349,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         <uui-tab
           label=${localizeTerm(this, "merchelloCustomers_detailsTab", "Details")}
           href="${this._routerPath}/tab/details"
-          ?active=${this._activePath.includes("tab/details")}>
+          ?active=${!this._activePath || this._activePath.includes("tab/details")}>
           ${localizeTerm(this, "merchelloCustomers_detailsTab", "Details")}
           ${this._hasDetailsErrors() ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>` : nothing}
         </uui-tab>
@@ -328,6 +375,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _renderDetailsTab() {
+    const isReadOnly = !this._canWrite;
+
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloCustomers_basicInformation", "Basic information")}>
         ${this._fieldErrors.name
@@ -340,6 +389,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             slot="editor"
             label=${localizeTerm(this, "merchelloCommon_description", "Description")}
             .value=${this._formData.description || ""}
+            ?readonly=${isReadOnly}
+            ?disabled=${isReadOnly}
             @input=${this._handleDescriptionChange}
             placeholder=${localizeTerm(this, "merchelloCustomers_segmentDescriptionPlaceholder", "Describe the purpose of this segment...")}>
           </uui-textarea>
@@ -369,7 +420,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
               },
             ]}
             @change=${this._handleTypeChange}
-            ?disabled=${!this._isNew}>
+            ?disabled=${!this._isNew || isReadOnly}>
           </uui-select>
         </umb-property-layout>
 
@@ -393,6 +444,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
                 <uui-select
                   slot="editor"
                   label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
+                  ?disabled=${isReadOnly}
                   .options=${[
                     {
                       name: localizeTerm(this, "merchelloCustomers_matchModeAll", "All conditions (AND)"),
@@ -417,6 +469,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             <merchello-segment-criteria-builder
               .criteria=${this._formData.criteria || []}
               .matchMode=${this._formData.matchMode || "All"}
+              .readonly=${isReadOnly}
               @criteria-changed=${this._handleCriteriaChanged}>
             </merchello-segment-criteria-builder>
             ${this._fieldErrors.criteria
@@ -426,6 +479,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             <uui-box headline=${localizeTerm(this, "merchelloCustomers_livePreviewHeadline", "Live preview")}>
               <merchello-segment-preview
                 .liveMode=${true}
+                .compact=${true}
+                .fullPreviewHref=${this._routerPath ? `${this._routerPath}/tab/preview` : ""}
                 .criteria=${this._formData.criteria || []}
                 .matchMode=${this._formData.matchMode || "All"}>
               </merchello-segment-preview>
@@ -444,6 +499,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
               )}>
               <merchello-segment-members-table
                 .segmentId=${this._segment.id}
+                .readonly=${isReadOnly}
                 @members-changed=${() => this.#workspaceContext?.reloadSegment()}>
               </merchello-segment-members-table>
             </uui-box>
@@ -462,6 +518,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             slot="editor"
             label=${localizeTerm(this, "merchelloCommon_active", "Active")}
             .checked=${this._formData.isActive ?? true}
+            ?disabled=${isReadOnly}
             @change=${this._handleActiveChange}>
             <uui-visually-hidden>${localizeTerm(this, "merchelloCommon_active", "Active")}</uui-visually-hidden>
           </uui-toggle>
@@ -533,6 +590,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }
 
+    const canWrite = this._canWrite;
     const canExport = !this._isNew && Boolean(this._segment.id) && this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport);
 
     return html`
@@ -554,6 +612,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             id="name-input"
             label=${localizeTerm(this, "merchelloCustomers_segmentName", "Segment name")}
             .value=${this._formData.name || ""}
+            ?readonly=${!canWrite}
+            ?disabled=${!canWrite}
             @input=${this._handleNameChange}
             placeholder=${localizeTerm(this, "merchelloCustomers_enterSegmentNamePlaceholder", "Enter segment name...")}
             ?invalid=${!!this._fieldErrors.name}>
@@ -595,9 +655,21 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         </umb-body-layout>
 
         <!-- Footer -->
-        ${this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite)
+        ${canWrite
           ? html`
               <umb-footer-layout slot="footer">
+                ${!this._isNew && this._isDirty()
+                  ? html`
+                      <uui-button
+                        slot="actions"
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_discard", "Discard")}
+                        ?disabled=${this._isSaving}
+                        @click=${this._handleDiscardChanges}>
+                        ${localizeTerm(this, "merchelloCommon_discard", "Discard")}
+                      </uui-button>
+                    `
+                  : nothing}
                 <uui-button
                   slot="actions"
                   label=${this._isNew
@@ -606,7 +678,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
                   look="primary"
                   color="positive"
                   @click=${this._handleSave}
-                  ?disabled=${this._isSaving}>
+                  ?disabled=${this._isSaving || (!this._isNew && !this._isDirty())}>
                   ${this._isSaving
                     ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
                     : this._isNew

@@ -10,9 +10,11 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import {
   getWarehouseDetailHref,
   getWarehouseCreateHref,
+  navigateToWarehouseDetail,
 } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -169,6 +171,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
   }
 
   private _renderEmptyState(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     return html`
       <merchello-empty-state
         icon="icon-store"
@@ -178,8 +181,36 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
           "merchelloWarehouses_noWarehousesMessage",
           "Add your first warehouse to start fulfilling orders from different locations.",
         )}>
+        ${canWriteSettings
+          ? html`
+              <uui-button
+                slot="action"
+                href=${getWarehouseCreateHref()}
+                look="primary"
+                color="positive"
+                label=${localizeTerm(this, "merchelloWarehouses_addWarehouse", "Add Warehouse")}>
+                ${localizeTerm(this, "merchelloWarehouses_addWarehouse", "Add Warehouse")}
+              </uui-button>
+            `
+          : nothing}
       </merchello-empty-state>
     `;
+  }
+
+  private _isAnchorClick(e: Event): boolean {
+    return e.composedPath().some((el) => el instanceof HTMLElement && (el.tagName === "A" || el.tagName === "UUI-BUTTON"));
+  }
+
+  private _handleRowClick(e: Event, warehouse: WarehouseListDto): void {
+    if (this._isAnchorClick(e)) return;
+    navigateToWarehouseDetail(warehouse.id);
+  }
+
+  private _handleRowKeydown(e: KeyboardEvent, warehouse: WarehouseListDto): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (this._isAnchorClick(e)) return;
+    e.preventDefault();
+    navigateToWarehouseDetail(warehouse.id);
   }
 
   private _renderWarningBadge(count: number, tooltip: string): unknown {
@@ -193,11 +224,16 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
 
   private _renderWarehouseRow(warehouse: WarehouseListDto): unknown {
     const isDeleting = this._isDeleting === warehouse.id;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const warehouseLabel =
       warehouse.name || localizeTerm(this, "merchelloWarehouses_unnamedWarehouse", "Unnamed Warehouse");
 
     return html`
-      <uui-table-row>
+      <uui-table-row
+        class="clickable"
+        tabindex="0"
+        @click=${(e: Event) => this._handleRowClick(e, warehouse)}
+        @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, warehouse)}>
         <uui-table-cell class="name-cell">
           <a href=${getWarehouseDetailHref(warehouse.id)} class="warehouse-link">
             <span class="warehouse-name">${warehouseLabel}</span>
@@ -208,7 +244,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
           </a>
         </uui-table-cell>
         <uui-table-cell>${warehouse.supplierName || "-"}</uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="numeric-col">
           <span class="count-cell">
             ${warehouse.allowLocalPickup
               ? nothing
@@ -219,7 +255,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
             <span>${warehouse.serviceRegionCount}</span>
           </span>
         </uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="numeric-col">
           <span class="count-cell">
             ${warehouse.allowLocalPickup
               ? nothing
@@ -231,16 +267,18 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
           </span>
         </uui-table-cell>
         <uui-table-cell class="address-cell">${warehouse.addressSummary || "-"}</uui-table-cell>
-        <uui-table-cell>
+        <uui-table-cell class="actions-col">
           <div class="actions-cell">
             <uui-button
               href=${getWarehouseDetailHref(warehouse.id)}
               look="secondary"
               compact
-              label=${localizeTerm(this, "merchelloWarehouses_editNamedItem", "Edit %0%", warehouseLabel)}>
-              <uui-icon name="icon-edit"></uui-icon>
+              label=${canWriteSettings
+                ? localizeTerm(this, "merchelloWarehouses_editNamedItem", "Edit %0%", warehouseLabel)
+                : localizeTerm(this, "merchelloWarehouses_viewNamedItem", "View %0%", warehouseLabel)}>
+              <uui-icon name=${canWriteSettings ? "icon-edit" : "icon-eye"}></uui-icon>
             </uui-button>
-            ${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
+            ${canWriteSettings
               ? html`
                   <uui-button
                     look="secondary"
@@ -262,14 +300,14 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
   private _renderWarehousesTable(): unknown {
     return html`
       <div class="table-container">
-        <uui-table class="warehouse-table">
+        <uui-table class="warehouse-table merchello-table">
           <uui-table-head>
             <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_warehouse", "Warehouse")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloSuppliers_supplier", "Supplier")}</uui-table-head-cell>
-            <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_regions", "Regions")}</uui-table-head-cell>
-            <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_options", "Options")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloWarehouses_regions", "Regions")}</uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloWarehouses_options", "Options")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_address", "Address")}</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${this._warehouses.map((w) => this._renderWarehouseRow(w))}
         </uui-table>
@@ -328,6 +366,7 @@ export class MerchelloWarehousesListElement extends UmbElementMixin(LitElement) 
   static override readonly styles = [
     badgeStyles,
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;

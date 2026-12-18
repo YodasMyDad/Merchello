@@ -313,17 +313,29 @@ public class InvoiceService(
             basketProtectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var rawProtectedExempt) &&
             bool.TryParse(rawProtectedExempt, out parsedProtectedExempt);
 
+        // Under GuestCheckoutPolicy.GuestOnly (for non-digital, non-subscription baskets), ignore any ambient
+        // Umbraco member session so guest-only checkout never silently grants member tax exemption or account terms.
+        var hasDigitalOrSubscriptionItems = basket.LineItems.Any(li =>
+            IsDigitalLineItem(li) || IsSubscriptionLineItem(li));
+        var isEffectiveGuestOnly =
+            runtimeSettings?.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
+            !hasDigitalOrSubscriptionItems &&
+            !string.Equals(source?.Type, Constants.InvoiceSources.Draft, StringComparison.OrdinalIgnoreCase);
+
         // Only grant Customer.TaxExempt on storefront checkout to authenticated member-linked customers
         // (prevents unauthenticated guests from claiming tax exemption by matching any B2B customer's email).
         // Explicit server-protected basket flags (e.g., backoffice-issued draft orders with TaxExempt=true or false)
         // take precedence so a merchant's explicit taxable quote is never overridden by customer.TaxExempt.
         var applyCustomerTaxExemption = hasProtectedBasketTaxExemption
             ? parsedProtectedExempt
-            : (customer.TaxExempt &&
+            : (!isEffectiveGuestOnly &&
+               customer.TaxExempt &&
                customer.MemberKey.HasValue &&
                priorBasketCustomerId == customer.Id);
 
-        var isVerifiedAccountOwner = customer.MemberKey.HasValue && priorBasketCustomerId == customer.Id;
+        var isVerifiedAccountOwner = !isEffectiveGuestOnly &&
+            customer.MemberKey.HasValue &&
+            priorBasketCustomerId == customer.Id;
 
         // Set customer on basket for discount eligibility
         basket.CustomerId = customer.Id;
@@ -962,13 +974,17 @@ public class InvoiceService(
                 paymentTermsDays: applyCustomerAccountTerms ? customer.PaymentTermsDays : null,
                 purchaseOrder: purchaseOrder);
 
-            // Copy promoted customer note, delivery instructions, and gift options from session/basket onto invoice
+            // Copy promoted customer note, delivery instructions, and gift options from session/basket onto invoice.
+            // Suppress courier delivery instructions on local pickup orders so stale shipping notes never leak.
+            var isPickupCheckout = string.Equals(checkoutSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
             var effectiveCustomerNote = !string.IsNullOrWhiteSpace(checkoutSession.CustomerNote)
                 ? checkoutSession.CustomerNote.Trim()
                 : (!string.IsNullOrWhiteSpace(basket.CustomerNote) ? basket.CustomerNote.Trim() : null);
-            var effectiveDeliveryInstructions = !string.IsNullOrWhiteSpace(checkoutSession.DeliveryInstructions)
-                ? checkoutSession.DeliveryInstructions.Trim()
-                : (!string.IsNullOrWhiteSpace(basket.DeliveryInstructions) ? basket.DeliveryInstructions.Trim() : null);
+            var effectiveDeliveryInstructions = isPickupCheckout
+                ? null
+                : (!string.IsNullOrWhiteSpace(checkoutSession.DeliveryInstructions)
+                    ? checkoutSession.DeliveryInstructions.Trim()
+                    : (!string.IsNullOrWhiteSpace(basket.DeliveryInstructions) ? basket.DeliveryInstructions.Trim() : null));
             var effectiveIsGift = checkoutSession.IsGift || basket.IsGift;
             var effectiveGiftMessage = effectiveIsGift
                 ? (!string.IsNullOrWhiteSpace(checkoutSession.GiftMessage)
@@ -2970,6 +2986,22 @@ public class InvoiceService(
     private static bool IsDigitalLineItem(LineItem lineItem)
     {
         if (!lineItem.ExtendedData.TryGetValue("IsDigital", out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s => bool.TryParse(s, out var parsed) && parsed,
+            _ => false
+        };
+    }
+
+    private static bool IsSubscriptionLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var value))
         {
             return false;
         }

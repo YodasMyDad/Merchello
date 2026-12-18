@@ -29,9 +29,20 @@ public static class MerchelloSearchBuilderExtensions
 
         AssemblyManager.AddAssembly(typeof(UmbracoSearchProvider).Assembly);
 
+        var previewOptions = new MerchelloSearchOptions();
         if (configure != null)
         {
             builder.Services.Configure(configure);
+            configure(previewOptions);
+        }
+
+        if (previewOptions.AutoRegisterContentIndex)
+        {
+            var resolvedAlias = string.IsNullOrWhiteSpace(previewOptions.IndexAlias)
+                ? MerchelloSearchConstants.DefaultIndexAlias
+                : previewOptions.IndexAlias.Trim();
+
+            ExamineSearchProviderRegistrationHelper.TryConfigureExamine(builder, resolvedAlias);
         }
 
         if (builder.Services.Any(s => s.ServiceType == typeof(MerchelloSearchRegistrationMarker)))

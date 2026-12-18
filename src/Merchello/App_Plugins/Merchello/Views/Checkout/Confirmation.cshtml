@@ -344,13 +344,20 @@ else
                     <!-- Addresses -->
                     @{
                         var isDigitalOnlyConfirmation = confirmation.HasDigitalProducts && confirmation.Shipments.Count == 0;
+                        var isPickupConfirmation = !isDigitalOnlyConfirmation &&
+                            confirmation.Shipments.Count > 0 &&
+                            confirmation.Shipments.All(s => s.IsLocalPickup);
                     }
                     <div class="p-4 grid grid-cols-1 @(isDigitalOnlyConfirmation ? "" : "sm:grid-cols-2") gap-4">
                         @if (!isDigitalOnlyConfirmation)
                         {
-                        <!-- Shipping Address -->
+                        <!-- Shipping Address / Pickup Location -->
                         <div>
-                            <h4 class="text-sm font-medium text-gray-500 mb-1">@T("checkout.shippingAddress", "Shipping address")</h4>
+                            <h4 class="text-sm font-medium text-gray-500 mb-1">
+                                @(isPickupConfirmation
+                                    ? T("checkout.pickupLocation", "Pickup location")
+                                    : T("checkout.shippingAddress", "Shipping address"))
+                            </h4>
                             <address class="text-sm text-gray-900 not-italic leading-relaxed">
                                 @if (!string.IsNullOrEmpty(confirmation.ShippingAddress.Name))
                                 {
@@ -441,19 +448,29 @@ else
                     <!-- Delivery / Shipping Method -->
                     <div class="p-4">
                         <h4 class="text-sm font-medium text-gray-500 mb-1">
-                            @(isDigitalOnlyConfirmation ? T("checkout.delivery", "Delivery") : T("checkout.shippingMethod", "Shipping method"))
+                            @(isDigitalOnlyConfirmation
+                                ? T("checkout.delivery", "Delivery")
+                                : isPickupConfirmation
+                                    ? T("checkout.collectionMethod", "Collection method")
+                                    : T("checkout.shippingMethod", "Shipping method"))
                         </h4>
                         @if (confirmation.Shipments.Count > 0)
                         {
                             @foreach (var shipment in confirmation.Shipments)
                             {
-                                <p class="text-sm text-gray-900">
-                                    @shipment.ShippingMethodName
-                                    @if (!string.IsNullOrEmpty(shipment.DeliveryEstimate))
+                                <div class="mb-2 last:mb-0">
+                                    <p class="text-sm text-gray-900">
+                                        @shipment.ShippingMethodName
+                                        @if (!string.IsNullOrEmpty(shipment.DeliveryEstimate))
+                                        {
+                                            <span class="text-gray-500">(@shipment.DeliveryEstimate)</span>
+                                        }
+                                    </p>
+                                    @if (shipment.IsLocalPickup && !string.IsNullOrWhiteSpace(shipment.PickupInstructions))
                                     {
-                                        <span class="text-gray-500">(@shipment.DeliveryEstimate)</span>
+                                        <p class="text-xs text-gray-600 mt-1">@shipment.PickupInstructions</p>
                                     }
-                                </p>
+                                </div>
                             }
                         }
                         else if (isDigitalOnlyConfirmation)

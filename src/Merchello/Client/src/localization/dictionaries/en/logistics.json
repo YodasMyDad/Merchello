@@ -610,7 +610,14 @@
     "closed": "Closed",
     "openTime": "Open time",
     "closeTime": "Close time",
-    "pickupBadge": "Pickup"
+    "pickupBadge": "Pickup",
+    "applyToAllOpenDays": "Apply Monday hours to all open days",
+    "copyMondayToWeekdays": "Copy Monday to Mon–Fri",
+    "pickupHoursInvalidRange": "%0%: closing time must be later than opening time.",
+    "pickupOnlyLocationHeadline": "Pickup-only location",
+    "pickupOnlyOptionsInfo": "Shoppers can already collect orders here free of charge via Click & Collect. Add shipping options below only if this location should also ship parcels.",
+    "pickupOnlyRegionsInfo": "This location is enabled for Click & Collect (Local Pickup) and does not require shipping regions unless you also want to ship parcels from it.",
+    "viewNamedItem": "View %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Supplier",

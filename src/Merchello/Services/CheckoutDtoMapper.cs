@@ -512,7 +512,8 @@ public class CheckoutDtoMapper(
                     ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
                     PickupOperatingHours = opt.PickupOperatingHours,
                     IsAvailable = opt.IsAvailable,
-                    UnavailableReason = opt.UnavailableReason
+                    UnavailableReason = opt.UnavailableReason,
+                    HasBackorderedItems = opt.HasBackorderedItems
                 };
             }).ToList(),
             SelectedShippingOptionId = selectedOptions?.TryGetValue(group.GroupId, out var selectedId) == true
@@ -552,7 +553,8 @@ public class CheckoutDtoMapper(
             ExpectedReadyTimeLabel = opt.ExpectedReadyTimeLabel,
             PickupOperatingHours = opt.PickupOperatingHours,
             IsAvailable = opt.IsAvailable,
-            UnavailableReason = opt.UnavailableReason
+            UnavailableReason = opt.UnavailableReason,
+            HasBackorderedItems = opt.HasBackorderedItems
         }).ToList();
     }
 

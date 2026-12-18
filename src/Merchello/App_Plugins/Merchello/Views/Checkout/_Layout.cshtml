@@ -172,22 +172,26 @@
         <div class="max-w-6xl mx-auto px-4 lg:px-8 py-6">
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-sm">
                 <div class="flex flex-wrap items-center gap-4">
-                    @if (!string.IsNullOrEmpty(store.TermsUrl))
-                    {
-                        <a href="@store.TermsUrl" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
-                    }
-                    @if (!string.IsNullOrEmpty(store.PrivacyUrl))
-                    {
-                        <a href="@store.PrivacyUrl" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
-                    }
                     @{
                         var checkoutBaseTrimmed = (Model.CheckoutBaseUrl ?? "/checkout").TrimEnd('/');
-                        var refundPolicyHref = string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
-                            ? $"{checkoutBaseTrimmed}/refund-policy"
-                            : store.RefundPolicyUrl;
-                        var shippingPolicyHref = string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
-                            ? $"{checkoutBaseTrimmed}/shipping-policy"
-                            : store.ShippingPolicyUrl;
+                        var safeTermsHref = CheckoutCssHelper.SanitizePolicyUrl(store.TermsUrl);
+                        var safePrivacyHref = CheckoutCssHelper.SanitizePolicyUrl(store.PrivacyUrl);
+                        var refundPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                            string.Equals(store.RefundPolicyUrl, "/checkout/refund-policy", StringComparison.OrdinalIgnoreCase)
+                                ? $"{checkoutBaseTrimmed}/refund-policy"
+                                : store.RefundPolicyUrl);
+                        var shippingPolicyHref = CheckoutCssHelper.SanitizePolicyUrl(
+                            string.Equals(store.ShippingPolicyUrl, "/checkout/shipping-policy", StringComparison.OrdinalIgnoreCase)
+                                ? $"{checkoutBaseTrimmed}/shipping-policy"
+                                : store.ShippingPolicyUrl);
+                    }
+                    @if (!string.IsNullOrEmpty(safeTermsHref))
+                    {
+                        <a href="@safeTermsHref" class="hover:underline">@T("checkout.termsAndConditions", "Terms & Conditions")</a>
+                    }
+                    @if (!string.IsNullOrEmpty(safePrivacyHref))
+                    {
+                        <a href="@safePrivacyHref" class="hover:underline">@T("checkout.privacyPolicy", "Privacy Policy")</a>
                     }
                     @if (!string.IsNullOrEmpty(refundPolicyHref))
                     {

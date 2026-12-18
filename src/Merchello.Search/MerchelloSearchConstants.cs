@@ -31,4 +31,11 @@ public static class MerchelloSearchConstants
     /// is digital or a digital-only exploded bundle (always in stock regardless of warehouse allow-list).
     /// </summary>
     public const string DigitalSentinel = "__digital__";
+
+    /// <summary>
+    /// Sentinel keyword written to facetable keyword fields when a product has no assigned values,
+    /// ensuring Lucene/Examine <c>SortedSetDocValues</c> facet dimensions are always initialized even in stores
+    /// without collections or filters configured. Filtered out when mapping GUID facet buckets.
+    /// </summary>
+    public const string EmptyFacetSentinel = "__none__";
 }

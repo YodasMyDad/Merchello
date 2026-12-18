@@ -434,7 +434,7 @@ public class CheckoutSavedPaymentService(
                 });
             }
 
-            var sessionValidation = guardService.ValidateCheckoutSession(session);
+            var sessionValidation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
             if (!sessionValidation.IsValid)
             {
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto

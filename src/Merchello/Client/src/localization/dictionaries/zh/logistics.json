@@ -610,7 +610,14 @@
     "closed": "休息",
     "openTime": "开始时间",
     "closeTime": "结束时间",
-    "pickupBadge": "自提"
+    "pickupBadge": "自提",
+    "applyToAllOpenDays": "将周一营业时间应用到所有营业日",
+    "copyMondayToWeekdays": "复制周一至周一至周五",
+    "pickupHoursInvalidRange": "%0%：打烊时间必须晚于开门时间。",
+    "pickupOnlyLocationHeadline": "仅限自提地点",
+    "pickupOnlyOptionsInfo": "顾客已可通过到店自提（Click & Collect）在此免费取货。仅当此地点也需寄送包裹时，才在下方添加配送方式。",
+    "pickupOnlyRegionsInfo": "此地点已启用到店自提（Click & Collect），除非您还希望从此地点寄送包裹，否则无需配置配送区域。",
+    "viewNamedItem": "查看 %0%"
   },
   "merchelloSuppliers": {
     "supplier": "供应商",

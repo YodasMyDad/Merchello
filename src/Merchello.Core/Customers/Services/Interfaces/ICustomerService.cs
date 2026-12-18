@@ -190,4 +190,43 @@ public interface ICustomerService
         string? name,
         int limit = 10,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Resolves ordered customer IDs matching the given query parameters in a single pass (for streaming exports).
+    /// </summary>
+    async Task<List<Guid>> GetFilteredCustomerIdsAsync(
+        CustomerQueryParameters parameters,
+        int maxResults = 100_000,
+        CancellationToken ct = default)
+    {
+        List<Guid> ids = [];
+        var page = 1;
+        int totalPages;
+        var cap = Math.Max(1, maxResults);
+        do
+        {
+            var pageResult = await GetPagedAsync(new CustomerQueryParameters
+            {
+                Search = parameters.Search,
+                Page = page,
+                PageSize = Math.Min(200, cap - ids.Count),
+                IncludeAnonymized = parameters.IncludeAnonymized,
+                ExcludeIds = parameters.ExcludeIds,
+                MarketingStatus = parameters.MarketingStatus,
+                Tag = parameters.Tag,
+                IsFlagged = parameters.IsFlagged,
+                TaxExempt = parameters.TaxExempt,
+                HasAccountTerms = parameters.HasAccountTerms,
+                CountryCode = parameters.CountryCode,
+                SegmentId = parameters.SegmentId,
+                SortBy = parameters.SortBy,
+                SortDir = parameters.SortDir
+            }, ct);
+            ids.AddRange(pageResult.Items.Select(c => c.Id));
+            totalPages = pageResult.TotalPages;
+            page++;
+        } while (page <= totalPages && ids.Count < cap);
+
+        return ids;
+    }
 }

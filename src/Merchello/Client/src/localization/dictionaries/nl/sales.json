@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Afhalen in winkel bevestigen",
     "collectedByPlaceholder": "Naam van klant of afhaler (optioneel)",
     "localPickupHeading": "Click & Collect (Afhalen in winkel)",
-    "markAsReadyForPickupImmediately": "Direct markeren als klaar voor afhalen (stuurt melding naar klant)"
+    "markAsReadyForPickupImmediately": "Direct markeren als klaar voor afhalen (stuurt melding naar klant)",
+    "activeFiltersRegion": "Actieve filters",
+    "allPickupItemsAssigned": "Alle artikelen toegewezen aan afhaalopdrachten",
+    "allPickupItemsAssignedDescription": "Alle artikelen worden klaargezet voor afhalen in de winkel. Markeer afhaalopdrachten als gereed of afgehaald om de afhandeling te voltooien.",
+    "allPickupItemsFulfilledDescription": "Alle artikelen in deze bestelling zijn klaargezet of afgehaald.",
+    "bulkFailuresHeadline": "%0%: %1% bestelling(en) konden niet worden bijgewerkt",
+    "itemsForPickupHeading": "Artikelen voor afhalen",
+    "itemsToPrepareCount": "%0% klaar te zetten",
+    "markReadyForPickupConfirm": "Bevestigen dat deze bestelling is ingepakt en klaarstaat in de winkel? De klant ontvangt een melding dat de bestelling klaarstaat om afgehaald te worden.",
+    "markReadyForPickupHeadline": "Markeren als klaar voor afhalen",
+    "minShippedQuantityHelper": "Min. %0% (verzonden)",
+    "noPickupsCreatePrompt": "Zet een afhaalopdracht klaar om artikelen in te pakken en de klant te informeren zodra de bestelling kan worden afgehaald.",
+    "noPickupsPreparedYet": "Nog geen afhaalopdrachten klaargezet",
+    "order": "Bestelling",
+    "orderLockedItemTooltip": "Deze bestelling is al afgehandeld en vergrendeld",
+    "pickedUpBy": "Afgehaald door %0%",
+    "pickupLocationHeading": "Afhaallocatie",
+    "preparePickup": "Afhalen klaarzetten",
+    "preparePickupCountPlural": "%0% afhaalopdrachten klaarzetten (%1%)",
+    "preparePickupCountSingular": "%0% afhaalopdracht klaarzetten (%1%)",
+    "shippedDiscountLockedTooltip": "Kortingen kunnen niet worden gewijzigd nadat artikelen zijn verzonden"
   },
   "merchelloDraftOrders": {
     "headline": "Conceptbestellingen & offertes",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Regeltotaal",
     "estimatedSubtotal": "Geschat subtotaal (excl. btw)",
     "taxCalculatedOnSaveHint": "Definitieve btw en totalen worden bij opslaan berekend.",
-    "viewConvertedOrder": "Omgezette bestelling bekijken"
+    "viewConvertedOrder": "Omgezette bestelling bekijken",
+    "draftOrder": "Conceptbestelling"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagelijks",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Einde proefperiode",
     "cancelReasonLabel": "Reden voor opzegging (optioneel)",
     "cancelReasonPlaceholder": "Optionele opzegreden...",
-    "estArr": "Gesch. ARR"
+    "estArr": "Gesch. ARR",
+    "subscription": "Abonnement"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factuur gemarkeerd als betaald met waarschuwingen",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Kan magazijnen niet laden.",
     "unnamedWarehouse": "Magazijn zonder naam",
     "notRestockableDamaged": "Niet herbevoorraadbaar (Beschadigd/Defect)",
-    "notRestockableUnshipped": "Niet verzonden"
+    "notRestockableUnshipped": "Niet verzonden",
+    "return": "Retour"
   }
 }

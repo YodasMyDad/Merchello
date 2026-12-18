@@ -610,7 +610,14 @@
     "closed": "Đóng cửa",
     "openTime": "Giờ mở cửa",
     "closeTime": "Giờ đóng cửa",
-    "pickupBadge": "Nhận tại chỗ"
+    "pickupBadge": "Nhận tại chỗ",
+    "applyToAllOpenDays": "Áp dụng giờ thứ Hai cho tất cả ngày mở cửa",
+    "copyMondayToWeekdays": "Sao chép thứ Hai sang T2–T6",
+    "pickupHoursInvalidRange": "%0%: giờ đóng cửa phải muộn hơn giờ mở cửa.",
+    "pickupOnlyLocationHeadline": "Địa điểm chỉ nhận tại cửa hàng",
+    "pickupOnlyOptionsInfo": "Khách mua sắm đã có thể nhận đơn hàng miễn phí tại đây qua hình thức Click & Collect. Chỉ thêm tùy chọn vận chuyển bên dưới nếu địa điểm này cũng giao bưu kiện.",
+    "pickupOnlyRegionsInfo": "Địa điểm này đã bật tính năng Click & Collect (Nhận tại cửa hàng) và không cần khu vực giao hàng trừ khi bạn cũng muốn giao bưu kiện từ đây.",
+    "viewNamedItem": "Xem %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Nhà cung cấp",

@@ -914,7 +914,27 @@
     "confirmPickupHeading": "Bekræft afhentning i butik",
     "collectedByPlaceholder": "Kundens eller afhenterens navn (valgfrit)",
     "localPickupHeading": "Click & Collect (Lokal afhentning)",
-    "markAsReadyForPickupImmediately": "Marker straks som klar til afhentning (giver kunden besked)"
+    "markAsReadyForPickupImmediately": "Marker straks som klar til afhentning (giver kunden besked)",
+    "activeFiltersRegion": "Aktive filtre",
+    "allPickupItemsAssigned": "Alle varer tildelt afhentninger",
+    "allPickupItemsAssignedDescription": "Alle varer bliver gjort klar til lokal afhentning. Marker afhentninger som klar eller afhentet for at fuldføre ordren.",
+    "allPickupItemsFulfilledDescription": "Alle varer i denne ordre er gjort klar eller afhentet.",
+    "bulkFailuresHeadline": "%0%: %1% ordre(r) kunne ikke opdateres",
+    "itemsForPickupHeading": "Varer til afhentning",
+    "itemsToPrepareCount": "%0% at klargøre",
+    "markReadyForPickupConfirm": "Bekræft at denne ordre er pakket og klar i butikken? Kunden får besked om, at ordren er klar til afhentning.",
+    "markReadyForPickupHeadline": "Marker som klar til afhentning",
+    "minShippedQuantityHelper": "Min. %0% (afsendt)",
+    "noPickupsCreatePrompt": "Klargør en afhentning for at pakke varer og give kunden besked, når den er klar til afhentning.",
+    "noPickupsPreparedYet": "Ingen afhentninger klargjort endnu",
+    "order": "Ordre",
+    "orderLockedItemTooltip": "Denne ordre er allerede opfyldt og låst",
+    "pickedUpBy": "Afhentet af %0%",
+    "pickupLocationHeading": "Afhentningssted",
+    "preparePickup": "Klargør afhentning",
+    "preparePickupCountPlural": "Klargør %0% afhentninger (%1%)",
+    "preparePickupCountSingular": "Klargør %0% afhentning (%1%)",
+    "shippedDiscountLockedTooltip": "Rabatter kan ikke ændres, når varer først er afsendt"
   },
   "merchelloDraftOrders": {
     "headline": "Ordrekladder og tilbud",
@@ -1014,7 +1034,8 @@
     "lineTotal": "Linjetotal",
     "estimatedSubtotal": "Anslået subtotal (ekskl. moms)",
     "taxCalculatedOnSaveHint": "Endelig moms og totaler beregnes ved lagring.",
-    "viewConvertedOrder": "Vis konverteret ordre"
+    "viewConvertedOrder": "Vis konverteret ordre",
+    "draftOrder": "Ordrekladde"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagligt",
@@ -1095,7 +1116,8 @@
     "trialEnds": "Prøveperiode slutter",
     "cancelReasonLabel": "Annulleringsårsag (valgfrit)",
     "cancelReasonPlaceholder": "Valgfri annulleringsårsag...",
-    "estArr": "Est. ARR"
+    "estArr": "Est. ARR",
+    "subscription": "Abonnement"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Markerede %0% faktura som betalt med advarsler",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "Kunne ikke indlæse lagre.",
     "unnamedWarehouse": "Unavngivet lager",
     "notRestockableDamaged": "Kan ikke genpåfyldes (Beskadiget/Defekt)",
-    "notRestockableUnshipped": "Ikke afsendt"
+    "notRestockableUnshipped": "Ikke afsendt",
+    "return": "Returnering"
   }
 }

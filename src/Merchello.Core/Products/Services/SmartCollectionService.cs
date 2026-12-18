@@ -6,6 +6,8 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Search.Providers.BuiltIn;
+using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -30,8 +32,10 @@ public class SmartCollectionService(
     IMerchelloMultiStoreService? multiStoreService = null,
     ICurrencyService? currencyService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IProductBundleService? productBundleService = null) : ISmartCollectionService
+    IProductBundleService? productBundleService = null,
+    IProductSearchService? productSearchService = null) : ISmartCollectionService
 {
+    private const int MaxSearchIndividualReindexCount = 200;
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> CollectionLocks = new();
 
     public CollectionRuleValidationResult ValidateRules(IReadOnlyCollection<CollectionRule>? rules) =>
@@ -68,9 +72,14 @@ public class SmartCollectionService(
             };
         }
 
+        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(
+            multiStoreService,
+            cancellationToken);
+
         var snapshots = await LoadProductSnapshotsAsync(
             productRootIds: null,
             allowedProductRootIds: allowedProductRootIds,
+            allowedWarehouseIds: allowedWarehouseIds,
             cancellationToken: cancellationToken);
 
         var utcNow = DateTime.UtcNow;
@@ -135,6 +144,7 @@ public class SmartCollectionService(
             var snapshots = await LoadProductSnapshotsAsync(
                 productRootIds: null,
                 allowedProductRootIds: null,
+                allowedWarehouseIds: null,
                 cancellationToken: cancellationToken);
 
             var utcNow = DateTime.UtcNow;
@@ -143,23 +153,39 @@ public class SmartCollectionService(
                 .Select(s => s.ProductRootId)
                 .ToHashSet();
 
-            var (added, removed, totalCount) = await ApplyCollectionMembershipDiffAsync(
+            var (addedIds, removedIds, totalCount) = await ApplyCollectionMembershipDiffAsync(
                 collectionId,
                 matchedRootIds,
                 utcNow,
                 cancellationToken);
 
-            if (added > 0 || removed > 0)
+            var changedRootIds = addedIds.Concat(removedIds).Distinct().ToList();
+            if (changedRootIds.Count > 0)
             {
-                await InvalidateCatalogCacheAsync(cancellationToken);
+                await SyncSearchIndexAsync(changedRootIds, cancellationToken);
+                await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
             }
+
+            // Scope reported counts to the caller's active store when catalog-restricted
+            var allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(
+                multiStoreService,
+                cancellationToken);
+            var reportedAdded = allowedProductRootIds == null
+                ? addedIds.Count
+                : addedIds.Count(allowedProductRootIds.Contains);
+            var reportedRemoved = allowedProductRootIds == null
+                ? removedIds.Count
+                : removedIds.Count(allowedProductRootIds.Contains);
+            var reportedTotal = allowedProductRootIds == null
+                ? totalCount
+                : matchedRootIds.Count(allowedProductRootIds.Contains);
 
             result.ResultObject = new SmartCollectionRefreshResultDto
             {
                 CollectionId = collectionId,
-                AddedCount = added,
-                RemovedCount = removed,
-                TotalProductCount = totalCount,
+                AddedCount = reportedAdded,
+                RemovedCount = reportedRemoved,
+                TotalProductCount = reportedTotal,
                 EvaluatedAtUtc = utcNow
             };
             return result;
@@ -192,18 +218,19 @@ public class SmartCollectionService(
             return 0;
         }
 
-        List<ProductCollection> automatedCollections;
+        List<Guid> automatedCollectionIds;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            automatedCollections = await readScope.ExecuteWithContextAsync(async db =>
+            automatedCollectionIds = await readScope.ExecuteWithContextAsync(async db =>
                 await db.ProductCollections
                     .AsNoTracking()
                     .Where(c => c.CollectionType == CollectionType.Automated)
+                    .Select(c => c.Id)
                     .ToListAsync(cancellationToken));
             readScope.Complete();
         }
 
-        if (automatedCollections.Count == 0)
+        if (automatedCollectionIds.Count == 0)
         {
             return 0;
         }
@@ -211,40 +238,68 @@ public class SmartCollectionService(
         var snapshots = await LoadProductSnapshotsAsync(
             productRootIds: distinctRootIds,
             allowedProductRootIds: null,
+            allowedWarehouseIds: null,
             cancellationToken: cancellationToken);
         var snapshotById = snapshots.ToDictionary(s => s.ProductRootId);
 
         var utcNow = DateTime.UtcNow;
         var totalChanges = 0;
+        var changedRootIds = new HashSet<Guid>();
 
-        foreach (var collection in automatedCollections)
+        foreach (var collectionId in automatedCollectionIds)
         {
-            var collectionLock = CollectionLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
+            var collectionLock = CollectionLocks.GetOrAdd(collectionId, _ => new SemaphoreSlim(1, 1));
             await collectionLock.WaitAsync(cancellationToken);
             try
             {
+                // Re-read current collection state inside the lock so concurrent rule edits or
+                // Automated -> Manual conversions/deletions are never overwritten by stale snapshots.
+                ProductCollection? currentCollection;
+                using (var refreshReadScope = efCoreScopeProvider.CreateScope())
+                {
+                    currentCollection = await refreshReadScope.ExecuteWithContextAsync(async db =>
+                        await db.ProductCollections
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(c => c.Id == collectionId, cancellationToken));
+                    refreshReadScope.Complete();
+                }
+
+                if (currentCollection == null || currentCollection.CollectionType != CollectionType.Automated)
+                {
+                    continue;
+                }
+
                 var shouldBeMemberIds = new HashSet<Guid>();
                 foreach (var rootId in distinctRootIds)
                 {
                     if (snapshotById.TryGetValue(rootId, out var snapshot) &&
-                        CollectionRuleEvaluator.Evaluate(snapshot, collection.RuleMatchMode, collection.Rules, utcNow))
+                        CollectionRuleEvaluator.Evaluate(snapshot, currentCollection.RuleMatchMode, currentCollection.Rules, utcNow))
                     {
                         shouldBeMemberIds.Add(rootId);
                     }
                 }
 
-                var changed = 0;
+                int changed;
+                List<Guid> mutatedIds;
                 using (var writeScope = efCoreScopeProvider.CreateScope())
                 {
-                    changed = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                    (changed, mutatedIds) = await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
+                        var trackedCollection = await db.ProductCollections
+                            .FirstOrDefaultAsync(c => c.Id == collectionId, cancellationToken);
+                        if (trackedCollection == null || trackedCollection.CollectionType != CollectionType.Automated)
+                        {
+                            return (0, new List<Guid>());
+                        }
+
                         var existingRows = await db.ProductRootCollections
-                            .Where(prc => prc.CollectionId == collection.Id &&
+                            .Where(prc => prc.CollectionId == collectionId &&
                                           distinctRootIds.Contains(prc.ProductRootId))
                             .ToListAsync(cancellationToken);
 
                         var existingByRoot = existingRows.ToDictionary(r => r.ProductRootId);
                         var delta = 0;
+                        var touched = new List<Guid>();
 
                         // Remove rows that no longer match
                         foreach (var row in existingRows)
@@ -252,6 +307,7 @@ public class SmartCollectionService(
                             if (!shouldBeMemberIds.Contains(row.ProductRootId))
                             {
                                 db.ProductRootCollections.Remove(row);
+                                touched.Add(row.ProductRootId);
                                 delta++;
                             }
                             else if (!row.IsAutomatic)
@@ -267,7 +323,7 @@ public class SmartCollectionService(
                         {
                             var existingSortOrders = await db.ProductRootCollections
                                 .AsNoTracking()
-                                .Where(prc => prc.CollectionId == collection.Id)
+                                .Where(prc => prc.CollectionId == collectionId)
                                 .Select(prc => prc.SortOrder)
                                 .ToListAsync(cancellationToken);
                             var nextSort = existingSortOrders.Count > 0 ? existingSortOrders.Max() + 1 : 0;
@@ -275,32 +331,31 @@ public class SmartCollectionService(
                             foreach (var rootId in toAdd)
                             {
                                 db.ProductRootCollections.Add(productCollectionFactory.CreateMembership(
-                                    collection.Id,
+                                    collectionId,
                                     rootId,
                                     sortOrder: nextSort++,
                                     isAutomatic: true));
+                                touched.Add(rootId);
                                 delta++;
                             }
                         }
 
                         if (delta > 0)
                         {
-                            var trackedCollection = await db.ProductCollections
-                                .FirstOrDefaultAsync(c => c.Id == collection.Id, cancellationToken);
-                            if (trackedCollection != null)
-                            {
-                                trackedCollection.LastEvaluatedAtUtc = utcNow;
-                            }
-
+                            trackedCollection.LastEvaluatedAtUtc = utcNow;
                             await db.SaveChangesAsync(cancellationToken);
                         }
 
-                        return delta;
+                        return (delta, touched);
                     }, cancellationToken);
                     writeScope.Complete();
                 }
 
                 totalChanges += changed;
+                foreach (var id in mutatedIds)
+                {
+                    changedRootIds.Add(id);
+                }
             }
             finally
             {
@@ -310,7 +365,8 @@ public class SmartCollectionService(
 
         if (totalChanges > 0)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(changedRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return totalChanges;
@@ -318,18 +374,19 @@ public class SmartCollectionService(
 
     public async Task<int> ReconcileAllAutomatedCollectionsAsync(CancellationToken cancellationToken = default)
     {
-        List<ProductCollection> automatedCollections;
+        List<Guid> automatedCollectionIds;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            automatedCollections = await readScope.ExecuteWithContextAsync(async db =>
+            automatedCollectionIds = await readScope.ExecuteWithContextAsync(async db =>
                 await db.ProductCollections
                     .AsNoTracking()
                     .Where(c => c.CollectionType == CollectionType.Automated)
+                    .Select(c => c.Id)
                     .ToListAsync(cancellationToken));
             readScope.Complete();
         }
 
-        if (automatedCollections.Count == 0)
+        if (automatedCollectionIds.Count == 0)
         {
             return 0;
         }
@@ -337,39 +394,64 @@ public class SmartCollectionService(
         var snapshots = await LoadProductSnapshotsAsync(
             productRootIds: null,
             allowedProductRootIds: null,
+            allowedWarehouseIds: null,
             cancellationToken: cancellationToken);
 
         var utcNow = DateTime.UtcNow;
         var totalChanges = 0;
+        var changedRootIds = new HashSet<Guid>();
 
-        foreach (var collection in automatedCollections)
+        foreach (var collectionId in automatedCollectionIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var collectionLock = CollectionLocks.GetOrAdd(collection.Id, _ => new SemaphoreSlim(1, 1));
+            var collectionLock = CollectionLocks.GetOrAdd(collectionId, _ => new SemaphoreSlim(1, 1));
             await collectionLock.WaitAsync(cancellationToken);
             try
             {
+                ProductCollection? currentCollection;
+                using (var refreshReadScope = efCoreScopeProvider.CreateScope())
+                {
+                    currentCollection = await refreshReadScope.ExecuteWithContextAsync(async db =>
+                        await db.ProductCollections
+                            .AsNoTracking()
+                            .FirstOrDefaultAsync(c => c.Id == collectionId, cancellationToken));
+                    refreshReadScope.Complete();
+                }
+
+                if (currentCollection == null || currentCollection.CollectionType != CollectionType.Automated)
+                {
+                    continue;
+                }
+
                 var matchedRootIds = snapshots
-                    .Where(s => CollectionRuleEvaluator.Evaluate(s, collection.RuleMatchMode, collection.Rules, utcNow))
+                    .Where(s => CollectionRuleEvaluator.Evaluate(s, currentCollection.RuleMatchMode, currentCollection.Rules, utcNow))
                     .Select(s => s.ProductRootId)
                     .ToHashSet();
 
-                var (added, removed, _) = await ApplyCollectionMembershipDiffAsync(
-                    collection.Id,
+                var (addedIds, removedIds, _) = await ApplyCollectionMembershipDiffAsync(
+                    collectionId,
                     matchedRootIds,
                     utcNow,
                     cancellationToken);
 
-                totalChanges += added + removed;
+                totalChanges += addedIds.Count + removedIds.Count;
+                foreach (var id in addedIds)
+                {
+                    changedRootIds.Add(id);
+                }
+
+                foreach (var id in removedIds)
+                {
+                    changedRootIds.Add(id);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogError(
                     ex,
-                    "Error reconciling automated collection {CollectionId} ({CollectionName}).",
-                    collection.Id,
-                    collection.Name);
+                    "Error reconciling automated collection {CollectionId}.",
+                    collectionId);
             }
             finally
             {
@@ -379,13 +461,14 @@ public class SmartCollectionService(
 
         if (totalChanges > 0)
         {
-            await InvalidateCatalogCacheAsync(cancellationToken);
+            await SyncSearchIndexAsync(changedRootIds, cancellationToken);
+            await InvalidateCatalogCacheAsync(cancellationToken, includeSearchTag: true);
         }
 
         return totalChanges;
     }
 
-    private async Task<(int Added, int Removed, int TotalCount)> ApplyCollectionMembershipDiffAsync(
+    private async Task<(List<Guid> AddedIds, List<Guid> RemovedIds, int TotalCount)> ApplyCollectionMembershipDiffAsync(
         Guid collectionId,
         HashSet<Guid> matchedRootIds,
         DateTime utcNow,
@@ -398,7 +481,7 @@ public class SmartCollectionService(
                 .FirstOrDefaultAsync(c => c.Id == collectionId, cancellationToken);
             if (trackedCollection == null || trackedCollection.CollectionType != CollectionType.Automated)
             {
-                return (0, 0, 0);
+                return (new List<Guid>(), new List<Guid>(), 0);
             }
 
             var existingRows = await db.ProductRootCollections
@@ -406,15 +489,15 @@ public class SmartCollectionService(
                 .ToListAsync(cancellationToken);
 
             var existingByRoot = existingRows.ToDictionary(r => r.ProductRootId);
-            var added = 0;
-            var removed = 0;
+            var addedIds = new List<Guid>();
+            var removedIds = new List<Guid>();
 
             foreach (var row in existingRows)
             {
                 if (!matchedRootIds.Contains(row.ProductRootId))
                 {
                     db.ProductRootCollections.Remove(row);
-                    removed++;
+                    removedIds.Add(row.ProductRootId);
                 }
                 else if (!row.IsAutomatic)
                 {
@@ -438,14 +521,14 @@ public class SmartCollectionService(
                         rootId,
                         sortOrder: nextSort++,
                         isAutomatic: true));
-                    added++;
+                    addedIds.Add(rootId);
                 }
             }
 
             trackedCollection.LastEvaluatedAtUtc = utcNow;
             await db.SaveChangesAsync(cancellationToken);
 
-            return (added, removed, matchedRootIds.Count);
+            return (addedIds, removedIds, matchedRootIds.Count);
         }, cancellationToken);
         writeScope.Complete();
 
@@ -455,233 +538,207 @@ public class SmartCollectionService(
     private async Task<List<SmartCollectionProductSnapshot>> LoadProductSnapshotsAsync(
         List<Guid>? productRootIds,
         HashSet<Guid>? allowedProductRootIds,
+        HashSet<Guid>? allowedWarehouseIds,
         CancellationToken cancellationToken)
     {
-        List<SmartCollectionProductSnapshot> snapshots;
-        Dictionary<Guid, List<Guid>> bundleWarehousesByRoot = [];
-        Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
-        var hasExplodeBundles = false;
+        _ = productBundleService; // Preserved in constructor signature for non-breaking DI compatibility
 
-        // Phase 1: Short read scope with minimal scalar projections (no SQLite Min/Max in EF projections)
-        using (var readScope = efCoreScopeProvider.CreateScope())
+        using var readScope = efCoreScopeProvider.CreateScope();
+        var snapshots = await readScope.ExecuteWithContextAsync(async db =>
         {
-            (snapshots, hasExplodeBundles, bundleWarehousesByRoot, bundleWarehousesByVariant) =
-                await readScope.ExecuteWithContextAsync(async db =>
-                {
-                    IQueryable<ProductRoot> rootQuery = db.RootProducts.AsNoTracking();
-                    if (productRootIds is { Count: > 0 })
-                    {
-                        rootQuery = rootQuery.Where(pr => productRootIds.Contains(pr.Id));
-                    }
-
-                    if (allowedProductRootIds != null)
-                    {
-                        var allowedList = allowedProductRootIds.ToList();
-                        rootQuery = rootQuery.Where(pr => allowedList.Contains(pr.Id));
-                    }
-
-                    var roots = await rootQuery
-                        .Select(pr => new
-                        {
-                            pr.Id,
-                            pr.RootName,
-                            pr.RootUrl,
-                            pr.Vendor,
-                            pr.Status,
-                            pr.IsDigitalProduct,
-                            pr.ProductTypeId,
-                            ProductTypeName = pr.ProductType != null ? pr.ProductType.Name : null,
-                            ProductTypeAlias = pr.ProductType != null ? pr.ProductType.Alias : null,
-                            pr.RootImages
-                        })
-                        .ToListAsync(cancellationToken);
-
-                    if (roots.Count == 0)
-                    {
-                        return (
-                            new List<SmartCollectionProductSnapshot>(),
-                            false,
-                            new Dictionary<Guid, List<Guid>>(),
-                            new Dictionary<Guid, List<Guid>>());
-                    }
-
-                    var loadedRootIds = roots.Select(r => r.Id).ToList();
-
-                    var tagRows = await QueryInChunksAsync(
-                        loadedRootIds,
-                        chunk => db.ProductRootTags
-                            .AsNoTracking()
-                            .Where(prt => chunk.Contains(prt.ProductRootId) && prt.ProductTag != null)
-                            .Select(prt => new { prt.ProductRootId, TagName = prt.ProductTag.Name })
-                            .ToListAsync(cancellationToken));
-
-                    var tagsByRoot = tagRows
-                        .GroupBy(t => t.ProductRootId)
-                        .ToDictionary(g => g.Key, g => g.Select(x => x.TagName).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
-
-                    var variantRows = await QueryInChunksAsync(
-                        loadedRootIds,
-                        chunk => db.Products
-                            .AsNoTracking()
-                            .Where(p => chunk.Contains(p.ProductRootId))
-                            .Select(p => new
-                            {
-                                p.Id,
-                                p.ProductRootId,
-                                p.Sku,
-                                p.Default,
-                                p.Price,
-                                p.PreviousPrice,
-                                p.OnSale,
-                                p.AvailableForPurchase,
-                                p.CanPurchase,
-                                p.DateCreated,
-                                p.IsBundle,
-                                p.BundleFulfilmentMode,
-                                p.Images,
-                                HasRegularStock = !p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                                                  p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock)
-                            })
-                            .ToListAsync(cancellationToken));
-
-                    var variantsByRoot = variantRows
-                        .GroupBy(v => v.ProductRootId)
-                        .ToDictionary(
-                            g => g.Key,
-                            g => g.Select(v => new SmartCollectionVariantSnapshot
-                            {
-                                VariantId = v.Id,
-                                Sku = v.Sku,
-                                IsDefault = v.Default,
-                                Price = v.Price,
-                                PreviousPrice = v.PreviousPrice,
-                                OnSale = v.OnSale,
-                                AvailableForPurchase = v.AvailableForPurchase,
-                                CanPurchase = v.CanPurchase,
-                                DateCreated = v.DateCreated,
-                                IsBundle = v.IsBundle,
-                                BundleFulfilmentMode = v.BundleFulfilmentMode,
-                                HasRegularStock = v.HasRegularStock,
-                                PrimaryImage = v.Images.FirstOrDefault()
-                            }).ToList());
-
-                    var explodeVariants = variantRows
-                        .Where(v => v.IsBundle && v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                        .ToList();
-                    var anyExplode = productBundleService != null && explodeVariants.Count > 0;
-
-                    var rootWhMap = new Dictionary<Guid, List<Guid>>();
-                    var varWhMap = new Dictionary<Guid, List<Guid>>();
-                    if (anyExplode)
-                    {
-                        var explodeRootIds = explodeVariants.Select(v => v.ProductRootId).Distinct().ToList();
-                        var explodeVariantIds = explodeVariants.Select(v => v.Id).Distinct().ToList();
-
-                        var rootWhRows = await QueryInChunksAsync(
-                            explodeRootIds,
-                            chunk => db.ProductRootWarehouses
-                                .AsNoTracking()
-                                .Where(prw => chunk.Contains(prw.ProductRootId))
-                                .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
-                                .ToListAsync(cancellationToken));
-                        foreach (var grp in rootWhRows.GroupBy(x => x.ProductRootId))
-                        {
-                            rootWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
-                        }
-
-                        var varWhRows = await QueryInChunksAsync(
-                            explodeVariantIds,
-                            chunk => db.ProductWarehouses
-                                .AsNoTracking()
-                                .Where(pw => chunk.Contains(pw.ProductId))
-                                .Select(pw => new { pw.ProductId, pw.WarehouseId })
-                                .ToListAsync(cancellationToken));
-                        foreach (var grp in varWhRows.GroupBy(x => x.ProductId))
-                        {
-                            varWhMap[grp.Key] = grp.Select(x => x.WarehouseId).Distinct().ToList();
-                        }
-                    }
-
-                    var built = roots.Select(r =>
-                    {
-                        var rootVariants = variantsByRoot.GetValueOrDefault(r.Id) ?? [];
-                        var regularInStock = r.IsDigitalProduct ||
-                            rootVariants.Any(v => v.AvailableForPurchase && v.CanPurchase && v.HasRegularStock &&
-                                                  !(v.IsBundle && v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents));
-
-                        return new SmartCollectionProductSnapshot
-                        {
-                            ProductRootId = r.Id,
-                            RootName = r.RootName,
-                            RootUrl = r.RootUrl,
-                            Vendor = r.Vendor,
-                            Status = r.Status,
-                            IsDigitalProduct = r.IsDigitalProduct,
-                            ProductTypeId = r.ProductTypeId,
-                            ProductTypeName = r.ProductTypeName,
-                            ProductTypeAlias = r.ProductTypeAlias,
-                            PrimaryRootImage = r.RootImages.FirstOrDefault(),
-                            Tags = tagsByRoot.GetValueOrDefault(r.Id) ?? [],
-                            Variants = rootVariants,
-                            IsInStock = regularInStock
-                        };
-                    }).ToList();
-
-                    return (built, anyExplode, rootWhMap, varWhMap);
-                });
-            readScope.Complete();
-        }
-
-        // Phase 2: Outside any EFCoreScope, evaluate explode-component bundle stock if needed
-        if (hasExplodeBundles && productBundleService != null)
-        {
-            foreach (var snapshot in snapshots)
+            IQueryable<ProductRoot> rootQuery = db.RootProducts.AsNoTracking();
+            if (productRootIds is { Count: > 0 })
             {
-                if (snapshot.IsInStock)
-                {
-                    continue;
-                }
-
-                foreach (var variant in snapshot.Variants)
-                {
-                    if (!variant.AvailableForPurchase ||
-                        !variant.CanPurchase ||
-                        !variant.IsBundle ||
-                        variant.BundleFulfilmentMode != BundleFulfilmentMode.ExplodeComponents)
-                    {
-                        continue;
-                    }
-
-                    var warehouseIds = new HashSet<Guid>();
-                    if (bundleWarehousesByRoot.TryGetValue(snapshot.ProductRootId, out var rWh))
-                    {
-                        warehouseIds.UnionWith(rWh);
-                    }
-                    if (bundleWarehousesByVariant.TryGetValue(variant.VariantId, out var vWh))
-                    {
-                        warehouseIds.UnionWith(vWh);
-                    }
-
-                    foreach (var whId in warehouseIds)
-                    {
-                        var available = await productBundleService.CalculateBundleAvailableStockAsync(
-                            variant.VariantId,
-                            whId,
-                            cancellationToken);
-                        if (available > 0)
-                        {
-                            snapshot.IsInStock = true;
-                            break;
-                        }
-                    }
-
-                    if (snapshot.IsInStock)
-                    {
-                        break;
-                    }
-                }
+                rootQuery = rootQuery.Where(pr => productRootIds.Contains(pr.Id));
             }
-        }
+
+            if (allowedProductRootIds != null)
+            {
+                var allowedList = allowedProductRootIds.ToList();
+                rootQuery = rootQuery.Where(pr => allowedList.Contains(pr.Id));
+            }
+
+            var roots = await rootQuery
+                .Select(pr => new
+                {
+                    pr.Id,
+                    pr.RootName,
+                    pr.RootUrl,
+                    pr.Vendor,
+                    pr.Status,
+                    pr.IsDigitalProduct,
+                    pr.ProductTypeId,
+                    ProductTypeName = pr.ProductType != null ? pr.ProductType.Name : null,
+                    ProductTypeAlias = pr.ProductType != null ? pr.ProductType.Alias : null,
+                    pr.RootImages
+                })
+                .ToListAsync(cancellationToken);
+
+            if (roots.Count == 0)
+            {
+                return new List<SmartCollectionProductSnapshot>();
+            }
+
+            var loadedRootIds = roots.Select(r => r.Id).ToList();
+
+            var tagRows = await QueryInChunksAsync(
+                loadedRootIds,
+                chunk => db.ProductRootTags
+                    .AsNoTracking()
+                    .Where(prt => chunk.Contains(prt.ProductRootId) && prt.ProductTag != null)
+                    .Select(prt => new { prt.ProductRootId, TagName = prt.ProductTag.Name })
+                    .ToListAsync(cancellationToken));
+
+            var tagsByRoot = tagRows
+                .GroupBy(t => t.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.TagName).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+
+            var rootWarehouseRows = await QueryInChunksAsync(
+                loadedRootIds,
+                chunk => db.ProductRootWarehouses
+                    .AsNoTracking()
+                    .Where(prw => chunk.Contains(prw.ProductRootId))
+                    .Select(prw => new { prw.ProductRootId, prw.WarehouseId })
+                    .ToListAsync(cancellationToken));
+            var rootWarehousesByRoot = rootWarehouseRows
+                .GroupBy(x => x.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.WarehouseId).Distinct().ToList());
+
+            var variantRows = await QueryInChunksAsync(
+                loadedRootIds,
+                chunk => db.Products
+                    .AsNoTracking()
+                    .Where(p => chunk.Contains(p.ProductRootId))
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        p.Sku,
+                        p.Default,
+                        p.Price,
+                        p.PreviousPrice,
+                        p.OnSale,
+                        p.AvailableForPurchase,
+                        p.CanPurchase,
+                        p.DateCreated,
+                        p.IsBundle,
+                        p.BundleFulfilmentMode,
+                        p.Images
+                    })
+                    .ToListAsync(cancellationToken));
+
+            var variantIds = variantRows.Select(v => v.Id).Distinct().ToList();
+            var variantWarehouseRows = await QueryInChunksAsync(
+                variantIds,
+                chunk => db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => chunk.Contains(pw.ProductId))
+                    .Select(pw => new { pw.ProductId, pw.WarehouseId, pw.TrackStock, pw.Stock, pw.ReservedStock })
+                    .ToListAsync(cancellationToken));
+            var warehousesByVariant = variantWarehouseRows
+                .GroupBy(x => x.ProductId)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<SearchBundleAvailabilityHelper.ProjectedVariantWarehouse>)g
+                        .Select(x => new SearchBundleAvailabilityHelper.ProjectedVariantWarehouse(
+                            x.WarehouseId,
+                            x.TrackStock,
+                            x.Stock,
+                            x.ReservedStock))
+                        .ToList());
+
+            var explodeVariantIds = variantRows
+                .Where(v => v.IsBundle && v.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                .Select(v => v.Id)
+                .Distinct()
+                .ToList();
+            var explodedBundleInStockWarehouses = explodeVariantIds.Count > 0
+                ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(
+                    db,
+                    explodeVariantIds,
+                    cancellationToken)
+                : new Dictionary<Guid, HashSet<Guid>>();
+
+            var variantsByRoot = variantRows
+                .GroupBy(v => v.ProductRootId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            return roots.Select(r =>
+            {
+                var rawVariants = variantsByRoot.GetValueOrDefault(r.Id) ?? [];
+                var rootWarehouses = rootWarehousesByRoot.GetValueOrDefault(r.Id) ?? [];
+                var projectedVariants = rawVariants
+                    .Select(v => new SearchBundleAvailabilityHelper.ProjectedVariantAvailability(
+                        v.Id,
+                        v.AvailableForPurchase,
+                        v.CanPurchase,
+                        v.IsBundle,
+                        v.BundleFulfilmentMode,
+                        warehousesByVariant.GetValueOrDefault(v.Id) ?? []))
+                    .ToList();
+
+                var isInStock = SearchBundleAvailabilityHelper.IsProjectedRootInStock(
+                    r.IsDigitalProduct,
+                    rootWarehouses,
+                    projectedVariants,
+                    allowedWarehouseIds,
+                    explodedBundleInStockWarehouses);
+
+                var variantSnapshots = rawVariants
+                    .Select(v =>
+                    {
+                        var whs = warehousesByVariant.GetValueOrDefault(v.Id) ?? [];
+                        var hasRegularStock = SearchBundleAvailabilityHelper.IsProjectedRootInStock(
+                            r.IsDigitalProduct,
+                            rootWarehouses,
+                            [new SearchBundleAvailabilityHelper.ProjectedVariantAvailability(
+                                v.Id,
+                                true,
+                                true,
+                                v.IsBundle,
+                                v.BundleFulfilmentMode,
+                                whs)],
+                            allowedWarehouseIds,
+                            explodedBundleInStockWarehouses);
+
+                        return new SmartCollectionVariantSnapshot
+                        {
+                            VariantId = v.Id,
+                            Sku = v.Sku,
+                            IsDefault = v.Default,
+                            Price = v.Price,
+                            PreviousPrice = v.PreviousPrice,
+                            OnSale = v.OnSale,
+                            AvailableForPurchase = v.AvailableForPurchase,
+                            CanPurchase = v.CanPurchase,
+                            DateCreated = v.DateCreated,
+                            IsBundle = v.IsBundle,
+                            BundleFulfilmentMode = v.BundleFulfilmentMode,
+                            HasRegularStock = hasRegularStock,
+                            PrimaryImage = v.Images.FirstOrDefault()
+                        };
+                    })
+                    .ToList();
+
+                return new SmartCollectionProductSnapshot
+                {
+                    ProductRootId = r.Id,
+                    RootName = r.RootName,
+                    RootUrl = r.RootUrl,
+                    Vendor = r.Vendor,
+                    Status = r.Status,
+                    IsDigitalProduct = r.IsDigitalProduct,
+                    ProductTypeId = r.ProductTypeId,
+                    ProductTypeName = r.ProductTypeName,
+                    ProductTypeAlias = r.ProductTypeAlias,
+                    PrimaryRootImage = r.RootImages.FirstOrDefault(),
+                    Tags = tagsByRoot.GetValueOrDefault(r.Id) ?? [],
+                    Variants = variantSnapshots,
+                    IsInStock = isInStock
+                };
+            }).ToList();
+        });
+        readScope.Complete();
 
         return snapshots;
     }
@@ -718,7 +775,7 @@ public class SmartCollectionService(
         var defaultVariant = snapshot.Variants.FirstOrDefault(v => v.IsDefault) ?? snapshot.Variants.FirstOrDefault();
         var minPrice = snapshot.Variants.Count > 0 ? snapshot.Variants.Min(v => v.Price) : 0m;
         var maxPrice = snapshot.Variants.Count > 0 ? snapshot.Variants.Max(v => v.Price) : 0m;
-        var onSale = snapshot.Variants.Any(v => v.OnSale || (v.PreviousPrice.HasValue && v.PreviousPrice.Value > v.Price));
+        var onSale = snapshot.Variants.Any(v => v.OnSale);
         var imageUrl = snapshot.PrimaryRootImage ?? defaultVariant?.PrimaryImage;
 
         string FormatPrice(decimal amount) => formatter != null
@@ -759,7 +816,43 @@ public class SmartCollectionService(
         };
     }
 
-    private async Task InvalidateCatalogCacheAsync(CancellationToken cancellationToken)
+    private async Task SyncSearchIndexAsync(
+        IReadOnlyCollection<Guid> productRootIds,
+        CancellationToken cancellationToken)
+    {
+        if (productSearchService == null || productRootIds.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var distinctIds = productRootIds.Where(id => id != Guid.Empty).Distinct().ToList();
+            if (distinctIds.Count == 0)
+            {
+                return;
+            }
+
+            if (distinctIds.Count > MaxSearchIndividualReindexCount)
+            {
+                await productSearchService.RebuildIndexAsync(cancellationToken);
+                return;
+            }
+
+            foreach (var rootId in distinctIds)
+            {
+                await productSearchService.IndexProductAsync(rootId, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to synchronize search index after smart collection refresh.");
+        }
+    }
+
+    private async Task InvalidateCatalogCacheAsync(
+        CancellationToken cancellationToken,
+        bool includeSearchTag = false)
     {
         if (cacheService == null)
         {
@@ -769,6 +862,10 @@ public class SmartCollectionService(
         try
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, cancellationToken);
+            if (includeSearchTag)
+            {
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, cancellationToken);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

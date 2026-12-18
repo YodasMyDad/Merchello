@@ -49,6 +49,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@products/modals/url-redirect-modal.element.js"),
   },
 
+  // URL redirect CSV import modal
+  {
+    type: "modal",
+    alias: "Merchello.UrlRedirectCsvImport.Modal",
+    name: "Merchello URL Redirect CSV Import Modal",
+    js: () => import("@products/modals/url-redirect-csv-import-modal.element.js"),
+  },
+
   // Workspace for products list (when clicking "Products" in tree)
   {
     type: "workspace",

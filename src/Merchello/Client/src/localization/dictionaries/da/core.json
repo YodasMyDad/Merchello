@@ -353,7 +353,14 @@
     "wednesday": "Onsdag",
     "thursday": "Torsdag",
     "friday": "Fredag",
-    "saturday": "Lørdag"
+    "saturday": "Lørdag",
+    "allTypes": "Alle typer",
+    "clearAll": "Ryd alle",
+    "days": "dage",
+    "discardChanges": "Kassér ændringer",
+    "dismiss": "Luk",
+    "other": "Andet",
+    "unsavedChangesHeadline": "Ikke-gemte ændringer"
   },
   "merchelloStatus": {
     "paid": "Betalt",
@@ -419,6 +426,11 @@
     "backordered": "I restordre",
     "backorderOpen": "Restordre åben",
     "readyForPickup": "Klar til afhentning",
-    "pickedUp": "Afhentet"
+    "pickedUp": "Afhentet",
+    "account": "Konto",
+    "flagged": "Markeret",
+    "linkSent": "Link sendt",
+    "open": "Åben",
+    "taxExempt": "Momsfritaget"
   }
 }

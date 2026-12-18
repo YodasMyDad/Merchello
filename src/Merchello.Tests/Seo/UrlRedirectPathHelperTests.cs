@@ -35,6 +35,12 @@ public class UrlRedirectPathHelperTests
     [InlineData("/App_Plugins/Merchello/test.js")]
     [InlineData("/sitemap-products.xml")]
     [InlineData("/merchello/mcp")]
+    [InlineData("/merchello/something")]
+    [InlineData("/checkout")]
+    [InlineData("/checkout/payment")]
+    [InlineData("/api/v1/orders")]
+    [InlineData("/discount/SAVE10")]
+    [InlineData("/foo%3abar")]
     [InlineData("/.well-known/ucp")]
     public void TryNormalizeSourcePath_UnsafeOrReservedPaths_Rejects(string raw)
     {

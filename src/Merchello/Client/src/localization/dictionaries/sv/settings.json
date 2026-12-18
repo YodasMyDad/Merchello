@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Visa kryssrutan för e-postmarknadsföring under betalningen.",
     "showMarketingOptInLabel": "Visa kryssruta för marknadsföring",
     "showOrderNotesDescription": "Tillåt kunder att lägga till en notering till sin order i kassan (visas på följesedlar, i e-post och 3PL-data).",
-    "showOrderNotesLabel": "Aktivera ordernoteringar"
+    "showOrderNotesLabel": "Aktivera ordernoteringar",
+    "checkoutAdvancedHeadline": "Avancerade omdirigeringar & skript",
+    "checkoutBrandingHeadline": "Varumärke & utseende",
+    "checkoutConsentTermsHeadline": "Marknadsföringssamtycke & ordervillkor",
+    "checkoutCustomerFieldsHeadline": "Gäst- & kundfält",
+    "checkoutOrderNotesHeadline": "Orderanteckningar & presentalternativ",
+    "previewPolicyPage": "Förhandsgranska sida",
+    "privacyPolicyHeadline": "Integritetspolicy",
+    "refundPolicyHeadline": "Återbetalningspolicy",
+    "shippingPolicyHeadline": "Leveranspolicy",
+    "termsPolicyHeadline": "Allmänna villkor"
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

@@ -21,6 +21,7 @@ import type {
 } from "@umbraco-cms/backoffice/property-editor";
 import { MERCHELLO_COLLECTION_PICKER_MODAL } from "@collections/modals/collection-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCollectionDetailHref } from "@shared/utils/navigation.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import type { ProductCollectionDto } from "@products/types/product.types.js";
 
@@ -119,8 +120,12 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     }
   }
 
+  get #canReorder(): boolean {
+    return !this.readonly && this._maxItems !== 1 && !this._manualOnly && this._selection.length > 1;
+  }
+
   #syncSorterState(): void {
-    if (this.readonly || this._maxItems === 1) {
+    if (!this.#canReorder) {
       this.#sorter.disable();
       return;
     }
@@ -219,9 +224,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     }
 
     this._selection = selection;
-    if (this._maxItems !== 1) {
-      this.#sorter.setModel(selection);
-    }
+    this.#syncSorterState();
   }
 
   #updateValue(): void {
@@ -278,6 +281,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
           localizeTerm(this, "merchelloCommon_unknown", "Unknown"),
         productCount: result.selectedCounts?.[index] ?? collection?.productCount ?? 0,
         notFound: false,
+        isAutomated: collection?.collectionType === "Automated",
       };
     });
 
@@ -294,19 +298,31 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
       this._selection = newItems.slice(0, 1);
     }
 
-    this.#sorter.setModel(this._selection);
+    this.#syncSorterState();
+    this.#updateValue();
+  }
+
+  #onMove(index: number, delta: -1 | 1): void {
+    if (!this.#canReorder) return;
+    const target = index + delta;
+    if (target < 0 || target >= this._selection.length) return;
+    const next = [...this._selection];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    this._selection = next;
+    this.#syncSorterState();
     this.#updateValue();
   }
 
   #onRemove(id: string): void {
     this._selection = this._selection.filter((s) => s.id !== id);
-    this.#sorter.setModel(this._selection);
+    this.#syncSorterState();
     this.#updateValue();
   }
 
   #onClear(): void {
     this._selection = [];
-    this.#sorter.setModel([]);
+    this.#syncSorterState();
     this.#updateValue();
   }
 
@@ -329,11 +345,10 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
 
     if (selected.notFound) {
       return html`
-        <div class="single-select-display not-found">
+        <div class="single-select-display not-found" title=${selected.id}>
           <div class="collection-info">
             <uui-icon name="icon-alert"></uui-icon>
-            <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection not found")}</span>
-            <span class="collection-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", selected.id)}</span>
+            <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection unavailable")}</span>
           </div>
           ${!this.readonly
             ? html`
@@ -362,8 +377,11 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     return html`
       <div class="single-select-display">
         <div class="collection-info">
-          <uui-icon name="icon-folder"></uui-icon>
-          <span class="collection-name">${selected.name}</span>
+          <uui-icon name=${selected.isAutomated ? "icon-wand" : "icon-folder"}></uui-icon>
+          <a class="collection-name collection-link" href=${getCollectionDetailHref(selected.id)}>${selected.name}</a>
+          ${selected.isAutomated
+            ? html`<uui-tag look="secondary" color="positive">${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}</uui-tag>`
+            : nothing}
           <span class="product-count">${selected.productCount === 1
             ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(selected.productCount))
             : localizeTerm(this, "merchelloSettings_pickerProductCountPlural", "(%0% products)", String(selected.productCount))}</span>
@@ -402,7 +420,7 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         ${repeat(
           this._selection,
           (item) => item.id,
-          (item) => this.#renderCollectionItem(item)
+          (item, index) => this.#renderCollectionItem(item, index)
         )}
       </div>
       ${canAddMore
@@ -421,14 +439,15 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     `;
   }
 
-  #renderCollectionItem(item: SelectedCollection): unknown {
+  #renderCollectionItem(item: SelectedCollection, index: number): unknown {
+    const canReorder = this.#canReorder;
+
     if (item.notFound) {
       return html`
-        <div class="collection-item not-found" data-id=${item.id}>
-          <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
+        <div class="collection-item not-found" data-id=${item.id} title=${item.id}>
+          ${canReorder ? html`<uui-icon name="icon-navigation" class="drag-handle"></uui-icon>` : nothing}
           <uui-icon name="icon-alert"></uui-icon>
-          <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection not found")}</span>
-          <span class="collection-id">${localizeTerm(this, "merchelloSettings_pickerIdLabel", "ID: %0%", item.id)}</span>
+          <span class="collection-name">${localizeTerm(this, "merchelloSettings_pickerCollectionNotFound", "Collection unavailable")}</span>
           ${!this.readonly
             ? html`
                 <uui-button
@@ -447,15 +466,37 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
     const canRemove = !this.readonly && !(this._manualOnly && item.isAutomated);
     return html`
       <div class="collection-item" data-id=${item.id}>
-        <uui-icon name="icon-navigation" class="drag-handle"></uui-icon>
+        ${canReorder ? html`<uui-icon name="icon-navigation" class="drag-handle"></uui-icon>` : nothing}
         <uui-icon name=${item.isAutomated ? "icon-wand" : "icon-folder"}></uui-icon>
-        <span class="collection-name">${item.name}</span>
+        <a class="collection-name collection-link" href=${getCollectionDetailHref(item.id)}>${item.name}</a>
         ${item.isAutomated
           ? html`<uui-tag look="secondary" color="positive">${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}</uui-tag>`
           : nothing}
         <span class="product-count">${item.productCount === 1
           ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(item.productCount))
           : localizeTerm(this, "merchelloSettings_pickerProductCountPlural", "(%0% products)", String(item.productCount))}</span>
+        ${canReorder
+          ? html`
+              <div class="actions">
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCollections_moveProductUp", "Move %0% up", item.name)}
+                  ?disabled=${index === 0}
+                  @click=${() => this.#onMove(index, -1)}>
+                  <uui-icon name="icon-arrow-up"></uui-icon>
+                </uui-button>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCollections_moveProductDown", "Move %0% down", item.name)}
+                  ?disabled=${index === this._selection.length - 1}
+                  @click=${() => this.#onMove(index, 1)}>
+                  <uui-icon name="icon-arrow-down"></uui-icon>
+                </uui-button>
+              </div>
+            `
+          : nothing}
         ${canRemove
           ? html`
               <uui-button
@@ -505,6 +546,21 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
 
     .collection-name {
       font-weight: 500;
+    }
+
+    .collection-link {
+      color: var(--uui-color-interactive);
+      text-decoration: none;
+    }
+
+    .collection-link:hover {
+      text-decoration: underline;
+    }
+
+    .collection-link:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: 2px;
+      border-radius: var(--uui-border-radius);
     }
 
     .product-count {

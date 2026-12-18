@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Dangos y blwch caniatâd marchnata e-bost wrth dalu.",
     "showMarketingOptInLabel": "Dangos Blwch Caniatâd Marchnata",
     "showOrderNotesDescription": "Caniatáu i siopwyr ychwanegu nodyn at eu harcheb (wedi'i argraffu ar slipiau pacio, e-byst a data 3PL).",
-    "showOrderNotesLabel": "Galluogi Nodiadau Archeb"
+    "showOrderNotesLabel": "Galluogi Nodiadau Archeb",
+    "checkoutAdvancedHeadline": "Ailgyfeiriadau a Sgriptiau Uwch",
+    "checkoutBrandingHeadline": "Brandio ac Ymddangosiad",
+    "checkoutConsentTermsHeadline": "Caniatâd Marchnata a Thelerau Archeb",
+    "checkoutCustomerFieldsHeadline": "Meysydd Gwestai a Chwsmeriaid",
+    "checkoutOrderNotesHeadline": "Nodiadau Archeb ac Opsiynau Rhoddion",
+    "previewPolicyPage": "Rhagolwg o'r dudalen",
+    "privacyPolicyHeadline": "Polisi Preifatrwydd",
+    "refundPolicyHeadline": "Polisi Ad-dalu",
+    "shippingPolicyHeadline": "Polisi Cludo",
+    "termsPolicyHeadline": "Telerau ac Amodau"
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

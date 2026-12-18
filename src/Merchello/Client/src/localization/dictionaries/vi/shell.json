@@ -64,7 +64,9 @@
     "searchEntityOrder": "Đơn hàng",
     "searchEntityCustomer": "Khách hàng",
     "searchEntityDiscount": "Giảm giá",
-    "searchEntityDraftOrder": "Đơn hàng nháp"
+    "searchEntityDraftOrder": "Đơn hàng nháp",
+    "searchFailedHeadline": "Tìm kiếm thất bại",
+    "searchFailedMessage": "Hiện không thể tìm kiếm trong Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Không thể tải tổng quan cửa hàng.",

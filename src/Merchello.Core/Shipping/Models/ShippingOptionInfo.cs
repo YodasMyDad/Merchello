@@ -143,6 +143,12 @@ public class ShippingOptionInfo
     public string? UnavailableReason { get; set; }
 
     /// <summary>
+    /// True when this pickup location can fulfill the basket only by using backorder capacity
+    /// (zero immediate shelf stock for one or more items).
+    /// </summary>
+    public bool HasBackorderedItems { get; set; }
+
+    /// <summary>
     /// Unified selection identifier using prefixed format:
     /// - "pickup:{warehouseId}" for Click &amp; Collect local pickup
     /// - "so:{guid}" for flat-rate ShippingOption

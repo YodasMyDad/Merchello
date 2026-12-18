@@ -205,6 +205,7 @@ export interface PaymentHostApi {
   safeRedirect(url: string, options?: { fallback?: string; allowExternal?: boolean }): void;
   getVaultSettings(): VaultSettings;
   getCustomerContext(): PaymentCustomerContext;
+  flushPendingCheckoutData?(): Promise<boolean>;
   fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
   loadScript(src: string): Promise<void>;
   handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;

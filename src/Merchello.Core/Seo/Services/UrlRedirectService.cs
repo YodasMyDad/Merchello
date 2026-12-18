@@ -35,14 +35,26 @@ public class UrlRedirectService(
 {
     private const int MaxChainHops = 20;
     private const int MaxCsvImportRows = 5_000;
+    private const int MaxCsvUploadBytes = 2 * 1024 * 1024;
     private const int MaxCsvErrorsReturned = 50;
+    private const int SqlInChunkSize = 500;
     private static readonly TimeSpan RedirectCacheTtl = TimeSpan.FromMinutes(30);
 
+    internal sealed record CachedRedirectEntry(ResolvedUrlRedirect Redirect, bool AllowVariantSuffixFallback);
+
     internal sealed class StoreRedirectLookupTable(
-        Dictionary<(string CultureKey, string SourcePath), ResolvedUrlRedirect> exactMap)
+        Dictionary<(string CultureKey, string SourcePath), CachedRedirectEntry> exactMap)
     {
-        public Dictionary<(string CultureKey, string SourcePath), ResolvedUrlRedirect> ExactMap { get; } = exactMap;
+        public Dictionary<(string CultureKey, string SourcePath), CachedRedirectEntry> ExactMap { get; } = exactMap;
     }
+
+    private sealed record ActiveRedirectSnapshot(
+        Guid Id,
+        Guid? StoreId,
+        string CultureKey,
+        string SourcePath,
+        string TargetPath,
+        int StatusCode);
 
     public async Task<ResolvedUrlRedirect?> ResolveRedirectAsync(
         ResolveUrlRedirectParameters parameters,
@@ -70,46 +82,81 @@ public class UrlRedirectService(
         // 1. Direct exact path match (requested culture -> neutral culture -> culture-agnostic)
         if (TryMatchExact(lookup.ExactMap, requestedCultureKey, normalizedPath, out var directMatch))
         {
-            return GuardAgainstSelfRedirect(normalizedPath, directMatch);
+            return GuardAgainstSelfRedirect(normalizedPath, directMatch.Redirect);
         }
 
-        // 2. Leading configured language segment (e.g. "/da/old-slug" or "/da-dk/old-slug")
+        // 2. Leading language segment (e.g. "/da/old-slug" or "/da-dk/old-slug")
         string? leadingLangPrefix = null;
         string? strippedLangCultureKey = null;
         string? strippedLangPath = null;
 
         var firstSlash = normalizedPath.IndexOf('/', 1);
-        if (firstSlash > 1 && firstSlash < normalizedPath.Length - 1 && localizationService != null)
+        if (firstSlash > 1 && firstSlash < normalizedPath.Length - 1)
         {
             var firstSegment = normalizedPath[1..firstSlash];
-            var languagesOverview = await localizationService.GetConfiguredLanguagesAsync(cancellationToken);
-            var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
-                string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
+            string? matchedCultureKey = null;
 
-            if (matchedLang != null)
+            if (localizationService != null)
+            {
+                var languagesOverview = await localizationService.GetConfiguredLanguagesAsync(cancellationToken);
+                var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
+                    string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
+                if (matchedLang != null)
+                {
+                    matchedCultureKey = matchedLang.IsoCode.ToLowerInvariant();
+                }
+            }
+
+            if (matchedCultureKey == null)
+            {
+                // Fallback to culture keys actually present in this store's redirect table
+                matchedCultureKey = lookup.ExactMap.Keys
+                    .Select(k => k.CultureKey)
+                    .Where(ck => !string.IsNullOrEmpty(ck) &&
+                                 (string.Equals(ck, firstSegment, StringComparison.Ordinal) ||
+                                  ck.StartsWith(firstSegment + "-", StringComparison.Ordinal)))
+                    .OrderBy(ck => string.Equals(ck, firstSegment, StringComparison.Ordinal) ? 0 : 1)
+                    .ThenBy(ck => ck, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
+
+            if (!string.IsNullOrEmpty(matchedCultureKey))
             {
                 leadingLangPrefix = "/" + firstSegment;
-                strippedLangCultureKey = matchedLang.IsoCode.ToLowerInvariant();
+                strippedLangCultureKey = matchedCultureKey;
                 strippedLangPath = normalizedPath[firstSlash..];
 
+                // 2a. Check language-prefixed culture-scoped redirect first (e.g. SourcePath="/da/old-slug", Culture="da-DK")
+                if (TryMatchExact(lookup.ExactMap, strippedLangCultureKey, normalizedPath, out var prefixedLocalizedMatch))
+                {
+                    return GuardAgainstSelfRedirect(normalizedPath, prefixedLocalizedMatch.Redirect);
+                }
+
+                // 2b. Check stripped path with inferred culture and re-apply language prefix if needed
                 if (TryMatchExact(lookup.ExactMap, strippedLangCultureKey, strippedLangPath, out var localizedMatch))
                 {
-                    var target = ApplyLanguagePrefixIfMissing(localizedMatch.TargetPath, leadingLangPrefix);
+                    var target = ApplyLanguagePrefixIfMissing(localizedMatch.Redirect.TargetPath, leadingLangPrefix);
                     return GuardAgainstSelfRedirect(normalizedPath, new ResolvedUrlRedirect
                     {
                         TargetPath = target,
-                        StatusCode = localizedMatch.StatusCode,
-                        ProductRootId = localizedMatch.ProductRootId
+                        StatusCode = localizedMatch.Redirect.StatusCode,
+                        ProductRootId = localizedMatch.Redirect.ProductRootId
                     });
                 }
             }
         }
 
-        // 3. Variant suffix fallback: "/old-product/red" -> "/new-product/red" when "/old-product" is a product redirect
+        // 3. Variant suffix fallback: "/old-product/red" -> "/new-product/red" when "/old-product" is a product-root redirect
         if (TryMatchProductParentWithVariantSuffix(lookup.ExactMap, requestedCultureKey, normalizedPath, out var variantMatch))
         {
             return GuardAgainstSelfRedirect(normalizedPath, variantMatch);
+        }
+
+        if (!string.IsNullOrEmpty(strippedLangCultureKey) &&
+            TryMatchProductParentWithVariantSuffix(lookup.ExactMap, strippedLangCultureKey, normalizedPath, out var prefixedVariantMatch))
+        {
+            return GuardAgainstSelfRedirect(normalizedPath, prefixedVariantMatch);
         }
 
         if (!string.IsNullOrEmpty(leadingLangPrefix) &&
@@ -399,6 +446,12 @@ public class UrlRedirectService(
     {
         var result = new CrudResult<UrlRedirectDto>();
 
+        if (!TryValidateWritableStoreScope(out _, out _, out var scopeError))
+        {
+            result.AddErrorMessage(scopeError!);
+            return result;
+        }
+
         if (parameters.Id == Guid.Empty)
         {
             result.AddErrorMessage("Redirect ID is required.");
@@ -557,6 +610,13 @@ public class UrlRedirectService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<bool>();
+
+        if (!TryValidateWritableStoreScope(out _, out _, out var scopeError))
+        {
+            result.AddErrorMessage(scopeError!);
+            return result;
+        }
+
         if (id == Guid.Empty)
         {
             result.AddErrorMessage("Redirect ID is required.");
@@ -577,18 +637,13 @@ public class UrlRedirectService(
                     return false;
                 }
 
-                // Clear any ProductUrlHistory FK references explicitly (NoAction FK on SQL Server)
+                // Clear or repoint any ProductUrlHistory FK references explicitly (NoAction FK on SQL Server)
                 var linkedHistory = await db.ProductUrlHistories
                     .Where(h => h.UrlRedirectId == id)
                     .ToListAsync(cancellationToken);
-                foreach (var entry in linkedHistory)
+                if (linkedHistory.Count > 0)
                 {
-                    entry.UrlRedirectId = null;
-                    if (entry.Resolution == ProductUrlChangeResolution.RedirectActive)
-                    {
-                        entry.Resolution = ProductUrlChangeResolution.Dismissed;
-                        entry.ResolvedAtUtc = DateTime.UtcNow;
-                    }
+                    await UnlinkHistoryFromDeletedRedirectAsync(db, id, linkedHistory, DateTime.UtcNow, cancellationToken);
                 }
 
                 db.UrlRedirects.Remove(existing);
@@ -624,8 +679,13 @@ public class UrlRedirectService(
             return result;
         }
 
-        var summary = new UrlRedirectCsvImportResultDto();
-        var parsedRows = await ParseCsvRowsAsync(parameters.CsvStream, cancellationToken);
+        var (parsedRows, parseError) = await ParseCsvRowsAsync(parameters.CsvStream, cancellationToken);
+        if (parseError != null)
+        {
+            result.AddErrorMessage(parseError);
+            return result;
+        }
+
         if (parsedRows.Count == 0)
         {
             result.AddErrorMessage("The CSV file contains no redirect rows.");
@@ -638,97 +698,165 @@ public class UrlRedirectService(
             return result;
         }
 
+        var summary = new UrlRedirectCsvImportResultDto();
         var mutated = false;
-        using (var scope = efCoreScopeProvider.CreateScope())
+        try
         {
-            await scope.ExecuteWriteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var lineNum = 1;
-                foreach (var row in parsedRows)
+                await scope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    lineNum++;
-                    cancellationToken.ThrowIfCancellationRequested();
+                    // Load the store slot's existing redirects once so validation, chain flattening,
+                    // and loop checks run in memory with a single database flush.
+                    var existingRows = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+                        .ToListAsync(cancellationToken);
 
-                    if (!UrlRedirectPathHelper.TryNormalizeSourcePath(row.SourcePath, out var sourcePath, out var sourceError))
+                    var byKey = new Dictionary<(string CultureKey, string SourcePath), UrlRedirect>();
+                    foreach (var row in existingRows.OrderBy(r => r.StoreId.HasValue ? 1 : 0))
                     {
-                        RecordImportError(summary, lineNum, sourceError!);
-                        continue;
+                        byKey[(row.CultureKey, row.SourcePath)] = row;
                     }
 
-                    if (!UrlRedirectPathHelper.TryNormalizeTargetPath(row.TargetPath, out var targetPath, out var targetError))
+                    var removedRedirectIds = new HashSet<Guid>();
+                    var nowUtc = DateTime.UtcNow;
+
+                    foreach (var row in parsedRows)
                     {
-                        RecordImportError(summary, lineNum, targetError!);
-                        continue;
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        if (!UrlRedirectPathHelper.TryNormalizeSourcePath(row.SourcePath, out var sourcePath, out var sourceError))
+                        {
+                            RecordImportError(summary, row.LineNumber, sourceError!);
+                            continue;
+                        }
+
+                        if (!UrlRedirectPathHelper.TryNormalizeTargetPath(row.TargetPath, out var targetPath, out var targetError))
+                        {
+                            RecordImportError(summary, row.LineNumber, targetError!);
+                            continue;
+                        }
+
+                        if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
+                        {
+                            RecordImportError(summary, row.LineNumber, $"Source and target cannot be identical ('{sourcePath}').");
+                            continue;
+                        }
+
+                        var statusCode = row.StatusCode ?? 301;
+                        if (!UrlRedirectPathHelper.IsValidStatusCode(statusCode))
+                        {
+                            RecordImportError(summary, row.LineNumber, $"Unsupported status code '{statusCode}'. Use 301 or 302.");
+                            continue;
+                        }
+
+                        var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(row.Culture);
+                        var key = (cultureKey, sourcePath);
+                        byKey.TryGetValue(key, out var existing);
+
+                        if (existing != null && !parameters.OverwriteExisting)
+                        {
+                            summary.SkippedCount++;
+                            continue;
+                        }
+
+                        var ruleMap = BuildRuleTargetMap(byKey.Values, existing?.Id);
+                        var (finalTarget, loopError) = ResolveTerminalTargetFromMap(
+                            ruleMap,
+                            cultureKey,
+                            sourcePath,
+                            targetPath);
+                        if (loopError != null)
+                        {
+                            RecordImportError(summary, row.LineNumber, loopError);
+                            continue;
+                        }
+
+                        UrlRedirect activeEntity;
+                        if (existing != null)
+                        {
+                            existing.TargetPath = finalTarget;
+                            existing.StatusCode = statusCode;
+                            existing.Culture = culture;
+                            existing.CultureKey = cultureKey;
+                            existing.DateUpdatedUtc = nowUtc;
+                            activeEntity = existing;
+                            summary.UpdatedCount++;
+                            mutated = true;
+                        }
+                        else
+                        {
+                            activeEntity = redirectFactory.Create(
+                                storeId: stampStoreId,
+                                sourcePath: sourcePath,
+                                targetPath: finalTarget,
+                                statusCode: statusCode,
+                                culture: culture,
+                                productRootId: null,
+                                isFromHistory: false,
+                                createdBy: parameters.ActorName);
+                            db.UrlRedirects.Add(activeEntity);
+                            byKey[key] = activeEntity;
+                            summary.CreatedCount++;
+                            mutated = true;
+                        }
+
+                        // Flatten upstream redirects in memory across same & non-shadowed descendant cultures
+                        var postWriteRuleMap = BuildRuleTargetMap(byKey.Values, excludeId: null);
+                        var upstreamCandidates = byKey.Values
+                            .Where(r => r.Id != activeEntity.Id &&
+                                        r.TargetPath == sourcePath &&
+                                        CultureFallsBackTo(r.CultureKey, cultureKey) &&
+                                        !HasMoreSpecificOverrideForPath(postWriteRuleMap, r.CultureKey, cultureKey, sourcePath))
+                            .ToList();
+
+                        foreach (var upstream in upstreamCandidates)
+                        {
+                            if (string.Equals(upstream.SourcePath, finalTarget, StringComparison.Ordinal))
+                            {
+                                byKey.Remove((upstream.CultureKey, upstream.SourcePath));
+                                db.UrlRedirects.Remove(upstream);
+                                removedRedirectIds.Add(upstream.Id);
+                            }
+                            else
+                            {
+                                upstream.TargetPath = finalTarget;
+                                upstream.DateUpdatedUtc = nowUtc;
+                            }
+                        }
                     }
 
-                    if (string.Equals(sourcePath, targetPath, StringComparison.Ordinal))
+                    if (removedRedirectIds.Count > 0)
                     {
-                        RecordImportError(summary, lineNum, $"Source and target cannot be identical ('{sourcePath}').");
-                        continue;
+                        var removedList = removedRedirectIds.ToList();
+                        var linkedHistories = await db.ProductUrlHistories
+                            .Where(h => h.UrlRedirectId.HasValue && removedList.Contains(h.UrlRedirectId.Value))
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var removedId in removedRedirectIds)
+                        {
+                            var matching = linkedHistories.Where(h => h.UrlRedirectId == removedId).ToList();
+                            if (matching.Count > 0)
+                            {
+                                await UnlinkHistoryFromDeletedRedirectAsync(db, removedId, matching, nowUtc, cancellationToken);
+                            }
+                        }
                     }
 
-                    var statusCode = row.StatusCode ?? 301;
-                    if (!UrlRedirectPathHelper.IsValidStatusCode(statusCode))
+                    if (mutated)
                     {
-                        RecordImportError(summary, lineNum, $"Unsupported status code '{statusCode}'. Use 301 or 302.");
-                        continue;
-                    }
-
-                    var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(row.Culture);
-
-                    var existing = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-                        .FirstOrDefaultAsync(r => r.CultureKey == cultureKey && r.SourcePath == sourcePath, cancellationToken);
-
-                    if (existing != null && !parameters.OverwriteExisting)
-                    {
-                        summary.SkippedCount++;
-                        continue;
-                    }
-
-                    var (finalTarget, loopError) = await ResolveTerminalTargetAsync(
-                        db, stampStoreId, isDefaultStore, cultureKey, sourcePath, targetPath, existing?.Id, cancellationToken);
-                    if (loopError != null)
-                    {
-                        RecordImportError(summary, lineNum, loopError);
-                        continue;
-                    }
-
-                    if (existing != null)
-                    {
-                        existing.TargetPath = finalTarget;
-                        existing.StatusCode = statusCode;
-                        existing.Culture = culture;
-                        existing.CultureKey = cultureKey;
-                        existing.DateUpdatedUtc = DateTime.UtcNow;
-                        await FlattenUpstreamRedirectsAsync(
-                            db, stampStoreId, isDefaultStore, cultureKey, sourcePath, finalTarget, existing.Id, cancellationToken);
                         await db.SaveChangesAsync(cancellationToken);
-                        summary.UpdatedCount++;
-                        mutated = true;
                     }
-                    else
-                    {
-                        var entity = redirectFactory.Create(
-                            storeId: stampStoreId,
-                            sourcePath: sourcePath,
-                            targetPath: finalTarget,
-                            statusCode: statusCode,
-                            culture: culture,
-                            productRootId: null,
-                            isFromHistory: false,
-                            createdBy: parameters.ActorName);
-                        db.UrlRedirects.Add(entity);
-                        await FlattenUpstreamRedirectsAsync(
-                            db, stampStoreId, isDefaultStore, cultureKey, sourcePath, finalTarget, entity.Id, cancellationToken);
-                        await db.SaveChangesAsync(cancellationToken);
-                        summary.CreatedCount++;
-                        mutated = true;
-                    }
-                }
 
-                return true;
-            });
-            scope.Complete();
+                    return true;
+                });
+                scope.Complete();
+            }
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Unique constraint conflict importing URL redirects CSV.");
+            result.AddErrorMessage("Could not import CSV due to a concurrent duplicate redirect conflict. Please retry.");
+            return result;
         }
 
         if (mutated)
@@ -777,7 +905,10 @@ public class UrlRedirectService(
                 if (!string.IsNullOrWhiteSpace(parameters.Search))
                 {
                     var term = parameters.Search.Trim().ToLowerInvariant();
-                    query = query.Where(r => r.SourcePath.Contains(term) || r.TargetPath.Contains(term));
+                    query = query.Where(r =>
+                        r.SourcePath.Contains(term) ||
+                        r.TargetPath.Contains(term) ||
+                        (r.ProductRoot != null && r.ProductRoot.RootName != null && r.ProductRoot.RootName.ToLower().Contains(term)));
                 }
 
                 return await query
@@ -835,7 +966,8 @@ public class UrlRedirectService(
             {
                 IQueryable<ProductUrlHistory> query = db.ProductUrlHistories.AsNoTracking();
 
-                if (allowedProductRootIds != null)
+                var filterAllowedInMemory = allowedProductRootIds != null && allowedProductRootIds.Count > SqlInChunkSize;
+                if (allowedProductRootIds != null && !filterAllowedInMemory)
                 {
                     var allowedList = allowedProductRootIds.ToList();
                     query = query.Where(h => allowedList.Contains(h.ProductRootId));
@@ -844,11 +976,6 @@ public class UrlRedirectService(
                 if (parameters.ProductRootId.HasValue && parameters.ProductRootId.Value != Guid.Empty)
                 {
                     query = query.Where(h => h.ProductRootId == parameters.ProductRootId.Value);
-                }
-
-                if (parameters.HistoryResolution.HasValue)
-                {
-                    query = query.Where(h => h.Resolution == parameters.HistoryResolution.Value);
                 }
 
                 if (!string.IsNullOrWhiteSpace(parameters.Search))
@@ -860,24 +987,46 @@ public class UrlRedirectService(
                         (h.ProductRoot != null && h.ProductRoot.RootName != null && h.ProductRoot.RootName.ToLower().Contains(term)));
                 }
 
-                return await query
+                var rawRows = await query
                     .OrderByDescending(h => h.DateChangedUtc)
-                    .Select(h => new ProductUrlHistoryItemDto
+                    .Select(h => new
                     {
-                        Id = h.Id,
-                        ProductRootId = h.ProductRootId,
+                        Entry = h,
                         ProductName = h.ProductRoot != null ? h.ProductRoot.RootName : null,
-                        Culture = h.Culture,
-                        PreviousPath = h.PreviousPath,
-                        NewPath = h.NewPath,
-                        ChangeKind = h.ChangeKind,
-                        Resolution = h.Resolution,
-                        ChangedBy = h.ChangedBy,
-                        DateChangedUtc = h.DateChangedUtc,
-                        ResolvedAtUtc = h.ResolvedAtUtc,
-                        ResolvedBy = h.ResolvedBy
+                        CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null
                     })
                     .ToListAsync(cancellationToken);
+
+                if (filterAllowedInMemory)
+                {
+                    rawRows = rawRows.Where(r => allowedProductRootIds!.Contains(r.Entry.ProductRootId)).ToList();
+                }
+
+                var activeRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                    db,
+                    rawRows.Select(r => r.Entry.PreviousPath),
+                    cancellationToken);
+
+                var resultRows = new List<ProductUrlHistoryItemDto>(rawRows.Count);
+                foreach (var r in rawRows)
+                {
+                    var (effectiveResolution, activeRedirect) = ResolveEffectiveHistoryState(r.Entry, activeRedirects);
+                    if (parameters.HistoryResolution.HasValue && effectiveResolution != parameters.HistoryResolution.Value)
+                    {
+                        continue;
+                    }
+
+                    resultRows.Add(MapHistoryToDto(
+                        r.Entry,
+                        r.ProductName,
+                        r.CurrentRootUrl,
+                        effectiveResolution,
+                        activeRedirect?.Id,
+                        activeRedirect?.StatusCode,
+                        activeRedirect?.TargetPath));
+                }
+
+                return resultRows;
             }) ?? [];
             scope.Complete();
         }
@@ -964,7 +1113,7 @@ public class UrlRedirectService(
 
                 if (existingRecent != null)
                 {
-                    return MapHistoryToDto(existingRecent, productInfo.RootName, productInfo.RootUrl, null, null);
+                    return MapHistoryToDto(existingRecent, productInfo.RootName, productInfo.RootUrl, existingRecent.Resolution, null, null, null);
                 }
 
                 var entry = historyFactory.Create(
@@ -979,7 +1128,7 @@ public class UrlRedirectService(
                 db.ProductUrlHistories.Add(entry);
                 await db.SaveChangesAsync(cancellationToken);
 
-                return MapHistoryToDto(entry, productInfo.RootName, productInfo.RootUrl, null, null);
+                return MapHistoryToDto(entry, productInfo.RootName, productInfo.RootUrl, entry.Resolution, null, null, null);
             });
 
             if (recorded != null)
@@ -1014,41 +1163,43 @@ public class UrlRedirectService(
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.ProductUrlHistories
+            var rawRows = await db.ProductUrlHistories
                 .AsNoTracking()
-                .Where(h => h.ProductRootId == parameters.ProductRootId);
-
-            if (parameters.Resolution.HasValue)
-            {
-                query = query.Where(h => h.Resolution == parameters.Resolution.Value);
-            }
-
-            var rawRows = await query
+                .Where(h => h.ProductRootId == parameters.ProductRootId)
                 .OrderByDescending(h => h.DateChangedUtc)
                 .Select(h => new
                 {
                     Entry = h,
                     ProductName = h.ProductRoot != null ? h.ProductRoot.RootName : null,
-                    CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null,
-                    RedirectStoreId = h.UrlRedirect != null ? h.UrlRedirect.StoreId : null,
-                    RedirectStatusCode = h.UrlRedirect != null ? (int?)h.UrlRedirect.StatusCode : null,
-                    RedirectTargetPath = h.UrlRedirect != null ? h.UrlRedirect.TargetPath : null
+                    CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null
                 })
                 .ToListAsync(cancellationToken);
 
-            var filter = storeContext?.GetScopeFilter();
-            return rawRows
-                .Select(r =>
+            var activeRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                db,
+                rawRows.Select(r => r.Entry.PreviousPath),
+                cancellationToken);
+
+            var resultList = new List<ProductUrlHistoryItemDto>(rawRows.Count);
+            foreach (var r in rawRows)
+            {
+                var (effectiveResolution, activeRedirect) = ResolveEffectiveHistoryState(r.Entry, activeRedirects);
+                if (parameters.Resolution.HasValue && effectiveResolution != parameters.Resolution.Value)
                 {
-                    var redirectVisible = r.Entry.UrlRedirectId.HasValue && r.RedirectStoreId.MatchesStoreScope(filter);
-                    return MapHistoryToDto(
-                        r.Entry,
-                        r.ProductName,
-                        r.CurrentRootUrl,
-                        redirectVisible ? r.RedirectStatusCode : null,
-                        redirectVisible ? r.RedirectTargetPath : null);
-                })
-                .ToList();
+                    continue;
+                }
+
+                resultList.Add(MapHistoryToDto(
+                    r.Entry,
+                    r.ProductName,
+                    r.CurrentRootUrl,
+                    effectiveResolution,
+                    activeRedirect?.Id,
+                    activeRedirect?.StatusCode,
+                    activeRedirect?.TargetPath));
+            }
+
+            return resultList;
         });
         scope.Complete();
 
@@ -1073,7 +1224,8 @@ public class UrlRedirectService(
         {
             IQueryable<ProductUrlHistory> query = db.ProductUrlHistories.AsNoTracking();
 
-            if (allowedProductRootIds != null)
+            var filterAllowedInMemory = allowedProductRootIds != null && allowedProductRootIds.Count > SqlInChunkSize;
+            if (allowedProductRootIds != null && !filterAllowedInMemory)
             {
                 var allowedList = allowedProductRootIds.ToList();
                 query = query.Where(h => allowedList.Contains(h.ProductRootId));
@@ -1082,11 +1234,6 @@ public class UrlRedirectService(
             if (parameters.ProductRootId.HasValue && parameters.ProductRootId.Value != Guid.Empty)
             {
                 query = query.Where(h => h.ProductRootId == parameters.ProductRootId.Value);
-            }
-
-            if (parameters.Resolution.HasValue)
-            {
-                query = query.Where(h => h.Resolution == parameters.Resolution.Value);
             }
 
             if (!string.IsNullOrWhiteSpace(parameters.Search))
@@ -1098,37 +1245,122 @@ public class UrlRedirectService(
                     (h.ProductRoot != null && h.ProductRoot.RootName != null && h.ProductRoot.RootName.ToLower().Contains(term)));
             }
 
-            var totalCount = await query.CountAsync(cancellationToken);
-            var rawRows = await query
+            if (!parameters.Resolution.HasValue && !filterAllowedInMemory)
+            {
+                var totalCount = await query.CountAsync(cancellationToken);
+                var rawRows = await query
+                    .OrderByDescending(h => h.DateChangedUtc)
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .Select(h => new
+                    {
+                        Entry = h,
+                        ProductName = h.ProductRoot != null ? h.ProductRoot.RootName : null,
+                        CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null
+                    })
+                    .ToListAsync(cancellationToken);
+
+                var activeRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                    db,
+                    rawRows.Select(r => r.Entry.PreviousPath),
+                    cancellationToken);
+
+                var dtos = rawRows
+                    .Select(r =>
+                    {
+                        var (effectiveResolution, activeRedirect) = ResolveEffectiveHistoryState(r.Entry, activeRedirects);
+                        return MapHistoryToDto(
+                            r.Entry,
+                            r.ProductName,
+                            r.CurrentRootUrl,
+                            effectiveResolution,
+                            activeRedirect?.Id,
+                            activeRedirect?.StatusCode,
+                            activeRedirect?.TargetPath);
+                    })
+                    .ToList();
+
+                return new ProductUrlHistoryPageDto(dtos, totalCount, page, pageSize);
+            }
+
+            // When filtering by Resolution (or large store allow-list), resolve per-store effective state against
+            // active store redirects so another store's activation never hides Pending flags or fakes RedirectActive.
+            var candidates = await query
                 .OrderByDescending(h => h.DateChangedUtc)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
+                .Select(h => new
+                {
+                    h.Id,
+                    h.ProductRootId,
+                    h.Resolution,
+                    h.Culture,
+                    h.PreviousPath
+                })
+                .ToListAsync(cancellationToken);
+
+            if (filterAllowedInMemory)
+            {
+                candidates = candidates.Where(c => allowedProductRootIds!.Contains(c.ProductRootId)).ToList();
+            }
+
+            var allActiveRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                db,
+                candidates.Select(c => c.PreviousPath),
+                cancellationToken);
+
+            var matchingIds = new List<Guid>(candidates.Count);
+            foreach (var c in candidates)
+            {
+                if (parameters.Resolution.HasValue)
+                {
+                    var (effectiveRes, _) = ResolveEffectiveHistoryState(c.Resolution, c.Culture, c.PreviousPath, allActiveRedirects);
+                    if (effectiveRes != parameters.Resolution.Value)
+                    {
+                        continue;
+                    }
+                }
+
+                matchingIds.Add(c.Id);
+            }
+
+            var filteredTotal = matchingIds.Count;
+            var pageIds = matchingIds.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+            if (pageIds.Count == 0)
+            {
+                return new ProductUrlHistoryPageDto([], filteredTotal, page, pageSize);
+            }
+
+            var pageRows = await db.ProductUrlHistories
+                .AsNoTracking()
+                .Where(h => pageIds.Contains(h.Id))
                 .Select(h => new
                 {
                     Entry = h,
                     ProductName = h.ProductRoot != null ? h.ProductRoot.RootName : null,
-                    CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null,
-                    RedirectStoreId = h.UrlRedirect != null ? h.UrlRedirect.StoreId : null,
-                    RedirectStatusCode = h.UrlRedirect != null ? (int?)h.UrlRedirect.StatusCode : null,
-                    RedirectTargetPath = h.UrlRedirect != null ? h.UrlRedirect.TargetPath : null
+                    CurrentRootUrl = h.ProductRoot != null ? h.ProductRoot.RootUrl : null
                 })
                 .ToListAsync(cancellationToken);
 
-            var filter = storeContext?.GetScopeFilter();
-            var dtos = rawRows
+            var pageOrder = pageIds
+                .Select((id, index) => (id, index))
+                .ToDictionary(x => x.id, x => x.index);
+
+            var orderedDtos = pageRows
+                .OrderBy(r => pageOrder[r.Entry.Id])
                 .Select(r =>
                 {
-                    var redirectVisible = r.Entry.UrlRedirectId.HasValue && r.RedirectStoreId.MatchesStoreScope(filter);
+                    var (effectiveResolution, activeRedirect) = ResolveEffectiveHistoryState(r.Entry, allActiveRedirects);
                     return MapHistoryToDto(
                         r.Entry,
                         r.ProductName,
                         r.CurrentRootUrl,
-                        redirectVisible ? r.RedirectStatusCode : null,
-                        redirectVisible ? r.RedirectTargetPath : null);
+                        effectiveResolution,
+                        activeRedirect?.Id,
+                        activeRedirect?.StatusCode,
+                        activeRedirect?.TargetPath);
                 })
                 .ToList();
 
-            return new ProductUrlHistoryPageDto(dtos, totalCount, page, pageSize);
+            return new ProductUrlHistoryPageDto(orderedDtos, filteredTotal, page, pageSize);
         });
         scope.Complete();
 
@@ -1147,12 +1379,52 @@ public class UrlRedirectService(
 
         using var scope = efCoreScopeProvider.CreateScope();
         var counts = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductUrlHistories
-                .AsNoTracking()
-                .Where(h => idList.Contains(h.ProductRootId) && h.Resolution == ProductUrlChangeResolution.Pending)
-                .GroupBy(h => h.ProductRootId)
-                .Select(g => new { ProductRootId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.ProductRootId, x => x.Count, cancellationToken));
+        {
+            var entries = new List<(Guid ProductRootId, ProductUrlChangeResolution Resolution, string? Culture, string PreviousPath)>();
+            foreach (var chunk in idList.Chunk(SqlInChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var chunkRows = await db.ProductUrlHistories
+                    .AsNoTracking()
+                    .Where(h => chunkIds.Contains(h.ProductRootId) &&
+                                (h.Resolution == ProductUrlChangeResolution.Pending ||
+                                 h.Resolution == ProductUrlChangeResolution.RedirectActive))
+                    .Select(h => new { h.ProductRootId, h.Resolution, h.Culture, h.PreviousPath })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var r in chunkRows)
+                {
+                    entries.Add((r.ProductRootId, r.Resolution, r.Culture, r.PreviousPath));
+                }
+            }
+
+            if (entries.Count == 0)
+            {
+                return new Dictionary<Guid, int>();
+            }
+
+            var activeRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                db,
+                entries.Select(e => e.PreviousPath),
+                cancellationToken);
+
+            var resultCounts = new Dictionary<Guid, int>();
+            foreach (var entry in entries)
+            {
+                var (effectiveResolution, _) = ResolveEffectiveHistoryState(
+                    entry.Resolution,
+                    entry.Culture,
+                    entry.PreviousPath,
+                    activeRedirects);
+
+                if (effectiveResolution == ProductUrlChangeResolution.Pending)
+                {
+                    resultCounts[entry.ProductRootId] = resultCounts.GetValueOrDefault(entry.ProductRootId) + 1;
+                }
+            }
+
+            return resultCounts;
+        });
         scope.Complete();
 
         return counts ?? [];
@@ -1163,6 +1435,12 @@ public class UrlRedirectService(
         CancellationToken cancellationToken = default)
     {
         var result = new CrudResult<int>();
+
+        if (!TryValidateWritableStoreScope(out _, out _, out var scopeError))
+        {
+            result.AddErrorMessage(scopeError!);
+            return result;
+        }
 
         if (!parameters.HistoryId.HasValue && !parameters.ProductRootId.HasValue)
         {
@@ -1201,9 +1479,15 @@ public class UrlRedirectService(
                 {
                     entries = await db.ProductUrlHistories
                         .Where(h => h.ProductRootId == parameters.ProductRootId!.Value &&
-                                    h.Resolution == ProductUrlChangeResolution.Pending)
+                                    (h.Resolution == ProductUrlChangeResolution.Pending ||
+                                     h.Resolution == ProductUrlChangeResolution.RedirectActive))
                         .ToListAsync(cancellationToken);
                 }
+
+                var activeRedirects = await LoadStoreActiveRedirectsByKeyAsync(
+                    db,
+                    entries.Select(e => e.PreviousPath),
+                    cancellationToken);
 
                 var nowUtc = DateTime.UtcNow;
                 var actor = string.IsNullOrWhiteSpace(parameters.ResolvedBy)
@@ -1212,7 +1496,8 @@ public class UrlRedirectService(
 
                 foreach (var entry in entries)
                 {
-                    if (entry.Resolution == ProductUrlChangeResolution.Pending)
+                    var (effectiveResolution, _) = ResolveEffectiveHistoryState(entry, activeRedirects);
+                    if (effectiveResolution == ProductUrlChangeResolution.Pending)
                     {
                         entry.Resolution = ProductUrlChangeResolution.Dismissed;
                         entry.ResolvedAtUtc = nowUtc;
@@ -1365,7 +1650,13 @@ public class UrlRedirectService(
                         ? null
                         : (parameters.ActorName.Trim().Length > 255 ? parameters.ActorName.Trim()[..255] : parameters.ActorName.Trim());
 
-                    history.UrlRedirectId = redirectEntity.Id;
+                    // Do not overwrite another store's UrlRedirectId link if already populated;
+                    // read-side resolution matches each store's own UrlRedirect by (CultureKey, PreviousPath).
+                    if (!history.UrlRedirectId.HasValue || existing != null && history.UrlRedirectId == existing.Id)
+                    {
+                        history.UrlRedirectId = redirectEntity.Id;
+                    }
+
                     history.Resolution = ProductUrlChangeResolution.RedirectActive;
                     history.ResolvedAtUtc = nowUtc;
                     history.ResolvedBy = actor;
@@ -1424,7 +1715,7 @@ public class UrlRedirectService(
             async ct =>
             {
                 using var scope = efCoreScopeProvider.CreateScope();
-                var rows = await scope.ExecuteWithContextAsync(async db =>
+                var (rows, variantHistoryRedirectIds) = await scope.ExecuteWithContextAsync(async db =>
                 {
                     IQueryable<UrlRedirect> query = db.UrlRedirects.AsNoTracking();
                     if (isDefaultStore)
@@ -1438,9 +1729,10 @@ public class UrlRedirectService(
                         query = query.Where(r => r.StoreId == effectiveStoreId);
                     }
 
-                    return await query
+                    var redirectRows = await query
                         .Select(r => new
                         {
+                            r.Id,
                             r.StoreId,
                             r.CultureKey,
                             r.SourcePath,
@@ -1449,19 +1741,39 @@ public class UrlRedirectService(
                             r.ProductRootId
                         })
                         .ToListAsync(ct);
-                }) ?? [];
+
+                    var variantRedirectPaths = await db.ProductUrlHistories
+                        .AsNoTracking()
+                        .Where(h => h.ChangeKind == ProductUrlChangeKind.VariantUrl &&
+                                    h.Resolution == ProductUrlChangeResolution.RedirectActive)
+                        .Select(h => new { h.Culture, h.PreviousPath })
+                        .ToListAsync(ct);
+
+                    var variantKeys = new HashSet<(string CultureKey, string SourcePath)>();
+                    foreach (var vh in variantRedirectPaths)
+                    {
+                        var (_, ck) = UrlRedirectPathHelper.NormalizeCulture(vh.Culture);
+                        variantKeys.Add((ck, vh.PreviousPath));
+                    }
+
+                    return (redirectRows, variantKeys);
+                });
                 scope.Complete();
 
-                var map = new Dictionary<(string CultureKey, string SourcePath), ResolvedUrlRedirect>();
+                var map = new Dictionary<(string CultureKey, string SourcePath), CachedRedirectEntry>();
                 // Load legacy null-StoreId rows first so explicit store-specific rows take precedence
-                foreach (var row in rows.OrderBy(r => r.StoreId.HasValue ? 1 : 0))
+                foreach (var row in (rows ?? []).OrderBy(r => r.StoreId.HasValue ? 1 : 0))
                 {
-                    map[(row.CultureKey, row.SourcePath)] = new ResolvedUrlRedirect
+                    var resolved = new ResolvedUrlRedirect
                     {
                         TargetPath = row.TargetPath,
                         StatusCode = row.StatusCode,
                         ProductRootId = row.ProductRootId
                     };
+                    var isVariantLevel = variantHistoryRedirectIds != null &&
+                                         variantHistoryRedirectIds.Contains((row.CultureKey, row.SourcePath));
+                    var allowVariantSuffix = row.ProductRootId.HasValue && !isVariantLevel;
+                    map[(row.CultureKey, row.SourcePath)] = new CachedRedirectEntry(resolved, allowVariantSuffix);
                 }
 
                 return new StoreRedirectLookupTable(map);
@@ -1474,10 +1786,10 @@ public class UrlRedirectService(
     }
 
     private static bool TryMatchExact(
-        Dictionary<(string CultureKey, string SourcePath), ResolvedUrlRedirect> map,
+        Dictionary<(string CultureKey, string SourcePath), CachedRedirectEntry> map,
         string requestedCultureKey,
         string normalizedPath,
-        out ResolvedUrlRedirect match)
+        out CachedRedirectEntry match)
     {
         if (!string.IsNullOrEmpty(requestedCultureKey))
         {
@@ -1501,7 +1813,7 @@ public class UrlRedirectService(
     }
 
     private static bool TryMatchProductParentWithVariantSuffix(
-        Dictionary<(string CultureKey, string SourcePath), ResolvedUrlRedirect> map,
+        Dictionary<(string CultureKey, string SourcePath), CachedRedirectEntry> map,
         string requestedCultureKey,
         string normalizedPath,
         out ResolvedUrlRedirect match)
@@ -1515,13 +1827,27 @@ public class UrlRedirectService(
 
         var parentPath = normalizedPath[..lastSlash];
         var variantSegment = normalizedPath[(lastSlash + 1)..];
-        if (!TryMatchExact(map, requestedCultureKey, parentPath, out var parentRedirect) ||
-            !parentRedirect.ProductRootId.HasValue)
+        if (string.IsNullOrWhiteSpace(variantSegment) ||
+            variantSegment is "." or ".." ||
+            variantSegment.Contains("..", StringComparison.Ordinal))
         {
             return false;
         }
 
+        if (!TryMatchExact(map, requestedCultureKey, parentPath, out var parentEntry) ||
+            !parentEntry.AllowVariantSuffixFallback)
+        {
+            return false;
+        }
+
+        var parentRedirect = parentEntry.Redirect;
         var targetBase = parentRedirect.TargetPath.TrimEnd('/');
+        if (string.IsNullOrEmpty(targetBase))
+        {
+            // Never append a variant suffix onto the site root "/"
+            return false;
+        }
+
         match = new ResolvedUrlRedirect
         {
             TargetPath = $"{targetBase}/{variantSegment}",
@@ -1565,7 +1891,7 @@ public class UrlRedirectService(
 
         if (storeContext.IsAllStoresScope)
         {
-            errorMessage = "Select a specific store before creating or activating a URL redirect.";
+            errorMessage = "Select a specific store before creating, editing, activating, dismissing, or deleting URL redirects.";
             return false;
         }
 
@@ -1599,22 +1925,38 @@ public class UrlRedirectService(
         Guid? excludeId,
         CancellationToken cancellationToken)
     {
+        var storeRules = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+            .AsNoTracking()
+            .Where(r => !excludeId.HasValue || r.Id != excludeId.Value)
+            .Select(r => new { r.StoreId, r.CultureKey, r.SourcePath, r.TargetPath })
+            .ToListAsync(cancellationToken);
+
+        var ruleMap = new Dictionary<(string CultureKey, string SourcePath), string>();
+        foreach (var r in storeRules.OrderBy(x => x.StoreId.HasValue ? 1 : 0))
+        {
+            ruleMap[(r.CultureKey, r.SourcePath)] = r.TargetPath;
+        }
+
+        return ResolveTerminalTargetFromMap(ruleMap, cultureKey, sourcePath, initialTargetPath);
+    }
+
+    private static (string FinalTarget, string? Error) ResolveTerminalTargetFromMap(
+        Dictionary<(string CultureKey, string SourcePath), string> ruleMap,
+        string cultureKey,
+        string sourcePath,
+        string initialTargetPath)
+    {
+        // 1. Follow downstream chain using runtime fallback precedence (culture -> neutral -> culture-agnostic)
         var current = initialTargetPath;
         var visited = new HashSet<string>(StringComparer.Ordinal) { sourcePath, current };
 
+        var resolvedDownstream = false;
         for (var hop = 0; hop < MaxChainHops; hop++)
         {
-            var next = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-                .AsNoTracking()
-                .Where(r => r.CultureKey == cultureKey &&
-                            r.SourcePath == current &&
-                            (!excludeId.HasValue || r.Id != excludeId.Value))
-                .Select(r => r.TargetPath)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (string.IsNullOrEmpty(next))
+            if (!TryLookupTargetWithFallback(ruleMap, cultureKey, current, out var next))
             {
-                return (current, null);
+                resolvedDownstream = true;
+                break;
             }
 
             if (string.Equals(next, sourcePath, StringComparison.Ordinal) || !visited.Add(next))
@@ -1625,7 +1967,150 @@ public class UrlRedirectService(
             current = next;
         }
 
-        return (string.Empty, "Redirect chain exceeds the maximum supported depth.");
+        if (!resolvedDownstream)
+        {
+            return (string.Empty, "Redirect chain exceeds the maximum supported depth.");
+        }
+
+        var finalTarget = current;
+
+        // 2. Simulate writing (cultureKey, sourcePath -> finalTarget) and verify no descendant culture
+        // that falls back to cultureKey (e.g. "da-dk" -> "da" -> "") forms a cross-culture loop.
+        var simulated = new Dictionary<(string CultureKey, string SourcePath), string>(ruleMap)
+        {
+            [(cultureKey, sourcePath)] = finalTarget
+        };
+
+        var descendantCultures = simulated.Keys
+            .Select(k => k.CultureKey)
+            .Where(ck => ck != cultureKey && CultureFallsBackTo(ck, cultureKey))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var descCulture in descendantCultures)
+        {
+            if (!TryLookupTargetWithFallback(simulated, descCulture, sourcePath, out var firstHop))
+            {
+                continue;
+            }
+
+            var descVisited = new HashSet<string>(StringComparer.Ordinal) { sourcePath, firstHop };
+            var descCurrent = firstHop;
+            var terminated = false;
+
+            for (var hop = 0; hop < MaxChainHops; hop++)
+            {
+                if (!TryLookupTargetWithFallback(simulated, descCulture, descCurrent, out var next))
+                {
+                    terminated = true;
+                    break;
+                }
+
+                if (!descVisited.Add(next))
+                {
+                    return (string.Empty, $"Redirect from '{sourcePath}' to '{initialTargetPath}' would create a redirect loop for language '{descCulture}'.");
+                }
+
+                descCurrent = next;
+            }
+
+            if (!terminated)
+            {
+                return (string.Empty, "Redirect chain exceeds the maximum supported depth.");
+            }
+        }
+
+        return (finalTarget, null);
+    }
+
+    private static bool TryLookupTargetWithFallback(
+        Dictionary<(string CultureKey, string SourcePath), string> ruleMap,
+        string cultureKey,
+        string path,
+        out string target)
+    {
+        if (!string.IsNullOrEmpty(cultureKey))
+        {
+            if (ruleMap.TryGetValue((cultureKey, path), out target!))
+            {
+                return true;
+            }
+
+            var dashIdx = cultureKey.IndexOf('-');
+            if (dashIdx > 0)
+            {
+                var neutral = cultureKey[..dashIdx];
+                if (ruleMap.TryGetValue((neutral, path), out target!))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return ruleMap.TryGetValue((string.Empty, path), out target!);
+    }
+
+    private static bool CultureFallsBackTo(string specificCultureKey, string generalCultureKey)
+    {
+        if (string.Equals(specificCultureKey, generalCultureKey, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrEmpty(generalCultureKey))
+        {
+            return true;
+        }
+
+        return specificCultureKey.StartsWith(generalCultureKey + "-", StringComparison.Ordinal);
+    }
+
+    private static bool HasMoreSpecificOverrideForPath(
+        Dictionary<(string CultureKey, string SourcePath), string> ruleMap,
+        string specificCultureKey,
+        string writtenCultureKey,
+        string path)
+    {
+        if (string.Equals(specificCultureKey, writtenCultureKey, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (ruleMap.ContainsKey((specificCultureKey, path)))
+        {
+            return true;
+        }
+
+        var dashIdx = specificCultureKey.IndexOf('-');
+        if (dashIdx > 0)
+        {
+            var neutral = specificCultureKey[..dashIdx];
+            if (!string.Equals(neutral, writtenCultureKey, StringComparison.Ordinal) &&
+                ruleMap.ContainsKey((neutral, path)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static Dictionary<(string CultureKey, string SourcePath), string> BuildRuleTargetMap(
+        IEnumerable<UrlRedirect> rules,
+        Guid? excludeId)
+    {
+        var map = new Dictionary<(string CultureKey, string SourcePath), string>();
+        foreach (var r in rules.OrderBy(x => x.StoreId.HasValue ? 1 : 0))
+        {
+            if (excludeId.HasValue && r.Id == excludeId.Value)
+            {
+                continue;
+            }
+
+            map[(r.CultureKey, r.SourcePath)] = r.TargetPath;
+        }
+
+        return map;
     }
 
     private static async Task FlattenUpstreamRedirectsAsync(
@@ -1638,34 +2123,52 @@ public class UrlRedirectService(
         Guid excludeId,
         CancellationToken cancellationToken)
     {
-        var upstream = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-            .Where(r => r.Id != excludeId &&
-                        r.CultureKey == cultureKey &&
-                        r.TargetPath == sourcePath)
+        var allCandidates = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+            .Where(r => r.Id != excludeId && r.TargetPath == sourcePath)
             .ToListAsync(cancellationToken);
+
+        var upstream = allCandidates
+            .Where(r => CultureFallsBackTo(r.CultureKey, cultureKey))
+            .ToList();
 
         if (upstream.Count == 0)
         {
             return;
         }
 
+        Dictionary<(string CultureKey, string SourcePath), string>? overridesAtSource = null;
+        if (upstream.Any(u => u.CultureKey != cultureKey))
+        {
+            var sourceRules = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+                .AsNoTracking()
+                .Where(r => r.SourcePath == sourcePath)
+                .Select(r => new { r.CultureKey, r.SourcePath, r.TargetPath })
+                .ToListAsync(cancellationToken);
+            overridesAtSource = new Dictionary<(string CultureKey, string SourcePath), string>();
+            foreach (var sr in sourceRules)
+            {
+                overridesAtSource[(sr.CultureKey, sr.SourcePath)] = sr.TargetPath;
+            }
+        }
+
         var nowUtc = DateTime.UtcNow;
         foreach (var row in upstream)
         {
+            if (overridesAtSource != null &&
+                HasMoreSpecificOverrideForPath(overridesAtSource, row.CultureKey, cultureKey, sourcePath))
+            {
+                continue;
+            }
+
             if (string.Equals(row.SourcePath, finalTarget, StringComparison.Ordinal))
             {
                 // Avoid turning an upstream redirect into a self-loop
                 var linkedHistory = await db.ProductUrlHistories
                     .Where(h => h.UrlRedirectId == row.Id)
                     .ToListAsync(cancellationToken);
-                foreach (var h in linkedHistory)
+                if (linkedHistory.Count > 0)
                 {
-                    h.UrlRedirectId = null;
-                    if (h.Resolution == ProductUrlChangeResolution.RedirectActive)
-                    {
-                        h.Resolution = ProductUrlChangeResolution.Dismissed;
-                        h.ResolvedAtUtc = nowUtc;
-                    }
+                    await UnlinkHistoryFromDeletedRedirectAsync(db, row.Id, linkedHistory, nowUtc, cancellationToken);
                 }
 
                 db.UrlRedirects.Remove(row);
@@ -1674,6 +2177,120 @@ public class UrlRedirectService(
             {
                 row.TargetPath = finalTarget;
                 row.DateUpdatedUtc = nowUtc;
+            }
+        }
+    }
+
+    private async Task<Dictionary<(string CultureKey, string SourcePath), ActiveRedirectSnapshot>> LoadStoreActiveRedirectsByKeyAsync(
+        MerchelloDbContext db,
+        IEnumerable<string> previousPaths,
+        CancellationToken cancellationToken)
+    {
+        var distinctPaths = previousPaths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (distinctPaths.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = new List<ActiveRedirectSnapshot>();
+        foreach (var chunk in distinctPaths.Chunk(SqlInChunkSize))
+        {
+            var chunkPaths = chunk.ToList();
+            var chunkRows = await db.UrlRedirects
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .Where(r => chunkPaths.Contains(r.SourcePath))
+                .Select(r => new ActiveRedirectSnapshot(
+                    r.Id,
+                    r.StoreId,
+                    r.CultureKey,
+                    r.SourcePath,
+                    r.TargetPath,
+                    r.StatusCode))
+                .ToListAsync(cancellationToken);
+            rows.AddRange(chunkRows);
+        }
+
+        var map = new Dictionary<(string CultureKey, string SourcePath), ActiveRedirectSnapshot>();
+        foreach (var row in rows.OrderBy(r => r.StoreId.HasValue ? 1 : 0))
+        {
+            map[(row.CultureKey, row.SourcePath)] = row;
+        }
+
+        return map;
+    }
+
+    private static (ProductUrlChangeResolution EffectiveResolution, ActiveRedirectSnapshot? ActiveRedirect) ResolveEffectiveHistoryState(
+        ProductUrlHistory entry,
+        Dictionary<(string CultureKey, string SourcePath), ActiveRedirectSnapshot> activeRedirects) =>
+        ResolveEffectiveHistoryState(entry.Resolution, entry.Culture, entry.PreviousPath, activeRedirects);
+
+    private static (ProductUrlChangeResolution EffectiveResolution, ActiveRedirectSnapshot? ActiveRedirect) ResolveEffectiveHistoryState(
+        ProductUrlChangeResolution storedResolution,
+        string? culture,
+        string previousPath,
+        Dictionary<(string CultureKey, string SourcePath), ActiveRedirectSnapshot> activeRedirects)
+    {
+        var (_, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(culture);
+        if (activeRedirects.TryGetValue((cultureKey, previousPath), out var matched))
+        {
+            return (ProductUrlChangeResolution.RedirectActive, matched);
+        }
+
+        // If stored as RedirectActive but the active store has NO matching redirect,
+        // another store activated it — this store still needs to review/activate or dismiss it.
+        if (storedResolution == ProductUrlChangeResolution.RedirectActive)
+        {
+            return (ProductUrlChangeResolution.Pending, null);
+        }
+
+        return (storedResolution, null);
+    }
+
+    private static async Task UnlinkHistoryFromDeletedRedirectAsync(
+        MerchelloDbContext db,
+        Guid deletingRedirectId,
+        List<ProductUrlHistory> linkedHistory,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var candidatePaths = linkedHistory
+            .Select(h => h.PreviousPath)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        var remainingRedirects = await db.UrlRedirects
+            .AsNoTracking()
+            .Where(r => r.Id != deletingRedirectId && candidatePaths.Contains(r.SourcePath))
+            .Select(r => new { r.Id, r.CultureKey, r.SourcePath })
+            .ToListAsync(cancellationToken);
+
+        var remainingByKey = new Dictionary<(string CultureKey, string SourcePath), Guid>();
+        foreach (var r in remainingRedirects)
+        {
+            remainingByKey.TryAdd((r.CultureKey, r.SourcePath), r.Id);
+        }
+
+        foreach (var entry in linkedHistory)
+        {
+            var (_, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(entry.Culture);
+            if (remainingByKey.TryGetValue((cultureKey, entry.PreviousPath), out var otherRedirectId))
+            {
+                entry.UrlRedirectId = otherRedirectId;
+                entry.Resolution = ProductUrlChangeResolution.RedirectActive;
+            }
+            else
+            {
+                entry.UrlRedirectId = null;
+                if (entry.Resolution == ProductUrlChangeResolution.RedirectActive)
+                {
+                    entry.Resolution = ProductUrlChangeResolution.Dismissed;
+                    entry.ResolvedAtUtc = nowUtc;
+                }
             }
         }
     }
@@ -1737,6 +2354,8 @@ public class UrlRedirectService(
         ProductUrlHistory entry,
         string? productName,
         string? currentRootUrl,
+        ProductUrlChangeResolution effectiveResolution,
+        Guid? activeRedirectId,
         int? activeRedirectStatusCode,
         string? activeRedirectTargetPath) =>
         new()
@@ -1751,16 +2370,16 @@ public class UrlRedirectService(
             NewPath = entry.NewPath,
             ChangeKind = entry.ChangeKind,
             ChangeKindLabel = GetChangeKindLabel(entry.ChangeKind),
-            Resolution = entry.Resolution,
-            ResolutionLabel = GetResolutionLabel(entry.Resolution),
-            ResolutionCssClass = GetResolutionCssClass(entry.Resolution),
-            UrlRedirectId = activeRedirectStatusCode.HasValue ? entry.UrlRedirectId : null,
+            Resolution = effectiveResolution,
+            ResolutionLabel = GetResolutionLabel(effectiveResolution),
+            ResolutionCssClass = GetResolutionCssClass(effectiveResolution),
+            UrlRedirectId = activeRedirectId,
             ActiveRedirectStatusCode = activeRedirectStatusCode,
             ActiveRedirectTargetPath = activeRedirectTargetPath,
             ChangedBy = entry.ChangedBy,
             DateChangedUtc = entry.DateChangedUtc,
-            ResolvedAtUtc = entry.ResolvedAtUtc,
-            ResolvedBy = entry.ResolvedBy
+            ResolvedAtUtc = effectiveResolution == ProductUrlChangeResolution.Pending ? null : entry.ResolvedAtUtc,
+            ResolvedBy = effectiveResolution == ProductUrlChangeResolution.Pending ? null : entry.ResolvedBy
         };
 
     private static string GetChangeKindLabel(ProductUrlChangeKind kind) => kind switch
@@ -1784,16 +2403,41 @@ public class UrlRedirectService(
         _ => Constants.StatusLabels.CssClasses.Warning
     };
 
-    private sealed record CsvRedirectRow(string SourcePath, string TargetPath, int? StatusCode, string? Culture);
+    private sealed record CsvRedirectRow(int LineNumber, string SourcePath, string TargetPath, int? StatusCode, string? Culture);
+    private sealed record ParsedCsvRecord(int StartLineNumber, List<string> Fields);
 
-    private static async Task<List<CsvRedirectRow>> ParseCsvRowsAsync(Stream stream, CancellationToken cancellationToken)
+    private static async Task<(List<CsvRedirectRow> Rows, string? Error)> ParseCsvRowsAsync(
+        Stream stream,
+        CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        var buffer = new byte[16 * 1024];
+        using var boundedStream = new MemoryStream();
+        long totalRead = 0;
+        int bytesRead;
+        while ((bytesRead = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            totalRead += bytesRead;
+            if (totalRead > MaxCsvUploadBytes)
+            {
+                return ([], "CSV file exceeds the 2 MB maximum upload size.");
+            }
+
+            boundedStream.Write(buffer, 0, bytesRead);
+        }
+
+        boundedStream.Position = 0;
+        using var reader = new StreamReader(boundedStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
         var content = await reader.ReadToEndAsync(cancellationToken);
-        var records = ParseRfc4180Csv(content);
+
+        var (records, parseError) = ParseRfc4180Csv(content);
+        if (parseError != null)
+        {
+            return ([], parseError);
+        }
+
         if (records.Count == 0)
         {
-            return [];
+            return ([], null);
         }
 
         var sourceIdx = 0;
@@ -1802,7 +2446,7 @@ public class UrlRedirectService(
         var cultureIdx = 3;
         var startRow = 0;
 
-        var firstRow = records[0];
+        var firstRow = records[0].Fields;
         if (firstRow.Count >= 2 && IsHeaderRow(firstRow))
         {
             startRow = 1;
@@ -1815,7 +2459,8 @@ public class UrlRedirectService(
         var rows = new List<CsvRedirectRow>();
         for (var i = startRow; i < records.Count; i++)
         {
-            var fields = records[i];
+            var record = records[i];
+            var fields = record.Fields;
             if (fields.All(string.IsNullOrWhiteSpace))
             {
                 continue;
@@ -1835,10 +2480,10 @@ public class UrlRedirectService(
                 ? fields[cultureIdx].Trim()
                 : null;
 
-            rows.Add(new CsvRedirectRow(source, target, statusCode, culture));
+            rows.Add(new CsvRedirectRow(record.StartLineNumber, source, target, statusCode, culture));
         }
 
-        return rows;
+        return (rows, null);
     }
 
     private static bool IsHeaderRow(List<string> row)
@@ -1862,17 +2507,19 @@ public class UrlRedirectService(
         return null;
     }
 
-    private static List<List<string>> ParseRfc4180Csv(string input)
+    private static (List<ParsedCsvRecord> Records, string? Error) ParseRfc4180Csv(string input)
     {
-        var records = new List<List<string>>();
+        var records = new List<ParsedCsvRecord>();
         if (string.IsNullOrEmpty(input))
         {
-            return records;
+            return (records, null);
         }
 
         var currentRow = new List<string>();
         var currentField = new StringBuilder();
         var inQuotes = false;
+        var currentLineNumber = 1;
+        var rowStartLineNumber = 1;
 
         for (var i = 0; i < input.Length; i++)
         {
@@ -1893,7 +2540,29 @@ public class UrlRedirectService(
                 }
                 else
                 {
-                    currentField.Append(ch);
+                    if (ch == '\r')
+                    {
+                        if (i + 1 < input.Length && input[i + 1] == '\n')
+                        {
+                            currentField.Append("\r\n");
+                            i++;
+                        }
+                        else
+                        {
+                            currentField.Append(ch);
+                        }
+
+                        currentLineNumber++;
+                    }
+                    else if (ch == '\n')
+                    {
+                        currentField.Append(ch);
+                        currentLineNumber++;
+                    }
+                    else
+                    {
+                        currentField.Append(ch);
+                    }
                 }
             }
             else if (ch == '"')
@@ -1916,9 +2585,11 @@ public class UrlRedirectService(
                 currentField.Clear();
                 if (currentRow.Count > 1 || !string.IsNullOrWhiteSpace(currentRow[0]))
                 {
-                    records.Add(currentRow);
+                    records.Add(new ParsedCsvRecord(rowStartLineNumber, currentRow));
                 }
 
+                currentLineNumber++;
+                rowStartLineNumber = currentLineNumber;
                 currentRow = [];
             }
             else
@@ -1927,16 +2598,21 @@ public class UrlRedirectService(
             }
         }
 
+        if (inQuotes)
+        {
+            return ([], $"Malformed CSV: unclosed quoted field starting on line {rowStartLineNumber}.");
+        }
+
         if (currentField.Length > 0 || currentRow.Count > 0)
         {
             currentRow.Add(currentField.ToString());
             if (currentRow.Count > 1 || !string.IsNullOrWhiteSpace(currentRow[0]))
             {
-                records.Add(currentRow);
+                records.Add(new ParsedCsvRecord(rowStartLineNumber, currentRow));
             }
         }
 
-        return records;
+        return (records, null);
     }
 
     private static void RecordImportError(UrlRedirectCsvImportResultDto summary, int lineNumber, string message)

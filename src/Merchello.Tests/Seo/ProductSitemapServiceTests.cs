@@ -266,4 +266,80 @@ public class ProductSitemapServiceTests : IClassFixture<ServiceTestFixture>
             sitemap.Xml.ShouldNotContain("global-hat");
         }
     }
+
+    [Fact]
+    public async Task GetSitemapAsync_AllStoresScopeDoesNotPoisonSingleStoreCache_AndWildcardHostPreservesPathPrefix()
+    {
+        var builder = _fixture.CreateDataBuilder();
+        var taxGroup = builder.CreateTaxGroup("Standard", 20m);
+        var productType = builder.CreateProductType("Goods");
+
+        var storeAProduct = builder.CreateProductRoot("Store A Coat", taxGroup: taxGroup, productType: productType);
+        storeAProduct.RootUrl = "store-a-coat";
+        storeAProduct.Status = ProductStatus.Active;
+        builder.CreateProduct("Store A Coat", storeAProduct, price: 40m);
+
+        var storeBProduct = builder.CreateProductRoot("Store B Boot", taxGroup: taxGroup, productType: productType);
+        storeBProduct.RootUrl = "store-b-boot";
+        storeBProduct.Status = ProductStatus.Active;
+        builder.CreateProduct("Store B Boot", storeBProduct, price: 50m);
+
+        await builder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        await _multiStoreService.EnsureDefaultStoreExistsAsync();
+        var defaultStore = (await _multiStoreService.GetDefaultStoreAsync())!;
+        (await _multiStoreService.SetStoreProductsAsync(defaultStore.Id, true, [storeAProduct.Id])).Success.ShouldBeTrue();
+
+        var wildcardStoreResult = await _multiStoreService.CreateStoreAsync(new CreateStoreParameters
+        {
+            StoreKey = "fr",
+            DisplayName = "FR Store",
+            StoreCurrencyCode = "EUR"
+        });
+        wildcardStoreResult.Success.ShouldBeTrue();
+        var frStore = wildcardStoreResult.ResultObject!;
+        (await _multiStoreService.SetStoreDomainsAsync(frStore.Id,
+        [
+            new StoreDomainInput
+            {
+                Hostname = "*",
+                PathPrefix = "/fr",
+                IsPrimary = true
+            }
+        ])).Success.ShouldBeTrue();
+        (await _multiStoreService.SetStoreProductsAsync(frStore.Id, true, [storeBProduct.Id])).Success.ShouldBeTrue();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        // 1. Prime cache in Backoffice "All Stores" scope (sees both products)
+        using (_storeContext.BeginAllStoresScope())
+        {
+            var allSummary = await _sitemapService.GetSitemapSummaryAsync("https://shop.example.com");
+            allSummary.IndexedProductCount.ShouldBe(2);
+        }
+
+        // 2. Default store public sitemap MUST NOT be poisoned by All Stores cache (must only contain store-a-coat)
+        using (_storeContext.BeginScope(defaultStore.Id, defaultStore.StoreKey, isDefaultStore: true, isMultiStoreActive: true))
+        {
+            var defaultSitemap = await _sitemapService.GetSitemapAsync(new GetProductSitemapParameters
+            {
+                RequestBaseUrl = "https://shop.example.com"
+            });
+            defaultSitemap.ShouldNotBeNull();
+            defaultSitemap.Xml.ShouldContain("store-a-coat");
+            defaultSitemap.Xml.ShouldNotContain("store-b-boot");
+        }
+
+        // 3. Wildcard Hostname="*" store preserves its "/fr" PathPrefix
+        using (_storeContext.BeginScope(frStore.Id, frStore.StoreKey, isDefaultStore: false, isMultiStoreActive: true))
+        {
+            var frSitemap = await _sitemapService.GetSitemapAsync(new GetProductSitemapParameters
+            {
+                RequestBaseUrl = "https://eu.example.com"
+            });
+            frSitemap.ShouldNotBeNull();
+            frSitemap.Xml.ShouldContain("https://eu.example.com/fr/store-b-boot");
+            frSitemap.Xml.ShouldNotContain("store-a-coat");
+        }
+    }
 }

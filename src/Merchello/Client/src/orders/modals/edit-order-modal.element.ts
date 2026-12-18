@@ -1,5 +1,6 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -30,6 +31,7 @@ import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-p
 import "@shared/components/line-item-identity.element.js";
 import {
   formatCurrency,
+  formatNumber,
   getCurrencyDecimalPlaces,
   getCurrencyStep,
 } from "@shared/utils/formatting.js";
@@ -1054,7 +1056,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   }
 
   private _renderCannotEdit() {
-    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     return html`
       <div class="cannot-edit">
         <uui-icon name="icon-lock"></uui-icon>
@@ -1063,7 +1064,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           ${this._invoice?.cannotEditReason ??
           localizeTerm(this, "merchelloOrders_cannotEditOrderDefault", "This order cannot be edited.")}
         </p>
-        <uui-button look="secondary" label=${closeLabel} @click=${this._handleCancel}>${closeLabel}</uui-button>
       </div>
     `;
   }
@@ -1104,6 +1104,12 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const canModifyDiscount = isLineEditable && lineItem.canEditDiscount !== false && (previewLineItem?.canAddDiscount ?? true);
     const shippedQty = lineItem.shippedQuantity ?? 0;
     const minQty = Math.max(1, lineItem.minQuantity ?? 1);
+    const parsedQtyInput = parseInt(lineItem.quantityInput, 10);
+    const isBelowMinQty =
+      isLineEditable &&
+      shippedQty > 0 &&
+      lineItem.quantityInput.trim().length > 0 &&
+      (!Number.isFinite(parsedQtyInput) || parsedQtyInput < minQty);
 
     // Check if quantity was decreased (for return to stock option)
     const qtyDecreased = lineItem.newQuantity < lineItem.quantity;
@@ -1114,9 +1120,25 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     const discountTriggerLabel = hasDiscount
       ? localizeTerm(this, "merchelloOrders_editDiscountHeadline", "Edit discount")
       : localizeTerm(this, "merchelloOrders_addDiscount", "Add discount");
+    const discountLockedReason = localizeTerm(
+      this,
+      "merchelloOrders_shippedDiscountLockedTooltip",
+      "Discounts cannot be modified once units have shipped",
+    );
     const removeDiscountLabel = localizeTerm(this, "merchelloOrders_removeDiscount", "Remove discount");
     const removeItemLabel = localizeTerm(this, "merchelloOrders_removeItem", "Remove item");
     const returnToStockLabel = localizeTerm(this, "merchelloOrders_returnToStock", "Return to stock");
+    const lockedTooltip = !isLineEditable
+      ? localizeTerm(
+          this,
+          "merchelloOrders_orderLockedItemTooltip",
+          "This order is already fulfilled and locked",
+        )
+      : localizeTerm(
+          this,
+          "merchelloOrders_shippedItemCannotBeRemovedTooltip",
+          "Shipped units cannot be removed",
+        );
 
     return html`
       <div class="line-item ${hasInsufficientStock ? 'has-error' : ''} ${childAddons.length > 0 ? 'has-addons' : ''}">
@@ -1160,17 +1182,31 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             })() : html`
               <span class="price">${this._formatInvoiceAmount(lineItem.amount)}</span>
             `}
-            ${canModifyDiscount ? html`
-              <button
-                type="button"
-                class="discount-trigger ${hasDiscount ? "active" : ""}"
-                @click=${() => this._openLineItemDiscountModal(lineItem.id)}
-                title=${discountTriggerLabel}
-                aria-label=${discountTriggerLabel}
-              >
-                <uui-icon name="${hasDiscount ? "icon-sale" : "icon-add"}"></uui-icon>
-              </button>
-            ` : nothing}
+            ${canModifyDiscount
+              ? html`
+                  <button
+                    type="button"
+                    class="discount-trigger ${hasDiscount ? "active" : ""}"
+                    @click=${() => this._openLineItemDiscountModal(lineItem.id)}
+                    title=${discountTriggerLabel}
+                    aria-label=${discountTriggerLabel}
+                  >
+                    <uui-icon name="${hasDiscount ? "icon-sale" : "icon-add"}"></uui-icon>
+                  </button>
+                `
+              : isLineEditable && shippedQty > 0
+                ? html`
+                    <button
+                      type="button"
+                      class="discount-trigger disabled"
+                      disabled
+                      title=${discountLockedReason}
+                      aria-label=${discountLockedReason}
+                    >
+                      <uui-icon name="${hasDiscount ? "icon-sale" : "icon-add"}"></uui-icon>
+                    </button>
+                  `
+                : nothing}
           </div>
           ${hasDiscount ? html`
             <div class="discount-text">
@@ -1192,7 +1228,9 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                       @click=${() => this._removeDiscount(lineItem.id)}
                       title=${removeDiscountLabel}
                       aria-label=${removeDiscountLabel}
-                    >×</button>
+                    >
+                      <uui-icon name="icon-remove"></uui-icon>
+                    </button>
                   `
                 : nothing}
             </div>
@@ -1210,6 +1248,18 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             @blur=${() => this._handleQuantityBlur(lineItem.id)}
             min=${String(minQty)}
           ></uui-input>
+          ${isBelowMinQty
+            ? html`
+                <div class="min-qty-helper" role="alert">
+                  ${localizeTerm(
+                    this,
+                    "merchelloOrders_minShippedQuantityHelper",
+                    "Min %0% (shipped)",
+                    minQty,
+                  )}
+                </div>
+              `
+            : nothing}
         </div>
 
         <div class="line-item-total">
@@ -1235,14 +1285,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                 </uui-button>
               `
             : html`
-                <span
-                  class="locked-item-icon"
-                  title=${localizeTerm(
-                    this,
-                    "merchelloOrders_shippedItemCannotBeRemovedTooltip",
-                    "Shipped units cannot be removed",
-                  )}
-                >
+                <span class="locked-item-icon" title=${lockedTooltip} aria-label=${lockedTooltip}>
                   <uui-icon name="icon-lock"></uui-icon>
                 </span>
               `}
@@ -1599,7 +1642,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           ${convertedPrice !== null
             ? html`
                 <span>${this._formatInvoiceAmount(convertedPrice)}</span>
-                <small style="display:block;font-size:0.75rem;color:var(--uui-color-text-alt);">${formatCurrency(product.price, storeCode, storeSymbol)}</small>
+                <small class="store-currency-equivalent">${formatCurrency(product.price, storeCode, storeSymbol)}</small>
               `
             : formatCurrency(product.price, storeCode, storeSymbol)}
         </div>
@@ -1681,16 +1724,38 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
   override render() {
     const editOrderHeadline = localizeTerm(this, "merchelloOrders_editOrder", "Edit Order");
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     if (this._isLoading) {
-      return html`<umb-body-layout headline=${editOrderHeadline}>${this._renderLoading()}</umb-body-layout>`;
+      return html`
+        <umb-body-layout headline=${editOrderHeadline}>
+          ${this._renderLoading()}
+          <div slot="actions">
+            <uui-button look="secondary" label=${closeLabel} @click=${this._handleCancel}>${closeLabel}</uui-button>
+          </div>
+        </umb-body-layout>
+      `;
     }
 
     if (this._errorMessage && !this._invoice) {
-      return html`<umb-body-layout headline=${editOrderHeadline}>${this._renderError()}</umb-body-layout>`;
+      return html`
+        <umb-body-layout headline=${editOrderHeadline}>
+          ${this._renderError()}
+          <div slot="actions">
+            <uui-button look="secondary" label=${closeLabel} @click=${this._handleCancel}>${closeLabel}</uui-button>
+          </div>
+        </umb-body-layout>
+      `;
     }
 
     if (!this._invoice?.canEdit) {
-      return html`<umb-body-layout headline=${editOrderHeadline}>${this._renderCannotEdit()}</umb-body-layout>`;
+      return html`
+        <umb-body-layout headline=${editOrderHeadline}>
+          ${this._renderCannotEdit()}
+          <div slot="actions">
+            <uui-button look="secondary" label=${closeLabel} @click=${this._handleCancel}>${closeLabel}</uui-button>
+          </div>
+        </umb-body-layout>
+      `;
     }
 
     const currencySymbol = this._invoice.currencySymbol;
@@ -1796,15 +1861,17 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
               <div class="section-header">
                 <h4>${localizeTerm(this, "merchelloOrders_productsToAddHeading", "Products to Add")}</h4>
               </div>
-              <div class="items-header">
-                <div class="header-cell product">${localizeTerm(this, "merchelloOrders_colProduct", "Product")}</div>
-                <div class="header-cell price">${localizeTerm(this, "merchelloCommon_price", "Price")}</div>
-                <div class="header-cell quantity">${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</div>
-                <div class="header-cell total">${localizeTerm(this, "merchelloCommon_total", "Total")}</div>
-                <div class="header-cell actions"></div>
-              </div>
-              <div class="items-list">
-                ${this._pendingProducts.map((product) => this._renderPendingProduct(product))}
+              <div class="items-scroll">
+                <div class="items-header">
+                  <div class="header-cell product">${localizeTerm(this, "merchelloOrders_colProduct", "Product")}</div>
+                  <div class="header-cell price">${localizeTerm(this, "merchelloCommon_price", "Price")}</div>
+                  <div class="header-cell quantity">${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</div>
+                  <div class="header-cell total">${localizeTerm(this, "merchelloCommon_total", "Total")}</div>
+                  <div class="header-cell actions"></div>
+                </div>
+                <div class="items-list">
+                  ${this._pendingProducts.map((product) => this._renderPendingProduct(product))}
+                </div>
               </div>
             </div>
           ` : nothing}
@@ -1877,7 +1944,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             <h3>${localizeTerm(this, "merchelloOrders_orderSummaryHeading", "Order Summary")}</h3>
 
             ${this._isMultiCurrency() && this._invoice.storeCurrencyCode ? html`
-              <div class="payment-row" style="font-size:0.8125rem;color:var(--uui-color-text-alt);margin-bottom:var(--uui-size-space-2);">
+              <div class="payment-row payment-row--meta">
                 <span>
                   ${localizeTerm(
                     this,
@@ -1893,7 +1960,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                       "merchelloOrders_lockedFxMeta",
                       "Locked FX: 1 %0% = %1% %2%",
                       currencyCode,
-                      this._invoice.pricingExchangeRate,
+                      formatNumber(this._invoice.pricingExchangeRate, 4),
                       this._invoice.storeCurrencyCode,
                     )
                   : localizeTerm(this, "merchelloOrders_multiCurrencyInvoice", "Multi-currency invoice")}</span>
@@ -1975,7 +2042,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
                   <uui-button compact look="secondary" label=${undoLabel} @click=${() => this._restoreTax()}>${undoLabel}</uui-button>
                 ` : html`
                   <span>${this._formatInvoiceAmount(newTax)} ${currencyCode}</span>
-                  ${newTax > 0 ? html`
+                  ${newTax > 0 && !this._orders.some((o) => o.hasShipments || o.canEdit === false) ? html`
                     <uui-button
                       compact
                       look="secondary"
@@ -1996,7 +2063,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             </div>
 
             ${this._isMultiCurrency() && this._invoice.storeCurrencyCode && totalInStoreCurrency !== null ? html`
-              <div class="payment-row" style="font-size:0.8125rem;color:var(--uui-color-text-alt);">
+              <div class="payment-row payment-row--store-total">
                 <span>
                   ${localizeTerm(this, "merchelloOrders_totalCurrencyLabel", "Total (%0%)", this._invoice.storeCurrencyCode)}
                 </span>
@@ -2015,6 +2082,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <div class="reason-section">
             <h3>${reasonForEditLabel}</h3>
             <uui-textarea
+              ${umbFocus()}
               label=${reasonForEditLabel}
               .value=${this._editReason}
               @input=${(e: Event) => (this._editReason = (e.target as HTMLTextAreaElement).value)}
@@ -2093,16 +2161,18 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
               : nothing}
         </div>
 
-        <div class="items-header">
-          <div class="header-cell product">${localizeTerm(this, "merchelloOrders_colProduct", "Product")}</div>
-          <div class="header-cell price">${localizeTerm(this, "merchelloCommon_price", "Price")}</div>
-          <div class="header-cell quantity">${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</div>
-          <div class="header-cell total">${localizeTerm(this, "merchelloCommon_total", "Total")}</div>
-          <div class="header-cell actions"></div>
-        </div>
+        <div class="items-scroll">
+          <div class="items-header">
+            <div class="header-cell product">${localizeTerm(this, "merchelloOrders_colProduct", "Product")}</div>
+            <div class="header-cell price">${localizeTerm(this, "merchelloCommon_price", "Price")}</div>
+            <div class="header-cell quantity">${localizeTerm(this, "merchelloCommon_quantity", "Quantity")}</div>
+            <div class="header-cell total">${localizeTerm(this, "merchelloCommon_total", "Total")}</div>
+            <div class="header-cell actions"></div>
+          </div>
 
-        <div class="items-list">
-          ${orderLineItems.map((li) => this._renderLineItem(li))}
+          <div class="items-list">
+            ${orderLineItems.map((li) => this._renderLineItem(li))}
+          </div>
         </div>
       </div>
     `;
@@ -2277,9 +2347,14 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       overflow: hidden;
     }
 
+    .items-scroll {
+      overflow-x: auto;
+    }
+
     .items-header {
       display: grid;
-      grid-template-columns: minmax(200px, 2fr) 140px 100px 100px 48px;
+      grid-template-columns: minmax(180px, 2fr) 140px 100px 100px 48px;
+      min-width: 590px;
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       background: var(--uui-color-surface-alt);
@@ -2299,15 +2374,40 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     .items-list {
       display: flex;
       flex-direction: column;
+      min-width: 590px;
     }
 
     .line-item {
       display: grid;
-      grid-template-columns: minmax(200px, 2fr) 140px 100px 100px 48px;
+      grid-template-columns: minmax(180px, 2fr) 140px 100px 100px 48px;
       gap: var(--uui-size-space-3);
       padding: var(--uui-size-space-3) var(--uui-size-space-4);
       align-items: center;
       border-bottom: 1px solid var(--uui-color-border);
+    }
+
+    .store-currency-equivalent {
+      display: block;
+      font-size: 0.75rem;
+      color: var(--uui-color-text-alt);
+    }
+
+    .min-qty-helper {
+      margin-top: 2px;
+      font-size: 0.7rem;
+      color: var(--uui-color-danger);
+      text-align: end;
+    }
+
+    .payment-row--meta {
+      font-size: 0.8125rem;
+      color: var(--uui-color-text-alt);
+      margin-bottom: var(--uui-size-space-2);
+    }
+
+    .payment-row--store-total {
+      font-size: 0.8125rem;
+      color: var(--uui-color-text-alt);
     }
 
     .line-item:last-child {
@@ -2416,14 +2516,22 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       display: flex;
       align-items: center;
       justify-content: center;
-      opacity: 0;
-      transition: opacity 0.2s;
+      opacity: 0.75;
+      color: var(--uui-color-text-alt);
+      transition: opacity 0.2s, color 0.2s;
     }
 
     .line-item:hover .discount-trigger,
     .discount-trigger:focus-visible,
     .discount-trigger.active {
       opacity: 1;
+      color: var(--uui-color-interactive);
+    }
+
+    .discount-trigger.disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+      color: var(--uui-color-text-alt);
     }
 
     .discount-trigger:focus-visible,
@@ -2775,7 +2883,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       height: 32px;
       display: flex;
       align-items: center;
-      border-radius: var(--uui-border-radius) 0 0 var(--uui-border-radius);
+      border-start-start-radius: var(--uui-border-radius);
+      border-end-start-radius: var(--uui-border-radius);
       font-size: 0.875rem;
       color: var(--uui-color-text-alt);
     }
@@ -2811,7 +2920,8 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       height: 32px;
       display: flex;
       align-items: center;
-      border-radius: var(--uui-border-radius) 0 0 var(--uui-border-radius);
+      border-start-start-radius: var(--uui-border-radius);
+      border-end-start-radius: var(--uui-border-radius);
       font-size: 0.875rem;
     }
 

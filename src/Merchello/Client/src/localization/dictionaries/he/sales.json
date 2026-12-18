@@ -914,7 +914,27 @@
     "confirmPickupHeading": "אשר איסוף בחנות",
     "collectedByPlaceholder": "שם הלקוח או האוסף (אופציונלי)",
     "localPickupHeading": "הזמן ואסוף (איסוף מקומי)",
-    "markAsReadyForPickupImmediately": "סמן מיד כמוכן לאיסוף (מודיע ללקוח)"
+    "markAsReadyForPickupImmediately": "סמן מיד כמוכן לאיסוף (מודיע ללקוח)",
+    "activeFiltersRegion": "מסננים פעילים",
+    "allPickupItemsAssigned": "כל הפריטים שויכו לאיסופים",
+    "allPickupItemsAssignedDescription": "כל הפריטים בהכנה לאיסוף מקומי. סמן את האיסופים כמוכנים או שנאספו כדי להשלים את האספקה.",
+    "allPickupItemsFulfilledDescription": "כל הפריטים בהזמנה זו הוכנו או נאספו.",
+    "bulkFailuresHeadline": "%0%: לא ניתן היה לעדכן %1% הזמנות",
+    "itemsForPickupHeading": "פריטים לאיסוף",
+    "itemsToPrepareCount": "%0% להכנה",
+    "markReadyForPickupConfirm": "לאשר שהזמנה זו ארוזה ומוכנה בחנות? הלקוח יקבל הודעה שהזמנתו מוכנה לאיסוף.",
+    "markReadyForPickupHeadline": "סמן כמוכן לאיסוף",
+    "minShippedQuantityHelper": "מינימום %0% (נשלחו)",
+    "noPickupsCreatePrompt": "הכן איסוף כדי לארוז פריטים ולהודיע ללקוח כשהם מוכנים לאיסוף.",
+    "noPickupsPreparedYet": "טרם הוכנו איסופים",
+    "order": "הזמנה",
+    "orderLockedItemTooltip": "הזמנה זו כבר סופקה ונעולה",
+    "pickedUpBy": "נאסף על ידי %0%",
+    "pickupLocationHeading": "נקודת איסוף",
+    "preparePickup": "הכן איסוף",
+    "preparePickupCountPlural": "הכן %0% איסופים (%1%)",
+    "preparePickupCountSingular": "הכן %0% איסוף (%1%)",
+    "shippedDiscountLockedTooltip": "לא ניתן לשנות הנחות לאחר שיחידות נשלחו"
   },
   "merchelloDraftOrders": {
     "headline": "טיוטות הזמנה והצעות מחיר",
@@ -1014,7 +1034,8 @@
     "lineTotal": "סה\"כ שורה",
     "estimatedSubtotal": "סכום ביניים משוער (ללא מס)",
     "taxCalculatedOnSaveHint": "המס והסכומים הסופיים מחושבים בעת השמירה.",
-    "viewConvertedOrder": "צפה בהזמנה שהומרה"
+    "viewConvertedOrder": "צפה בהזמנה שהומרה",
+    "draftOrder": "טיוטת הזמנה"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "יומי",
@@ -1095,7 +1116,8 @@
     "trialEnds": "סיום תקופת ניסיון",
     "cancelReasonLabel": "סיבת ביטול (אופציונלי)",
     "cancelReasonPlaceholder": "סיבת ביטול אופציונלית...",
-    "estArr": "הכנסה שנתית משוערת"
+    "estArr": "הכנסה שנתית משוערת",
+    "subscription": "מנוי"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% חשבונית סומנה כשולמה עם אזהרות",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "לא ניתן לטעון מחסנים.",
     "unnamedWarehouse": "מחסן ללא שם",
     "notRestockableDamaged": "לא ניתן להחזרה למלאי (פגום/תקול)",
-    "notRestockableUnshipped": "לא נשלח"
+    "notRestockableUnshipped": "לא נשלח",
+    "return": "החזרה"
   }
 }

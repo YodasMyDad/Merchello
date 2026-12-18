@@ -33,20 +33,12 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
-  // Collection picker modal (for discount targeting)
+  // Collection picker modal (for discount targeting & property editor)
   {
     type: "modal",
     alias: "Merchello.CollectionPicker.Modal",
     name: "Collection Picker Modal",
     js: () => import("@collections/modals/collection-picker-modal.element.js"),
-  },
-
-  // Collection create/edit modal
-  {
-    type: "modal",
-    alias: "Merchello.Collection.Modal",
-    name: "Collection Modal",
-    js: () => import("@collections/modals/collection-modal.element.js"),
   },
 ];
 

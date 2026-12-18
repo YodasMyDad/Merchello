@@ -435,13 +435,19 @@ public class CustomEmailCopyRenderer(
         sb.AppendLine("  </mj-column>");
         sb.AppendLine("</mj-section>");
 
+        var physicalOrders = (invoice.Orders ?? [])
+            .Where(o => !string.Equals(o.ShippingProviderKey, "digital", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var isPickupInvoice = physicalOrders.Count > 0 &&
+            physicalOrders.All(o => o.FulfillmentType == Shipping.Models.ShipmentType.LocalPickup);
+
         if (invoice.ShippingAddress != null || invoice.BillingAddress != null)
         {
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             if (invoice.ShippingAddress != null)
             {
                 sb.AppendLine("  <mj-column>");
-                AppendAddressBlock(sb, "Shipping Address", invoice.ShippingAddress);
+                AppendAddressBlock(sb, isPickupInvoice ? "Pickup Location" : "Shipping Address", invoice.ShippingAddress);
                 sb.AppendLine("  </mj-column>");
             }
             if (invoice.BillingAddress != null)
@@ -453,7 +459,8 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("</mj-section>");
         }
 
-        if (invoice.IsGift || !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions) || !string.IsNullOrWhiteSpace(invoice.CustomerNote))
+        var showDeliveryInstructions = !isPickupInvoice && !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions);
+        if (invoice.IsGift || showDeliveryInstructions || !string.IsNullOrWhiteSpace(invoice.CustomerNote))
         {
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column background-color=\"#f8f9fa\" border-radius=\"6px\" padding=\"16px\">");
@@ -465,9 +472,9 @@ public class CustomEmailCopyRenderer(
                     sb.AppendLine($"    <mj-text>Gift message: {HtmlEncode(invoice.GiftMessage)}</mj-text>");
                 }
             }
-            if (!string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
+            if (showDeliveryInstructions)
             {
-                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(invoice.DeliveryInstructions)}</mj-text>");
+                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(invoice.DeliveryInstructions!)}</mj-text>");
             }
             if (!string.IsNullOrWhiteSpace(invoice.CustomerNote))
             {
@@ -498,9 +505,11 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("</mj-section>");
         }
 
+        var isPickupShipment = shipment.ShipmentType == Shipping.Models.ShipmentType.LocalPickup;
+
         if (shipment.Address != null)
         {
-            var addressTitle = shipment.ShipmentType == Shipping.Models.ShipmentType.LocalPickup
+            var addressTitle = isPickupShipment
                 ? "Pickup Location"
                 : "Delivery Address";
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
@@ -510,8 +519,43 @@ public class CustomEmailCopyRenderer(
             sb.AppendLine("</mj-section>");
         }
 
+        if (isPickupShipment && shipment.Warehouse != null)
+        {
+            var wh = shipment.Warehouse;
+            var openHours = wh.PickupOperatingHours
+                .Where(h => h.IsOpen && !string.IsNullOrWhiteSpace(h.OpenTime) && !string.IsNullOrWhiteSpace(h.CloseTime))
+                .ToList();
+            if (!string.IsNullOrWhiteSpace(wh.PickupInstructions) ||
+                !string.IsNullOrWhiteSpace(wh.ExpectedReadyTimeLabel) ||
+                openHours.Count > 0)
+            {
+                sb.AppendLine("<mj-section padding=\"10px 20px\">");
+                sb.AppendLine("  <mj-column background-color=\"#f8f9fa\" border-radius=\"6px\" padding=\"16px\">");
+                if (!string.IsNullOrWhiteSpace(wh.Name))
+                {
+                    sb.AppendLine($"    <mj-text><strong>{HtmlEncode(wh.Name)}</strong></mj-text>");
+                }
+                if (!string.IsNullOrWhiteSpace(wh.ExpectedReadyTimeLabel))
+                {
+                    sb.AppendLine($"    <mj-text>{HtmlEncode(wh.ExpectedReadyTimeLabel)}</mj-text>");
+                }
+                if (!string.IsNullOrWhiteSpace(wh.PickupInstructions))
+                {
+                    sb.AppendLine($"    <mj-text><strong>Pickup Instructions:</strong> {HtmlEncode(wh.PickupInstructions)}</mj-text>");
+                }
+                if (openHours.Count > 0)
+                {
+                    var formattedHours = string.Join(" &middot; ", openHours.Select(h => $"{h.DayOfWeek.ToString()[..3]}: {HtmlEncode(h.OpenTime!)}–{HtmlEncode(h.CloseTime!)}"));
+                    sb.AppendLine($"    <mj-text><strong>Opening Hours:</strong> {formattedHours}</mj-text>");
+                }
+                sb.AppendLine("  </mj-column>");
+                sb.AppendLine("</mj-section>");
+            }
+        }
+
         var shipmentInvoice = shipment.Order?.Invoice;
-        if (shipmentInvoice != null && (shipmentInvoice.IsGift || !string.IsNullOrWhiteSpace(shipmentInvoice.DeliveryInstructions)))
+        var showShipmentDeliveryInstructions = !isPickupShipment && !string.IsNullOrWhiteSpace(shipmentInvoice?.DeliveryInstructions);
+        if (shipmentInvoice != null && (shipmentInvoice.IsGift || showShipmentDeliveryInstructions))
         {
             sb.AppendLine("<mj-section padding=\"10px 20px\">");
             sb.AppendLine("  <mj-column background-color=\"#f8f9fa\" border-radius=\"6px\" padding=\"16px\">");
@@ -523,9 +567,9 @@ public class CustomEmailCopyRenderer(
                     sb.AppendLine($"    <mj-text>Gift message: {HtmlEncode(shipmentInvoice.GiftMessage)}</mj-text>");
                 }
             }
-            if (!string.IsNullOrWhiteSpace(shipmentInvoice.DeliveryInstructions))
+            if (showShipmentDeliveryInstructions)
             {
-                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(shipmentInvoice.DeliveryInstructions)}</mj-text>");
+                sb.AppendLine($"    <mj-text><strong>Delivery Instructions:</strong> {HtmlEncode(shipmentInvoice.DeliveryInstructions!)}</mj-text>");
             }
             sb.AppendLine("  </mj-column>");
             sb.AppendLine("</mj-section>");

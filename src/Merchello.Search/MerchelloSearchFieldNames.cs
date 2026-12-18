@@ -8,6 +8,7 @@ public static class MerchelloSearchFieldNames
 {
     // Relevance-ranked text fields (TextsR1 > TextsR2 > TextsR3 > Texts)
     public const string Name = "name";
+    public const string LocalizedNames = "localizedNames";
     public const string Sku = "sku";
     public const string VariantNames = "variantNames";
     public const string Vendor = "vendor";
@@ -15,9 +16,11 @@ public static class MerchelloSearchFieldNames
     public const string ProductTypeName = "productTypeName";
     public const string CollectionNames = "collectionNames";
     public const string Description = "description";
+    public const string LocalizedDescriptions = "localizedDescriptions";
 
     // Exact keyword filter & facet fields
     public const string ProductRootId = "productRootId";
+    public const string StoreIds = "storeIds";
     public const string ProductTypeId = "productTypeId";
     public const string CollectionIds = "collectionIds";
     public const string FilterIds = "filterIds";

@@ -342,7 +342,7 @@ public class ProductSeoApiController(
     /// </summary>
     [HttpPost("products/redirects/import")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
-    [RequestSizeLimit(MaxCsvUploadBytes)]
+    [RequestSizeLimit(MaxCsvUploadBytes + 64 * 1024)]
     [ProducesResponseType<UrlRedirectCsvImportResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ImportRedirectsCsv(

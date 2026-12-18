@@ -610,7 +610,14 @@
     "closed": "Kapalı",
     "openTime": "Açılış saati",
     "closeTime": "Kapanış saati",
-    "pickupBadge": "Gel Al"
+    "pickupBadge": "Gel Al",
+    "applyToAllOpenDays": "Pazartesi saatlerini tüm açık günlere uygula",
+    "copyMondayToWeekdays": "Pazartesiyi Pzt–Cum günlerine kopyala",
+    "pickupHoursInvalidRange": "%0%: kapanış saati açılış saatinden sonra olmalıdır.",
+    "pickupOnlyLocationHeadline": "Yalnızca mağazadan teslim alma noktası",
+    "pickupOnlyOptionsInfo": "Alışveriş yapanlar zaten Click & Collect ile siparişlerini buradan ücretsiz teslim alabilir. Yalnızca bu konumdan paket de gönderilecekse aşağıya kargo seçenekleri ekleyin.",
+    "pickupOnlyRegionsInfo": "Bu konum Click & Collect (Mağazadan Teslim Alma) için etkindir ve buradan paket de göndermek istemiyorsanız kargo bölgeleri gerektirmez.",
+    "viewNamedItem": "%0% öğesini görüntüle"
   },
   "merchelloSuppliers": {
     "supplier": "Tedarikçi",

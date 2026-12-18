@@ -610,7 +610,14 @@
     "closed": "휴무",
     "openTime": "오픈 시간",
     "closeTime": "마감 시간",
-    "pickupBadge": "픽업"
+    "pickupBadge": "픽업",
+    "applyToAllOpenDays": "월요일 운영 시간을 모든 영업일에 적용",
+    "copyMondayToWeekdays": "월요일 시간을 월~금에 복사",
+    "pickupHoursInvalidRange": "%0%: 마감 시간은 시작 시간보다 늦어야 합니다.",
+    "pickupOnlyLocationHeadline": "픽업 전용 지점",
+    "pickupOnlyOptionsInfo": "고객은 이미 클릭 앤 콜렉트를 통해 이곳에서 무료로 주문을 픽업할 수 있습니다. 이 지점에서 택배 발송도 함께 진행해야 하는 경우에만 아래에 배송 옵션을 추가하세요.",
+    "pickupOnlyRegionsInfo": "이 지점은 클릭 앤 콜렉트(매장 픽업)용으로 활성화되어 있으며, 이곳에서 택배도 발송하려는 경우가 아니면 배송 지역 설정이 필요하지 않습니다.",
+    "viewNamedItem": "%0% 보기"
   },
   "merchelloSuppliers": {
     "supplier": "공급업체",

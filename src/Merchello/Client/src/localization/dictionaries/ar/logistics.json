@@ -610,7 +610,14 @@
     "closed": "مغلق",
     "openTime": "وقت الفتح",
     "closeTime": "وقت الإغلاق",
-    "pickupBadge": "استلام"
+    "pickupBadge": "استلام",
+    "applyToAllOpenDays": "تطبيق ساعات الإثنين على جميع أيام العمل",
+    "copyMondayToWeekdays": "نسخ الإثنين إلى الإثنين–الجمعة",
+    "pickupHoursInvalidRange": "%0%: يجب أن يكون وقت الإغلاق بعد وقت الفتح.",
+    "pickupOnlyLocationHeadline": "موقع للاستلام فقط",
+    "pickupOnlyOptionsInfo": "يمكن للمتسوقين بالفعل استلام الطلبات من هنا مجاناً عبر الاستلام من المتجر (Click & Collect). أضف خيارات الشحن أدناه فقط إذا كان هذا الموقع سيشحن الطرود أيضاً.",
+    "pickupOnlyRegionsInfo": "هذا الموقع مفعّل لخدمة Click & Collect (الاستلام من المتجر) ولا يتطلب مناطق شحن ما لم ترغب أيضاً في شحن الطرود منه.",
+    "viewNamedItem": "عرض %0%"
   },
   "merchelloSuppliers": {
     "supplier": "المورد",

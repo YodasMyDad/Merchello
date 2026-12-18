@@ -610,7 +610,14 @@
     "closed": "Zatvoreno",
     "openTime": "Vrijeme otvaranja",
     "closeTime": "Vrijeme zatvaranja",
-    "pickupBadge": "Preuzimanje"
+    "pickupBadge": "Preuzimanje",
+    "applyToAllOpenDays": "Primijeni radno vrijeme ponedjeljka na sve radne dane",
+    "copyMondayToWeekdays": "Kopiraj ponedjeljak na Pon–Pet",
+    "pickupHoursInvalidRange": "%0%: vrijeme zatvaranja mora biti poslije vremena otvaranja.",
+    "pickupOnlyLocationHeadline": "Lokacija samo za preuzimanje",
+    "pickupOnlyOptionsInfo": "Kupci već mogu besplatno preuzeti narudžbe ovdje putem Click & Collect. Dodajte opcije dostave ispod samo ako ova lokacija treba i slati pakete.",
+    "pickupOnlyRegionsInfo": "Ova lokacija je omogućena za Click & Collect (Lokalno preuzimanje) i ne zahtijeva regije dostave osim ako s nje također ne želite slati pakete.",
+    "viewNamedItem": "Prikaži %0%"
   },
   "merchelloSuppliers": {
     "supplier": "Dobavljač",

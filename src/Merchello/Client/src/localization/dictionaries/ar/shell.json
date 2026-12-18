@@ -64,7 +64,9 @@
     "searchEntityOrder": "طلب",
     "searchEntityCustomer": "عميل",
     "searchEntityDiscount": "خصم",
-    "searchEntityDraftOrder": "مسودة طلب"
+    "searchEntityDraftOrder": "مسودة طلب",
+    "searchFailedHeadline": "فشل البحث",
+    "searchFailedMessage": "تعذر البحث في Merchello في الوقت الحالي."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "فشل تحميل نظرة عامة على المتجر.",

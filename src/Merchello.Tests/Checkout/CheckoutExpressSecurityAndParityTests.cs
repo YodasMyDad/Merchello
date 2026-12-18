@@ -1753,6 +1753,49 @@ public class CheckoutExpressSecurityAndParityTests : IClassFixture<ServiceTestFi
         _fixture.MockHttpContext.HttpContext!.Items["merchello:Basket"] = basket;
     }
 
+    [Fact]
+    public async Task ExpressCheckout_WhenSessionInPickupMode_RejectsQuoteAndProcessWithLocalPickupNotSupported()
+    {
+        var (basket, session) = await SeedCheckoutBasketAsync("SKU-EXP-PICKUP", 45m);
+        await PersistBasketAndSessionAsync(basket, session);
+
+        // Switch persisted session into local pickup mode
+        await _checkoutSessionService.SaveFulfillmentModeAsync(
+            basket.Id,
+            "pickup",
+            Guid.NewGuid(),
+            ct: CancellationToken.None);
+
+        var expressService = CreateExpressService();
+
+        var quoteResult = await expressService.QuoteExpressCheckoutAsync(new ExpressQuoteRequestDto
+        {
+            CountryCode = "GB",
+            PostalCode = "SW1A 1AA"
+        });
+        var quoteDto = quoteResult.Payload.ShouldBeOfType<ExpressQuoteResponseDto>();
+        quoteDto.Success.ShouldBeFalse();
+        quoteDto.ErrorCode.ShouldBe("LOCAL_PICKUP_NOT_SUPPORTED");
+
+        var processResult = await expressService.ProcessExpressCheckoutAsync(new ExpressCheckoutRequestDto
+        {
+            ProviderAlias = "stripe",
+            MethodAlias = "applepay",
+            PaymentToken = "tok_pickup_rejected",
+            CustomerData = new ExpressCheckoutCustomerDataDto
+            {
+                Email = session.BillingAddress.Email!,
+                FullName = session.BillingAddress.Name,
+                ShippingAddress = MapToExpressAddress(session.ShippingAddress),
+                BillingAddress = MapToExpressAddress(session.BillingAddress)
+            }
+        });
+        var processDto = processResult.Payload.ShouldBeOfType<ExpressCheckoutResponseDto>();
+        processDto.Success.ShouldBeFalse();
+        processDto.ErrorMessage.ShouldNotBeNull();
+        processDto.ErrorMessage!.ShouldContain("pickup", Case.Insensitive);
+    }
+
     private static ExpressCheckoutAddressDto MapToExpressAddress(Merchello.Core.Locality.Models.Address address) => new()
     {
         AddressOne = address.AddressOne,

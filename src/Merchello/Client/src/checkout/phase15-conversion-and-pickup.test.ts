@@ -368,10 +368,13 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(pickupRadios[1].value).toBe("wh-brooklyn");
     expect(pickupRadios[1].disabled).toBe(true);
 
-    // Delivery-method and pickup rows are built from the same choice primitives as shipping and payment rows,
-    // and every select carries the one checkout chevron, so no list or dropdown drifts from the design system.
+    // Delivery-method segmented switcher cards (2 cards, with FREE badge on pickup) and pickup location rows
+    const modeCards = Array.from(el.querySelectorAll<HTMLElement>(".checkout-choice-cards .checkout-choice-card"));
+    expect(modeCards).toHaveLength(2);
+    expect(modeCards[1].querySelector(".checkout-choice-card-badge")?.textContent?.trim()).toBe("FREE");
+
     const choiceRows = Array.from(el.querySelectorAll<HTMLElement>(".checkout-choice-group .checkout-choice"));
-    expect(choiceRows.length).toBeGreaterThanOrEqual(4);
+    expect(choiceRows.length).toBeGreaterThanOrEqual(2);
     for (const row of choiceRows) {
       expect(row.querySelector(".checkout-choice-title")).not.toBeNull();
     }
@@ -450,5 +453,91 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(engine.state.shippingAddress.addressOne).toBe("");
     expect(engine.state.shippingGroups).toEqual(shipGroups);
     expect(engine.state.isShippingLoading).toBe(false);
+  });
+
+  it("restores stashed shippingAddress from server on Pickup -> Ship, groups consecutive pickup hours, shows backorder notice, and uses Local pickup summary label", async () => {
+    const api = new CheckoutApiClient();
+    const backorderPickup: CheckoutShippingOptionDto = {
+      ...PICKUP_AVAILABLE,
+      expectedReadyTimeLabel: null,
+      hasBackorderedItems: true,
+      pickupOperatingHours: [
+        { dayOfWeek: 1, isOpen: true, openTime: "09:00", closeTime: "17:00" },
+        { dayOfWeek: 2, isOpen: true, openTime: "09:00", closeTime: "17:00" },
+        { dayOfWeek: 3, isOpen: true, openTime: "09:00", closeTime: "17:00" },
+        { dayOfWeek: 4, isOpen: true, openTime: "09:00", closeTime: "17:00" },
+        { dayOfWeek: 5, isOpen: true, openTime: "09:00", closeTime: "17:00" },
+        { dayOfWeek: 6, isOpen: true, openTime: "10:00", closeTime: "16:00" },
+      ],
+    };
+
+    const payload = makePayload({
+      fulfillmentMode: "pickup",
+      selectedPickupWarehouseId: "wh-soho",
+      shippingSameAsBilling: false,
+      pickupLocations: [backorderPickup],
+      shippingGroups: [
+        {
+          groupId: "g-pickup",
+          groupName: "SoHo Flagship",
+          warehouseId: "wh-soho",
+          lineItems: [],
+          shippingOptions: [backorderPickup],
+          selectedShippingOptionId: "pickup:wh-soho",
+          hasFallbackRates: false,
+        },
+      ],
+      selectedShippingOptions: { "g-pickup": "pickup:wh-soho" },
+    });
+    payload.culture = "en-GB";
+
+    const engine = new CheckoutEngine(payload, api, new PaymentHost());
+    const el = document.createElement("merchello-checkout") as MerchelloCheckoutElement;
+    el.engine = engine;
+    document.body.appendChild(el);
+    await el.updateComplete;
+
+    // Backorder notice displayed and consecutive Mon–Fri hours grouped into a single compact range
+    const locationCard = el.querySelector<HTMLElement>('[data-pickup-location="wh-soho"]');
+    expect(locationCard).not.toBeNull();
+    expect(locationCard!.textContent).toContain("backorder");
+    expect(locationCard!.textContent).toMatch(/Mon–Fri:\s*09:00–17:00/);
+    expect(locationCard!.textContent).toMatch(/Sat:\s*10:00–16:00/);
+
+    // Order summary displays "Local pickup" label instead of "Shipping"
+    const summary = document.createElement("merchello-order-summary") as MerchelloOrderSummaryElement;
+    summary.engine = engine;
+    document.body.appendChild(summary);
+    await summary.updateComplete;
+    expect(summary.textContent).toContain("Local pickup");
+
+    // Returning to Ship syncs the server-restored shippingAddress & shippingSameAsBilling
+    vi.spyOn(api, "setFulfillmentMode").mockResolvedValue({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: payload.state.shippingGroups,
+      fulfillmentMode: "ship",
+      hasPickupLocations: true,
+      selectedPickupWarehouseId: null,
+      pickupLocations: [backorderPickup],
+      shippingAddress: {
+        name: "Dana Shopper",
+        addressOne: "12 River Road",
+        townCity: "Bristol",
+        postalCode: "BS1 5AB",
+        countryCode: "GB",
+      },
+      shippingSameAsBilling: true,
+    } as Awaited<ReturnType<CheckoutApiClient["setFulfillmentMode"]>>);
+    vi.spyOn(api, "initialize").mockResolvedValue({
+      success: true,
+      basket: payload.state.basket,
+      shippingGroups: payload.state.shippingGroups,
+    } as Awaited<ReturnType<CheckoutApiClient["initialize"]>>);
+
+    await engine.setFulfillmentMode("ship");
+    expect(engine.state.shippingAddress.addressOne).toBe("12 River Road");
+    expect(engine.state.shippingAddress.townCity).toBe("Bristol");
+    expect(engine.state.billingSameAsShipping).toBe(true);
   });
 });

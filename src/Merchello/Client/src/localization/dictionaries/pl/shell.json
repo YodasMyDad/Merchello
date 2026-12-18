@@ -64,7 +64,9 @@
     "searchEntityOrder": "Zamówienie",
     "searchEntityCustomer": "Klient",
     "searchEntityDiscount": "Rabat",
-    "searchEntityDraftOrder": "Szkic zamówienia"
+    "searchEntityDraftOrder": "Szkic zamówienia",
+    "searchFailedHeadline": "Wyszukiwanie nie powiodło się",
+    "searchFailedMessage": "Nie można teraz przeszukać Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nie udało się załadować przeglądu sklepu.",

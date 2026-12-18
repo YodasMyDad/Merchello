@@ -1,10 +1,12 @@
 using System.Text;
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.GiftCards.Models;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
@@ -676,6 +678,246 @@ public class Phase11CustomerProfileAndSegmentationTests
         var segmentCsv = Encoding.UTF8.GetString(segmentCsvBytes, 3, segmentCsvBytes.Length - 3);
         segmentCsv.ShouldContain("formula@example.com");
         segmentCsv.ShouldContain("normal@example.com");
+    }
+
+    [Fact]
+    public async Task SpendAndLtv_DeductsSuccessfulRefundsAndChargebacksAcrossCustomerAndSegmentEvaluation()
+    {
+        var customer = _dataBuilder.CreateCustomer(email: "refund-ltv@example.com", firstName: "Ref", lastName: "Buyer");
+        var invoice = _dataBuilder.CreateInvoice(customerEmail: customer.Email, total: 200m, customer: customer);
+        invoice.TotalInStoreCurrency = 200m;
+        invoice.StoreCurrencyCode = "USD";
+        invoice.CurrencyCode = "USD";
+
+        var payment = _dataBuilder.CreatePayment(invoice, amount: 200m);
+        payment.AmountInStoreCurrency = 200m;
+        var partialRefund = _dataBuilder.CreatePayment(invoice, amount: -60m);
+        partialRefund.PaymentType = PaymentType.PartialRefund;
+        partialRefund.AmountInStoreCurrency = -60m;
+        var chargeback = _dataBuilder.CreatePayment(invoice, amount: -40m);
+        chargeback.PaymentType = PaymentType.Chargeback;
+        chargeback.AmountInStoreCurrency = -40m;
+        // Failed refund must NOT reduce LTV
+        var failedRefund = _dataBuilder.CreatePayment(invoice, amount: -50m);
+        failedRefund.PaymentSuccess = false;
+        failedRefund.PaymentType = PaymentType.Refund;
+        failedRefund.AmountInStoreCurrency = -50m;
+
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var dto = await _customerService.GetDtoByIdAsync(customer.Id);
+        dto.ShouldNotBeNull();
+        dto!.TotalSpend.ShouldBe(100m);
+        dto.AverageOrderValue.ShouldBe(100m);
+
+        var criteriaOver150 = new SegmentCriteriaSet
+        {
+            MatchMode = SegmentMatchMode.All,
+            Criteria =
+            [
+                new SegmentCriteria
+                {
+                    Field = nameof(SegmentCriteriaField.TotalSpend),
+                    Operator = SegmentCriteriaOperator.GreaterThanOrEqual,
+                    Value = 150m
+                }
+            ]
+        };
+        var criteriaAt100 = new SegmentCriteriaSet
+        {
+            MatchMode = SegmentMatchMode.All,
+            Criteria =
+            [
+                new SegmentCriteria
+                {
+                    Field = nameof(SegmentCriteriaField.TotalSpend),
+                    Operator = SegmentCriteriaOperator.Equals,
+                    Value = 100m
+                }
+            ]
+        };
+
+        (await _evaluator.EvaluateAsync(customer.Id, criteriaOver150)).ShouldBeFalse();
+        (await _evaluator.QueryMatchingCustomersAsync(criteriaOver150)).Items.ShouldNotContain(customer.Id);
+
+        (await _evaluator.EvaluateAsync(customer.Id, criteriaAt100)).ShouldBeTrue();
+        (await _evaluator.QueryMatchingCustomersAsync(criteriaAt100)).Items.ShouldContain(customer.Id);
+
+        var (_, stats) = await _segmentService.PreviewCriteriaAsync(criteriaAt100, 1, 20);
+        stats.TotalRevenue.ShouldBe(100m);
+        stats.AverageOrderValue.ShouldBe(100m);
+    }
+
+    [Fact]
+    public async Task CustomerDetail_ExcludesExpiredGiftCardsAndPreventsCrossCustomerEmailLeakage()
+    {
+        var customerA = _dataBuilder.CreateCustomer(email: "owner-a@example.com", firstName: "Owner", lastName: "A");
+        var customerB = _dataBuilder.CreateCustomer(email: "owner-b@example.com", firstName: "Owner", lastName: "B");
+
+        // Active non-expired card issued to B
+        var activeCardB = new GiftCard
+        {
+            Code = "GC-ACTIVE-B",
+            CardType = GiftCardType.Digital,
+            InitialBalance = 75m,
+            CurrentBalance = 75m,
+            CurrencyCode = "USD",
+            Status = GiftCardStatus.Active,
+            IssuedToCustomerId = customerB.Id,
+            ExpirationDate = DateTime.UtcNow.AddDays(30)
+        };
+        // Expired active-status card issued to B (must NOT count toward balance)
+        var expiredCardB = new GiftCard
+        {
+            Code = "GC-EXPIRED-B",
+            CardType = GiftCardType.Digital,
+            InitialBalance = 50m,
+            CurrentBalance = 50m,
+            CurrencyCode = "USD",
+            Status = GiftCardStatus.Active,
+            IssuedToCustomerId = customerB.Id,
+            ExpirationDate = DateTime.UtcNow.AddDays(-1)
+        };
+        // Card explicitly issued to A whose RecipientEmail happens to match B (must NOT leak to B)
+        var cardOwnedByA = new GiftCard
+        {
+            Code = "GC-OWNED-A",
+            CardType = GiftCardType.StoreCredit,
+            InitialBalance = 120m,
+            CurrentBalance = 120m,
+            CurrencyCode = "USD",
+            Status = GiftCardStatus.Active,
+            IssuedToCustomerId = customerA.Id,
+            RecipientEmail = customerB.Email
+        };
+        // Abandoned checkout explicitly linked to A with B's email (must NOT leak to B)
+        var abandonedOwnedByA = new AbandonedCheckout
+        {
+            CustomerId = customerA.Id,
+            Email = customerB.Email,
+            Status = AbandonedCheckoutStatus.Abandoned,
+            BasketTotal = 99m,
+            CurrencyCode = "USD",
+            CurrencySymbol = "$",
+            LastActivityUtc = DateTime.UtcNow
+        };
+
+        _fixture.DbContext.GiftCards.AddRange(activeCardB, expiredCardB, cardOwnedByA);
+        _fixture.DbContext.AbandonedCheckouts.Add(abandonedOwnedByA);
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var detailB = await _profileService.GetCustomerDetailAsync(customerB.Id);
+        detailB.ShouldNotBeNull();
+        detailB!.TotalGiftCardBalance.ShouldBe(75m);
+        detailB.TotalStoreCreditBalance.ShouldBe(0m);
+        detailB.GiftCards.Select(g => g.Id).ShouldNotContain(cardOwnedByA.Id);
+        detailB.AbandonedCheckouts.Select(a => a.Id).ShouldNotContain(abandonedOwnedByA.Id);
+    }
+
+    [Fact]
+    public async Task SegmentCriteria_PurchasedProduct_ExcludesCancelledSplitOrders()
+    {
+        var customer = _dataBuilder.CreateCustomer(email: "cancelled-split@example.com", firstName: "Split", lastName: "Order");
+        var warehouse = _dataBuilder.CreateWarehouse("Split WH", "US");
+        var shippingOption = _dataBuilder.CreateShippingOption("Std", warehouse, fixedCost: 5m);
+        var root = _dataBuilder.CreateProductRoot("Cancelled Jacket");
+        var product = _dataBuilder.CreateProduct("Cancelled Jacket", root, price: 90m);
+        product.Sku = "CANCEL-JKT";
+        var invoice = _dataBuilder.CreateInvoice(customerEmail: customer.Email, total: 95m, customer: customer);
+        var cancelledOrder = _dataBuilder.CreateOrder(invoice, warehouse, shippingOption, status: OrderStatus.Cancelled);
+        _dataBuilder.CreateLineItem(cancelledOrder, product, quantity: 1);
+
+        await _dataBuilder.SaveChangesAsync();
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        var productCriteria = new SegmentCriteriaSet
+        {
+            MatchMode = SegmentMatchMode.All,
+            Criteria =
+            [
+                new SegmentCriteria
+                {
+                    Field = nameof(SegmentCriteriaField.PurchasedProduct),
+                    Operator = SegmentCriteriaOperator.Contains,
+                    Value = product.ProductRootId
+                }
+            ]
+        };
+
+        (await _evaluator.EvaluateAsync(customer.Id, productCriteria)).ShouldBeFalse();
+        (await _evaluator.QueryMatchingCustomersAsync(productCriteria)).Items.ShouldNotContain(customer.Id);
+    }
+
+    [Fact]
+    public async Task ValidateCriteria_RejectsInvalidNumericCurrencyDateAndInvertedBetweenRanges()
+    {
+        var badNumeric = await _segmentService.ValidateCriteriaAsync(
+        [
+            new SegmentCriteria { Field = nameof(SegmentCriteriaField.OrderCount), Operator = SegmentCriteriaOperator.GreaterThan, Value = "not-a-number" }
+        ]);
+        badNumeric.IsValid.ShouldBeFalse();
+
+        var invertedSpend = await _segmentService.ValidateCriteriaAsync(
+        [
+            new SegmentCriteria { Field = nameof(SegmentCriteriaField.TotalSpend), Operator = SegmentCriteriaOperator.Between, Value = 500m, Value2 = 100m }
+        ]);
+        invertedSpend.IsValid.ShouldBeFalse();
+
+        var invertedDates = await _segmentService.ValidateCriteriaAsync(
+        [
+            new SegmentCriteria { Field = nameof(SegmentCriteriaField.LastOrderDate), Operator = SegmentCriteriaOperator.Between, Value = "2026-12-31", Value2 = "2026-01-01" }
+        ]);
+        invertedDates.IsValid.ShouldBeFalse();
+
+        var validRange = await _segmentService.ValidateCriteriaAsync(
+        [
+            new SegmentCriteria { Field = nameof(SegmentCriteriaField.TotalSpend), Operator = SegmentCriteriaOperator.Between, Value = 100m, Value2 = 500m }
+        ]);
+        validRange.IsValid.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task BulkTagAndSegmentUpdates_ReportTrueChangedVsSkippedCounts()
+    {
+        var c1 = _dataBuilder.CreateCustomer(email: "noop-1@example.com", firstName: "One", lastName: "Test");
+        c1.SetTags(["VIP"]);
+        var c2 = _dataBuilder.CreateCustomer(email: "noop-2@example.com", firstName: "Two", lastName: "Test");
+        var manualSegment = _dataBuilder.CreateCustomerSegment("Noop Manual Seg");
+        await _dataBuilder.SaveChangesAsync();
+
+        // Adding VIP to c1 (already has VIP) and c2 (does not): 1 succeeded, 1 skipped
+        var tagRes = await _profileService.BulkUpdateTagsAsync(new BulkUpdateCustomerTagsParameters
+        {
+            CustomerIds = [c1.Id, c2.Id],
+            AddTags = ["VIP"]
+        });
+        tagRes.Success.ShouldBeTrue();
+        tagRes.ResultObject!.SucceededCount.ShouldBe(1);
+        tagRes.ResultObject.SkippedCount.ShouldBe(1);
+
+        // First add both to segment: 2 succeeded, 0 skipped
+        var add1 = await _profileService.BulkUpdateSegmentMembershipAsync(new BulkUpdateCustomerSegmentsParameters
+        {
+            CustomerIds = [c1.Id, c2.Id],
+            SegmentId = manualSegment.Id,
+            Remove = false
+        });
+        add1.Success.ShouldBeTrue();
+        add1.ResultObject!.SucceededCount.ShouldBe(2);
+        add1.ResultObject.SkippedCount.ShouldBe(0);
+
+        // Re-adding both: 0 succeeded, 2 skipped
+        var add2 = await _profileService.BulkUpdateSegmentMembershipAsync(new BulkUpdateCustomerSegmentsParameters
+        {
+            CustomerIds = [c1.Id, c2.Id],
+            SegmentId = manualSegment.Id,
+            Remove = false
+        });
+        add2.Success.ShouldBeTrue();
+        add2.ResultObject!.SucceededCount.ShouldBe(0);
+        add2.ResultObject.SkippedCount.ShouldBe(2);
     }
 
     #endregion

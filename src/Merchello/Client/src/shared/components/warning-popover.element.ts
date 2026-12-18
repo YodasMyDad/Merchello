@@ -7,9 +7,11 @@ import { localizeTerm } from "@localization/utils/localize.js";
 // Re-export for backwards compatibility
 export type { WarningItem } from "@shared/types/index.js";
 
+let warningPopoverCounter = 0;
+
 /**
- * A warning indicator that shows a popover with details on hover.
- * Use this to display validation issues or configuration problems.
+ * A warning indicator that shows a viewport-positioned popover with details on hover, focus, or click.
+ * Uses fixed viewport coordinates so it is never clipped inside scrollable table containers.
  */
 @customElement("merchello-warning-popover")
 export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) {
@@ -20,22 +22,58 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
   @property({ type: Array }) warnings: WarningItem[] = [];
 
   @state() private _isHovered = false;
+  @state() private _isFocused = false;
   @state() private _isPinned = false;
+  @state() private _popoverTop = 0;
+  @state() private _popoverLeft = 0;
+  @state() private _placement: "above" | "below" = "above";
+
+  readonly #popoverId = `merchello-warning-popover-${++warningPopoverCounter}`;
 
   private get _isOpen(): boolean {
-    return this._isHovered || this._isPinned;
+    return this._isHovered || this._isFocused || this._isPinned;
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener("click", this._handleOutsideClick);
     document.addEventListener("keydown", this._handleDocumentKeyDown);
+    window.addEventListener("scroll", this._handleViewportChange, true);
+    window.addEventListener("resize", this._handleViewportChange);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener("click", this._handleOutsideClick);
     document.removeEventListener("keydown", this._handleDocumentKeyDown);
+    window.removeEventListener("scroll", this._handleViewportChange, true);
+    window.removeEventListener("resize", this._handleViewportChange);
+  }
+
+  private _handleViewportChange = (): void => {
+    if (!this._isOpen) return;
+    this._updatePopoverPosition();
+  };
+
+  private _updatePopoverPosition(): void {
+    const trigger = this.shadowRoot?.querySelector<HTMLElement>(".warning-trigger");
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const viewportWidth = window.innerWidth || 1024;
+    const estimatedHalfWidth = 150;
+    const margin = 12;
+
+    const rawCenterX = rect.left + rect.width / 2;
+    const clampedX = Math.min(
+      Math.max(rawCenterX, estimatedHalfWidth + margin),
+      Math.max(estimatedHalfWidth + margin, viewportWidth - estimatedHalfWidth - margin),
+    );
+
+    // Flip below trigger if close to the top of the viewport
+    const placeBelow = rect.top < 140;
+    this._placement = placeBelow ? "below" : "above";
+    this._popoverLeft = Math.round(clampedX);
+    this._popoverTop = Math.round(placeBelow ? rect.bottom + 8 : rect.top - 8);
   }
 
   private _handleOutsideClick = (e: MouseEvent): void => {
@@ -43,6 +81,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     if (!e.composedPath().includes(this)) {
       this._isPinned = false;
       this._isHovered = false;
+      this._isFocused = false;
     }
   };
 
@@ -50,6 +89,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     if (this._isOpen && e.key === "Escape") {
       this._isPinned = false;
       this._isHovered = false;
+      this._isFocused = false;
     }
   };
 
@@ -65,6 +105,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
   }
 
   private _handleMouseEnter(): void {
+    this._updatePopoverPosition();
     this._isHovered = true;
   }
 
@@ -72,11 +113,18 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     this._isHovered = false;
   }
 
+  private _handleFocus(): void {
+    this._updatePopoverPosition();
+    this._isFocused = true;
+  }
+
   private _handleClick(e: Event): void {
     e.stopPropagation();
+    this._updatePopoverPosition();
     this._isPinned = !this._isPinned;
     if (!this._isPinned) {
       this._isHovered = false;
+      this._isFocused = false;
     }
   }
 
@@ -85,12 +133,17 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
       e.stopPropagation();
       this._isPinned = false;
       this._isHovered = false;
+      this._isFocused = false;
     }
   }
 
   private _handleBlur(e: FocusEvent): void {
     const nextFocused = e.relatedTarget as Node | null;
-    if (!nextFocused || !this.contains(nextFocused)) {
+    const stillInside =
+      Boolean(nextFocused) &&
+      (this.contains(nextFocused) || Boolean(this.shadowRoot?.contains(nextFocused)));
+    if (!stillInside) {
+      this._isFocused = false;
       this._isPinned = false;
     }
   }
@@ -98,8 +151,14 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
   private _renderPopover(): unknown {
     if (!this._isOpen || this.warnings.length === 0) return nothing;
 
+    const style = `top: ${this._popoverTop}px; left: ${this._popoverLeft}px;`;
     return html`
-      <div class="popover" role="tooltip" @click=${(e: Event) => e.stopPropagation()}>
+      <div
+        id=${this.#popoverId}
+        class="popover placement-${this._placement}"
+        style=${style}
+        role="tooltip"
+        @click=${(e: Event) => e.stopPropagation()}>
         <div class="popover-arrow"></div>
         <div class="popover-content">
           <ul class="warning-list">
@@ -137,7 +196,9 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
           class="warning-trigger ${severity}"
           aria-label=${triggerAriaLabel}
           aria-expanded="${this._isOpen ? "true" : "false"}"
+          aria-describedby=${this._isOpen ? this.#popoverId : nothing}
           @click=${this._handleClick}
+          @focus=${this._handleFocus}
           @keydown=${this._handleKeyDown}
           @blur=${this._handleBlur}>
           <uui-icon name="${this._getIcon()}"></uui-icon>
@@ -176,7 +237,7 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
       transform: scale(1.1);
     }
 
-    .warning-trigger:focus {
+    .warning-trigger:focus-visible {
       outline: 2px solid var(--uui-color-focus);
       outline-offset: 2px;
     }
@@ -196,25 +257,39 @@ export class MerchelloWarningPopoverElement extends UmbElementMixin(LitElement) 
     }
 
     .popover {
-      position: absolute;
-      bottom: calc(100% + 8px);
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 1000;
+      position: fixed;
+      z-index: 9999;
       min-width: 220px;
       max-width: 300px;
+      pointer-events: auto;
+    }
+
+    .popover.placement-above {
+      transform: translate(-50%, -100%);
+    }
+
+    .popover.placement-below {
+      transform: translate(-50%, 0);
     }
 
     .popover-arrow {
       position: absolute;
-      bottom: -6px;
-      left: 50%;
+      inset-inline-start: 50%;
       transform: translateX(-50%);
       width: 0;
       height: 0;
       border-inline-start: 6px solid transparent;
       border-inline-end: 6px solid transparent;
+    }
+
+    .popover.placement-above .popover-arrow {
+      bottom: -6px;
       border-top: 6px solid var(--uui-color-surface);
+    }
+
+    .popover.placement-below .popover-arrow {
+      top: -6px;
+      border-bottom: 6px solid var(--uui-color-surface);
     }
 
     .popover-content {

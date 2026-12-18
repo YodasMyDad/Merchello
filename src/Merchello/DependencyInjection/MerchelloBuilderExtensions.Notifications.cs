@@ -180,7 +180,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<StockReleasedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewApprovedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewStatusChangedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
 
         // =====================================================
         // Gift Card Purchase & Draft Order Checkout Completion Handlers
@@ -311,8 +315,11 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceReminderNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceOverdueNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderCreatedNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, OrderStatusEmailEnrichmentHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, OrderStatusEmailEnrichmentHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, OrderStatusEmailEnrichmentHandler>();
@@ -369,6 +376,9 @@ internal static partial class MerchelloBuilderExtensions
         {
             builder.ContentFinders().InsertAfter<ContentFinderByUrlNew, CheckoutContentFinder>();
         }
+
+        // Fallback URL redirect finder runs last (after Umbraco pages, products, checkout, and URL aliases)
+        builder.ContentFinders().Append<UrlRedirectContentFinder>();
 
         return builder;
     }

@@ -64,7 +64,9 @@
     "searchEntityOrder": "Замовлення",
     "searchEntityCustomer": "Клієнт",
     "searchEntityDiscount": "Знижка",
-    "searchEntityDraftOrder": "Чернетка замовлення"
+    "searchEntityDraftOrder": "Чернетка замовлення",
+    "searchFailedHeadline": "Помилка пошуку",
+    "searchFailedMessage": "Зараз неможливо виконати пошук у Merchello."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Не вдалося завантажити огляд магазину.",

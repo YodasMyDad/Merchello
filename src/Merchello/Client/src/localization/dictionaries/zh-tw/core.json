@@ -353,7 +353,14 @@
     "wednesday": "星期三",
     "thursday": "星期四",
     "friday": "星期五",
-    "saturday": "星期六"
+    "saturday": "星期六",
+    "allTypes": "所有類型",
+    "clearAll": "全部清除",
+    "days": "天",
+    "discardChanges": "捨棄變更",
+    "dismiss": "關閉",
+    "other": "其他",
+    "unsavedChangesHeadline": "尚未儲存的變更"
   },
   "merchelloStatus": {
     "paid": "已付款",
@@ -419,6 +426,11 @@
     "backordered": "已缺貨預訂",
     "backorderOpen": "開放缺貨預訂",
     "readyForPickup": "可取貨",
-    "pickedUp": "已取貨"
+    "pickedUp": "已取貨",
+    "account": "帳號",
+    "flagged": "已標記",
+    "linkSent": "已傳送連結",
+    "open": "開啟",
+    "taxExempt": "免稅"
   }
 }

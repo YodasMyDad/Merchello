@@ -131,4 +131,9 @@ public class CheckoutShippingOptionDto : Merchello.Core.Shipping.Dtos.ShippingOp
     /// Reason when <see cref="IsAvailable"/> is false.
     /// </summary>
     public string? UnavailableReason { get; set; }
+
+    /// <summary>
+    /// True when this pickup location requires backorder capacity for one or more basket items.
+    /// </summary>
+    public bool HasBackorderedItems { get; set; }
 }

@@ -32,8 +32,7 @@ import { MERCHELLO_CANCEL_INVOICE_MODAL } from "@orders/modals/cancel-invoice-mo
 import { MERCHELLO_MANUAL_PAYMENT_MODAL } from "@orders/modals/manual-payment-modal.token.js";
 import { MERCHELLO_CREATE_RETURN_MODAL } from "@returns/modals/create-return-modal.token.js";
 import { ReturnType, type ReturnListItemDto } from "@returns/types/return.types.js";
-import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
-import { formatCurrency, formatDateTime, formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { formatCurrency, formatDateTime, formatItemCount, formatNumber, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import {
@@ -59,8 +58,10 @@ import "@orders/components/payment-link-panel.element.js";
 // Import shared components
 import "@shared/components/line-item-identity.element.js";
 import "@shared/components/actions-dropdown.element.js";
+import "@shared/components/tag-input.element.js";
 import "@shared/presence/editing-presence.element.js";
 import "@extensions/components/merchello-extension-slots.element.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { getActiveBackofficeLocale, localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { localizeBalanceStatusLabel, localizeFulfilmentStatusLabel } from "@orders/utils/order-localization.js";
 
@@ -83,7 +84,6 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
   @state() private _currentUser: UmbCurrentUserModel | undefined;
 
   // Order Ops state (tags, archive, duplicate, resend email)
-  @state() private _newTagInput: string = "";
   @state() private _tagSuggestions: string[] = [];
   @state() private _isSavingTags: boolean = false;
   @state() private _isUpdatingArchive: boolean = false;
@@ -179,7 +179,6 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._noteError = null;
     this._releasingOrderId = null;
     this._retryingOrderId = null;
-    this._newTagInput = "";
     this._isSavingTags = false;
     this._isUpdatingArchive = false;
     this._isDuplicatingOrder = false;
@@ -583,32 +582,6 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     this._tagSuggestions = data;
   }
 
-  private async _handleAddTag(tagToAdd?: string): Promise<void> {
-    if (!this._order || this._isSavingTags) return;
-    const raw = (tagToAdd ?? this._newTagInput).trim();
-    if (!raw) return;
-
-    const existing = this._order.tags ?? [];
-    const additions = raw
-      .split(",")
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0);
-    const merged = Array.from(new Set([...existing, ...additions]));
-    if (merged.length === existing.length) {
-      this._newTagInput = "";
-      return;
-    }
-
-    await this._saveOrderTags(merged);
-    this._newTagInput = "";
-  }
-
-  private async _handleRemoveTag(tagToRemove: string): Promise<void> {
-    if (!this._order || this._isSavingTags) return;
-    const nextTags = (this._order.tags ?? []).filter((t) => t.toLowerCase() !== tagToRemove.toLowerCase());
-    await this._saveOrderTags(nextTags);
-  }
-
   private async _saveOrderTags(tags: string[]): Promise<void> {
     if (!this._order || this._isSavingTags) return;
     const orderId = this._order.id;
@@ -714,15 +687,32 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     const results: Array<{ id: string; label: string }> = [];
     for (const o of this._order.orders) {
       for (const s of o.shipments ?? []) {
-        if (s.status === 30) continue; // Cancelled
-        const parts = [s.carrier, s.trackingNumber].filter(Boolean);
-        results.push({
-          id: s.id,
-          label: parts.length > 0 ? `${parts.join(" · ")} (${s.statusLabel})` : `${s.id.slice(0, 8)} (${s.statusLabel})`,
-        });
+        // Only Shipped (10), Delivered (20), ReadyForPickup (40), PickedUp (50) can be resent
+        if (s.status !== 10 && s.status !== 20 && s.status !== 40 && s.status !== 50) continue;
+        const localizedStatus = localizeStatusLabel(this, s.statusLabel, s.statusCssClass);
+        if (s.isLocalPickup) {
+          const pickupLabel = o.warehouseName || localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup");
+          results.push({
+            id: s.id,
+            label: `${pickupLabel} (${localizedStatus})`,
+          });
+        } else {
+          const parts = [s.carrier, s.trackingNumber].filter(Boolean);
+          results.push({
+            id: s.id,
+            label: parts.length > 0 ? `${parts.join(" · ")} (${localizedStatus})` : `${s.id.slice(0, 8)} (${localizedStatus})`,
+          });
+        }
       }
     }
     return results;
+  }
+
+  private _closeFooterMorePopover(): void {
+    const popover = this.shadowRoot?.querySelector<HTMLElement & { hidePopover?: () => void }>(
+      "#order-detail-more-actions",
+    );
+    popover?.hidePopover?.();
   }
 
   private _openResendEmailPanel(): void {
@@ -914,39 +904,6 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         hasAccountTerms: this._order.hasAccountTerms,
       },
     });
-  }
-
-  private async _openCustomerEditModal(): Promise<void> {
-    if (!this._order || !this._hasValidCustomerId() || !this.#modalManager) return;
-    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)) return;
-
-    const { data: customer, error } = await MerchelloApi.getCustomer(this._order.customerId);
-    if (!this.#isConnected) return;
-    if (error || !customer) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
-          message: localizeTerm(this, "merchelloOrders_couldNotLoadCustomer", "Could not load customer details"),
-        },
-      });
-      return;
-    }
-
-    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_EDIT_MODAL, {
-      data: { customer },
-    });
-
-    const result = await modal?.onSubmit().catch(() => undefined);
-    if (!this.#isConnected) return;
-    if (result?.isUpdated) {
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloOrders_customerUpdated", "Customer updated"),
-          message: localizeTerm(this, "merchelloOrders_customerSavedMessage", "Customer details have been saved"),
-        },
-      });
-      await this._reloadOrderAndPanels(this._order.id);
-    }
   }
 
   private _formatAddress(address: AddressDto | null): string[] {
@@ -1371,23 +1328,34 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               <span class="shipment-mini-badge ${shipment.statusCssClass}">
                 ${localizeStatusLabel(this, shipment.statusLabel, shipment.statusCssClass)}
               </span>
-              ${shipment.carrier ? html`<span class="shipment-mini-carrier">${shipment.carrier}</span>` : nothing}
-              ${shipment.trackingNumber
+              ${shipment.isLocalPickup
                 ? html`
-                    ${safeUrl
-                      ? html`<a href=${safeUrl} target="_blank" rel="noopener noreferrer" class="shipment-mini-tracking">${shipment.trackingNumber}</a>`
-                      : html`<span class="shipment-mini-tracking">${shipment.trackingNumber}</span>`}
-                    <uui-button
-                      look="secondary"
-                      compact
-                      label=${copyTrackingLabel}
-                      title=${copyTrackingLabel}
-                      @click=${() => this._copyValue(shipment.trackingNumber!, trackingNumberLabel)}
-                    >
-                      <uui-icon name="icon-documents"></uui-icon>
-                    </uui-button>
+                    <span class="shipment-mini-carrier">
+                      <uui-icon name="icon-store"></uui-icon>
+                      ${shipment.pickedUpBy
+                        ? localizeTerm(this, "merchelloOrders_pickedUpBy", "Picked up by %0%", shipment.pickedUpBy)
+                        : localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")}
+                    </span>
                   `
-                : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noTrackingNumber", "No tracking number")}</span>`}
+                : html`
+                    ${shipment.carrier ? html`<span class="shipment-mini-carrier">${shipment.carrier}</span>` : nothing}
+                    ${shipment.trackingNumber
+                      ? html`
+                          ${safeUrl
+                            ? html`<a href=${safeUrl} target="_blank" rel="noopener noreferrer" class="shipment-mini-tracking">${shipment.trackingNumber}</a>`
+                            : html`<span class="shipment-mini-tracking">${shipment.trackingNumber}</span>`}
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${copyTrackingLabel}
+                            title=${copyTrackingLabel}
+                            @click=${() => this._copyValue(shipment.trackingNumber!, trackingNumberLabel)}
+                          >
+                            <uui-icon name="icon-documents"></uui-icon>
+                          </uui-button>
+                        `
+                      : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noTrackingNumber", "No tracking number")}</span>`}
+                  `}
             </div>
           `;
         })}
@@ -1465,40 +1433,48 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
             <uui-icon name="icon-box"></uui-icon>
             ${localizeFulfilmentStatusLabel(this, fulfillmentOrder.statusLabel)}
           </span>
-          ${fulfillmentOrder.customOrderStatusName
-            ? html`
-                <span
-                  class="custom-status-pill"
-                  style="--custom-status-color: ${fulfillmentOrder.customOrderStatusColorHex || '#3544B1'}"
-                >
-                  <span class="custom-status-dot"></span>
-                  ${fulfillmentOrder.customOrderStatusName}
-                </span>
-              `
-            : nothing}
           ${this._customStatuses.length > 0 && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
             ? html`
-                <uui-select
-                  class="custom-status-select"
-                  label=${localizeTerm(this, "merchelloOrders_customOrderStageLabel", "Custom order stage")}
-                  ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
-                  .options=${[
-                    {
-                      name: localizeTerm(this, "merchelloOrders_noCustomStage", "No custom stage"),
-                      value: "",
-                      selected: !fulfillmentOrder.customOrderStatusId,
-                    },
-                    ...this._customStatuses.map((cs) => ({
-                      name: cs.name,
-                      value: cs.id,
-                      selected: cs.id === fulfillmentOrder.customOrderStatusId,
-                    })),
-                  ]}
-                  @change=${(e: Event) =>
-                    void this._handleAssignCustomStatus(fulfillmentOrder.id, (e.target as HTMLSelectElement).value)}
-                ></uui-select>
+                <div class="custom-status-control">
+                  ${fulfillmentOrder.customOrderStatusName
+                    ? html`<span
+                        class="custom-status-dot"
+                        style="background:${fulfillmentOrder.customOrderStatusColorHex || '#3544B1'}"
+                        aria-hidden="true"
+                      ></span>`
+                    : nothing}
+                  <uui-select
+                    class="custom-status-select"
+                    label=${localizeTerm(this, "merchelloOrders_customOrderStageLabel", "Custom order stage")}
+                    ?disabled=${this._updatingCustomStatusOrderId === fulfillmentOrder.id}
+                    .options=${[
+                      {
+                        name: localizeTerm(this, "merchelloOrders_noCustomStage", "No custom stage"),
+                        value: "",
+                        selected: !fulfillmentOrder.customOrderStatusId,
+                      },
+                      ...this._customStatuses.map((cs) => ({
+                        name: cs.name,
+                        value: cs.id,
+                        selected: cs.id === fulfillmentOrder.customOrderStatusId,
+                      })),
+                    ]}
+                    @change=${(e: Event) =>
+                      void this._handleAssignCustomStatus(fulfillmentOrder.id, (e.target as HTMLSelectElement).value)}
+                  ></uui-select>
+                </div>
               `
-            : nothing}
+            : fulfillmentOrder.customOrderStatusName
+              ? html`
+                  <span
+                    class="custom-status-pill"
+                    style="--custom-status-color: ${fulfillmentOrder.customOrderStatusColorHex || '#3544B1'}"
+                  >
+                    <span class="custom-status-dot"></span>
+                    ${fulfillmentOrder.customOrderStatusName}
+                  </span>
+                `
+              : nothing}
           ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
             ? html`
                 <uui-button
@@ -1606,13 +1582,16 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
         </div>
         ${fulfillmentOrder.isLocalPickup && (fulfillmentOrder.pickupAddressSummary || fulfillmentOrder.pickupInstructions)
           ? html`
-              <div class="fulfillment-release-hint">
+              <div class="pickup-instructions-callout">
                 <uui-icon name="icon-map-location"></uui-icon>
-                <span>
-                  ${fulfillmentOrder.pickupAddressSummary ?? ""}
-                  ${fulfillmentOrder.pickupAddressSummary && fulfillmentOrder.pickupInstructions ? " — " : ""}
-                  ${fulfillmentOrder.pickupInstructions ?? ""}
-                </span>
+                <div class="pickup-instructions-body">
+                  ${fulfillmentOrder.pickupAddressSummary
+                    ? html`<strong>${fulfillmentOrder.pickupAddressSummary}</strong>`
+                    : nothing}
+                  ${fulfillmentOrder.pickupInstructions
+                    ? html`<p>${fulfillmentOrder.pickupInstructions}</p>`
+                    : nothing}
+                </div>
               </div>
             `
           : nothing}
@@ -2166,7 +2145,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                       "merchelloOrders_multiCurrencyTooltipRate",
                       "Multi-currency order: 1 %0% = %1% %2%",
                       order.currencyCode,
-                      order.pricingExchangeRate,
+                      formatNumber(order.pricingExchangeRate, 4),
                       order.storeCurrencyCode,
                     )
                   : localizeTerm(
@@ -2456,7 +2435,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                               "merchelloOrders_lockedRateMeta",
                               "Locked rate: 1 %0% = %1% %2%",
                               order.currencyCode,
-                              order.pricingExchangeRate,
+                              formatNumber(order.pricingExchangeRate, 4),
                               order.storeCurrencyCode,
                             )}
                             ${order.pricingExchangeRateSource ? ` (${order.pricingExchangeRateSource})` : ""}
@@ -2496,7 +2475,11 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                   `)}
                 ` : nothing}
                 <div class="summary-row">
-                  <span>${localizeTerm(this, "merchelloCommon_shipping", "Shipping")}</span>
+                  <span>
+                    ${order.orders.length > 0 && order.orders.every((o) => o.isLocalPickup)
+                      ? localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")
+                      : localizeTerm(this, "merchelloCommon_shipping", "Shipping")}
+                  </span>
                   <span>${shippingMethodLabel}</span>
                   <span class="${order.shippingCost === 0 ? "free-shipping" : ""}">
                     ${order.shippingCost === 0
@@ -2946,7 +2929,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                                       <div class="email-delivery-header">
                                         <uui-icon name="icon-mailbox"></uui-icon>
                                         <strong class="email-delivery-subject">${entry.delivery.subject || entry.delivery.topic}</strong>
-                                        <span class="badge ${entry.delivery.statusCssClass}">${entry.delivery.statusLabel || entry.delivery.status}</span>
+                                        <span class="badge ${entry.delivery.statusCssClass}">${localizeStatusLabel(this, entry.delivery.statusLabel || entry.delivery.status, entry.delivery.statusCssClass)}</span>
                                       </div>
                                       <div class="email-delivery-meta">
                                         <span>${localizeTerm(this, "merchelloOrders_emailTo", "To: %0%", entry.delivery.recipients)}</span>
@@ -3024,95 +3007,58 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                 `
               : nothing}
 
+            <!-- Pickup Locations (when local pickup orders exist) -->
+            ${order.orders.some((o) => o.isLocalPickup)
+              ? html`
+                  <div class="card sidebar-card pickup-location-card">
+                    <h3>${localizeTerm(this, "merchelloOrders_pickupLocationHeading", "Pickup Location")}</h3>
+                    ${order.orders
+                      .filter((o) => o.isLocalPickup)
+                      .map(
+                        (pickupOrder) => html`
+                          <div class="pickup-sidebar-entry">
+                            ${pickupOrder.warehouseName
+                              ? html`<div class="pickup-sidebar-name">
+                                  <uui-icon name="icon-store"></uui-icon>
+                                  <strong>${pickupOrder.warehouseName}</strong>
+                                </div>`
+                              : nothing}
+                            ${pickupOrder.pickupAddressSummary
+                              ? html`<p class="pickup-sidebar-address">${pickupOrder.pickupAddressSummary}</p>`
+                              : nothing}
+                            ${pickupOrder.pickupInstructions
+                              ? html`<p class="pickup-sidebar-instructions">${pickupOrder.pickupInstructions}</p>`
+                              : nothing}
+                          </div>
+                        `,
+                      )}
+                  </div>
+                `
+              : nothing}
+
             <!-- Tags -->
-            <div class="card sidebar-card">
+            <div
+              class="card sidebar-card"
+              @focusin=${() => {
+                if (this._tagSuggestions.length === 0) {
+                  void this._loadTagSuggestions();
+                }
+              }}
+            >
               <h3>${localizeTerm(this, "merchelloOrders_tagsHeading", "Tags")}</h3>
-              <div class="order-tags-list">
-                ${(order.tags ?? []).length === 0
-                  ? html`<span class="muted">${localizeTerm(this, "merchelloOrders_noTags", "No tags")}</span>`
-                  : (order.tags ?? []).map(
-                      (tag) => html`
-                        <span class="detail-tag-chip">
-                          <uui-icon name="icon-tag"></uui-icon>
-                          <span>${tag}</span>
-                          ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                            ? html`
-                                <button
-                                  type="button"
-                                  class="tag-remove-btn"
-                                  aria-label=${localizeTerm(this, "merchelloOrders_removeTagLabel", "Remove tag %0%", tag)}
-                                  ?disabled=${this._isSavingTags}
-                                  @click=${() => void this._handleRemoveTag(tag)}
-                                >
-                                  ×
-                                </button>
-                              `
-                            : nothing}
-                        </span>
-                      `,
-                    )}
-              </div>
-              ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                ? html`
-                    <div class="tag-add-row">
-                      <uui-input
-                        label=${localizeTerm(this, "merchelloOrders_addTagLabel", "Add tag")}
-                        placeholder=${localizeTerm(this, "merchelloOrders_addTagPlaceholder", "Add tag...")}
-                        .value=${this._newTagInput}
-                        ?disabled=${this._isSavingTags}
-                        @focus=${() => {
-                          if (this._tagSuggestions.length === 0) {
-                            void this._loadTagSuggestions();
-                          }
-                        }}
-                        @input=${(e: Event) => {
-                          this._newTagInput = (e.target as HTMLInputElement).value;
-                        }}
-                        @keydown=${(e: KeyboardEvent) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void this._handleAddTag();
-                          }
-                        }}
-                      ></uui-input>
-                      <uui-button
-                        compact
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloCommon_add", "Add")}
-                        ?disabled=${this._isSavingTags || !this._newTagInput.trim()}
-                        @click=${() => void this._handleAddTag()}
-                      >
-                        ${localizeTerm(this, "merchelloCommon_add", "Add")}
-                      </uui-button>
-                    </div>
-                    ${(() => {
-                      const existingLower = new Set((order.tags ?? []).map((t) => t.toLowerCase()));
-                      const query = this._newTagInput.trim().toLowerCase();
-                      const filtered = this._tagSuggestions
-                        .filter((t) => !existingLower.has(t.toLowerCase()))
-                        .filter((t) => !query || t.toLowerCase().includes(query))
-                        .slice(0, 8);
-                      return filtered.length > 0
-                        ? html`
-                            <div class="tag-suggestions-row">
-                              ${filtered.map(
-                                (tag) => html`
-                                  <button
-                                    type="button"
-                                    class="tag-suggestion-btn"
-                                    ?disabled=${this._isSavingTags}
-                                    @click=${() => void this._handleAddTag(tag)}
-                                  >
-                                    + ${tag}
-                                  </button>
-                                `,
-                              )}
-                            </div>
-                          `
-                        : nothing;
-                    })()}
-                  `
-                : nothing}
+              <merchello-tag-input
+                .tags=${order.tags ?? []}
+                .suggestions=${this._tagSuggestions}
+                label=${localizeTerm(this, "merchelloOrders_tagsHeading", "Tags")}
+                placeholder=${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
+                  ? localizeTerm(this, "merchelloOrders_addTagPlaceholder", "Add tag...")
+                  : localizeTerm(this, "merchelloOrders_noTags", "No tags")}
+                ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)}
+                ?disabled=${this._isSavingTags}
+                @tags-changed=${(e: CustomEvent<{ tags: string[] }>) => {
+                  void this._saveOrderTags(e.detail.tags);
+                }}
+              ></merchello-tag-input>
             </div>
 
             <!-- Purchase Order -->
@@ -3196,7 +3142,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               </div>
               <div class="customer-info">
                 ${this._hasValidCustomerId() && this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)
-                  ? html`<button type="button" class="customer-name-link" @click=${this._openCustomerEditModal}>${order.billingAddress?.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</button>`
+                  ? html`<a class="customer-name-link" href=${getCustomerDetailHref(order.customerId)}>${order.billingAddress?.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</a>`
                   : html`<span class="customer-name">${order.billingAddress?.name || (this._hasValidCustomerId() ? localizeTerm(this, "merchelloCommon_unknown", "Unknown") : localizeTerm(this, "merchelloOrders_guest", "Guest"))}</span>`
                 }
                 ${(() => {
@@ -3252,6 +3198,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     : html`<span class="muted">${localizeTerm(this, "merchelloOrders_noEmail", "No email")}</span>`}
                 `}
               </div>
+              ${!(order.orders.length > 0 && order.orders.every((o) => o.isLocalPickup))
+                ? html`
               <div class="section">
                 <div class="section-header">
                   <span class="section-title">${shippingAddressLabel}</span>
@@ -3306,6 +3254,8 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
                     : nothing}
                 `}
               </div>
+                `
+                : nothing}
               <div class="section">
                 <div class="section-header">
                   <span class="section-title">${localizeTerm(this, "merchelloOrders_billingAddress", "Billing address")}</span>
@@ -3366,117 +3316,154 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
         <!-- Footer -->
         ${this.#permissions.hasAny([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.ordersDelete, MERCHELLO_PERMISSIONS.ordersWrite])
-          ? html`
-              <umb-footer-layout slot="footer">
-                ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloOrders_printInvoicePdfLabel", "Print Invoice PDF")}
-                        ?disabled=${this._isDownloadingDocument}
-                        @click=${this._handleDownloadInvoicePdf}
-                      >
-                        ${localizeTerm(this, "merchelloOrders_printInvoice", "Print Invoice")}
-                      </uui-button>
-                    `
-                  : nothing}
-                ${this.#permissions.hasAll([MERCHELLO_PERMISSIONS.ordersRead, MERCHELLO_PERMISSIONS.customersExport])
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        label=${exportCsvLabel}
-                        ?disabled=${this._isDownloadingDocument}
-                        @click=${() => void this._handleExportSingleOrder("orders-csv")}
-                      >
-                        ${exportCsvLabel}
-                      </uui-button>
-                    `
-                  : nothing}
-                ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        label=${localizeTerm(this, "merchelloOrders_duplicateOrder", "Duplicate Order")}
-                        ?disabled=${this._isDuplicatingOrder}
-                        @click=${() => void this._handleDuplicateOrder()}
-                      >
-                        ${this._isDuplicatingOrder
-                          ? localizeTerm(this, "merchelloOrders_duplicating", "Duplicating...")
-                          : localizeTerm(this, "merchelloOrders_duplicateOrder", "Duplicate Order")}
-                      </uui-button>
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        label=${order.isArchived
-                          ? localizeTerm(this, "merchelloOrders_unarchive", "Unarchive")
-                          : localizeTerm(this, "merchelloOrders_archive", "Archive")}
-                        ?disabled=${this._isUpdatingArchive}
-                        @click=${() => void this._handleToggleArchive()}
-                      >
-                        ${order.isArchived
-                          ? localizeTerm(this, "merchelloOrders_unarchive", "Unarchive")
-                          : localizeTerm(this, "merchelloOrders_archive", "Archive")}
-                      </uui-button>
-                    `
-                  : nothing}
-                ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete)
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        color="danger"
-                        label=${deleteInvoiceLabel}
-                        ?disabled=${this._isDeletingInvoice}
-                        @click=${this._handleDeleteInvoice}
-                      >
-                        ${this._isDeletingInvoice
-                          ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
-                          : deleteInvoiceLabel}
-                      </uui-button>
-                    `
-                  : nothing}
-                ${!order.isCancelled && this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="secondary"
-                        color="danger"
-                        label=${cancelInvoiceLabel}
-                        @click=${this._openCancelInvoiceModal}
-                      >
-                        ${cancelInvoiceLabel}
-                      </uui-button>
-                    `
-                  : nothing}
-                ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite)
-                  ? html`
-                      <uui-button
-                        slot="actions"
-                        look="primary"
-                        label=${editOrderLabel}
-                        ?disabled=${!canEdit}
-                        title=${!canEdit
-                          ? order.isCancelled
-                            ? localizeTerm(this, "merchelloOrders_cannotEditCancelledTooltip", "Cancelled invoices cannot be edited")
-                            : localizeTerm(this, "merchelloOrders_cannotEditFulfilledTooltip", "Fulfilled orders cannot be edited")
-                          : localizeTerm(this, "merchelloOrders_editOrderTooltip", "Edit order items, discounts, and shipping")}
-                        @click=${this._openEditOrderModal}
-                      >
-                        ${editOrderLabel}
-                      </uui-button>
-                    `
-                  : nothing}
-              </umb-footer-layout>
-            `
+          ? (() => {
+              const canExportSingle = this.#permissions.hasAll([
+                MERCHELLO_PERMISSIONS.ordersRead,
+                MERCHELLO_PERMISSIONS.customersExport,
+              ]);
+              const canWriteOrder = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+              const canDeleteOrder = this.#permissions.has(MERCHELLO_PERMISSIONS.ordersDelete);
+              const hasMoreFooterActions = canExportSingle || canWriteOrder || canDeleteOrder;
+              const cannotEditTooltip = order.isCancelled
+                ? localizeTerm(this, "merchelloOrders_cannotEditCancelledTooltip", "Cancelled invoices cannot be edited")
+                : localizeTerm(this, "merchelloOrders_cannotEditFulfilledTooltip", "Fulfilled orders cannot be edited");
+              return html`
+                <umb-footer-layout slot="footer">
+                  ${this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead)
+                    ? html`
+                        <uui-button
+                          slot="actions"
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloOrders_printInvoicePdfLabel", "Print Invoice PDF")}
+                          ?disabled=${this._isDownloadingDocument}
+                          @click=${this._handleDownloadInvoicePdf}
+                        >
+                          <uui-icon name="icon-print"></uui-icon>
+                          ${localizeTerm(this, "merchelloOrders_printInvoice", "Print Invoice")}
+                        </uui-button>
+                      `
+                    : nothing}
+                  ${hasMoreFooterActions
+                    ? html`
+                        <uui-button
+                          slot="actions"
+                          look="secondary"
+                          popovertarget="order-detail-more-actions"
+                          label=${localizeTerm(this, "merchelloCommon_moreActions", "More actions")}
+                          ?disabled=${this._isDownloadingDocument || this._isDuplicatingOrder || this._isUpdatingArchive || this._isDeletingInvoice}
+                        >
+                          ${localizeTerm(this, "merchelloCommon_moreActions", "More actions")}
+                          <uui-symbol-expand></uui-symbol-expand>
+                        </uui-button>
+                        <uui-popover-container id="order-detail-more-actions" placement="top-end" slot="actions">
+                          <div class="footer-more-menu" role="menu">
+                            ${canExportSingle
+                              ? html`
+                                  <uui-menu-item
+                                    label=${exportCsvLabel}
+                                    ?disabled=${this._isDownloadingDocument}
+                                    @click=${() => {
+                                      this._closeFooterMorePopover();
+                                      void this._handleExportSingleOrder("orders-csv");
+                                    }}
+                                  >
+                                    <uui-icon slot="icon" name="icon-download-alt"></uui-icon>
+                                  </uui-menu-item>
+                                `
+                              : nothing}
+                            ${canWriteOrder
+                              ? html`
+                                  <uui-menu-item
+                                    label=${this._isDuplicatingOrder
+                                      ? localizeTerm(this, "merchelloOrders_duplicating", "Duplicating...")
+                                      : localizeTerm(this, "merchelloOrders_duplicateOrder", "Duplicate Order")}
+                                    ?disabled=${this._isDuplicatingOrder}
+                                    @click=${() => {
+                                      this._closeFooterMorePopover();
+                                      void this._handleDuplicateOrder();
+                                    }}
+                                  >
+                                    <uui-icon slot="icon" name="icon-documents"></uui-icon>
+                                  </uui-menu-item>
+                                  <uui-menu-item
+                                    label=${order.isArchived
+                                      ? localizeTerm(this, "merchelloOrders_unarchive", "Unarchive")
+                                      : localizeTerm(this, "merchelloOrders_archive", "Archive")}
+                                    ?disabled=${this._isUpdatingArchive}
+                                    @click=${() => {
+                                      this._closeFooterMorePopover();
+                                      void this._handleToggleArchive();
+                                    }}
+                                  >
+                                    <uui-icon slot="icon" name=${order.isArchived ? "icon-box-open" : "icon-box"}></uui-icon>
+                                  </uui-menu-item>
+                                `
+                              : nothing}
+                            ${((!order.isCancelled && canWriteOrder) || canDeleteOrder)
+                              ? html`<div class="footer-more-divider"></div>`
+                              : nothing}
+                            ${!order.isCancelled && canWriteOrder
+                              ? html`
+                                  <uui-menu-item
+                                    class="menu-item-danger"
+                                    label=${cancelInvoiceLabel}
+                                    @click=${() => {
+                                      this._closeFooterMorePopover();
+                                      void this._openCancelInvoiceModal();
+                                    }}
+                                  >
+                                    <uui-icon slot="icon" name="icon-block"></uui-icon>
+                                  </uui-menu-item>
+                                `
+                              : nothing}
+                            ${canDeleteOrder
+                              ? html`
+                                  <uui-menu-item
+                                    class="menu-item-danger"
+                                    label=${this._isDeletingInvoice
+                                      ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                                      : deleteInvoiceLabel}
+                                    ?disabled=${this._isDeletingInvoice}
+                                    @click=${() => {
+                                      this._closeFooterMorePopover();
+                                      void this._handleDeleteInvoice();
+                                    }}
+                                  >
+                                    <uui-icon slot="icon" name="icon-trash"></uui-icon>
+                                  </uui-menu-item>
+                                `
+                              : nothing}
+                          </div>
+                        </uui-popover-container>
+                      `
+                    : nothing}
+                  ${canWriteOrder
+                    ? html`
+                        <uui-button
+                          slot="actions"
+                          look="primary"
+                          label=${editOrderLabel}
+                          ?disabled=${!canEdit}
+                          title=${!canEdit
+                            ? cannotEditTooltip
+                            : localizeTerm(this, "merchelloOrders_editOrderTooltip", "Edit order items, discounts, and shipping")}
+                          @click=${this._openEditOrderModal}
+                        >
+                          ${editOrderLabel}
+                        </uui-button>
+                      `
+                    : nothing}
+                </umb-footer-layout>
+              `;
+            })()
           : nothing}
       </umb-body-layout>
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    badgeStyles,
+    css`
     :host {
       display: block;
       width: 100%;
@@ -3916,9 +3903,15 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-selected-contrast);
     }
 
-    .shipment-mini-badge.delivered {
+    .shipment-mini-badge.delivered,
+    .shipment-mini-badge.picked-up {
       background: var(--uui-color-positive-standalone);
       color: var(--uui-color-positive-contrast);
+    }
+
+    .shipment-mini-badge.ready-for-pickup {
+      background: var(--uui-color-selected);
+      color: var(--uui-color-selected-contrast);
     }
 
     .shipment-mini-badge.cancelled {
@@ -5064,7 +5057,88 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
       color: currentColor;
       --uui-icon-color: currentColor;
     }
-  `;
+
+    .custom-status-control {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pickup-instructions-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      background: color-mix(in srgb, var(--uui-color-selected) 8%, var(--uui-color-surface));
+      border-bottom: 1px solid var(--uui-color-border);
+      border-inline-start: 3px solid var(--uui-color-selected);
+      font-size: 0.8125rem;
+      color: var(--uui-color-text);
+    }
+
+    .pickup-instructions-callout uui-icon {
+      color: var(--uui-color-selected);
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .pickup-instructions-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .pickup-instructions-body p {
+      margin: 0;
+      color: var(--uui-color-text-alt);
+    }
+
+    .pickup-sidebar-entry {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .pickup-sidebar-entry + .pickup-sidebar-entry {
+      margin-top: var(--uui-size-space-3);
+      padding-top: var(--uui-size-space-3);
+      border-top: 1px solid var(--uui-color-border);
+    }
+
+    .pickup-sidebar-name {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .pickup-sidebar-address,
+    .pickup-sidebar-instructions {
+      margin: 0;
+      font-size: 0.8125rem;
+      color: var(--uui-color-text-alt);
+      white-space: pre-line;
+    }
+
+    .footer-more-menu {
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      box-shadow: var(--uui-shadow-depth-3);
+      min-width: 200px;
+      padding: var(--uui-size-space-2) 0;
+    }
+
+    .footer-more-divider {
+      height: 1px;
+      background: var(--uui-color-border);
+      margin: var(--uui-size-space-2) 0;
+    }
+
+    .menu-item-danger {
+      color: var(--uui-color-danger);
+    }
+  `,
+  ];
 }
 
 export default MerchelloOrderDetailElement;

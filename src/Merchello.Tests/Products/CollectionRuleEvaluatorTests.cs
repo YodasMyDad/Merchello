@@ -81,9 +81,13 @@ public class CollectionRuleEvaluatorTests
             new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.GreaterThan, Value = "true" }
         ]).IsValid.ShouldBeFalse();
 
-        // Negative or non-numeric price
+        // Negative, non-numeric, or comma-decimal price
         CollectionRuleEvaluator.ValidateRules([
             new CollectionRule { Field = CollectionRuleField.Price, Operator = CollectionRuleOperator.GreaterThan, Value = "-5" }
+        ]).IsValid.ShouldBeFalse();
+
+        CollectionRuleEvaluator.ValidateRules([
+            new CollectionRule { Field = CollectionRuleField.Price, Operator = CollectionRuleOperator.Equals, Value = "19,99" }
         ]).IsValid.ShouldBeFalse();
 
         CollectionRuleEvaluator.ValidateRules([
@@ -160,8 +164,8 @@ public class CollectionRuleEvaluatorTests
         CollectionRuleEvaluator.EvaluateRule(saleProduct, new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "true" }, FixedNow).ShouldBeTrue();
         CollectionRuleEvaluator.EvaluateRule(saleProduct, new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "false" }, FixedNow).ShouldBeFalse();
 
-        // Implicitly on sale via PreviousPrice > Price even if OnSale flag is false
-        var implicitSale = CreateSampleProduct(
+        // Stale PreviousPrice with OnSale = false must NOT count as on sale (consistent with storefront pricing)
+        var stalePreviousPrice = CreateSampleProduct(
             isInStock: false,
             variants:
             [
@@ -174,8 +178,9 @@ public class CollectionRuleEvaluatorTests
                     DateCreated = FixedNow
                 }
             ]);
-        CollectionRuleEvaluator.EvaluateRule(implicitSale, new CollectionRule { Field = CollectionRuleField.OnSale, Operator = CollectionRuleOperator.Equals, Value = "true" }, FixedNow).ShouldBeTrue();
-        CollectionRuleEvaluator.EvaluateRule(implicitSale, new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "false" }, FixedNow).ShouldBeTrue();
+        CollectionRuleEvaluator.EvaluateRule(stalePreviousPrice, new CollectionRule { Field = CollectionRuleField.OnSale, Operator = CollectionRuleOperator.Equals, Value = "true" }, FixedNow).ShouldBeFalse();
+        CollectionRuleEvaluator.EvaluateRule(stalePreviousPrice, new CollectionRule { Field = CollectionRuleField.CompareAtPrice, Operator = CollectionRuleOperator.Equals, Value = "60" }, FixedNow).ShouldBeFalse();
+        CollectionRuleEvaluator.EvaluateRule(stalePreviousPrice, new CollectionRule { Field = CollectionRuleField.InStock, Operator = CollectionRuleOperator.Equals, Value = "false" }, FixedNow).ShouldBeTrue();
     }
 
     [Fact]

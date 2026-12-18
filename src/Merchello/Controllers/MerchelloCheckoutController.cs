@@ -584,15 +584,28 @@ public class MerchelloCheckoutController(
                     }, ct);
             }
 
-            if (initResult.Success && initResult.ResultObject != null)
+            if (initResult.ResultObject != null)
             {
                 initPayload = initResult.ResultObject;
-                basket = initPayload.Basket;
-
-                // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
-                if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
+                if (initResult.Success)
                 {
-                    storefrontContext.SetCurrency(basket.Currency);
+                    basket = initPayload.Basket;
+
+                    // Sync shipping country/region cookie when pickup mode resolved a warehouse in a different jurisdiction
+                    var resolvedCountry = basket.ShippingAddress?.CountryCode;
+                    var resolvedRegion = basket.ShippingAddress?.CountyState?.RegionCode;
+                    if (!string.IsNullOrWhiteSpace(resolvedCountry))
+                    {
+                        defaultCountryCode = resolvedCountry;
+                        defaultStateCode = resolvedRegion;
+                        storefrontContext.SetShippingCountry(resolvedCountry, resolvedRegion);
+                    }
+
+                    // Sync currency cookie if initialization updated basket.Currency and no explicit cookie overrides it
+                    if (!hasExplicitCurrencyCookie && !string.IsNullOrWhiteSpace(basket.Currency))
+                    {
+                        storefrontContext.SetCurrency(basket.Currency);
+                    }
                 }
             }
         }

@@ -64,7 +64,9 @@
     "searchEntityOrder": "訂單",
     "searchEntityCustomer": "客戶",
     "searchEntityDiscount": "折扣",
-    "searchEntityDraftOrder": "草稿訂單"
+    "searchEntityDraftOrder": "草稿訂單",
+    "searchFailedHeadline": "搜尋失敗",
+    "searchFailedMessage": "目前無法在 Merchello 中搜尋。"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "無法載入商店總覽。",

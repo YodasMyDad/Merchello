@@ -1023,7 +1023,7 @@ public class CheckoutApiController(
         // If a PIN was supplied (or only gift cards are enabled), apply directly as a gift card.
         if (allowGiftCards && (!string.IsNullOrEmpty(pin) || !allowCodeDiscounts))
         {
-            return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct);
+            return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct: ct);
         }
 
         // Try promotional discount code first.
@@ -1119,7 +1119,15 @@ public class CheckoutApiController(
         // like minimum spend, already applied, or ineligible items) AND gift cards are enabled.
         if (allowGiftCards && IsDiscountCodeNotFoundError(discountError))
         {
-            return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct);
+            return await TryApplyGiftCardUnifiedAsync(
+                basket,
+                session,
+                code,
+                pin,
+                clientIp,
+                allowCodeDiscounts,
+                fallbackDiscountError: discountError,
+                ct);
         }
 
         return BadRequest(new ApplyPromoCodeResponseDto
@@ -1136,7 +1144,8 @@ public class CheckoutApiController(
         string? pin,
         string clientIp,
         bool bothEnabled,
-        CancellationToken ct)
+        string? fallbackDiscountError = null,
+        CancellationToken ct = default)
     {
         var gcRateLimit = rateLimiter.TryAcquire($"giftcard:{clientIp}", 10, TimeSpan.FromMinutes(1));
         if (!gcRateLimit.IsAllowed)
@@ -1148,16 +1157,33 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard))
+        var basketContainsGiftCard = basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard);
+        var check = await giftCardService!.CheckBalanceAsync(code, pin, ct);
+
+        // When falling back from an unknown discount code while a gift card is being purchased,
+        // only return the "cannot purchase gift card with gift card" message if the entered code
+        // is actually a valid gift card (or the user explicitly supplied a PIN). Otherwise preserve
+        // the discount/generic invalid code error instead of a misleading gift-card-purchase error.
+        if (basketContainsGiftCard)
         {
+            if (check.IsValid || !string.IsNullOrEmpty(pin))
+            {
+                return BadRequest(new ApplyPromoCodeResponseDto
+                {
+                    Success = false,
+                    Message = "Gift cards cannot be used to purchase other gift cards."
+                });
+            }
+
             return BadRequest(new ApplyPromoCodeResponseDto
             {
                 Success = false,
-                Message = "Gift cards cannot be used to purchase other gift cards."
+                Message = !string.IsNullOrWhiteSpace(fallbackDiscountError)
+                    ? fallbackDiscountError
+                    : "Invalid discount code."
             });
         }
 
-        var check = await giftCardService!.CheckBalanceAsync(code, pin, ct);
         if (!check.IsValid || !check.GiftCardId.HasValue)
         {
             // Preserve anti-enumeration: never distinguish missing gift card vs missing PIN.
@@ -1476,6 +1502,15 @@ public class CheckoutApiController(
             PickupWarehouseId = request?.PickupWarehouseId
         }, ct);
 
+        // Sync storefront shipping country/region cookie to the effective jurisdiction (pickup warehouse in pickup mode
+        // or restored shipping address in ship mode) BEFORE resolving DisplayContext so tax-inclusive display stays accurate.
+        var effectiveCountry = result.ResultObject?.Basket?.ShippingAddress?.CountryCode ?? session.ShippingAddress?.CountryCode;
+        var effectiveRegion = result.ResultObject?.Basket?.ShippingAddress?.CountyState?.RegionCode ?? session.ShippingAddress?.CountyState?.RegionCode;
+        if (!string.IsNullOrWhiteSpace(effectiveCountry))
+        {
+            storefrontContext.SetShippingCountry(effectiveCountry, effectiveRegion);
+        }
+
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var payload = result.ResultObject;
         var mappedPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
@@ -1545,6 +1580,10 @@ public class CheckoutApiController(
             HasPickupLocations = mappedPickupLocations.Count > 0,
             SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
             PickupLocations = mappedPickupLocations,
+            ShippingAddress = !string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase)
+                ? checkoutDtoMapper.MapAddressToDto(session.ShippingAddress)
+                : null,
+            ShippingSameAsBilling = session.ShippingSameAsBilling,
             Warnings = result.Messages
                 .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
                 .Select(m => m.Message!)
@@ -1995,6 +2034,11 @@ public class CheckoutApiController(
         [FromBody] SaveOrderNotesRequestDto request,
         CancellationToken ct)
     {
+        if (!TryAcquireCheckoutFlowRateLimit("notes"))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { success = false, message = "Too many requests. Please try again shortly." });
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket == null || basket.LineItems.Count == 0)
         {

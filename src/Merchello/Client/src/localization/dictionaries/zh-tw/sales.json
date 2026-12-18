@@ -914,7 +914,27 @@
     "confirmPickupHeading": "確認門市取貨",
     "collectedByPlaceholder": "顧客或取貨人姓名（選填）",
     "localPickupHeading": "網訂店取（門市取貨）",
-    "markAsReadyForPickupImmediately": "立即標記為可取貨（通知顧客）"
+    "markAsReadyForPickupImmediately": "立即標記為可取貨（通知顧客）",
+    "activeFiltersRegion": "使用中的篩選條件",
+    "allPickupItemsAssigned": "所有商品均已指派門市取貨",
+    "allPickupItemsAssignedDescription": "所有商品正在準備門市取貨。請將取貨單標記為「可供取貨」或「已取貨」以完成出貨流程。",
+    "allPickupItemsFulfilledDescription": "此訂單中的所有商品皆已備妥或由顧客取貨完成。",
+    "bulkFailuresHeadline": "%0%：無法更新 %1% 筆訂單",
+    "itemsForPickupHeading": "門市取貨商品",
+    "itemsToPrepareCount": "待備貨 %0% 件",
+    "markReadyForPickupConfirm": "確認此訂單已在門市包裝完畢並可供取貨？系統將通知顧客訂單已可前來領取。",
+    "markReadyForPickupHeadline": "標記為可供取貨",
+    "minShippedQuantityHelper": "最少 %0%（已出貨）",
+    "noPickupsCreatePrompt": "建立門市取貨單以打包商品，並在備貨完成時通知顧客前來取貨。",
+    "noPickupsPreparedYet": "尚未準備任何門市取貨單",
+    "order": "訂單",
+    "orderLockedItemTooltip": "此訂單已完成出貨並鎖定",
+    "pickedUpBy": "取貨人：%0%",
+    "pickupLocationHeading": "取貨門市",
+    "preparePickup": "準備取貨",
+    "preparePickupCountPlural": "準備 %0% 筆取貨（%1%）",
+    "preparePickupCountSingular": "準備 %0% 筆取貨（%1%）",
+    "shippedDiscountLockedTooltip": "商品出貨後無法修改折扣"
   },
   "merchelloDraftOrders": {
     "headline": "草稿訂單與報價單",
@@ -1014,7 +1034,8 @@
     "lineTotal": "行小計",
     "estimatedSubtotal": "預估小計（未稅）",
     "taxCalculatedOnSaveHint": "最終稅額與總計將於儲存時計算。",
-    "viewConvertedOrder": "檢視已轉換的訂單"
+    "viewConvertedOrder": "檢視已轉換的訂單",
+    "draftOrder": "草稿訂單"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",
@@ -1095,7 +1116,8 @@
     "trialEnds": "試用結束",
     "cancelReasonLabel": "取消原因（選填）",
     "cancelReasonPlaceholder": "選填取消原因...",
-    "estArr": "預估 ARR"
+    "estArr": "預估 ARR",
+    "subscription": "訂閱"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已將 %0% 張發票標記為已付款（含警告）",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "無法載入倉庫清單。",
     "unnamedWarehouse": "未命名倉庫",
     "notRestockableDamaged": "不可重新入庫（損壞/瑕疵）",
-    "notRestockableUnshipped": "未出貨"
+    "notRestockableUnshipped": "未出貨",
+    "return": "退貨"
   }
 }

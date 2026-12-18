@@ -155,8 +155,11 @@ public partial class EmailTokenResolver(IEmailTopicRegistry topicRegistry) : IEm
     private static bool SupportsOrderStatusUrlToken(Type notificationType) =>
         notificationType == typeof(InvoiceSavedNotification) ||
         notificationType == typeof(InvoiceCancelledNotification) ||
+        notificationType == typeof(InvoiceReminderNotification) ||
+        notificationType == typeof(InvoiceOverdueNotification) ||
         notificationType == typeof(OrderCreatedNotification) ||
         notificationType == typeof(OrderStatusChangedNotification) ||
+        notificationType == typeof(OrderCustomStatusChangedNotification) ||
         notificationType == typeof(PaymentCreatedNotification) ||
         notificationType == typeof(PaymentCapturedNotification) ||
         notificationType == typeof(PaymentRefundedNotification) ||

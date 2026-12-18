@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Показувати прапорець згоди на email-маркетинг під час оформлення.",
     "showMarketingOptInLabel": "Показувати згоду на маркетинг",
     "showOrderNotesDescription": "Дозволити покупцям додавати примітку до замовлення (друкується на пакувальних листах, у листах та 3PL-даних).",
-    "showOrderNotesLabel": "Увімкнути примітки до замовлення"
+    "showOrderNotesLabel": "Увімкнути примітки до замовлення",
+    "checkoutAdvancedHeadline": "Розширені переадресації та скрипти",
+    "checkoutBrandingHeadline": "Брендинг і зовнішній вигляд",
+    "checkoutConsentTermsHeadline": "Згода на маркетинг і умови замовлення",
+    "checkoutCustomerFieldsHeadline": "Поля гостя та клієнта",
+    "checkoutOrderNotesHeadline": "Примітки до замовлення та параметри подарунків",
+    "previewPolicyPage": "Попередній перегляд сторінки",
+    "privacyPolicyHeadline": "Політика конфіденційності",
+    "refundPolicyHeadline": "Політика повернення коштів",
+    "shippingPolicyHeadline": "Політика доставки",
+    "termsPolicyHeadline": "Умови використання"
   },
   "merchelloEmail": {
     "addCustomEmail": "Додати власний лист",

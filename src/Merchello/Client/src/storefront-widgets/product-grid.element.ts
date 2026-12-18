@@ -266,10 +266,12 @@ export class MerchelloProductGridElement extends LitElement {
     const params = new URLSearchParams();
     params.set("page", String(requestedPage));
     params.set("pageSize", String(effectivePageSize));
+    const slug = this.collectionSlug?.trim() || "";
+    const collectionTarget = slug || this.collectionId?.trim() || "";
     const hasExplicitSort = Boolean(this.sortBy?.trim());
     if (hasExplicitSort) {
       params.set("sortBy", this.sortBy.trim());
-    } else if (!this.collectionSlug?.trim()) {
+    } else if (!collectionTarget) {
       params.set("sortBy", "name-asc");
     }
     if (this.query?.trim()) params.set("q", this.query.trim());
@@ -278,46 +280,38 @@ export class MerchelloProductGridElement extends LitElement {
     const culture = resolveWidgetCulture(this.culture);
     if (culture) params.set("culture", culture);
 
-    let url: string;
-    const slug = this.collectionSlug?.trim() || "";
-    if (slug) {
-      url = `${base}/collections/${encodeURIComponent(slug)}/products?${params.toString()}`;
-    } else {
-      if (this.collectionId?.trim()) params.set("collectionId", this.collectionId.trim());
-      url = `${base}/products?${params.toString()}`;
-    }
+    const url = collectionTarget
+      ? `${base}/collections/${encodeURIComponent(collectionTarget)}/products?${params.toString()}`
+      : `${base}/products?${params.toString()}`;
 
-    if (this.showCollectionHeader && (slug || this.collectionId?.trim())) {
-      const target = slug || this.collectionId.trim();
+    let headerPromise: Promise<GridCollectionHeader | null> = Promise.resolve(null);
+    if (this.showCollectionHeader && collectionTarget) {
       const headerParams = new URLSearchParams();
       if (culture) headerParams.set("culture", culture);
-      const headerUrl = `${base}/collections/${encodeURIComponent(target)}${headerParams.toString() ? `?${headerParams.toString()}` : ""}`;
-      void fetch(
+      const headerUrl = `${base}/collections/${encodeURIComponent(collectionTarget)}${headerParams.toString() ? `?${headerParams.toString()}` : ""}`;
+      headerPromise = fetch(
         headerUrl,
         buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
       )
         .then((r) => (r.ok ? (r.json() as Promise<GridCollectionHeader>) : null))
-        .then((headerData) => {
-          if (requestId === this._refreshRequestId && !controller.signal.aborted) {
-            this._collectionHeader = headerData;
-          }
-        })
-        .catch(() => {
-          if (requestId === this._refreshRequestId && !controller.signal.aborted) {
-            this._collectionHeader = null;
-          }
-        });
+        .catch(() => null);
     } else {
       this._collectionHeader = null;
     }
 
     try {
-      const res = await fetch(
-        url,
-        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
-      );
+      const [res, headerData] = await Promise.all([
+        fetch(
+          url,
+          buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, { signal: controller.signal }),
+        ),
+        headerPromise,
+      ]);
       if (requestId !== this._refreshRequestId || controller.signal.aborted) {
         return;
+      }
+      if (this.showCollectionHeader && collectionTarget) {
+        this._collectionHeader = headerData;
       }
       if (!res.ok) {
         this._errorMessage =
@@ -561,36 +555,45 @@ export class MerchelloProductGridElement extends LitElement {
       `;
     }
 
-    if (this._items.length === 0) {
-      const emptyText = this.hasAttribute("empty-message")
-        ? this.emptyMessage
-        : this._t("widget.noProductsAvailable", this.emptyMessage);
-      return html`
-        <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
-        <p class="status" part="empty" dir=${this._dir}>${emptyText}</p>
-      `;
-    }
-
-    const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
     const headerImage = this._collectionHeader ? resolveSafeImageUrl(this._collectionHeader.imageUrl) : null;
-
-    return html`
-      <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
-      ${this.showCollectionHeader && this._collectionHeader
+    const collectionHeaderBlock =
+      this.showCollectionHeader && this._collectionHeader
         ? html`
             <header class="collection-header" part="collection-header" dir=${this._dir}>
               ${headerImage
                 ? html`<img class="collection-header-img" src=${headerImage} alt=${this._collectionHeader.name} loading="lazy" decoding="async" />`
                 : nothing}
               <div class="collection-header-copy">
-                <h2 class="collection-header-title">${this._collectionHeader.name}</h2>
+                <div class="collection-header-title-row">
+                  <h2 class="collection-header-title">${this._collectionHeader.name}</h2>
+                  ${typeof this._collectionHeader.productCount === "number"
+                    ? html`<span class="collection-header-count">${this._collectionHeader.productCount}</span>`
+                    : nothing}
+                </div>
                 ${this._collectionHeader.description
                   ? html`<p class="collection-header-desc">${this._collectionHeader.description}</p>`
                   : nothing}
               </div>
             </header>
           `
-        : nothing}
+        : nothing;
+
+    if (this._items.length === 0) {
+      const emptyText = this.hasAttribute("empty-message")
+        ? this.emptyMessage
+        : this._t("widget.noProductsAvailable", this.emptyMessage);
+      return html`
+        <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
+        ${collectionHeaderBlock}
+        <p class="status" part="empty" dir=${this._dir}>${emptyText}</p>
+      `;
+    }
+
+    const colCount = Math.min(6, Math.max(1, Math.floor(this.columns || 4)));
+
+    return html`
+      <div class="sr-only" role="status" aria-live="polite">${this._liveAnnouncement}</div>
+      ${collectionHeaderBlock}
       ${this._addError ? html`<p class="status error" dir=${this._dir} role="alert">${this._addError}</p>` : nothing}
       <div
         class="grid ${this._loading ? "is-loading" : ""}"
@@ -888,14 +891,33 @@ export class MerchelloProductGridElement extends LitElement {
       border: 1px solid var(--merchello-border, #e5e7eb);
     }
     .collection-header-img {
-      width: 120px;
-      height: 120px;
+      width: clamp(96px, 18vw, 180px);
+      aspect-ratio: 4 / 3;
+      height: auto;
       object-fit: cover;
       border-radius: var(--merchello-radius, 8px);
       flex-shrink: 0;
     }
     .collection-header-copy {
       flex: 1 1 240px;
+    }
+    .collection-header-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .collection-header-count {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--merchello-bg, #ffffff);
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      color: var(--merchello-muted, #6b7280);
+      font-variant-numeric: tabular-nums;
     }
     .collection-header-title {
       margin: 0 0 6px 0;

@@ -551,6 +551,8 @@ public class CheckoutSessionService(
         GiftMessage = source.GiftMessage,
         FulfillmentMode = source.FulfillmentMode,
         SelectedPickupWarehouseId = source.SelectedPickupWarehouseId,
+        StashedShippingAddress = source.StashedShippingAddress != null ? CloneAddress(source.StashedShippingAddress) : null,
+        StashedShippingSameAsBilling = source.StashedShippingSameAsBilling,
         AppliedGiftCards = source.AppliedGiftCards.Select(g => new AppliedGiftCardSessionItem
         {
             GiftCardId = g.GiftCardId,
@@ -632,16 +634,44 @@ public class CheckoutSessionService(
             ? pickupWarehouseId
             : null;
 
+        var wasPickup = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
         var modeChanged = !string.Equals(session.FulfillmentMode, normalizedMode, StringComparison.OrdinalIgnoreCase) ||
             session.SelectedPickupWarehouseId != normalizedWarehouseId;
 
-        session.FulfillmentMode = normalizedMode;
-        session.SelectedPickupWarehouseId = normalizedWarehouseId;
-
         if (normalizedMode == "pickup")
         {
+            // Stash shopper's shipping address & same-as-billing preference ONLY when entering pickup from ship mode
+            if (!wasPickup)
+            {
+                session.StashedShippingAddress = CloneAddress(session.ShippingAddress);
+                session.StashedShippingSameAsBilling = session.ShippingSameAsBilling;
+            }
+
             session.ShippingSameAsBilling = false;
+            session.DeliveryInstructions = null;
         }
+        else if (wasPickup)
+        {
+            if (session.StashedShippingSameAsBilling.HasValue)
+            {
+                session.ShippingSameAsBilling = session.StashedShippingSameAsBilling.Value;
+            }
+            else if (effectiveShippingAddress != null)
+            {
+                session.ShippingSameAsBilling = AddressesMatch(effectiveShippingAddress, session.BillingAddress);
+            }
+
+            if (effectiveShippingAddress == null && session.StashedShippingAddress != null)
+            {
+                session.ShippingAddress = CloneAddress(session.StashedShippingAddress);
+            }
+
+            session.StashedShippingAddress = null;
+            session.StashedShippingSameAsBilling = null;
+        }
+
+        session.FulfillmentMode = normalizedMode;
+        session.SelectedPickupWarehouseId = normalizedWarehouseId;
 
         if (effectiveShippingAddress != null)
         {
@@ -657,4 +687,10 @@ public class CheckoutSessionService(
 
         await SaveSessionAsync(basketId, session, ct);
     }
+
+    private static bool AddressesMatch(Address a, Address b) =>
+        string.Equals(a.AddressOne?.Trim(), b.AddressOne?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.TownCity?.Trim(), b.TownCity?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.PostalCode?.Trim(), b.PostalCode?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.CountryCode?.Trim(), b.CountryCode?.Trim(), StringComparison.OrdinalIgnoreCase);
 }

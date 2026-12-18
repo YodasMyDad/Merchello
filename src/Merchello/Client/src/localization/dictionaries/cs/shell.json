@@ -64,7 +64,9 @@
     "searchEntityOrder": "Objednávka",
     "searchEntityCustomer": "Zákazník",
     "searchEntityDiscount": "Sleva",
-    "searchEntityDraftOrder": "Koncept objednávky"
+    "searchEntityDraftOrder": "Koncept objednávky",
+    "searchFailedHeadline": "Vyhledávání selhalo",
+    "searchFailedMessage": "V Merchello momentálně nelze vyhledávat."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nepodařilo se načíst přehled obchodu.",

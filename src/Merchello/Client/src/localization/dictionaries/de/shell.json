@@ -64,7 +64,9 @@
     "searchEntityOrder": "Bestellung",
     "searchEntityCustomer": "Kunde",
     "searchEntityDiscount": "Rabatt",
-    "searchEntityDraftOrder": "Bestellentwurf"
+    "searchEntityDraftOrder": "Bestellentwurf",
+    "searchFailedHeadline": "Suche fehlgeschlagen",
+    "searchFailedMessage": "Merchello kann derzeit nicht durchsucht werden."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Shop-Übersicht konnte nicht geladen werden.",

@@ -1,19 +1,15 @@
-import { html, css } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
-import type {
-  UmbTableColumn,
-  UmbTableConfig,
-  UmbTableDeselectedEvent,
-  UmbTableElement,
-  UmbTableItem,
-  UmbTableSelectedEvent,
-} from "@umbraco-cms/backoffice/components";
 import type { CollectionPickerModalData, CollectionPickerModalValue } from "@collections/modals/collection-picker-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import type { ProductCollectionDto } from "@products/types/product.types.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { formatNumber } from "@shared/utils/formatting.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import "@shared/components/merchello-empty-state.element.js";
 
 @customElement("merchello-collection-picker-modal")
 export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
@@ -31,7 +27,7 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    this._loadCollections();
+    void this._loadCollections();
   }
 
   override disconnectedCallback(): void {
@@ -53,7 +49,6 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
       return;
     }
 
-    // Filter out excluded collections (and automated collections when manualOnly is set)
     const excludeIds = this.data?.excludeIds ?? [];
     const manualOnly = Boolean(this.data?.manualOnly);
     this._collections = (data ?? []).filter(
@@ -72,70 +67,42 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
       return sortedCollections;
     }
     const term = this._searchTerm.toLowerCase().trim();
-    return sortedCollections.filter((collection) => collection.name.toLowerCase().includes(term));
+    return sortedCollections.filter(
+      (collection) =>
+        collection.name.toLowerCase().includes(term) ||
+        (collection.slug ?? "").toLowerCase().includes(term),
+    );
   }
 
-  private get _tableConfig(): UmbTableConfig {
-    return {
-      allowSelection: true,
-    };
-  }
-
-  private get _tableColumns(): Array<UmbTableColumn> {
-    return [
-      { name: localizeTerm(this, "merchelloCollections_columnCollection", "Collection"), alias: "collectionName" },
-      { name: localizeTerm(this, "merchello_products", "Products"), alias: "productCount", width: "120px", align: "right" },
-    ];
-  }
-
-  private _createTableItems(collections: ProductCollectionDto[]): Array<UmbTableItem> {
-    return collections.map((collection) => ({
-      id: collection.id,
-      icon: collection.collectionType === "Automated" ? "icon-wand" : "icon-folder",
-      data: [
-        {
-          columnAlias: "collectionName",
-          value:
-            collection.collectionType === "Automated"
-              ? `${collection.name} (${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")})`
-              : collection.name,
-        },
-        {
-          columnAlias: "productCount",
-          value: collection.productCount,
-        },
-      ],
-    }));
-  }
-
-  private _applySelection(selectedIds: string[]): void {
-    const visibleCollectionIds = new Set(this._collections.map((collection) => collection.id));
-    const nextSelection = selectedIds.filter((id) => visibleCollectionIds.has(id));
-    this._selectedIds = this._isMultiSelect ? nextSelection : nextSelection.slice(0, 1);
-  }
-
-  private _handleTableSelected(event: UmbTableSelectedEvent): void {
-    event.stopPropagation();
-    const table = event.target as UmbTableElement;
-
-    if (this._isMultiSelect) {
-      this._applySelection(table.selection);
+  private _toggleCollection(id: string): void {
+    if (!this._isMultiSelect) {
+      this._selectedIds = this._selectedIds.includes(id) ? [] : [id];
       return;
     }
 
-    const addedId = table.selection.find((id) => !this._selectedIds.includes(id));
-    if (addedId) {
-      this._applySelection([addedId]);
-      return;
+    if (this._selectedIds.includes(id)) {
+      this._selectedIds = this._selectedIds.filter((selectedId) => selectedId !== id);
+    } else {
+      this._selectedIds = [...this._selectedIds, id];
     }
-
-    this._applySelection(table.selection.slice(0, 1));
   }
 
-  private _handleTableDeselected(event: UmbTableDeselectedEvent): void {
-    event.stopPropagation();
-    const table = event.target as UmbTableElement;
-    this._applySelection(table.selection);
+  private _toggleSelectAllVisible(): void {
+    if (!this._isMultiSelect) return;
+    const visibleIds = this._filteredCollections.map((c) => c.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => this._selectedIds.includes(id));
+    if (allSelected) {
+      const visibleSet = new Set(visibleIds);
+      this._selectedIds = this._selectedIds.filter((id) => !visibleSet.has(id));
+    } else {
+      this._selectedIds = [...new Set([...this._selectedIds, ...visibleIds])];
+    }
+  }
+
+  private _handleRowKeydown(event: KeyboardEvent, id: string): void {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    this._toggleCollection(id);
   }
 
   private _handleSearchInput(event: Event): void {
@@ -177,7 +144,7 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
           <uui-button
             look="secondary"
             label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
-            @click=${() => this._loadCollections()}>
+            @click=${() => void this._loadCollections()}>
             ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
           </uui-button>
         </div>
@@ -185,37 +152,145 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
     }
 
     if (this._collections.length === 0) {
-      return html`<p class="empty-state">
-        ${localizeTerm(this, "merchelloCollections_noneAvailable", "No collections available.")}
-      </p>`;
+      return html`
+        <merchello-empty-state
+          icon="icon-tag"
+          headline=${localizeTerm(this, "merchelloCollections_noneAvailable", "No collections available.")}
+          message=${localizeTerm(
+            this,
+            "merchelloCollections_noneAvailableHint",
+            "Create a collection in Catalog > Collections before selecting it here.",
+          )}
+        ></merchello-empty-state>
+      `;
     }
 
-    if (this._filteredCollections.length === 0) {
-      return html`<p class="empty-state">
-        ${localizeTerm(this, "merchelloCollections_noneMatchSearch", "No collections match your search.")}
-      </p>`;
+    const filtered = this._filteredCollections;
+    if (filtered.length === 0) {
+      return html`
+        <merchello-empty-state
+          icon="icon-search"
+          headline=${localizeTerm(this, "merchelloCollections_noneMatchSearch", "No collections match your search.")}
+          message=${localizeTerm(
+            this,
+            "merchelloCollections_noMatchMessage",
+            "Try a different search term or clear the current filter.",
+          )}
+        >
+          <uui-button
+            slot="actions"
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
+            @click=${this._handleSearchClear}
+          >
+            ${localizeTerm(this, "merchelloCollections_clearSearch", "Clear search")}
+          </uui-button>
+        </merchello-empty-state>
+      `;
     }
+
+    const visibleIds = filtered.map((c) => c.id);
+    const selectedVisibleCount = visibleIds.filter((id) => this._selectedIds.includes(id)).length;
+    const allVisibleSelected = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+    const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
 
     return html`
-      <umb-table
-        .config=${this._tableConfig}
-        .columns=${this._tableColumns}
-        .items=${this._createTableItems(this._filteredCollections)}
-        .selection=${this._selectedIds}
-        @selected=${this._handleTableSelected}
-        @deselected=${this._handleTableDeselected}>
-      </umb-table>
+      <div class="table-container">
+        <uui-table>
+          <uui-table-head>
+            <uui-table-head-cell class="select-col">
+              ${this._isMultiSelect
+                ? html`
+                    <uui-checkbox
+                      aria-label=${localizeTerm(this, "merchelloCommon_selectAll", "Select all")}
+                      .checked=${allVisibleSelected}
+                      .indeterminate=${someVisibleSelected}
+                      @change=${this._toggleSelectAllVisible}
+                    ></uui-checkbox>
+                  `
+                : nothing}
+            </uui-table-head-cell>
+            <uui-table-head-cell>
+              ${localizeTerm(this, "merchelloCollections_columnCollection", "Collection")}
+            </uui-table-head-cell>
+            <uui-table-head-cell class="numeric-col">
+              ${localizeTerm(this, "merchello_products", "Products")}
+            </uui-table-head-cell>
+          </uui-table-head>
+          ${filtered.map((collection) => {
+            const isSelected = this._selectedIds.includes(collection.id);
+            const isAutomated = collection.collectionType === "Automated";
+            return html`
+              <uui-table-row
+                class="clickable ${isSelected ? "selected" : ""}"
+                tabindex="0"
+                @click=${() => this._toggleCollection(collection.id)}
+                @keydown=${(e: KeyboardEvent) => this._handleRowKeydown(e, collection.id)}
+              >
+                <uui-table-cell class="select-col" @click=${(e: Event) => e.stopPropagation()}>
+                  ${this._isMultiSelect
+                    ? html`
+                        <uui-checkbox
+                          aria-label=${collection.name}
+                          .checked=${isSelected}
+                          @change=${() => this._toggleCollection(collection.id)}
+                        ></uui-checkbox>
+                      `
+                    : html`
+                        <input
+                          type="radio"
+                          class="picker-radio"
+                          name="merchello-collection-picker"
+                          aria-label=${collection.name}
+                          .checked=${isSelected}
+                          @change=${() => this._toggleCollection(collection.id)}
+                        />
+                      `}
+                </uui-table-cell>
+                <uui-table-cell>
+                  <div class="collection-row-info">
+                    <uui-icon name=${isAutomated ? "icon-wand" : "icon-folder"}></uui-icon>
+                    <div class="collection-row-text">
+                      <div class="collection-name-line">
+                        <span class="collection-name">${collection.name}</span>
+                        ${isAutomated
+                          ? html`
+                              <uui-tag look="secondary" color="positive">
+                                ${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}
+                              </uui-tag>
+                            `
+                          : nothing}
+                      </div>
+                      ${collection.slug ? html`<span class="collection-slug">/${collection.slug}</span>` : nothing}
+                    </div>
+                  </div>
+                </uui-table-cell>
+                <uui-table-cell class="numeric-col">
+                  ${formatNumber(collection.productCount, 0)}
+                </uui-table-cell>
+              </uui-table-row>
+            `;
+          })}
+        </uui-table>
+      </div>
     `;
   }
 
   override render() {
     const selectedCount = this._selectedIds.length;
+    const headline = this._isMultiSelect
+      ? localizeTerm(this, "merchelloCollections_selectHeadline", "Select collections")
+      : localizeTerm(this, "merchelloSettings_pickerSelectCollectionAria", "Select collection");
+    const submitLabel = this._isMultiSelect
+      ? localizeTerm(this, "merchelloCollections_addSelectedCount", "Add selected (%0%)", selectedCount)
+      : localizeTerm(this, "merchelloCommon_select", "Select");
 
     return html`
-      <umb-body-layout headline=${localizeTerm(this, "merchelloCollections_selectHeadline", "Select collections")}>
+      <umb-body-layout headline=${headline}>
         <div id="main">
           <div class="toolbar">
             <uui-input
+              ${umbFocus()}
               type="search"
               label=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
               placeholder=${localizeTerm(this, "merchelloCollections_searchPlaceholder", "Search collections")}
@@ -233,7 +308,7 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
                       <uui-icon name="icon-wrong"></uui-icon>
                     </uui-button>
                   `
-                : ""}
+                : nothing}
             </uui-input>
           </div>
           <div class="results-container">${this._renderContent()}</div>
@@ -248,12 +323,12 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
         </uui-button>
         <uui-button
           slot="actions"
-          label=${localizeTerm(this, "merchelloCollections_addSelectedAria", "Add selected collections")}
+          label=${submitLabel}
           look="primary"
           color="positive"
           ?disabled=${selectedCount === 0}
           @click=${this._handleSubmit}>
-          ${localizeTerm(this, "merchelloCollections_addSelectedCount", "Add selected (%0%)", selectedCount)}
+          ${submitLabel}
         </uui-button>
       </umb-body-layout>
     `;
@@ -261,55 +336,99 @@ export class MerchelloCollectionPickerModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
-    :host {
-      display: block;
-    }
+      :host {
+        display: block;
+      }
 
-    #main {
-      display: flex;
-      flex-direction: column;
-      gap: var(--uui-size-space-4);
-      height: 100%;
-    }
+      #main {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-4);
+        height: 100%;
+      }
 
-    .toolbar uui-input {
-      width: 100%;
-    }
+      .toolbar uui-input {
+        width: 100%;
+      }
 
-    .toolbar uui-icon[slot="prepend"] {
-      margin-inline-start: 2px;
-    }
+      .toolbar uui-icon[slot="prepend"] {
+        margin-inline-start: 2px;
+      }
 
-    .results-container {
-      flex: 1;
-      overflow-y: auto;
-      min-height: 300px;
-    }
+      .results-container {
+        flex: 1;
+        overflow-y: auto;
+        min-height: 300px;
+      }
 
-    .loading {
-      display: flex;
-      justify-content: center;
-      padding: var(--uui-size-space-6);
-    }
+      .select-col {
+        width: 44px;
+      }
 
-    .empty-state {
-      color: var(--uui-color-text-alt);
-      text-align: center;
-      padding: var(--uui-size-space-6);
-    }
+      .picker-radio {
+        width: 16px;
+        height: 16px;
+        cursor: pointer;
+        accent-color: var(--uui-color-selected);
+      }
 
-    .error-banner {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-3);
-      flex-wrap: wrap;
-      padding: var(--uui-size-space-4);
-      background: var(--uui-color-danger-standalone);
-      color: var(--uui-color-danger-contrast);
-      border-radius: var(--uui-border-radius);
-    }
-  `,
+      uui-table-row.selected {
+        background: color-mix(in srgb, var(--uui-color-selected) 8%, var(--uui-color-surface));
+      }
+
+      .collection-row-info {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .collection-row-info uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-text-alt);
+      }
+
+      .collection-row-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .collection-name-line {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex-wrap: wrap;
+      }
+
+      .collection-name {
+        font-weight: 600;
+      }
+
+      .collection-slug {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+      }
+
+      .loading {
+        display: flex;
+        justify-content: center;
+        padding: var(--uui-size-space-6);
+      }
+
+      .error-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+        padding: var(--uui-size-space-4);
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+        border-radius: var(--uui-border-radius);
+      }
+    `,
   ];
 }
 

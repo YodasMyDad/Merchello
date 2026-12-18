@@ -64,7 +64,9 @@
     "searchEntityOrder": "Sipariş",
     "searchEntityCustomer": "Müşteri",
     "searchEntityDiscount": "İndirim",
-    "searchEntityDraftOrder": "Taslak Sipariş"
+    "searchEntityDraftOrder": "Taslak Sipariş",
+    "searchFailedHeadline": "Arama başarısız",
+    "searchFailedMessage": "Şu anda Merchello içinde arama yapılamıyor."
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Mağaza genel bakışı yüklenemedi.",

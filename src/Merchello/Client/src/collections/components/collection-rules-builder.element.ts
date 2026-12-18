@@ -1,4 +1,5 @@
 import { LitElement, html, css, nothing, customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
+import type { PropertyValues } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type {
   CollectionRuleDto,
@@ -20,7 +21,9 @@ import {
   isBooleanRuleField,
   isNumericRuleField,
 } from "@collections/utils/collection-rules.utils.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { getProductDetailHref } from "@shared/utils/navigation.js";
+import { formatNumber } from "@shared/utils/formatting.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 export interface CollectionRulesChangedDetail {
@@ -51,17 +54,39 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
   @state() private _isPreviewing = false;
   @state() private _previewResult: SmartCollectionPreviewResultDto | null = null;
   @state() private _previewError: string | null = null;
+  @state() private _openAutocompleteIndex: number | null = null;
+  @state() private _highlightedSuggestionIndex = -1;
 
   #isConnected = false;
+  #lastRulesSignature = "";
+
+  #handleStoreChanged = (): void => {
+    this._previewResult = null;
+    this._previewError = null;
+  };
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     super.disconnectedCallback();
     this.#isConnected = false;
+  }
+
+  protected override willUpdate(changedProperties: PropertyValues): void {
+    super.willUpdate(changedProperties);
+    if (changedProperties.has("rules") || changedProperties.has("ruleMatchMode")) {
+      const sig = JSON.stringify({ ruleMatchMode: this.ruleMatchMode, rules: this.rules });
+      if (sig !== this.#lastRulesSignature) {
+        this.#lastRulesSignature = sig;
+        this._previewResult = null;
+        this._previewError = null;
+      }
+    }
   }
 
   private _emitChange(ruleMatchMode: CollectionRuleMatchMode, rules: CollectionRuleDto[]): void {
@@ -99,7 +124,7 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
     const nextOp = supported.includes(current.operator) ? current.operator : supported[0];
     let nextValue = getDefaultValueForField(field);
     if (field === "ProductType" && (nextOp === "Equals" || nextOp === "NotEquals") && this.productTypes.length > 0) {
-      nextValue = this.productTypes[0].alias || this.productTypes[0].name;
+      nextValue = this.productTypes[0].id;
     }
 
     const next = this.rules.map((r, i) => (i === index ? { field, operator: nextOp, value: nextValue } : r));
@@ -108,7 +133,29 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
 
   private _handleOperatorChange(index: number, operator: CollectionRuleOperator): void {
     if (this.readonly) return;
-    const next = this.rules.map((r, i) => (i === index ? { ...r, operator } : r));
+    const current = this.rules[index];
+    let nextValue = current.value;
+
+    if (current.field === "ProductType" && this.productTypes.length > 0) {
+      const wasExact = current.operator === "Equals" || current.operator === "NotEquals";
+      const isExact = operator === "Equals" || operator === "NotEquals";
+      if (wasExact !== isExact) {
+        const normalized = current.value.trim().toLowerCase();
+        const matched = this.productTypes.find(
+          (pt) =>
+            pt.id.toLowerCase() === normalized ||
+            (pt.alias ?? "").toLowerCase() === normalized ||
+            pt.name.toLowerCase() === normalized,
+        );
+        if (isExact) {
+          nextValue = matched ? matched.id : this.productTypes[0].id;
+        } else {
+          nextValue = matched ? matched.name : "";
+        }
+      }
+    }
+
+    const next = this.rules.map((r, i) => (i === index ? { ...r, operator, value: nextValue } : r));
     this._emitChange(this.ruleMatchMode, next);
   }
 
@@ -116,6 +163,58 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
     if (this.readonly) return;
     const next = this.rules.map((r, i) => (i === index ? { ...r, value } : r));
     this._emitChange(this.ruleMatchMode, next);
+  }
+
+  private _getAutocompleteSuggestions(field: "Vendor" | "Tag", rawValue: string): string[] {
+    const source = field === "Vendor" ? this.knownVendors : this.knownTags.map((t) => t.name);
+    const term = rawValue.trim().toLowerCase();
+    const filtered = term ? source.filter((item) => item.toLowerCase().includes(term)) : source;
+    return filtered.slice(0, 12);
+  }
+
+  private _handleComboboxKeydown(
+    e: KeyboardEvent,
+    index: number,
+    suggestions: string[],
+  ): void {
+    if (suggestions.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      this._openAutocompleteIndex = index;
+      this._highlightedSuggestionIndex = (this._highlightedSuggestionIndex + 1) % suggestions.length;
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      this._openAutocompleteIndex = index;
+      this._highlightedSuggestionIndex =
+        this._highlightedSuggestionIndex <= 0 ? suggestions.length - 1 : this._highlightedSuggestionIndex - 1;
+    } else if (e.key === "Enter" && this._openAutocompleteIndex === index && this._highlightedSuggestionIndex >= 0) {
+      e.preventDefault();
+      const chosen = suggestions[this._highlightedSuggestionIndex];
+      if (chosen) {
+        this._handleValueChange(index, chosen);
+      }
+      this._openAutocompleteIndex = null;
+      this._highlightedSuggestionIndex = -1;
+    } else if (e.key === "Escape" && this._openAutocompleteIndex === index) {
+      e.preventDefault();
+      this._openAutocompleteIndex = null;
+      this._highlightedSuggestionIndex = -1;
+    }
+  }
+
+  private _isRelativeDateValue(value: string): boolean {
+    return /^-?\d{1,5}d$/i.test(value.trim());
+  }
+
+  private _parseRelativeDays(value: string): string {
+    const match = value.trim().match(/^-?(\d{1,5})d$/i);
+    return match ? match[1] : "30";
+  }
+
+  private _parseIsoDate(value: string): string {
+    const trimmed = value.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : "";
   }
 
   private async _handlePreview(): Promise<void> {
@@ -166,21 +265,33 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
       this.productTypes.length > 0
     ) {
       const normalized = rule.value.trim().toLowerCase();
+      let hasMatchedOption = false;
+      const typeOptions = this.productTypes.map((pt) => {
+        const isSelected =
+          Boolean(normalized) &&
+          (normalized === pt.id.toLowerCase() ||
+            normalized === (pt.alias ?? "").toLowerCase() ||
+            normalized === pt.name.toLowerCase());
+        if (isSelected) {
+          hasMatchedOption = true;
+        }
+        return { name: pt.name, value: pt.id, selected: isSelected };
+      });
       const options = [
         {
           name: localizeTerm(this, "merchelloCollections_selectProductType", "Select product type..."),
           value: "",
           selected: !normalized,
         },
-        ...this.productTypes.map((pt) => {
-          const val = pt.alias || pt.name;
-          const isSelected =
-            normalized === val.toLowerCase() ||
-            normalized === pt.name.toLowerCase() ||
-            normalized === pt.id.toLowerCase();
-          return { name: pt.name, value: val, selected: isSelected };
-        }),
+        ...typeOptions,
       ];
+      if (normalized && !hasMatchedOption) {
+        options.push({
+          name: rule.value.trim(),
+          value: rule.value.trim(),
+          selected: true,
+        });
+      }
       return html`
         <uui-select
           label=${valueAriaLabel}
@@ -207,61 +318,139 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
     }
 
     if (rule.field === "DateCreated") {
+      const isRelative = !rule.value.trim() || this._isRelativeDateValue(rule.value);
+      const modeOptions = [
+        {
+          name: localizeTerm(this, "merchelloCollections_dateModeRelative", "Last N days"),
+          value: "relative",
+          selected: isRelative,
+        },
+        {
+          name: localizeTerm(this, "merchelloCollections_dateModeFixed", "Specific date"),
+          value: "fixed",
+          selected: !isRelative,
+        },
+      ];
+      const todayIso = new Date().toISOString().slice(0, 10);
+
       return html`
         <div class="date-value-cell">
-          <uui-input
-            type="text"
-            label=${valueAriaLabel}
-            placeholder=${localizeTerm(this, "merchelloCollections_dateValuePlaceholder", "YYYY-MM-DD or 30d")}
-            .value=${rule.value}
+          <uui-select
+            class="date-mode-select"
+            label=${localizeTerm(this, "merchelloCollections_dateModeLabel", "Date mode")}
+            .options=${modeOptions}
             ?disabled=${this.readonly}
-            @input=${(e: Event) => this._handleValueChange(index, (e.target as HTMLInputElement).value)}
-          ></uui-input>
+            @change=${(e: Event) => {
+              const mode = (e.target as HTMLSelectElement).value;
+              if (mode === "relative") {
+                this._handleValueChange(index, `${this._parseRelativeDays(rule.value)}d`);
+              } else {
+                this._handleValueChange(index, this._parseIsoDate(rule.value) || todayIso);
+              }
+            }}
+          ></uui-select>
+          ${isRelative
+            ? html`
+                <div class="relative-days-wrap">
+                  <uui-input
+                    type="number"
+                    min="1"
+                    max="99999"
+                    step="1"
+                    label=${localizeTerm(this, "merchelloCollections_relativeDaysLabel", "Days")}
+                    .value=${this._parseRelativeDays(rule.value)}
+                    ?disabled=${this.readonly}
+                    @input=${(e: Event) => {
+                      const raw = (e.target as HTMLInputElement).value.trim();
+                      this._handleValueChange(index, raw ? `${raw}d` : "");
+                    }}
+                  ></uui-input>
+                  <span class="days-suffix">${localizeTerm(this, "merchelloCommon_days", "days")}</span>
+                </div>
+              `
+            : html`
+                <uui-input
+                  type="date"
+                  label=${valueAriaLabel}
+                  .value=${this._parseIsoDate(rule.value)}
+                  ?disabled=${this.readonly}
+                  @input=${(e: Event) => this._handleValueChange(index, (e.target as HTMLInputElement).value)}
+                ></uui-input>
+              `}
         </div>
       `;
     }
 
-    if (rule.field === "Vendor") {
-      const listId = `smart-collection-vendors-${index}`;
-      return html`
-        <uui-input
-          type="text"
-          label=${valueAriaLabel}
-          placeholder=${localizeTerm(this, "merchelloCollections_vendorPlaceholder", "e.g., Acme")}
-          list=${listId}
-          .value=${rule.value}
-          ?disabled=${this.readonly}
-          @input=${(e: Event) => this._handleValueChange(index, (e.target as HTMLInputElement).value)}
-        ></uui-input>
-        ${this.knownVendors.length > 0
-          ? html`
-              <datalist id=${listId}>
-                ${this.knownVendors.map((v) => html`<option value=${v}></option>`)}
-              </datalist>
-            `
-          : nothing}
-      `;
-    }
+    if (rule.field === "Vendor" || rule.field === "Tag") {
+      const suggestions = this._getAutocompleteSuggestions(rule.field, rule.value);
+      const isOpen = !this.readonly && this._openAutocompleteIndex === index && suggestions.length > 0;
+      const listboxId = `smart-collection-suggestions-${index}`;
+      const placeholder =
+        rule.field === "Vendor"
+          ? localizeTerm(this, "merchelloCollections_vendorPlaceholder", "e.g., Acme")
+          : localizeTerm(this, "merchelloCollections_tagPlaceholder", "e.g., summer");
 
-    if (rule.field === "Tag") {
-      const listId = `smart-collection-tags-${index}`;
       return html`
-        <uui-input
-          type="text"
-          label=${valueAriaLabel}
-          placeholder=${localizeTerm(this, "merchelloCollections_tagPlaceholder", "e.g., summer")}
-          list=${listId}
-          .value=${rule.value}
-          ?disabled=${this.readonly}
-          @input=${(e: Event) => this._handleValueChange(index, (e.target as HTMLInputElement).value)}
-        ></uui-input>
-        ${this.knownTags.length > 0
-          ? html`
-              <datalist id=${listId}>
-                ${this.knownTags.map((t) => html`<option value=${t.name}></option>`)}
-              </datalist>
-            `
-          : nothing}
+        <div class="combobox-wrap">
+          <input
+            type="text"
+            class="combobox-input"
+            role="combobox"
+            aria-label=${valueAriaLabel}
+            aria-autocomplete="list"
+            aria-expanded=${isOpen ? "true" : "false"}
+            aria-controls=${listboxId}
+            aria-activedescendant=${isOpen && this._highlightedSuggestionIndex >= 0
+              ? `${listboxId}-opt-${this._highlightedSuggestionIndex}`
+              : ""}
+            placeholder=${placeholder}
+            .value=${rule.value}
+            ?disabled=${this.readonly}
+            @focus=${() => {
+              this._openAutocompleteIndex = index;
+              this._highlightedSuggestionIndex = -1;
+            }}
+            @blur=${() => {
+              window.setTimeout(() => {
+                if (this._openAutocompleteIndex === index) {
+                  this._openAutocompleteIndex = null;
+                  this._highlightedSuggestionIndex = -1;
+                }
+              }, 120);
+            }}
+            @keydown=${(e: KeyboardEvent) => this._handleComboboxKeydown(e, index, suggestions)}
+            @input=${(e: Event) => {
+              this._openAutocompleteIndex = index;
+              this._highlightedSuggestionIndex = -1;
+              this._handleValueChange(index, (e.target as HTMLInputElement).value);
+            }}
+          />
+          ${isOpen
+            ? html`
+                <div class="combobox-dropdown" id=${listboxId} role="listbox" aria-label=${valueAriaLabel}>
+                  ${suggestions.map(
+                    (suggestion, sIdx) => html`
+                      <button
+                        type="button"
+                        id="${listboxId}-opt-${sIdx}"
+                        role="option"
+                        aria-selected=${this._highlightedSuggestionIndex === sIdx ? "true" : "false"}
+                        class="combobox-option ${this._highlightedSuggestionIndex === sIdx ? "highlighted" : ""}"
+                        @mousedown=${(e: MouseEvent) => {
+                          e.preventDefault();
+                          this._handleValueChange(index, suggestion);
+                          this._openAutocompleteIndex = null;
+                          this._highlightedSuggestionIndex = -1;
+                        }}
+                      >
+                        ${suggestion}
+                      </button>
+                    `,
+                  )}
+                </div>
+              `
+            : nothing}
+        </div>
       `;
     }
 
@@ -297,8 +486,16 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
       };
     });
 
+    const connectorLabel =
+      index === 0
+        ? localizeTerm(this, "merchelloCustomers_criteriaWhere", "Where")
+        : this.ruleMatchMode === "Any"
+          ? localizeTerm(this, "merchelloCustomers_criteriaOr", "OR")
+          : localizeTerm(this, "merchelloCustomers_criteriaAnd", "AND");
+
     return html`
       <div class="rule-row" data-rule-index=${index}>
+        <span class="rule-connector ${index === 0 ? "is-where" : ""}">${connectorLabel}</span>
         <uui-select
           class="rule-field"
           label=${localizeTerm(this, "merchelloCollections_ruleFieldLabel", "Field")}
@@ -364,6 +561,7 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
     }
 
     const count = this._previewResult.matchingCount;
+    const sampleCount = this._previewResult.sampleProducts.length;
     const countLabel =
       count === 1
         ? localizeTerm(this, "merchelloCollections_previewMatchSingular", "1 product currently matches these conditions.")
@@ -371,7 +569,7 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
             this,
             "merchelloCollections_previewMatchPlural",
             "%0% products currently match these conditions.",
-            String(count),
+            formatNumber(count, 0),
           );
 
     return html`
@@ -380,7 +578,7 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
           <uui-icon name="icon-check"></uui-icon>
           <strong>${countLabel}</strong>
         </div>
-        ${this._previewResult.sampleProducts.length > 0
+        ${sampleCount > 0
           ? html`
               <ul class="preview-list">
                 ${this._previewResult.sampleProducts.map(
@@ -390,13 +588,26 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
                       <span class="preview-meta">
                         ${p.formattedPriceRange}
                         ${p.statusLabel
-                          ? html` · <span class="status-pill ${p.statusCssClass}">${localizeStatusLabel(this, p.statusLabel)}</span>`
+                          ? html` <span class="status-pill ${p.statusCssClass}">${localizeStatusLabel(this, p.statusLabel)}</span>`
                           : nothing}
                       </span>
                     </li>
                   `,
                 )}
               </ul>
+              ${count > sampleCount
+                ? html`
+                    <p class="preview-truncated-note">
+                      ${localizeTerm(
+                        this,
+                        "merchelloCollections_previewTruncatedNote",
+                        "Showing first %0% of %1% matching products.",
+                        formatNumber(sampleCount, 0),
+                        formatNumber(count, 0),
+                      )}
+                    </p>
+                  `
+                : nothing}
             `
           : nothing}
       </div>
@@ -525,20 +736,174 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
 
     .rule-row {
       display: grid;
-      grid-template-columns: minmax(140px, 1fr) minmax(150px, 1fr) minmax(160px, 1.4fr) auto;
+      grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.45fr) auto;
       gap: var(--uui-size-space-2);
       align-items: center;
-      padding: var(--uui-size-space-2);
+      box-sizing: border-box;
+      width: 100%;
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
       background: var(--uui-color-surface-alt);
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
     }
 
+    .rule-connector {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 6px;
+      border-radius: var(--uui-border-radius);
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+    }
+
+    .rule-connector.is-where {
+      background: transparent;
+      border-color: transparent;
+    }
+
     .rule-field,
     .rule-operator,
+    .rule-value,
     .rule-value uui-input,
     .rule-value uui-select {
       width: 100%;
+      min-width: 0;
+    }
+
+    .date-value-cell {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      align-items: center;
+      min-width: 0;
+    }
+
+    .date-value-cell .date-mode-select {
+      flex: 1 1 112px;
+      min-width: 0;
+    }
+
+    .date-value-cell > uui-input {
+      flex: 1 1 120px;
+      min-width: 0;
+    }
+
+    .relative-days-wrap {
+      display: flex;
+      flex: 1 1 100px;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      min-width: 0;
+    }
+
+    .relative-days-wrap uui-input {
+      width: 72px;
+      min-width: 64px;
+      flex: 1 1 64px;
+    }
+
+    .days-suffix {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+      white-space: nowrap;
+    }
+
+    .combobox-wrap {
+      position: relative;
+      width: 100%;
+    }
+
+    .combobox-input {
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 36px;
+      padding: 6px 10px;
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font: inherit;
+    }
+
+    .combobox-input:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: -1px;
+    }
+
+    .combobox-input:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .combobox-dropdown {
+      position: absolute;
+      inset-inline: 0;
+      top: calc(100% + 2px);
+      z-index: 20;
+      max-height: 220px;
+      overflow-y: auto;
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      box-shadow: var(--uui-shadow-depth-3);
+      padding: var(--uui-size-space-1);
+    }
+
+    .combobox-option {
+      display: block;
+      width: 100%;
+      text-align: start;
+      padding: 6px 10px;
+      border: none;
+      border-radius: var(--uui-border-radius);
+      background: transparent;
+      color: var(--uui-color-text);
+      font: inherit;
+      font-size: var(--uui-type-small-size);
+      cursor: pointer;
+    }
+
+    .combobox-option:hover,
+    .combobox-option.highlighted {
+      background: var(--uui-color-surface-emphasis);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-inline-start: var(--uui-size-space-1);
+    }
+
+    .status-pill.active {
+      background: var(--uui-color-positive-standalone);
+      color: var(--uui-color-positive-contrast);
+    }
+
+    .status-pill.draft {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+    }
+
+    .status-pill.archived {
+      background: var(--uui-color-text-alt);
+      color: var(--uui-color-surface);
+    }
+
+    .preview-truncated-note {
+      margin: var(--uui-size-space-2) 0 0 0;
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
     }
 
     .empty-rules,
@@ -623,9 +988,23 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
       padding-inline-start: var(--uui-size-space-4);
     }
 
+    @media (max-width: 1180px) {
+      .rule-row {
+        grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr) auto;
+      }
+
+      .rule-value {
+        grid-column: 2 / 4;
+      }
+    }
+
     @media (max-width: 760px) {
       .rule-row {
         grid-template-columns: 1fr;
+      }
+
+      .rule-value {
+        grid-column: auto;
       }
     }
   `;

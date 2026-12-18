@@ -610,7 +610,14 @@
     "closed": "Gesloten",
     "openTime": "Openingstijd",
     "closeTime": "Sluitingstijd",
-    "pickupBadge": "Afhalen"
+    "pickupBadge": "Afhalen",
+    "applyToAllOpenDays": "Maandagtijden toepassen op alle geopende dagen",
+    "copyMondayToWeekdays": "Maandag kopiëren naar ma–vr",
+    "pickupHoursInvalidRange": "%0%: sluitingstijd moet later zijn dan openingstijd.",
+    "pickupOnlyLocationHeadline": "Locatie uitsluitend voor afhalen",
+    "pickupOnlyOptionsInfo": "Klanten kunnen bestellingen hier al gratis afhalen via Click & Collect. Voeg hieronder alleen verzendopties toe als deze locatie ook pakketten moet verzenden.",
+    "pickupOnlyRegionsInfo": "Deze locatie is ingeschakeld voor Click & Collect (afhalen in de winkel) en vereist geen verzendregio's, tenzij je er ook pakketten vanaf wilt verzenden.",
+    "viewNamedItem": "%0% bekijken"
   },
   "merchelloSuppliers": {
     "supplier": "Leverancier",

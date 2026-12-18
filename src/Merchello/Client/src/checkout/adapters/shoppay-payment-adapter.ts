@@ -223,6 +223,7 @@ async function resolveSessionRequestPayload(
   session: PaymentSessionResultDto,
   config: ShopPaySdkConfig,
 ): Promise<ShopPayCompleteSessionPayload> {
+  await window.MerchelloPayment?.flushPendingCheckoutData?.();
   const existingToken = readNonEmptyString(config.token) || readNonEmptyString(config.orderId);
   const existingCheckoutUrl = readNonEmptyString(config.checkoutUrl);
   const existingSourceIdentifier =

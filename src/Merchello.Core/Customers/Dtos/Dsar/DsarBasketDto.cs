@@ -23,6 +23,14 @@ public class DsarBasketDto
 
     public AddressDto? ShippingAddress { get; set; }
 
+    public string? CustomerNote { get; set; }
+
+    public string? DeliveryInstructions { get; set; }
+
+    public bool IsGift { get; set; }
+
+    public string? GiftMessage { get; set; }
+
     public DateTime DateCreatedUtc { get; set; }
 
     public DateTime DateUpdatedUtc { get; set; }

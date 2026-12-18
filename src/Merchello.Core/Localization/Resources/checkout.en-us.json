@@ -66,5 +66,6 @@
   "account.postalCodeOptionalField": "ZIP / Postal code (optional)",
   "cart.loadError": "Unable to load your cart right now.",
   "cart.loadNetworkError": "Network error loading your cart.",
-  "account.returnAddressInstructions": "Include RMA {0} clearly on or inside your package and ship to:"
+  "account.returnAddressInstructions": "Include RMA {0} clearly on or inside your package and ship to:",
+  "checkout.statusCancelled": "Canceled"
 }

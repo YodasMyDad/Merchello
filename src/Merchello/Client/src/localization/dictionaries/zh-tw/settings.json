@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "於結帳流程中顯示電子郵件行銷同意核取方塊。",
     "showMarketingOptInLabel": "顯示行銷同意核取方塊",
     "showOrderNotesDescription": "允許顧客於結帳時新增訂單備註（會顯示於裝箱單、電子郵件及 3PL 資料中）。",
-    "showOrderNotesLabel": "啟用訂單備註"
+    "showOrderNotesLabel": "啟用訂單備註",
+    "checkoutAdvancedHeadline": "進階重新導向與指令碼",
+    "checkoutBrandingHeadline": "品牌與外觀",
+    "checkoutConsentTermsHeadline": "行銷同意與訂單條款",
+    "checkoutCustomerFieldsHeadline": "訪客與顧客欄位",
+    "checkoutOrderNotesHeadline": "訂單備註與禮品選項",
+    "previewPolicyPage": "預覽頁面",
+    "privacyPolicyHeadline": "隱私權政策",
+    "refundPolicyHeadline": "退款政策",
+    "shippingPolicyHeadline": "運送政策",
+    "termsPolicyHeadline": "服務條款"
   },
   "merchelloEmail": {
     "addCustomEmail": "新增自訂電子郵件",

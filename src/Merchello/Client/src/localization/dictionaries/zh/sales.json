@@ -914,7 +914,27 @@
     "confirmPickupHeading": "确认到店取货",
     "collectedByPlaceholder": "顾客或取货人姓名（选填）",
     "localPickupHeading": "网订店取（到店自提）",
-    "markAsReadyForPickupImmediately": "立即标记为待取货（通知顾客）"
+    "markAsReadyForPickupImmediately": "立即标记为待取货（通知顾客）",
+    "activeFiltersRegion": "当前筛选条件",
+    "allPickupItemsAssigned": "所有商品已分配至自提",
+    "allPickupItemsAssignedDescription": "所有商品正在准备门店自提。请将自提单标记为“待取货”或“已取货”以完成履约。",
+    "allPickupItemsFulfilledDescription": "此订单中的所有商品均已备货或已由客户自提。",
+    "bulkFailuresHeadline": "%0%：%1% 个订单无法更新",
+    "itemsForPickupHeading": "自提商品",
+    "itemsToPrepareCount": "待备货 %0% 件",
+    "markReadyForPickupConfirm": "确认此订单已在门店打包完毕并可取货？系统将通知客户订单已准备好供自提。",
+    "markReadyForPickupHeadline": "标记为待取货",
+    "minShippedQuantityHelper": "最少 %0%（已发货）",
+    "noPickupsCreatePrompt": "创建自提单以打包商品，并在备货完成后通知客户前来取货。",
+    "noPickupsPreparedYet": "尚未准备任何自提单",
+    "order": "订单",
+    "orderLockedItemTooltip": "此订单已履约并锁定",
+    "pickedUpBy": "取货人：%0%",
+    "pickupLocationHeading": "自提点",
+    "preparePickup": "准备自提",
+    "preparePickupCountPlural": "准备 %0% 笔自提（%1%）",
+    "preparePickupCountSingular": "准备 %0% 笔自提（%1%）",
+    "shippedDiscountLockedTooltip": "商品发货后无法修改折扣"
   },
   "merchelloDraftOrders": {
     "headline": "草稿订单与报价单",
@@ -1014,7 +1034,8 @@
     "lineTotal": "行小计",
     "estimatedSubtotal": "预估小计（不含税）",
     "taxCalculatedOnSaveHint": "最终税费和总计将在保存时计算。",
-    "viewConvertedOrder": "查看已转换的订单"
+    "viewConvertedOrder": "查看已转换的订单",
+    "draftOrder": "草稿订单"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",
@@ -1095,7 +1116,8 @@
     "trialEnds": "试用截止",
     "cancelReasonLabel": "取消原因（可选）",
     "cancelReasonPlaceholder": "可选取消原因...",
-    "estArr": "预估 ARR"
+    "estArr": "预估 ARR",
+    "subscription": "订阅"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已将 %0% 张账单标记为已付款（含警告）",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "无法加载仓库列表。",
     "unnamedWarehouse": "未命名仓库",
     "notRestockableDamaged": "不可重新入库（损坏/有缺陷）",
-    "notRestockableUnshipped": "未发货"
+    "notRestockableUnshipped": "未发货",
+    "return": "退货"
   }
 }

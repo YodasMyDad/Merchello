@@ -3,8 +3,8 @@ import {
   getDiscountDetailHref,
   getDraftOrdersListHref,
   getOrderDetailHref,
+  getOverviewDashboardHref,
   getProductDetailHref,
-  MERCHELLO_SECTION_PATH,
 } from "@shared/utils/navigation.js";
 import { MERCHELLO_GLOBAL_SEARCH_ENTITY_TYPES } from "@search/constants.js";
 import type {
@@ -25,7 +25,7 @@ export function resolveGlobalSearchItemHref(entityType: string, id: string): str
     case MERCHELLO_GLOBAL_SEARCH_ENTITY_TYPES.draftOrder:
       return getDraftOrdersListHref(id);
     default:
-      return `${MERCHELLO_SECTION_PATH}/dashboard/overview`;
+      return getOverviewDashboardHref();
   }
 }
 

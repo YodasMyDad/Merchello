@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "チェックアウト時にメールマーケティング同意チェックボックスを表示します。",
     "showMarketingOptInLabel": "マーケティング同意チェックボックスを表示",
     "showOrderNotesDescription": "チェックアウト時に注文メモの入力を許可します（納品書・メール・3PL連携に反映）。",
-    "showOrderNotesLabel": "注文メモを有効化"
+    "showOrderNotesLabel": "注文メモを有効化",
+    "checkoutAdvancedHeadline": "高度なリダイレクト＆スクリプト",
+    "checkoutBrandingHeadline": "ブランディング＆外観",
+    "checkoutConsentTermsHeadline": "マーケティング同意＆注文規約",
+    "checkoutCustomerFieldsHeadline": "ゲスト＆顧客入力項目",
+    "checkoutOrderNotesHeadline": "注文メモ＆ギフトオプション",
+    "previewPolicyPage": "ページをプレビュー",
+    "privacyPolicyHeadline": "プライバシーポリシー",
+    "refundPolicyHeadline": "返金ポリシー",
+    "shippingPolicyHeadline": "配送ポリシー",
+    "termsPolicyHeadline": "利用規約"
   },
   "merchelloEmail": {
     "addCustomEmail": "カスタムメールを追加",

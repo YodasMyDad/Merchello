@@ -981,7 +981,7 @@ public class CheckoutPaymentsOrchestrationService(
             }
 
             // Validate checkout session has all required address data
-            var validation = guardService.ValidateCheckoutSession(session);
+            var validation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
             if (!validation.IsValid)
             {
                 logger.LogWarning(
@@ -2383,7 +2383,7 @@ public class CheckoutPaymentsOrchestrationService(
                 currentBasket.Id);
 
             // Validate checkout session has all required address data
-            var validation = guardService.ValidateCheckoutSession(session);
+            var validation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
             if (!validation.IsValid)
             {
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
@@ -2909,7 +2909,7 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         // Validate addresses
-        var validation = guardService.ValidateCheckoutSession(session);
+        var validation = await guardService.ValidateCheckoutSessionAsync(session, cancellationToken);
         if (!validation.IsValid)
         {
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto

@@ -2887,7 +2887,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         "merchelloProducts_searchPreviewDefaultDesc",
         "No meta description set. Add a description to improve search visibility.",
       );
-    const url = this._formData.canonicalUrl || "https://yourstore.com/products/product-name";
+    const rootSlug = (this._formData.rootUrl || "").trim().replace(/^\/+/, "");
+    const url =
+      this._formData.canonicalUrl?.trim() ||
+      (rootSlug ? `https://yourstore.com/${rootSlug}` : "https://yourstore.com/products/product-name");
 
     // Parse URL into breadcrumb format (how Google now displays URLs)
     const urlBreadcrumb = this._formatUrlAsBreadcrumb(url);

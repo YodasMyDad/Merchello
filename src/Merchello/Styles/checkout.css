@@ -147,6 +147,22 @@ merchello-express-checkout {
   color: var(--checkout-text, #111827);
 }
 
+.checkout-prose blockquote {
+  @apply border-s-2 ps-3.5 italic my-3;
+  border-color: var(--checkout-border, #e5e7eb);
+  color: var(--checkout-gray-600);
+}
+
+.checkout-prose hr {
+  @apply my-5 border-t;
+  border-color: var(--checkout-border, #e5e7eb);
+}
+
+.checkout-badge--warning {
+  background-color: #8a6500;
+  color: #ffffff;
+}
+
 @layer components {
   /* ============================================
    * Surfaces
@@ -466,6 +482,57 @@ merchello-express-checkout {
     @apply flex flex-col;
     gap: 1px;
     padding: 1px;
+  }
+
+  /* 2-column segmented card switcher (e.g. Ship vs Pick up in store) */
+  .checkout-choice-cards {
+    @apply grid grid-cols-1 sm:grid-cols-2 gap-3;
+  }
+
+  .checkout-choice-card {
+    @apply relative flex items-center gap-3 px-4 py-3.5 cursor-pointer;
+    border-radius: var(--checkout-radius-lg);
+    background-color: var(--checkout-surface, #ffffff);
+    box-shadow: 0 0 0 1px var(--checkout-control-border);
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .checkout-choice-card input[type="radio"] {
+    @apply flex-shrink-0 cursor-pointer;
+    width: 1.125rem;
+    height: 1.125rem;
+  }
+
+  .checkout-choice-card:hover {
+    background-color: var(--checkout-gray-50);
+  }
+
+  .checkout-choice-card--selected,
+  .checkout-choice-card--selected:hover,
+  .checkout-choice-card:has(input:checked),
+  .checkout-choice-card:has(input:checked):hover {
+    background-color: var(--checkout-accent-soft);
+    box-shadow: 0 0 0 1.5px var(--checkout-accent);
+  }
+
+  .checkout-choice-card:has(input:focus-visible) {
+    outline: 2px solid var(--checkout-accent);
+    outline-offset: 2px;
+  }
+
+  @supports selector(:has(*)) {
+    .checkout-choice-card input[type="radio"]:focus-visible {
+      outline: none;
+    }
+  }
+
+  .checkout-choice-card-meta {
+    @apply flex flex-col min-w-0 flex-1;
+  }
+
+  .checkout-choice-card-badge {
+    @apply inline-flex items-center self-start mt-0.5 text-[0.6875rem] font-semibold uppercase tracking-wide;
+    color: var(--checkout-success);
   }
 
   .checkout-choice,

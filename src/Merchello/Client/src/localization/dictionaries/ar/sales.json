@@ -914,7 +914,27 @@
     "confirmPickupHeading": "تأكيد الاستلام من المتجر",
     "collectedByPlaceholder": "اسم العميل أو المستلم (اختياري)",
     "localPickupHeading": "الاستلام من المتجر (Click & Collect)",
-    "markAsReadyForPickupImmediately": "تحديده كجاهز للاستلام فوراً (يُخطر العميل)"
+    "markAsReadyForPickupImmediately": "تحديده كجاهز للاستلام فوراً (يُخطر العميل)",
+    "activeFiltersRegion": "عوامل التصفية النشطة",
+    "allPickupItemsAssigned": "تم تخصيص جميع العناصر للاستلام",
+    "allPickupItemsAssignedDescription": "يتم تجهيز جميع العناصر للاستلام من المتجر. قم بوضع علامة جاهز أو تم الاستلام لإتمام التنفيذ.",
+    "allPickupItemsFulfilledDescription": "تم تجهيز أو استلام جميع العناصر في هذا الطلب.",
+    "bulkFailuresHeadline": "%0%: تعذر تحديث %1% طلب",
+    "itemsForPickupHeading": "عناصر للاستلام",
+    "itemsToPrepareCount": "%0% للتجهيز",
+    "markReadyForPickupConfirm": "هل تؤكد أن هذا الطلب معبأ وجاهز في المتجر؟ سيتم إشعار العميل بأن طلبه جاهز للاستلام.",
+    "markReadyForPickupHeadline": "تحديد كجاهز للاستلام",
+    "minShippedQuantityHelper": "الحد الأدنى %0% (تم شحنه)",
+    "noPickupsCreatePrompt": "جهّز عملية استلام لتعبئة العناصر وإشعار العميل عندما تكون جاهزة للاستلام.",
+    "noPickupsPreparedYet": "لم يتم تجهيز أي عمليات استلام بعد",
+    "order": "طلب",
+    "orderLockedItemTooltip": "تم تنفيذ هذا الطلب بالفعل وهو مقفل",
+    "pickedUpBy": "تم الاستلام بواسطة %0%",
+    "pickupLocationHeading": "موقع الاستلام",
+    "preparePickup": "تجهيز الاستلام",
+    "preparePickupCountPlural": "تجهيز %0% عمليات استلام (%1%)",
+    "preparePickupCountSingular": "تجهيز %0% عملية استلام (%1%)",
+    "shippedDiscountLockedTooltip": "لا يمكن تعديل الخصومات بعد شحن الوحدات"
   },
   "merchelloDraftOrders": {
     "headline": "مسودات الطلبات وعروض الأسعار",
@@ -1014,7 +1034,8 @@
     "lineTotal": "إجمالي البند",
     "estimatedSubtotal": "المجموع الفرعي التقديري (بدون الضريبة)",
     "taxCalculatedOnSaveHint": "تُحسب الضريبة والإجماليات النهائية عند الحفظ.",
-    "viewConvertedOrder": "عرض الطلب المحوّل"
+    "viewConvertedOrder": "عرض الطلب المحوّل",
+    "draftOrder": "مسودة طلب"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "يومياً",
@@ -1095,7 +1116,8 @@
     "trialEnds": "نهاية الفترة التجريبية",
     "cancelReasonLabel": "سبب الإلغاء (اختياري)",
     "cancelReasonPlaceholder": "سبب الإلغاء اختياري...",
-    "estArr": "الإيراد السنوي المقدّر"
+    "estArr": "الإيراد السنوي المقدّر",
+    "subscription": "اشتراك"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "تم تحديد %0% فاتورة كمدفوعة مع وجود تحذيرات",
@@ -1701,6 +1723,7 @@
     "failedToLoadWarehouses": "تعذر تحميل المستودعات.",
     "unnamedWarehouse": "مستودع بدون اسم",
     "notRestockableDamaged": "غير قابل لإعادة التخزين (تالف/معيب)",
-    "notRestockableUnshipped": "لم يُشحن"
+    "notRestockableUnshipped": "لم يُشحن",
+    "return": "مرتجع"
   }
 }

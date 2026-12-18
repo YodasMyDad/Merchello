@@ -738,7 +738,17 @@
     "showMarketingOptInDescription": "Показывать флажок согласия на email-рассылку при оформлении заказа.",
     "showMarketingOptInLabel": "Показывать согласие на маркетинг",
     "showOrderNotesDescription": "Разрешить покупателям добавлять комментарий к заказу (в упаковочных листах, письмах и данных 3PL).",
-    "showOrderNotesLabel": "Включить комментарии к заказу"
+    "showOrderNotesLabel": "Включить комментарии к заказу",
+    "checkoutAdvancedHeadline": "Расширенные перенаправления и скрипты",
+    "checkoutBrandingHeadline": "Брендинг и внешний вид",
+    "checkoutConsentTermsHeadline": "Согласие на рассылку и условия заказа",
+    "checkoutCustomerFieldsHeadline": "Поля гостя и покупателя",
+    "checkoutOrderNotesHeadline": "Примечания к заказу и подарочные опции",
+    "previewPolicyPage": "Предпросмотр страницы",
+    "privacyPolicyHeadline": "Политика конфиденциальности",
+    "refundPolicyHeadline": "Политика возврата средств",
+    "shippingPolicyHeadline": "Политика доставки",
+    "termsPolicyHeadline": "Условия и положения"
   },
   "merchelloEmail": {
     "addCustomEmail": "Добавить своё письмо",

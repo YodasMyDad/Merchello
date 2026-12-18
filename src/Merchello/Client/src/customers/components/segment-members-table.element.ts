@@ -19,6 +19,7 @@ import "@shared/components/merchello-empty-state.element.js";
 @customElement("merchello-segment-members-table")
 export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) segmentId: string = "";
+  @property({ type: Boolean }) readonly = false;
 
   @state() private _members: SegmentMemberDto[] = [];
   @state() private _isLoading = true;
@@ -227,6 +228,13 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
       <div class="error-banner" role="alert">
         <uui-icon name="icon-alert"></uui-icon>
         <span>${this._errorMessage}</span>
+        <uui-button
+          compact
+          look="secondary"
+          label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+          @click=${() => void this._loadMembers()}>
+          ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+        </uui-button>
       </div>
     `;
   }
@@ -241,13 +249,17 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
           "merchelloCustomers_noMembersYetDescription",
           "Add customers to this segment to start grouping them.",
         )}>
-        <uui-button
-          slot="action"
-          look="primary"
-          label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
-          @click=${this._handleAddMembers}>
-          ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
-        </uui-button>
+        ${!this.readonly
+          ? html`
+              <uui-button
+                slot="action"
+                look="primary"
+                label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
+                @click=${this._handleAddMembers}>
+                ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
+              </uui-button>
+            `
+          : nothing}
       </merchello-empty-state>
     `;
   }
@@ -267,18 +279,23 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
         <uui-table-cell>${member.customerEmail}</uui-table-cell>
         <uui-table-cell>${formatShortDate(member.dateAdded)}</uui-table-cell>
         <uui-table-cell>${member.notes || notAvailable}</uui-table-cell>
-        <uui-table-cell>
-          <uui-button
-            look="secondary"
-            compact
-            label=${localizeTerm(this, "merchelloCustomers_removeNamedItem", "Remove %0%", displayName)}
-            ?disabled=${isRemoving}
-            @click=${() => this._handleRemoveMember(member)}>
-            ${isRemoving
-              ? html`<uui-loader-circle></uui-loader-circle>`
-              : html`<uui-icon name="icon-delete"></uui-icon>`}
-          </uui-button>
-        </uui-table-cell>
+        ${!this.readonly
+          ? html`
+              <uui-table-cell class="actions-col">
+                <uui-button
+                  look="secondary"
+                  color="danger"
+                  compact
+                  label=${localizeTerm(this, "merchelloCustomers_removeNamedItem", "Remove %0%", displayName)}
+                  ?disabled=${isRemoving}
+                  @click=${() => this._handleRemoveMember(member)}>
+                  ${isRemoving
+                    ? html`<uui-loader-circle></uui-loader-circle>`
+                    : html`<uui-icon name="icon-delete"></uui-icon>`}
+                </uui-button>
+              </uui-table-cell>
+            `
+          : nothing}
       </uui-table-row>
     `;
   }
@@ -292,7 +309,9 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_email", "Email")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_added", "Added")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_notes", "Notes")}</uui-table-head-cell>
-            <uui-table-head-cell class="actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+            ${!this.readonly
+              ? html`<uui-table-head-cell class="actions-col actions-header">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
+              : nothing}
           </uui-table-head>
           ${this._members.map((member) => this._renderMemberRow(member))}
         </uui-table>
@@ -316,15 +335,19 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   override render() {
     return html`
       <div class="members-container">
-        <div class="header-actions">
-          <uui-button
-            look="primary"
-            label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
-            @click=${this._handleAddMembers}>
-            <uui-icon name="icon-add"></uui-icon>
-            ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
-          </uui-button>
-        </div>
+        ${!this.readonly
+          ? html`
+              <div class="header-actions">
+                <uui-button
+                  look="primary"
+                  label=${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
+                  @click=${this._handleAddMembers}>
+                  <uui-icon name="icon-add"></uui-icon>
+                  ${localizeTerm(this, "merchelloCustomers_addCustomers", "Add customers")}
+                </uui-button>
+              </div>
+            `
+          : nothing}
 
         ${this._renderContent()}
 
@@ -383,6 +406,12 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
       .member-name:hover {
         text-decoration: underline;
+      }
+
+      .member-name:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
+        border-radius: var(--uui-border-radius);
       }
 
       .actions-header {
