@@ -16,6 +16,8 @@ public class SqlServerMigrationProvider(
     ILogger<SqlServerMigrationProvider>? logger = null)
     : IMerchelloMigrationProvider
 {
+    private static readonly TimeSpan DefaultMigrationTimeout = TimeSpan.FromMinutes(5);
+
     public string ProviderName => "Microsoft.Data.SqlClient";
 
     public async Task<IReadOnlyList<string>> GetAppliedMigrationsAsync(CancellationToken cancellationToken = default)
@@ -58,7 +60,25 @@ public class SqlServerMigrationProvider(
             x => x.MigrationsAssembly(GetType().Assembly.FullName));
 
         await using var context = new MerchelloDbContext(optionsBuilder.Options);
-        await context.Database.MigrateAsync(cancellationToken);
+        var pendingMigrations = (await context.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
+        if (pendingMigrations.Count == 0)
+        {
+            logger?.LogDebug("No pending Merchello SQL Server migrations to apply.");
+            return;
+        }
+
+        using var migrationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        migrationCts.CancelAfter(DefaultMigrationTimeout);
+
+        try
+        {
+            await context.Database.MigrateAsync(migrationCts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"Merchello SQL Server database migration timed out after {DefaultMigrationTimeout.TotalSeconds:F0} seconds.");
+        }
     }
 
     private string? ResolveConnectionString()

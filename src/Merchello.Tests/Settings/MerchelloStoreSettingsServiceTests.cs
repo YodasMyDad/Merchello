@@ -746,6 +746,97 @@ public class MerchelloStoreSettingsServiceTests : IDisposable
         (await disabledController.ShippingPolicy(CancellationToken.None)).ShouldBeOfType<NotFoundResult>();
     }
 
+    [Fact]
+    public async Task GetRuntimeSettingsAsync_WhenDatabaseLookupThrows_DoesNotCacheErrorFallbackSnapshot()
+    {
+        var storeKey = $"fallback-test-{Guid.NewGuid():N}";
+        MerchelloStoreSettingsService.ClearRuntimeSnapshotCache(storeKey);
+
+        try
+        {
+            var storeContextMock = new Mock<Merchello.Core.Settings.Services.Interfaces.IStoreContext>();
+            storeContextMock.SetupGet(x => x.CurrentStoreKey).Returns(storeKey);
+
+            var failReads = true;
+            var cacheMock = new Mock<ICacheService>();
+            cacheMock
+                .Setup(x => x.GetOrCreateAsync(
+                    It.IsAny<string>(),
+                    It.IsAny<Func<CancellationToken, Task<MerchelloStore?>>>(),
+                    It.IsAny<TimeSpan?>(),
+                    It.IsAny<IEnumerable<string>?>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((
+                    string _,
+                    Func<CancellationToken, Task<MerchelloStore?>> factory,
+                    TimeSpan? _,
+                    IEnumerable<string>? _,
+                    CancellationToken ct) =>
+                {
+                    if (failReads)
+                    {
+                        throw new SqliteException("SQLite Error 1: 'no such table: merchelloStores'.", 1);
+                    }
+
+                    return factory(ct);
+                });
+
+            var mediaUrlResolverMock = new Mock<IMediaUrlResolver>();
+            var service = new MerchelloStoreSettingsService(
+                CreateScopeProvider(_db),
+                cacheMock.Object,
+                CreateOptionsMonitor(new MerchelloSettings { StoreCurrencyCode = "USD" }),
+                CreateOptionsMonitor(new CheckoutSettings()),
+                CreateOptionsMonitor(new AbandonedCheckoutSettings()),
+                CreateOptionsMonitor(new InvoiceReminderSettings()),
+                CreateOptionsMonitor(new EmailSettings()),
+                new Mock<IHttpContextAccessor>().Object,
+                mediaUrlResolverMock.Object,
+                new Mock<ILogger<MerchelloStoreSettingsService>>().Object,
+                storeContext: storeContextMock.Object);
+
+            // While DB fails (e.g., mid-migration), GetRuntimeSettingsAsync falls back to in-memory defaults
+            // WITHOUT poisoning RuntimeSnapshotCache for 5 minutes.
+            var fallback = await service.GetRuntimeSettingsAsync(CancellationToken.None);
+            fallback.Merchello.StoreCurrencyCode.ShouldBe("USD");
+            service.TryGetCachedRuntimeSettings().ShouldBeNull();
+
+            // Persist a real store row with GBP and re-enable DB reads.
+            _db.MerchelloStores.Add(new MerchelloStore
+            {
+                StoreKey = storeKey,
+                DisplayName = "Recovered UK Store",
+                StoreName = "Recovered UK Store",
+                StoreCurrencyCode = "GBP",
+                DefaultShippingCountry = "GB",
+                SetupCompleted = true
+            });
+            await _db.SaveChangesAsync();
+            _db.ChangeTracker.Clear();
+
+            failReads = false;
+
+            var recovered = await service.GetRuntimeSettingsAsync(CancellationToken.None);
+            recovered.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+            recovered.Merchello.Store.Name.ShouldBe("Recovered UK Store");
+            recovered.SetupCompleted.ShouldBeTrue();
+
+            var cachedSnapshot = service.TryGetCachedRuntimeSettings();
+            cachedSnapshot.ShouldNotBeNull();
+            cachedSnapshot.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+
+            // A subsequent transient DB error must not overwrite the previously valid cached snapshot either.
+            failReads = true;
+            var transientFallback = await service.GetRuntimeSettingsAsync(CancellationToken.None);
+            transientFallback.Merchello.StoreCurrencyCode.ShouldBe("USD");
+            service.TryGetCachedRuntimeSettings()!.Merchello.StoreCurrencyCode.ShouldBe("GBP");
+        }
+        finally
+        {
+            MerchelloStoreSettingsService.ClearRuntimeSnapshotCache(storeKey);
+        }
+    }
+
     public void Dispose()
     {
         _db.Dispose();

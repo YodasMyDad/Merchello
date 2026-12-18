@@ -344,10 +344,25 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         // Startup & Umbraco Security Handlers
         // =====================================================
-        // Umbraco runs the UmbracoApplicationStartedNotification handlers one after another, in this order,
-        // while the site is already serving requests. The backoffice access handlers come first: they only
-        // use Umbraco's own services, and every Merchello backoffice API answers 403 until they have run,
-        // so the migration, seeding and backfills below must never be able to hold them up.
+        // Primary startup pass runs on UmbracoApplicationStartingNotification (truly async, awaited during
+        // CoreRuntime.StartAsync BEFORE Kestrel accepts traffic on cold boot and BEFORE content routing is
+        // marked ready on restarts). Backoffice access handlers still run first because they only touch
+        // Umbraco's own services. Every step is bounded by StartupStepGuard and records completion in
+        // IMerchelloStartupState; the matching UmbracoApplicationStartedNotification registrations act as a
+        // zero-cost no-op for completed steps and automatically retry only any step that failed or timed out.
+        builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStoppingNotification, ResetMerchelloStartupStateHandler>();
+
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureAdminSectionAccessHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureMerchelloPermissionsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, RunMerchMigration>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureBuiltInPaymentProvidersHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureDefaultReturnReasonsHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureProductVendorAndTagsBackfillHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, EnsureProductCollectionSlugBackfillHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, InitializeMerchelloDataTypesHandler>();
+        builder.AddNotificationAsyncHandler<UmbracoApplicationStartingNotification, LogStoreConfigurationDiagnosticsHandler>();
+
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureAdminSectionAccessHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureMerchelloPermissionsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, RunMerchMigration>();
@@ -355,10 +370,10 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureDefaultReturnReasonsHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureProductVendorAndTagsBackfillHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, EnsureProductCollectionSlugBackfillHandler>();
-        builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();
-        builder.Services.AddSingleton<MerchelloDataTypeInitializer>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, InitializeMerchelloDataTypesHandler>();
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, LogStoreConfigurationDiagnosticsHandler>();
+
+        builder.AddNotificationAsyncHandler<UserGroupSavingNotification, MerchelloUserGroupPrivilegeGuardHandler>();
         builder.AddNotificationHandler<MerchelloCacheRefresherNotification, MerchelloProviderCacheInvalidationHandler>();
 
         // =====================================================

@@ -19,12 +19,28 @@ public class EnsureProductCollectionSlugBackfillHandler(
     IKeyValueService keyValueService,
     ILogger<EnsureProductCollectionSlugBackfillHandler> logger,
     IRuntimeState runtimeState,
-    ISeedDataInstallationState? seedDataInstallationState = null)
-    : INotificationAsyncHandler<UmbracoApplicationStartedNotification>
+    ISeedDataInstallationState? seedDataInstallationState = null,
+    IMerchelloStartupState? startupState = null)
+    : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
+      INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
     internal const string BackfillStateKey = "Merchello.Catalog.CollectionSlugBackfill.v1";
+    internal const string StepName = "EnsureProductCollectionSlugBackfill";
 
-    public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
+    public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.RuntimeLevel != RuntimeLevel.Run)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ExecuteAsync(cancellationToken);
+    }
+
+    public Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken) =>
+        ExecuteAsync(cancellationToken);
+
+    private async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         if (runtimeState.Level != RuntimeLevel.Run)
         {
@@ -37,35 +53,67 @@ public class EnsureProductCollectionSlugBackfillHandler(
             return;
         }
 
-        try
+        if (startupState?.IsStepCompleted(StepName) == true)
         {
-            if (keyValueService.GetValue(BackfillStateKey) == "done")
-            {
-                return;
-            }
-
-            using var scope = serviceProvider.CreateScope();
-            var collectionService = scope.ServiceProvider.GetService<IProductCollectionService>();
-            if (collectionService == null)
-            {
-                return;
-            }
-
-            var updated = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
-                () => collectionService.BackfillMissingSlugsAsync(cancellationToken),
-                logger,
-                "BackfillProductCollectionSlugs",
-                cancellationToken);
-
-            keyValueService.SetValue(BackfillStateKey, "done");
-            if (updated > 0)
-            {
-                logger.LogInformation("Backfilled URL slugs for {Count} existing product collection(s).", updated);
-            }
+            return;
         }
-        catch (Exception ex)
+
+        if (startupState?.MigrationFailed == true)
         {
-            logger.LogError(ex, "Failed to backfill URL slugs for existing product collections.");
+            logger.LogWarning("Skipping collection slug backfill because Merchello database migrations did not complete.");
+            return;
+        }
+
+        var completed = await StartupStepGuard.ExecuteAsync(
+            StepName,
+            async stepCt =>
+            {
+                var alreadyDone = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => Task.FromResult(keyValueService.GetValue(BackfillStateKey) == "done"),
+                    logger,
+                    "ReadCollectionSlugBackfillState",
+                    stepCt);
+                if (alreadyDone)
+                {
+                    return true;
+                }
+
+                using var scope = serviceProvider.CreateScope();
+                var collectionService = scope.ServiceProvider.GetService<IProductCollectionService>();
+                if (collectionService == null)
+                {
+                    return true;
+                }
+
+                var updated = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () => collectionService.BackfillMissingSlugsAsync(stepCt),
+                    logger,
+                    "BackfillProductCollectionSlugs",
+                    stepCt);
+
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    () =>
+                    {
+                        keyValueService.SetValue(BackfillStateKey, "done");
+                        return Task.CompletedTask;
+                    },
+                    logger,
+                    "WriteCollectionSlugBackfillState",
+                    stepCt);
+
+                if (updated > 0)
+                {
+                    logger.LogInformation("Backfilled URL slugs for {Count} existing product collection(s).", updated);
+                }
+
+                return true;
+            },
+            logger,
+            cancellationToken);
+
+        if (completed)
+        {
+            startupState?.MarkStepCompleted(StepName);
         }
     }
 }

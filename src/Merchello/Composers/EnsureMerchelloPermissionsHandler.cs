@@ -1,4 +1,6 @@
 using Merchello.Core.Authorization;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Events;
@@ -21,13 +23,16 @@ public sealed class EnsureMerchelloPermissionsHandler(
     IUserGroupService userGroupService,
     IKeyValueService keyValueService,
     IRuntimeState runtimeState,
-    ILogger<EnsureMerchelloPermissionsHandler> logger)
-    : INotificationAsyncHandler<UmbracoApplicationStartedNotification>
+    ILogger<EnsureMerchelloPermissionsHandler> logger,
+    IMerchelloStartupState? startupState = null)
+    : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
+      INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
     internal const string KeyValueKey = "Merchello.GranularPermissionsSeeded.v1";
     internal const string PendingKeyValueKey = KeyValueKey + ".Pending";
     internal const string KeyValueKeyV2 = "Merchello.GranularPermissionsSeeded.v2";
     internal const string PendingKeyValueKeyV2 = KeyValueKeyV2 + ".Pending";
+    internal const string StepName = "EnsureMerchelloPermissions";
 
     private static readonly IReadOnlyList<string> V2Permissions =
     [
@@ -35,38 +40,70 @@ public sealed class EnsureMerchelloPermissionsHandler(
         MerchelloPermissions.Reviews.Write
     ];
 
-    public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
+    public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.RuntimeLevel != RuntimeLevel.Run)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ExecuteAsync(cancellationToken);
+    }
+
+    public Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken) =>
+        ExecuteAsync(cancellationToken);
+
+    private async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         if (runtimeState.Level != RuntimeLevel.Run)
         {
             return;
         }
 
-        try
+        if (startupState?.IsStepCompleted(StepName) == true)
         {
-            if (string.Equals(keyValueService.GetValue(KeyValueKey), "true", StringComparison.OrdinalIgnoreCase))
-            {
-                await RetryPendingGroupsAsync();
-
-                if (string.Equals(keyValueService.GetValue(KeyValueKeyV2), "true", StringComparison.OrdinalIgnoreCase))
-                {
-                    await RetryPendingV2GroupsAsync();
-                }
-                else
-                {
-                    await RunV2BackfillAsync();
-                }
-            }
-            else
-            {
-                await RunV1BackfillAsync();
-                // Fresh v1 sweep already grants MerchelloPermissions.All (which includes v2 verbs)
-                keyValueService.SetValue(KeyValueKeyV2, "true");
-            }
+            return;
         }
-        catch (Exception ex)
+
+        var completed = await StartupStepGuard.ExecuteAsync(
+            StepName,
+            async stepCt =>
+            {
+                await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(
+                    async () =>
+                    {
+                        if (string.Equals(keyValueService.GetValue(KeyValueKey), "true", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await RetryPendingGroupsAsync();
+
+                            if (string.Equals(keyValueService.GetValue(KeyValueKeyV2), "true", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await RetryPendingV2GroupsAsync();
+                            }
+                            else
+                            {
+                                await RunV2BackfillAsync();
+                            }
+                        }
+                        else
+                        {
+                            await RunV1BackfillAsync();
+                            // Fresh v1 sweep already grants MerchelloPermissions.All (which includes v2 verbs)
+                            keyValueService.SetValue(KeyValueKeyV2, "true");
+                        }
+                    },
+                    logger,
+                    StepName,
+                    stepCt);
+
+                return true;
+            },
+            logger,
+            cancellationToken);
+
+        if (completed)
         {
-            logger.LogWarning(ex, "Could not automatically backfill Merchello granular permissions on existing user groups.");
+            startupState?.MarkStepCompleted(StepName);
         }
     }
 

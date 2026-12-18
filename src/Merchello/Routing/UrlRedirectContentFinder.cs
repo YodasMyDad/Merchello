@@ -1,7 +1,9 @@
 using Merchello.Core.Seo.Helpers;
+using Merchello.Core.Seo.Models;
 using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Seo.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -60,13 +62,22 @@ public class UrlRedirectContentFinder(
         var isDefaultStore = resolvedStore?.IsDefault ?? storeContext?.IsDefaultStore ?? true;
 
         var normalizedLookup = path.StartsWith('/') ? path : "/" + path;
-        var match = await urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        ResolvedUrlRedirect? match;
+        try
         {
-            Path = normalizedLookup,
-            Culture = requestedCulture,
-            StoreId = effectiveStoreId == Guid.Empty ? null : effectiveStoreId,
-            IsDefaultStore = isDefaultStore
-        });
+            match = await urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+            {
+                Path = normalizedLookup,
+                Culture = requestedCulture,
+                StoreId = effectiveStoreId == Guid.Empty ? null : effectiveStoreId,
+                IsDefaultStore = isDefaultStore
+            });
+        }
+        catch (Exception ex) when (StartupStepGuard.IsMissingTableException(ex))
+        {
+            logger.LogDebug(ex, "Skipping URL redirect lookup for '{Path}' because Merchello tables are not yet available.", normalizedLookup);
+            return false;
+        }
 
         if (match is null || string.IsNullOrWhiteSpace(match.TargetPath))
         {

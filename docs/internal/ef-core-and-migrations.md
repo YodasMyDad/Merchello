@@ -9,13 +9,14 @@ Separate migration assemblies share one `MerchelloDbContext` (`src/Merchello.Cor
 | Project | Key Types | `ProviderName` |
 | --- | --- | --- |
 | `Merchello.Core` | `MerchelloDbContext`, `IMerchelloMigrationProvider`, `IMerchelloMigrationProviderSetup`, `RunMerchMigration`, `JsonDbFunctions`, `MerchelloSqliteLocks`, `MerchelloEfCoreScopeExtensions` | Shared |
-| `Merchello.Core.Sqlite` | `SqliteDbContextFactory`, `SqliteMigrationProvider` (`MigrateAsync` + `PRAGMA journal_mode=WAL;` + idempotent `umbracoLock` row `-9001` seeding), `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also `Microsoft.Data.SQLite`) |
+| `Merchello.Core.Sqlite` | `SqliteDbContextFactory`, `SqliteMigrationProvider` (abandoned `__EFMigrationsLock` recovery + bounded `MigrateAsync` + `PRAGMA journal_mode=WAL;` + idempotent `umbracoLock` row `-9001` seeding), `EFCoreSqliteComposer`, `Migrations/` | `Microsoft.Data.Sqlite` (also `Microsoft.Data.SQLite`) |
 | `Merchello.Core.SqlServer` | `SqlServerDbContextFactory`, `SqlServerMigrationProvider`, `EFCoreSqlServerComposer`, `Migrations/` | `Microsoft.Data.SqlClient` |
 
 ### Runtime Registration & Startup Migration
 1. `MerchelloBuilderExtensions.Configuration.cs` registers `MerchelloDbContext` via `AddUmbracoDbContext(..., shareUmbracoConnection: true)` + `UseUmbracoDatabaseProvider(serviceProvider)` (ignores `SqlServerEventId.SavepointsDisabledBecauseOfMARS` and `RelationalEventId.MultipleCollectionIncludeWarning`).
 2. `Merchello.csproj` references both `Merchello.Core.Sqlite` and `Merchello.Core.SqlServer` so their `IComposer`s auto-register `IMerchelloMigrationProvider`.
-3. `RunMerchMigration` (`UmbracoApplicationStartedNotification`) skips unless `IRuntimeState.Level == RuntimeLevel.Run`, matches `ConnectionStrings.ProviderName`, and runs `MigrateAsync(ct)`.
+3. `RunMerchMigration` (and all Merchello startup handlers) run primarily on `UmbracoApplicationStartingNotification` (awaited before Kestrel accepts requests on cold boot and before `IContentRoutingReadiness.MarkReady()` on restarts), with an automatic retry-only pass on `UmbracoApplicationStartedNotification` for any incomplete step. Every startup step is bounded by `StartupStepGuard` (timeout + fault isolation) and tracked in `IMerchelloStartupState` (reset on `UmbracoApplicationStoppingNotification`). `MerchelloMigrationReadinessMiddleware` (pre-routing) holds requests briefly during any in-flight migration and returns `503 Service Unavailable` with `Retry-After` rather than leaking raw database errors.
+4. `SqliteMigrationProvider` clears stale/abandoned EF Core `__EFMigrationsLock` rows (left behind if a previous process was killed mid-migration) before migrating so subsequent boots never hang silently.
 
 ### Adding Migrations & Tri-Branch ID Parity (CRITICAL)
 - Always run `.\scripts\add-migration.ps1` on **`v17/main`** (generates paired SQLite + SQL Server migrations in `src/Merchello.Core.{Sqlite,SqlServer}/Migrations/`; check `Migrations/` for latest count). Never add migrations manually, for one provider only, or on `v18/main` / `v19/main`.

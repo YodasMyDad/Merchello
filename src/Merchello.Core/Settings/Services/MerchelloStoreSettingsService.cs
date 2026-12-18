@@ -116,7 +116,7 @@ public class MerchelloStoreSettingsService(
     public async Task<MerchelloStoreRuntimeSettings> GetRuntimeSettingsAsync(CancellationToken ct = default)
     {
         var activeStoreKey = GetActiveStoreKey();
-        var store = await ResolveStoreAsync(activeStoreKey, ct);
+        var (store, isErrorFallback) = await ResolveStoreWithStatusAsync(activeStoreKey, ct);
         var existsInDb = store.IsPersistedInDatabase;
 
         var checkoutSection = store.Checkout ?? new MerchelloStoreCheckoutSettings();
@@ -289,7 +289,11 @@ public class MerchelloStoreSettingsService(
             Returns = CloneReturnsSettings(returnsSection)
         };
 
-        RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+        if (!isErrorFallback)
+        {
+            RuntimeSnapshotCache[activeStoreKey] = (runtimeSettings, DateTime.UtcNow.Add(RuntimeSnapshotTtl));
+        }
+
         return runtimeSettings;
     }
 
@@ -1010,7 +1014,10 @@ public class MerchelloStoreSettingsService(
             ct);
     }
 
-    private async Task<MerchelloStore> ResolveStoreAsync(string storeKey, CancellationToken ct)
+    private async Task<MerchelloStore> ResolveStoreAsync(string storeKey, CancellationToken ct) =>
+        (await ResolveStoreWithStatusAsync(storeKey, ct)).Store;
+
+    private async Task<(MerchelloStore Store, bool IsErrorFallback)> ResolveStoreWithStatusAsync(string storeKey, CancellationToken ct)
     {
         var normalizedStoreKey = NormalizeStoreKey(storeKey);
 
@@ -1019,12 +1026,12 @@ public class MerchelloStoreSettingsService(
             var cached = await GetCachedStoreAsync(normalizedStoreKey, ct);
             if (cached == null)
             {
-                return CreateDefaultStore(normalizedStoreKey);
+                return (CreateDefaultStore(normalizedStoreKey), false);
             }
 
             if (cached.IsPersistedInDatabase)
             {
-                return cached;
+                return (cached, false);
             }
 
             // No persisted DB row yet: bootstrap values dynamically from current appsettings
@@ -1034,14 +1041,14 @@ public class MerchelloStoreSettingsService(
             bootstrapped.SetupCompleted = cached.SetupCompleted;
             bootstrapped.SetupCompletedUtc = cached.SetupCompletedUtc;
             bootstrapped.DefaultWarehouseId = cached.DefaultWarehouseId;
-            return bootstrapped;
+            return (bootstrapped, false);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Failed to resolve DB-backed store settings for key {StoreKey}. Falling back to in-memory defaults.",
+                "Failed to resolve DB-backed store settings for key {StoreKey}. Falling back to in-memory defaults without caching.",
                 normalizedStoreKey);
-            return CreateDefaultStore(normalizedStoreKey);
+            return (CreateDefaultStore(normalizedStoreKey), true);
         }
     }
 

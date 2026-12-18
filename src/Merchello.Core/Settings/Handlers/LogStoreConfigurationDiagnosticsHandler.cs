@@ -1,6 +1,8 @@
 using Merchello.Core.Data;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
+using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -24,66 +26,99 @@ public sealed class LogStoreConfigurationDiagnosticsHandler(
     IOptions<MerchelloSettings> merchelloOptions,
     IConfiguration configuration,
     IHostEnvironment hostEnvironment,
-    ILogger<LogStoreConfigurationDiagnosticsHandler> logger)
-    : INotificationAsyncHandler<UmbracoApplicationStartedNotification>
+    ILogger<LogStoreConfigurationDiagnosticsHandler> logger,
+    IMerchelloStartupState? startupState = null)
+    : INotificationAsyncHandler<UmbracoApplicationStartingNotification>,
+      INotificationAsyncHandler<UmbracoApplicationStartedNotification>
 {
     private const int MinDownloadSecretLength = 32;
+    internal const string StepName = "LogStoreConfigurationDiagnostics";
 
-    public async Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken)
+    public Task HandleAsync(UmbracoApplicationStartingNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.RuntimeLevel != RuntimeLevel.Run)
+        {
+            return Task.CompletedTask;
+        }
+
+        return ExecuteAsync(cancellationToken);
+    }
+
+    public Task HandleAsync(UmbracoApplicationStartedNotification notification, CancellationToken cancellationToken) =>
+        ExecuteAsync(cancellationToken);
+
+    private async Task ExecuteAsync(CancellationToken cancellationToken)
     {
         if (runtimeState.Level != RuntimeLevel.Run)
         {
             return;
         }
 
-        try
+        if (startupState?.IsStepCompleted(StepName) == true)
         {
-            var settings = merchelloOptions.Value;
+            return;
+        }
 
-            if (!hostEnvironment.IsDevelopment() && settings.InstallSeedData)
-            {
-                logger.LogWarning(
-                    "Merchello:InstallSeedData is enabled in the '{Environment}' environment. Disable InstallSeedData before going live.",
-                    hostEnvironment.EnvironmentName);
-            }
+        if (startupState?.MigrationFailed == true)
+        {
+            logger.LogDebug("Skipping Merchello startup configuration diagnostics because migrations did not complete.");
+            return;
+        }
 
-            bool hasPersistedStore;
-            bool hasDigitalProducts;
-            using (var scope = efCoreScopeProvider.CreateScope())
+        var completed = await StartupStepGuard.ExecuteAsync(
+            StepName,
+            async stepCt =>
             {
-                (hasPersistedStore, hasDigitalProducts) = await scope.ExecuteWithContextAsync(async db =>
-                {
-                    var persisted = await db.MerchelloStores.AsNoTracking().AnyAsync(cancellationToken);
-                    var digital = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, cancellationToken);
-                    return (persisted, digital);
-                });
-                scope.Complete();
-            }
+                var settings = merchelloOptions.Value;
 
-            if (hasDigitalProducts &&
-                (string.IsNullOrWhiteSpace(settings.DownloadTokenSecret) ||
-                 settings.DownloadTokenSecret.Length < MinDownloadSecretLength))
-            {
-                logger.LogWarning(
-                    "Merchello digital products exist in the catalog, but Merchello:DownloadTokenSecret is unset or shorter than {MinLength} characters. Configure DownloadTokenSecret via environment variables or User Secrets before accepting digital orders.",
-                    MinDownloadSecretLength);
-            }
-
-            if (hasPersistedStore)
-            {
-                var lingeringKeys = StoreConfigurationDiagnostics.FindConfiguredMerchantSettingKeys(configuration);
-                if (lingeringKeys.Count > 0)
+                if (!hostEnvironment.IsDevelopment() && settings.InstallSeedData)
                 {
                     logger.LogWarning(
-                        "Merchello merchant settings found in appsettings.json ({Keys}) are ignored because store settings are managed in Umbraco Backoffice (Merchello > Settings). Remove these keys from appsettings.json to avoid confusion.",
-                        string.Join(", ", lingeringKeys));
+                        "Merchello:InstallSeedData is enabled in the '{Environment}' environment. Disable InstallSeedData before going live.",
+                        hostEnvironment.EnvironmentName);
                 }
-            }
-        }
-        catch (Exception ex)
+
+                bool hasPersistedStore;
+                bool hasDigitalProducts;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (hasPersistedStore, hasDigitalProducts) = await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var persisted = await db.MerchelloStores.AsNoTracking().AnyAsync(stepCt);
+                        var digital = await db.RootProducts.AsNoTracking().AnyAsync(pr => pr.IsDigitalProduct, stepCt);
+                        return (persisted, digital);
+                    });
+                    scope.Complete();
+                }
+
+                if (hasDigitalProducts &&
+                    (string.IsNullOrWhiteSpace(settings.DownloadTokenSecret) ||
+                     settings.DownloadTokenSecret.Length < MinDownloadSecretLength))
+                {
+                    logger.LogWarning(
+                        "Merchello digital products exist in the catalog, but Merchello:DownloadTokenSecret is unset or shorter than {MinLength} characters. Configure DownloadTokenSecret via environment variables or User Secrets before accepting digital orders.",
+                        MinDownloadSecretLength);
+                }
+
+                if (hasPersistedStore)
+                {
+                    var lingeringKeys = StoreConfigurationDiagnostics.FindConfiguredMerchantSettingKeys(configuration);
+                    if (lingeringKeys.Count > 0)
+                    {
+                        logger.LogWarning(
+                            "Merchello merchant settings found in appsettings.json ({Keys}) are ignored because store settings are managed in Umbraco Backoffice (Merchello > Settings). Remove these keys from appsettings.json to avoid confusion.",
+                            string.Join(", ", lingeringKeys));
+                    }
+                }
+
+                return true;
+            },
+            logger,
+            cancellationToken);
+
+        if (completed)
         {
-            // Never block Umbraco startup on diagnostic logging.
-            logger.LogDebug(ex, "Skipped Merchello startup configuration diagnostics.");
+            startupState?.MarkStepCompleted(StepName);
         }
     }
 }
