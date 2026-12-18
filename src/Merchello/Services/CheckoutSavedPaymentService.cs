@@ -95,10 +95,14 @@ public class CheckoutSavedPaymentService(
             method.IconMediaUrl = guardService.ResolveMediaUrl(method.IconMediaKey!.Value);
         }
 
-        result.Providers = filteredMethods;
-        result.CanSavePaymentMethods = filteredMethods.Any(m => m.SupportsVaulting);
+        var isGuestOnly = await guardService.IsGuestOnlyCheckoutAsync(
+            currentBasket,
+            cancellationToken: cancellationToken);
 
-        var member = await memberManager.GetCurrentMemberAsync();
+        result.Providers = filteredMethods;
+        result.CanSavePaymentMethods = !isGuestOnly && filteredMethods.Any(m => m.SupportsVaulting);
+
+        var member = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
         if (member != null)
         {
             var customer = await customerService.GetByMemberKeyAsync(member.Key, cancellationToken);
@@ -273,6 +277,16 @@ public class CheckoutSavedPaymentService(
                 });
             }
 
+            if (await guardService.IsGuestOnlyCheckoutAsync(currentBasket, invoice, cancellationToken: cancellationToken))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = "Saved payment methods are not available for guest-only checkout."
+                });
+            }
+
             var savedMethodParityError = guardService.ValidateInvoicePaymentMethodParity(
                 invoice,
                 savedMethod.ProviderAlias,
@@ -328,6 +342,15 @@ public class CheckoutSavedPaymentService(
                 {
                     Success = false,
                     ErrorMessage = "No items in basket."
+                });
+            }
+
+            if (await guardService.IsGuestOnlyCheckoutAsync(currentBasket, cancellationToken: cancellationToken))
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "Saved payment methods are not available for guest-only checkout."
                 });
             }
 

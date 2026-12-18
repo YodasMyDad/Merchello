@@ -132,6 +132,17 @@ public interface ICheckoutPaymentGuardService
         CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
 
     /// <summary>
+    /// Returns true when the active store's <see cref="GuestCheckoutPolicy"/> is <see cref="GuestCheckoutPolicy.GuestOnly"/>
+    /// and the basket/invoice does not contain digital or subscription products that require a customer account.
+    /// When true, checkout decouples from Umbraco Member sessions, saved methods, and account auth flows.
+    /// </summary>
+    Task<bool> IsGuestOnlyCheckoutAsync(
+        Basket? basket = null,
+        Invoice? invoice = null,
+        bool? precomputedHasDigitalProducts = null,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Checks whether an existing unpaid invoice matches the express session's addresses, currency, and shipping cost.
     /// </summary>
     bool ExpressInvoiceMatchesSession(

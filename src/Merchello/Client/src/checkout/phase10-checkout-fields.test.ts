@@ -6,10 +6,12 @@ import { CheckoutEngine } from "./engine/checkout-engine.js";
 import { PaymentHost } from "./engine/payment-host.js";
 import type { CheckoutInitialPayload, CheckoutStateDto } from "./types/checkout.types.js";
 import "./components/merchello-checkout.js";
+import "./components/merchello-contact-section.js";
 import "./components/merchello-order-notes-section.js";
 import "./components/merchello-address-form.js";
 import "./components/merchello-order-summary.js";
 import type { MerchelloCheckoutElement } from "./components/merchello-checkout.js";
+import type { MerchelloContactSectionElement } from "./components/merchello-contact-section.js";
 import type { MerchelloOrderNotesSectionElement } from "./components/merchello-order-notes-section.js";
 import type { MerchelloAddressFormElement } from "./components/merchello-address-form.js";
 import type { MerchelloOrderSummaryElement } from "./components/merchello-order-summary.js";
@@ -353,5 +355,101 @@ describe("Phase 10 Checkout Fields, Gift Mode & Policies", () => {
       isGift: true,
       giftMessage: "Happy Birthday!",
     });
+
+    // RequireAccount keeps createAccount locked on even if toggled off or after sign-out
+    engine.setCreateAccount(false);
+    expect(engine.state.createAccount).toBe(true);
+  });
+
+  it("hides account prompts and decouples already-logged-in site members under GuestCheckoutPolicy.GuestOnly", async () => {
+    const api = new CheckoutApiClient();
+    const signInSpy = vi.spyOn(api, "signIn");
+    const signOutSpy = vi.spyOn(api, "signOut");
+    const forgotSpy = vi.spyOn(api, "forgotPassword");
+
+    const engine = new CheckoutEngine(
+      makePhase10Payload({
+        guestCheckoutPolicy: "GuestOnly",
+        isLoggedIn: true,
+        memberEmail: "site-member@example.com",
+        email: "guest@example.com",
+        canSavePaymentMethods: true,
+        savedPaymentMethods: [
+          {
+            id: "sm-1",
+            providerAlias: "stripe",
+            methodType: 0,
+            displayLabel: "Visa ending in 4242",
+            isDefault: true,
+            isExpired: false,
+          },
+        ],
+      }),
+      api,
+      new PaymentHost(),
+    );
+
+    expect(engine.isGuestOnlyMode).toBe(true);
+    expect(engine.state.isLoggedIn).toBe(false);
+    expect(engine.state.memberEmail).toBeNull();
+    expect(engine.state.email).toBe("guest@example.com");
+    expect(engine.state.savedPaymentMethods).toEqual([]);
+    expect(engine.state.canSavePaymentMethods).toBe(false);
+
+    const contactEl = document.createElement("merchello-contact-section") as MerchelloContactSectionElement;
+    contactEl.engine = engine;
+    document.body.appendChild(contactEl);
+    await contactEl.updateComplete;
+
+    // Guest email input is shown and editable; no sign-in, sign-out, signed-in banner, or create-account UI
+    expect(contactEl.querySelector("#checkout-email")).not.toBeNull();
+    expect(contactEl.querySelector("#checkout-signin-panel")).toBeNull();
+    expect(contactEl.querySelector("#checkout-create-account-panel")).toBeNull();
+    expect(contactEl.textContent).not.toContain("Have an account? Sign in");
+    expect(contactEl.textContent).not.toContain("Sign out");
+    expect(contactEl.textContent).not.toContain("Signed in as");
+    expect(contactEl.textContent).not.toContain("Create an account");
+
+    engine.setEmail("edited-guest@example.com");
+    expect(engine.state.email).toBe("edited-guest@example.com");
+
+    // Account mutations are blocked no-ops in strict GuestOnly mode
+    engine.toggleSignInPanel(true);
+    expect(engine.state.isSignInPanelOpen).toBe(false);
+    engine.setCreateAccount(true);
+    expect(engine.state.createAccount).toBe(false);
+    engine.openForgotPasswordModal();
+    expect(engine.state.isForgotPasswordModalOpen).toBe(false);
+    await engine.signIn();
+    await engine.signOut();
+    await engine.sendForgotPasswordEmail();
+    expect(signInSpy).not.toHaveBeenCalled();
+    expect(signOutSpy).not.toHaveBeenCalled();
+    expect(forgotSpy).not.toHaveBeenCalled();
+  });
+
+  it("still requires an account for digital products under GuestCheckoutPolicy.GuestOnly", async () => {
+    const engine = new CheckoutEngine(
+      makePhase10Payload({
+        guestCheckoutPolicy: "GuestOnly",
+        hasDigitalProducts: true,
+        isLoggedIn: false,
+      }),
+      new CheckoutApiClient(),
+      new PaymentHost(),
+    );
+
+    expect(engine.isAccountRequired).toBe(true);
+    expect(engine.isGuestOnlyMode).toBe(false);
+    expect(engine.state.createAccount).toBe(true);
+
+    const contactEl = document.createElement("merchello-contact-section") as MerchelloContactSectionElement;
+    contactEl.engine = engine;
+    document.body.appendChild(contactEl);
+    await contactEl.updateComplete;
+
+    expect(contactEl.querySelector("#checkout-new-password")).not.toBeNull();
+    expect(contactEl.textContent).toContain("Have an account? Sign in");
+    expect(contactEl.textContent).toContain("Account required for digital downloads.");
   });
 });

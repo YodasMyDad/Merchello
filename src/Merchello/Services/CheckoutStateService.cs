@@ -75,8 +75,6 @@ public class CheckoutStateService(
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
         var storefrontLocation = await storefrontContext.GetShippingLocationAsync(ct);
-        var currentMember = await memberManager.GetCurrentMemberAsync();
-        var isLoggedIn = currentMember != null;
         var hasActiveCodeDiscounts = parameters.PrecomputedHasActiveCodeDiscounts
             ?? await discountService.HasActiveCodeDiscountsAsync(ct);
         var hasActiveGiftCards = !effectiveCheckoutSettings.HideGiftCardInputWhenUnused ||
@@ -86,6 +84,9 @@ public class CheckoutStateService(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
+            var isGuestOnlyEmpty = effectiveCheckoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly;
+            var emptyMember = isGuestOnlyEmpty ? null : await memberManager.GetCurrentMemberAsync();
+            var isEmptyLoggedIn = emptyMember != null;
             var storeCurrencySymbol = !string.IsNullOrWhiteSpace(displayContext.StoreCurrencyCode)
                 ? currencyService.GetCurrency(displayContext.StoreCurrencyCode).Symbol
                 : effectiveMerchelloSettings.CurrencySymbol;
@@ -105,9 +106,9 @@ public class CheckoutStateService(
                     DisplayCurrencySymbol = displayContext.CurrencySymbol,
                     ExchangeRate = displayContext.ExchangeRate
                 },
-                IsLoggedIn = isLoggedIn,
-                MemberEmail = currentMember?.Email,
-                Email = currentMember?.Email ?? string.Empty,
+                IsLoggedIn = isEmptyLoggedIn,
+                MemberEmail = emptyMember?.Email,
+                Email = emptyMember?.Email ?? string.Empty,
                 RequireMarketingDoubleOptIn = effectiveCheckoutSettings.RequireMarketingDoubleOptIn,
                 HasActiveCodeDiscounts = hasActiveCodeDiscounts,
                 BillingPhoneRequired = effectiveCheckoutSettings.BillingPhoneRequired,
@@ -163,6 +164,12 @@ public class CheckoutStateService(
             ?? await checkoutService.BasketHasDigitalProductsAsync(
                 new BasketHasDigitalProductsParameters { Basket = basket },
                 ct);
+        var hasSubscriptionProducts = guardService.BasketHasSubscriptionProducts(basket);
+        var isGuestOnly = effectiveCheckoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !hasDigitalProducts
+            && !hasSubscriptionProducts;
+        var currentMember = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
+        var isLoggedIn = currentMember != null;
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
@@ -242,8 +249,8 @@ public class CheckoutStateService(
             {
                 paymentMethods = paymentOptions.Providers;
                 PopulatePaymentMethodFeeLabels(paymentMethods, basket, displayContext);
-                savedPaymentMethods = paymentOptions.SavedPaymentMethods;
-                canSavePaymentMethods = paymentOptions.CanSavePaymentMethods;
+                savedPaymentMethods = isGuestOnly ? [] : paymentOptions.SavedPaymentMethods;
+                canSavePaymentMethods = !isGuestOnly && paymentOptions.CanSavePaymentMethods;
             }
 
             if (parameters.PrecomputedExpressConfig != null)

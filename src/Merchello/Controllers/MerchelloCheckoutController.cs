@@ -517,9 +517,20 @@ public class MerchelloCheckoutController(
             defaultStateCode = storefrontLocation.RegionCode;
         }
 
+        // Check if basket contains digital or subscription products (which still require an account even under GuestOnly)
+        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
+            new BasketHasDigitalProductsParameters { Basket = basket },
+            ct);
+        var hasSubscriptionProducts = guardService?.BasketHasSubscriptionProducts(basket) == true
+            || BasketHasSubscriptionLineItem(basket);
+        var isGuestOnlyCheckout = checkoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !hasDigitalProducts
+            && !hasSubscriptionProducts;
+
         // Check if the current user is logged in as a member BEFORE initializing checkout
         // so logged-in members are tracked for abandoned checkout immediately on /checkout entry.
-        var currentMember = await memberManager.GetCurrentMemberAsync();
+        // In strict GuestOnly mode (non-digital, non-subscription), decouple checkout from Umbraco Members.
+        var currentMember = isGuestOnlyCheckout ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
 
         // Clean stale basket email for authenticated members before checkout initialization
@@ -595,11 +606,6 @@ public class MerchelloCheckoutController(
 
         // Read and clear transient recovery notice cookie (set by HandleRecoveryLinkAsync)
         var (recoveryNotice, recoveryWarnings) = ConsumeRecoveryNoticeCookie(merchelloSettings);
-
-        // Check if basket contains digital products (requires account creation)
-        var hasDigitalProducts = await checkoutService.BasketHasDigitalProductsAsync(
-            new BasketHasDigitalProductsParameters { Basket = basket },
-            ct);
 
         var addressLookupConfig = await addressLookupService.GetClientConfigAsync(null, ct);
 
@@ -883,7 +889,13 @@ public class MerchelloCheckoutController(
             (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(validatedBasket.Culture, ct);
         }
 
-        var currentMember = await memberManager.GetCurrentMemberAsync();
+        var isGuestOnlyRecovery = checkoutSettings.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly
+            && !BasketHasSubscriptionLineItem(validatedBasket)
+            && !await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = validatedBasket },
+                ct);
+
+        var currentMember = isGuestOnlyRecovery ? null : await memberManager.GetCurrentMemberAsync();
         var isOwnerAuthenticated = false;
         if (validatedBasket.CustomerId.HasValue && currentMember != null && customerService != null)
         {
@@ -975,7 +987,7 @@ public class MerchelloCheckoutController(
                     .Replace("{0}", unavailableCount.ToString(CultureInfo.InvariantCulture)));
         }
 
-        var notice = isUnownedCustomerBasket
+        var notice = isUnownedCustomerBasket && !isGuestOnlyRecovery
             ? Localize(recoveryStrings, "checkout.recoveryRestoredGuestNotice", "Your saved basket has been restored. Sign in to use your saved shipping and billing details.")
             : Localize(recoveryStrings, "checkout.recoveryRestoredNotice", "Welcome back! Your saved basket has been restored.");
 
@@ -1195,6 +1207,12 @@ public class MerchelloCheckoutController(
 
         return false;
     }
+
+    private static bool BasketHasSubscriptionLineItem(Basket? basket) =>
+        basket?.LineItems.Any(li =>
+            li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsSubscription, out var value) &&
+            value.UnwrapJsonElement() is var unwrapped &&
+            (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))) == true;
 
     /// <summary>
     /// Builds express config without throwing - returns null on failure so the client can fall back to the API.

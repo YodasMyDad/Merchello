@@ -316,7 +316,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               ${this.engine.t("checkout.delivery", "Delivery")}
                             </h2>
                           </div>
-                          ${s.isLoggedIn && s.savedAddresses.length > 0
+                          ${s.isLoggedIn && !this.engine.isGuestOnlyMode && s.savedAddresses.length > 0
                             ? html`
                                 <div class="mb-3.5">
                                   ${renderSelectField({

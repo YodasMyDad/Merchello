@@ -22,6 +22,8 @@ export class MerchelloContactSectionElement extends LightDomElement {
   protected override render(): TemplateResult | typeof nothing {
     if (!this.engine) return nothing;
     const s = this.engine.state;
+    const isGuestOnly = this.engine.isGuestOnlyMode;
+    const showSignedIn = s.isLoggedIn && !isGuestOnly;
 
     return html`
       <section class="checkout-section" aria-labelledby="checkout-contact-heading">
@@ -30,7 +32,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
             ${this.engine.t("checkout.contact", "Contact")}
           </h2>
 
-          ${s.isLoggedIn
+          ${showSignedIn
             ? html`
                 <button
                   type="button"
@@ -40,7 +42,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                   ${this.engine.t("checkout.signOut", "Sign out")}
                 </button>
               `
-            : s.guestCheckoutPolicy === "GuestOnly" && !this.engine.isAccountRequired
+            : isGuestOnly
               ? nothing
               : html`
                   <button
@@ -59,7 +61,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
                 `}
         </div>
 
-        ${s.isLoggedIn ? this._renderSignedIn() : this._renderGuest()}
+        ${showSignedIn ? this._renderSignedIn() : this._renderGuest()}
 
         ${s.showMarketingOptIn
           ? html`
@@ -90,9 +92,7 @@ export class MerchelloContactSectionElement extends LightDomElement {
             `
           : nothing}
 
-        ${!s.isLoggedIn &&
-        !s.isSignInPanelOpen &&
-        (s.guestCheckoutPolicy !== "GuestOnly" || this.engine.isAccountRequired)
+        ${!showSignedIn && !s.isSignInPanelOpen && !isGuestOnly
           ? this._renderCreateAccount()
           : nothing}
       </section>

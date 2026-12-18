@@ -69,7 +69,7 @@ export class MerchelloBillingSectionElement extends LightDomElement {
 
   private _renderSavedAddressPicker(): TemplateResult | typeof nothing {
     const s = this.engine.state;
-    if (!s.isLoggedIn || s.savedAddresses.length === 0) {
+    if (!s.isLoggedIn || this.engine.isGuestOnlyMode || s.savedAddresses.length === 0) {
       return nothing;
     }
 

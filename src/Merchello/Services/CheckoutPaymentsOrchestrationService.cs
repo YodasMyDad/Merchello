@@ -251,6 +251,12 @@ public class CheckoutPaymentsOrchestrationService(
             && provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
 
+        if (shouldSavePaymentMethod &&
+            await guardService.IsGuestOnlyCheckoutAsync(currentBasket, invoice, cancellationToken: cancellationToken))
+        {
+            shouldSavePaymentMethod = false;
+        }
+
         if (shouldSavePaymentMethod)
         {
             var member = await memberManager.GetCurrentMemberAsync();
@@ -1018,6 +1024,12 @@ public class CheckoutPaymentsOrchestrationService(
             && provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
 
+        if (shouldSavePaymentMethod &&
+            await guardService.IsGuestOnlyCheckoutAsync(basket, cancellationToken: cancellationToken))
+        {
+            shouldSavePaymentMethod = false;
+        }
+
         if (shouldSavePaymentMethod)
         {
             var member = await memberManager.GetCurrentMemberAsync();
@@ -1549,6 +1561,12 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var shouldSavePaymentMethod = (request.SavePaymentMethod || isProcessSubscription) && vaultingEnabled;
+
+        if (shouldSavePaymentMethod &&
+            await guardService.IsGuestOnlyCheckoutAsync(currentBasket, invoice, cancellationToken: cancellationToken))
+        {
+            shouldSavePaymentMethod = false;
+        }
 
         // Get customer ID if logged in (required for vaulting)
         Guid? customerId = null;
@@ -3283,7 +3301,9 @@ public class CheckoutPaymentsOrchestrationService(
         var shouldSavePaymentMethod = (request.SavePaymentMethod || guardService.BasketHasSubscriptionProducts(basket))
             && provider.Metadata.SupportsVaultedPayments
             && provider.Setting?.IsVaultingEnabled == true;
-        if (shouldSavePaymentMethod && await memberManager.GetCurrentMemberAsync() == null)
+        if (shouldSavePaymentMethod &&
+            (await guardService.IsGuestOnlyCheckoutAsync(basket, invoice, cancellationToken: cancellationToken) ||
+             await memberManager.GetCurrentMemberAsync() == null))
         {
             shouldSavePaymentMethod = false;
         }

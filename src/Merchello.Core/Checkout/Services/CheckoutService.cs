@@ -3129,82 +3129,105 @@ public class CheckoutService(
                         cancellationToken);
                 }
 
-                // Create member account if password provided
+                // Create member account if password provided (suppressed in GuestOnly mode unless basket requires an account)
                 if (!string.IsNullOrWhiteSpace(parameters.Password) && checkoutMemberService != null && customerService != null)
                 {
-                    try
+                    var isGuestOnlyAccountCreationBlocked = false;
+                    if (_storeSettingsService != null)
                     {
-                        var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, cancellationToken);
-                        // The unpaid invoice of this very checkout (created when an embedded card form loaded) is
-                        // not prior history; every other invoice and any payment record still blocks.
-                        if (existingCustomer != null &&
-                            !existingCustomer.MemberKey.HasValue &&
-                            await customerService.HasCustomerHistoryOutsideCheckoutAsync(existingCustomer.Id, fullUpdatedBasket.Id, cancellationToken))
+                        var runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+                        if (runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly)
                         {
-                            logger.LogWarning(
-                                "Blocked unverified checkout account creation/linking for email {Email} because an unlinked guest customer record ({CustomerId}) has existing history.",
-                                parameters.Email, existingCustomer.Id);
-                            result.AddWarningMessage("We could not create a new account with this email right now. You can sign in or continue as a guest.");
+                            var hasSubscriptionItems = fullUpdatedBasket.LineItems.Any(IsSubscriptionLineItem);
+                            var hasDigitalItems = !hasSubscriptionItems && await BasketHasDigitalProductsAsync(
+                                new BasketHasDigitalProductsParameters { Basket = fullUpdatedBasket },
+                                cancellationToken);
+                            isGuestOnlyAccountCreationBlocked = !hasSubscriptionItems && !hasDigitalItems;
                         }
-                        else
+                    }
+
+                    if (isGuestOnlyAccountCreationBlocked)
+                    {
+                        logger.LogDebug(
+                            "Skipped checkout member account creation for basket {BasketId} because GuestCheckoutPolicy is GuestOnly.",
+                            fullUpdatedBasket.Id);
+                    }
+                    else
+                    {
+                        try
                         {
-                            var memberKey = await checkoutMemberService.CreateMemberAsync(
-                                new CreateCheckoutMemberParameters
-                                {
-                                    Email = parameters.Email,
-                                    Password = parameters.Password,
-                                    Name = appliedBillingAddress.Name ?? parameters.Email,
-                                    CheckoutBasketId = fullUpdatedBasket.Id
-                                }, cancellationToken);
-
-                            if (memberKey.HasValue)
+                            var existingCustomer = await customerService.GetByEmailAsync(parameters.Email, cancellationToken);
+                            // The unpaid invoice of this very checkout (created when an embedded card form loaded) is
+                            // not prior history; every other invoice and any payment record still blocks.
+                            if (existingCustomer != null &&
+                                !existingCustomer.MemberKey.HasValue &&
+                                await customerService.HasCustomerHistoryOutsideCheckoutAsync(existingCustomer.Id, fullUpdatedBasket.Id, cancellationToken))
                             {
-                                // Get or create customer and link to member only when no prior history exists (TOCTOU guard)
-                                var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
-                                {
-                                    Email = parameters.Email
-                                }, cancellationToken);
-
-                                if (customer != null && !customer.MemberKey.HasValue)
-                                {
-                                    if (await customerService.HasCustomerHistoryOutsideCheckoutAsync(customer.Id, fullUpdatedBasket.Id, cancellationToken))
-                                    {
-                                        logger.LogWarning(
-                                            "Blocked linking member {MemberKey} to unlinked guest customer {CustomerId} for email {Email} because the customer record has existing history.",
-                                            memberKey, customer.Id, parameters.Email);
-                                    }
-                                    else
-                                    {
-                                        await customerService.UpdateAsync(new UpdateCustomerParameters
-                                        {
-                                            Id = customer.Id,
-                                            MemberKey = memberKey
-                                        }, cancellationToken);
-                                        customer.MemberKey = memberKey;
-                                        logger.LogInformation("Created member account and linked to customer {CustomerId} for email {Email}",
-                                            customer.Id, parameters.Email);
-                                    }
-                                }
-
-                                if (customer != null &&
-                                    customer.MemberKey == memberKey &&
-                                    fullUpdatedBasket.CustomerId != customer.Id)
-                                {
-                                    fullUpdatedBasket.CustomerId = customer.Id;
-                                    await SaveBasketAsync(new SaveBasketParameters { Basket = fullUpdatedBasket }, cancellationToken);
-                                }
+                                logger.LogWarning(
+                                    "Blocked unverified checkout account creation/linking for email {Email} because an unlinked guest customer record ({CustomerId}) has existing history.",
+                                    parameters.Email, existingCustomer.Id);
+                                result.AddWarningMessage("We could not create a new account with this email right now. You can sign in or continue as a guest.");
                             }
                             else
                             {
-                                result.AddWarningMessage("We could not create a new account with these details. You can sign in or continue as a guest.");
+                                var memberKey = await checkoutMemberService.CreateMemberAsync(
+                                    new CreateCheckoutMemberParameters
+                                    {
+                                        Email = parameters.Email,
+                                        Password = parameters.Password,
+                                        Name = appliedBillingAddress.Name ?? parameters.Email,
+                                        CheckoutBasketId = fullUpdatedBasket.Id
+                                    }, cancellationToken);
+
+                                if (memberKey.HasValue)
+                                {
+                                    // Get or create customer and link to member only when no prior history exists (TOCTOU guard)
+                                    var customer = await customerService.GetOrCreateByEmailAsync(new GetOrCreateCustomerParameters
+                                    {
+                                        Email = parameters.Email
+                                    }, cancellationToken);
+
+                                    if (customer != null && !customer.MemberKey.HasValue)
+                                    {
+                                        if (await customerService.HasCustomerHistoryOutsideCheckoutAsync(customer.Id, fullUpdatedBasket.Id, cancellationToken))
+                                        {
+                                            logger.LogWarning(
+                                                "Blocked linking member {MemberKey} to unlinked guest customer {CustomerId} for email {Email} because the customer record has existing history.",
+                                                memberKey, customer.Id, parameters.Email);
+                                        }
+                                        else
+                                        {
+                                            await customerService.UpdateAsync(new UpdateCustomerParameters
+                                            {
+                                                Id = customer.Id,
+                                                MemberKey = memberKey
+                                            }, cancellationToken);
+                                            customer.MemberKey = memberKey;
+                                            logger.LogInformation("Created member account and linked to customer {CustomerId} for email {Email}",
+                                                customer.Id, parameters.Email);
+                                        }
+                                    }
+
+                                    if (customer != null &&
+                                        customer.MemberKey == memberKey &&
+                                        fullUpdatedBasket.CustomerId != customer.Id)
+                                    {
+                                        fullUpdatedBasket.CustomerId = customer.Id;
+                                        await SaveBasketAsync(new SaveBasketParameters { Basket = fullUpdatedBasket }, cancellationToken);
+                                    }
+                                }
+                                else
+                                {
+                                    result.AddWarningMessage("We could not create a new account with these details. You can sign in or continue as a guest.");
+                                }
                             }
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        // Log and surface a non-enumerating warning without failing optional account creation (M30)
-                        logger.LogWarning(ex, "Failed to create member account for {Email} during checkout", parameters.Email);
-                        result.AddWarningMessage("We could not create a new account right now. You can continue as a guest.");
+                        catch (Exception ex)
+                        {
+                            // Log and surface a non-enumerating warning without failing optional account creation (M30)
+                            logger.LogWarning(ex, "Failed to create member account for {Email} during checkout", parameters.Email);
+                            result.AddWarningMessage("We could not create a new account right now. You can continue as a guest.");
+                        }
                     }
                 }
 
@@ -5813,6 +5836,18 @@ public class CheckoutService(
             logger.LogDebug(ex, "Unable to resolve authenticated customer ID for basket lookup.");
             return null;
         }
+    }
+
+    private static bool IsSubscriptionLineItem(LineItem lineItem)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsSubscription, out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
     }
 }
 

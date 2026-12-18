@@ -735,6 +735,50 @@ public class CheckoutPaymentGuardService(
     }
 
     /// <inheritdoc />
+    public async Task<bool> IsGuestOnlyCheckoutAsync(
+        Basket? basket = null,
+        Invoice? invoice = null,
+        bool? precomputedHasDigitalProducts = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (storeSettingsService == null)
+        {
+            return false;
+        }
+
+        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        if (runtime.Checkout.GuestCheckoutPolicy != GuestCheckoutPolicy.GuestOnly)
+        {
+            return false;
+        }
+
+        if (BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice))
+        {
+            return false;
+        }
+
+        if (precomputedHasDigitalProducts.HasValue)
+        {
+            return !precomputedHasDigitalProducts.Value;
+        }
+
+        if (invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsDigitalLineItem) == true)
+        {
+            return false;
+        }
+
+        if (basket is { LineItems.Count: > 0 } &&
+            await checkoutService.BasketHasDigitalProductsAsync(
+                new BasketHasDigitalProductsParameters { Basket = basket },
+                cancellationToken))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
     public bool ExpressInvoiceMatchesSession(
         Invoice invoice,
         CheckoutSession session,

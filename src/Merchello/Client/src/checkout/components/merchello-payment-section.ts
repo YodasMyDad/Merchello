@@ -64,8 +64,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     // Account-required order with nobody signed in: the form cannot load yet, and the fix is one explicit step.
     const needsAccountPrompt = needsDetailsPrompt && this.engine.isPaymentFormWaitingForAccount;
     const hasDirectFormFields = !isDirectForm || (s.paymentSession?.formFields?.length ?? 0) > 0;
+    const isEffectiveLoggedIn = s.isLoggedIn && !this.engine.isGuestOnlyMode;
     const canVaultSelectedMethod = Boolean(
-      s.isLoggedIn &&
+      isEffectiveLoggedIn &&
         s.canSavePaymentMethods &&
         selectedMethod &&
         selectedMethod.supportsVaulting &&
@@ -120,7 +121,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
 
     // One list for saved + standard methods. Rows keep a stable DOM position; CSS `order` places the
     // payment form panel directly beneath the selected method without ever moving the SDK host nodes.
-    const savedMethods = s.isLoggedIn ? s.savedPaymentMethods : [];
+    const savedMethods = isEffectiveLoggedIn ? s.savedPaymentMethods : [];
     const rowCount = savedMethods.length + s.paymentMethods.length;
     const selectedMethodIndex = selectedMethod
       ? s.paymentMethods.findIndex(

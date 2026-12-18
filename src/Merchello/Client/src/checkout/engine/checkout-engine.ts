@@ -298,8 +298,18 @@ export class CheckoutEngine extends EventTarget {
     const deliveryDates = extractDeliveryDates(dto.shippingGroups, dto.selectedDeliveryDates, shippingSelections);
 
     const standardMethods = (dto.paymentMethods ?? []).filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
-    const savedMethods = dto.savedPaymentMethods ?? [];
-    const defaultSaved = dto.isLoggedIn
+    const normalizedGuestPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly" =
+      dto.guestCheckoutPolicy === "RequireAccount" || dto.guestCheckoutPolicy === "GuestOnly"
+        ? dto.guestCheckoutPolicy
+        : "AllowGuest";
+    const initialHasSubscriptions = dto.basket.lineItems.some((li) => Boolean(li.isSubscription));
+    const initialRequiresAccount =
+      dto.hasDigitalProducts || initialHasSubscriptions || normalizedGuestPolicy === "RequireAccount";
+    const initialIsGuestOnly = normalizedGuestPolicy === "GuestOnly" && !initialRequiresAccount;
+    const effectiveIsLoggedIn = initialIsGuestOnly ? false : dto.isLoggedIn;
+    const effectiveMemberEmail = initialIsGuestOnly ? null : (dto.memberEmail ?? null);
+    const savedMethods = initialIsGuestOnly ? [] : (dto.savedPaymentMethods ?? []);
+    const defaultSaved = effectiveIsLoggedIn
       ? savedMethods.find((m) => m.isDefault && !m.isExpired) ?? savedMethods.find((m) => !m.isExpired) ?? null
       : null;
 
@@ -337,23 +347,20 @@ export class CheckoutEngine extends EventTarget {
       showSlowShippingMessage: false,
       shippingError: null,
       hasCalculatedShipping: (dto.shippingGroups ?? []).length > 0 || !requiresShipping,
-      email: dto.memberEmail || dto.email || "",
+      email: effectiveMemberEmail || dto.email || "",
       acceptsMarketing: dto.acceptsMarketing ?? false,
       requireMarketingDoubleOptIn: Boolean(dto.requireMarketingDoubleOptIn),
       shippingAddress,
       billingAddress,
       billingSameAsShipping: !requiresShipping ? false : dto.shippingSameAsBilling !== false,
-      isLoggedIn: dto.isLoggedIn,
-      memberEmail: dto.memberEmail ?? null,
+      isLoggedIn: effectiveIsLoggedIn,
+      memberEmail: effectiveMemberEmail,
       hasDigitalProducts: dto.hasDigitalProducts,
       requiresShipping,
       isDigitalOnly: dto.isDigitalOnly,
       hasActiveCodeDiscounts: dto.hasActiveCodeDiscounts,
       isBillingPhoneRequired: dto.billingPhoneRequired,
-      guestCheckoutPolicy:
-        dto.guestCheckoutPolicy === "RequireAccount" || dto.guestCheckoutPolicy === "GuestOnly"
-          ? dto.guestCheckoutPolicy
-          : "AllowGuest",
+      guestCheckoutPolicy: normalizedGuestPolicy,
       companyFieldMode:
         dto.companyFieldMode === "Hidden" || dto.companyFieldMode === "Required"
           ? dto.companyFieldMode
@@ -385,11 +392,7 @@ export class CheckoutEngine extends EventTarget {
       isSigningIn: false,
       signInError: "",
       showForgotPasswordHint: false,
-      createAccount:
-        (dto.hasDigitalProducts ||
-          dto.basket.lineItems.some((li) => Boolean(li.isSubscription)) ||
-          dto.guestCheckoutPolicy === "RequireAccount") &&
-        !dto.isLoggedIn,
+      createAccount: initialRequiresAccount && !effectiveIsLoggedIn,
       newAccountPassword: "",
       isValidatingPassword: false,
       isPasswordValid: false,
@@ -427,7 +430,7 @@ export class CheckoutEngine extends EventTarget {
 
       paymentMethods: standardMethods,
       savedPaymentMethods: savedMethods,
-      canSavePaymentMethods: dto.canSavePaymentMethods,
+      canSavePaymentMethods: initialIsGuestOnly ? false : dto.canSavePaymentMethods,
       isPaymentLoading: false,
       isPaymentFormInitializing: false,
       paymentError: null,
@@ -462,7 +465,7 @@ export class CheckoutEngine extends EventTarget {
       announcement: "",
     };
 
-    const initialEmail = (dto.memberEmail || dto.email || "").trim();
+    const initialEmail = (effectiveMemberEmail || dto.email || "").trim();
     if (isValidEmail(initialEmail)) {
       this._lastCapturedEmail = initialEmail;
     }
@@ -597,6 +600,10 @@ export class CheckoutEngine extends EventTarget {
       this.hasSubscriptionItems ||
       this._state.guestCheckoutPolicy === "RequireAccount"
     );
+  }
+
+  public get isGuestOnlyMode(): boolean {
+    return this._state.guestCheckoutPolicy === "GuestOnly" && !this.isAccountRequired;
   }
 
   public get hasRequiredAddressForPayment(): boolean {
@@ -797,7 +804,7 @@ export class CheckoutEngine extends EventTarget {
   // =========================================================
 
   public setEmail(email: string): void {
-    if (this._state.isLoggedIn) {
+    if (this._state.isLoggedIn && !this.isGuestOnlyMode) {
       return;
     }
     this._clearError("email");
@@ -893,6 +900,14 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public toggleSignInPanel(open?: boolean): void {
+    if (this.isGuestOnlyMode) {
+      this._patch({
+        isSignInPanelOpen: false,
+        signInError: "",
+        showForgotPasswordHint: false,
+      });
+      return;
+    }
     const isOpen = open ?? !this._state.isSignInPanelOpen;
     this._patch({
       isSignInPanelOpen: isOpen,
@@ -906,6 +921,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async signIn(): Promise<void> {
+    if (this.isGuestOnlyMode) {
+      return;
+    }
     const email = this._state.email.trim();
     const password = this._state.signInPassword;
     if (!isValidEmail(email) || !password) {
@@ -960,6 +978,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async signOut(): Promise<void> {
+    if (this.isGuestOnlyMode) {
+      return;
+    }
     try {
       await this._api.signOut();
       await this._paymentHost.teardownCurrentAdapter(true);
@@ -984,7 +1005,7 @@ export class CheckoutEngine extends EventTarget {
         invoiceId: null,
         paymentError: null,
         isCreditLimitExceeded: false,
-        createAccount: this._state.hasDigitalProducts || this.hasSubscriptionItems,
+        createAccount: this.isAccountRequired,
       });
       await this.refreshStateFromServer();
       this.announce(this.t("checkout.signedOutAnnouncement", "Signed out."));
@@ -994,8 +1015,17 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public setCreateAccount(enabled: boolean): void {
-    if ((this._state.hasDigitalProducts || this.hasSubscriptionItems) && !this._state.isLoggedIn) {
+    if (this.isAccountRequired && !this._state.isLoggedIn) {
       this._patch({ createAccount: true });
+      return;
+    }
+    if (this.isGuestOnlyMode) {
+      this._patch({
+        createAccount: false,
+        newAccountPassword: "",
+        passwordErrors: [],
+        isPasswordValid: false,
+      });
       return;
     }
     this._patch({
@@ -1068,6 +1098,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public openForgotPasswordModal(): void {
+    if (this.isGuestOnlyMode) {
+      return;
+    }
     this._patch({
       isForgotPasswordModalOpen: true,
       isForgotPasswordLoading: false,
@@ -1081,6 +1114,9 @@ export class CheckoutEngine extends EventTarget {
   }
 
   public async sendForgotPasswordEmail(): Promise<void> {
+    if (this.isGuestOnlyMode) {
+      return;
+    }
     const email = this._state.email.trim();
     if (!isValidEmail(email)) {
       this._patch({
@@ -3061,7 +3097,8 @@ export class CheckoutEngine extends EventTarget {
     try {
       const passwordToCreate =
         !this._state.isLoggedIn &&
-        (this._state.createAccount || this._state.hasDigitalProducts || this.hasSubscriptionItems) &&
+        !this.isGuestOnlyMode &&
+        (this._state.createAccount || this.isAccountRequired) &&
         this._state.newAccountPassword &&
         this._state.isPasswordValid
           ? this._state.newAccountPassword
@@ -3435,8 +3472,21 @@ export class CheckoutEngine extends EventTarget {
       }
 
       const requiresShipping = dto.isDigitalOnly ? false : dto.requiresShipping !== false;
+      const nextGuestCheckoutPolicy: "AllowGuest" | "RequireAccount" | "GuestOnly" =
+        dto.guestCheckoutPolicy === "RequireAccount" || dto.guestCheckoutPolicy === "GuestOnly"
+          ? dto.guestCheckoutPolicy
+          : dto.guestCheckoutPolicy === "AllowGuest"
+            ? "AllowGuest"
+            : this._state.guestCheckoutPolicy;
+      const nextRequiresAccount =
+        dto.hasDigitalProducts ||
+        dto.basket.lineItems.some((li) => Boolean(li.isSubscription)) ||
+        nextGuestCheckoutPolicy === "RequireAccount";
+      const nextIsGuestOnly = nextGuestCheckoutPolicy === "GuestOnly" && !nextRequiresAccount;
+      const nextIsLoggedIn = nextIsGuestOnly ? false : dto.isLoggedIn;
+      const nextMemberEmail = nextIsGuestOnly ? null : (dto.memberEmail ?? null);
       const standardMethods = (dto.paymentMethods ?? []).filter((m) => !m.isExpressCheckout && m.showInCheckout !== false);
-      const savedMethods = dto.savedPaymentMethods ?? [];
+      const savedMethods = nextIsGuestOnly ? [] : (dto.savedPaymentMethods ?? []);
       const shippingGroups = dto.shippingGroups ?? [];
       const shippingSelections = extractShippingSelections(shippingGroups, dto.selectedShippingOptions);
       const deliveryDates = extractDeliveryDates(shippingGroups, dto.selectedDeliveryDates, shippingSelections);
@@ -3444,7 +3494,7 @@ export class CheckoutEngine extends EventTarget {
       let selectedSavedMethodId = this._state.selectedSavedMethodId;
       let selectedPaymentMethodKey = this._state.selectedPaymentMethodKey;
 
-      if (dto.isLoggedIn && !selectedSavedMethodId) {
+      if (nextIsLoggedIn && !selectedSavedMethodId) {
         const defaultSaved =
           savedMethods.find((m) => m.isDefault && !m.isExpired) ??
           savedMethods.find((m) => !m.isExpired) ??
@@ -3453,7 +3503,7 @@ export class CheckoutEngine extends EventTarget {
           selectedSavedMethodId = defaultSaved.id;
           selectedPaymentMethodKey = "";
         }
-      } else if (!dto.isLoggedIn) {
+      } else if (!nextIsLoggedIn) {
         selectedSavedMethodId = null;
         if (!selectedPaymentMethodKey && standardMethods.length > 0) {
           selectedPaymentMethodKey = getPaymentMethodKey(standardMethods[0]);
@@ -3467,9 +3517,11 @@ export class CheckoutEngine extends EventTarget {
         shippingGroups,
         shippingSelections,
         deliveryDates,
-        email: dto.memberEmail || this._state.email || dto.email || "",
-        isLoggedIn: dto.isLoggedIn,
-        memberEmail: dto.memberEmail ?? null,
+        email: nextMemberEmail || this._state.email || dto.email || "",
+        isLoggedIn: nextIsLoggedIn,
+        memberEmail: nextMemberEmail,
+        guestCheckoutPolicy: nextGuestCheckoutPolicy,
+        isSignInPanelOpen: nextIsGuestOnly ? false : this._state.isSignInPanelOpen,
         hasDigitalProducts: dto.hasDigitalProducts,
         requiresShipping,
         isDigitalOnly: dto.isDigitalOnly,
@@ -3481,7 +3533,7 @@ export class CheckoutEngine extends EventTarget {
         currencyDecimalPlaces: dto.currencyDecimalPlaces,
         paymentMethods: standardMethods,
         savedPaymentMethods: savedMethods,
-        canSavePaymentMethods: dto.canSavePaymentMethods,
+        canSavePaymentMethods: nextIsGuestOnly ? false : dto.canSavePaymentMethods,
         selectedSavedMethodId,
         selectedPaymentMethodKey,
         expressConfig: dto.expressConfig ?? this._state.expressConfig,
@@ -3496,8 +3548,9 @@ export class CheckoutEngine extends EventTarget {
               isFullyCoveredByGiftCards: Boolean(dto.isFullyCoveredByGiftCards),
             }
           : {}),
-        createAccount:
-          (dto.hasDigitalProducts || dto.basket.lineItems.some((li) => Boolean(li.isSubscription))) && !dto.isLoggedIn
+        createAccount: nextIsGuestOnly
+          ? false
+          : nextRequiresAccount && !nextIsLoggedIn
             ? true
             : this._state.createAccount,
       });

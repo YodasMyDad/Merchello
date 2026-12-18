@@ -169,11 +169,11 @@ public class CheckoutApiController(
         var hasValidToken = dataProtectionProvider != null &&
             ConfirmationTokenHelper.TryValidateToken(dataProtectionProvider, confirmationToken, invoiceId);
 
-        var currentMember = memberManager != null
+        var rawCurrentMember = memberManager != null
             ? await memberManager.GetCurrentMemberAsync()
             : null;
 
-        if (!hasValidToken && currentMember == null)
+        if (!hasValidToken && rawCurrentMember == null)
         {
             logger.LogWarning(
                 "Unauthorized confirmation API access attempt for invoice {InvoiceId}. TokenState={TokenState}",
@@ -190,6 +190,17 @@ public class CheckoutApiController(
         {
             logger.LogWarning(
                 "Cross-store confirmation API access blocked for invoice {InvoiceId}.",
+                invoiceId);
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
+        }
+
+        var isGuestOnlyConfirmation = await IsGuestOnlyCheckoutAsync(invoice: invoice, ct: ct);
+        var currentMember = isGuestOnlyConfirmation ? null : rawCurrentMember;
+
+        if (!hasValidToken && currentMember == null)
+        {
+            logger.LogWarning(
+                "Unauthorized confirmation API access attempt for invoice {InvoiceId} under GuestOnly policy without confirmation token.",
                 invoiceId);
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "You do not have permission to view this order confirmation." });
         }
@@ -212,7 +223,15 @@ public class CheckoutApiController(
                     ? await customerService.GetByMemberKeyAsync(currentMember.Key, ct)
                     : null;
 
-                if (customer == null || customer.Id != invoice.CustomerId)
+                var isUnlinkedMemberViewingGuestOrderWithValidToken = false;
+                if (customer == null && hasValidToken && customerService != null)
+                {
+                    var invoiceCustomer = await customerService.GetByIdAsync(invoice.CustomerId, ct);
+                    isUnlinkedMemberViewingGuestOrderWithValidToken = invoiceCustomer is { MemberKey: null };
+                }
+
+                if (!isUnlinkedMemberViewingGuestOrderWithValidToken &&
+                    (customer == null || customer.Id != invoice.CustomerId))
                 {
                     logger.LogWarning(
                         "Authenticated member {MemberKey} attempted to access confirmation API for invoice {InvoiceId} owned by another customer",
@@ -492,7 +511,7 @@ public class CheckoutApiController(
         var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
         {
             Basket = basket,
-            Email = await ResolveEmailAsync(request.Email),
+            Email = await ResolveEmailAsync(request.Email, basket, ct),
             BillingAddress = request.BillingAddress,
             ShippingAddress = request.ShippingAddress,
             ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -879,7 +898,7 @@ public class CheckoutApiController(
             StateCode = resolvedStateCode,
             PostalCode = request.PostalCode,
             AutoSelectShipping = request.AutoSelectShipping,
-            Email = await ResolveEmailAsync(request.Email),
+            Email = await ResolveEmailAsync(request.Email, basket, ct),
             PreviousShippingSelections = request.PreviousShippingSelections
         }, ct);
 
@@ -1451,6 +1470,12 @@ public class CheckoutApiController(
             return Ok(defaultResult);
         }
 
+        var creditBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (await IsGuestOnlyCheckoutAsync(creditBasket, ct: ct))
+        {
+            return Ok(defaultResult);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Email) || !checkoutValidator.IsValidEmail(request.Email))
         {
             return Ok(defaultResult);
@@ -1508,6 +1533,16 @@ public class CheckoutApiController(
     [HttpPost("sign-in")]
     public async Task<IActionResult> SignIn([FromBody] SignInRequestDto request, CancellationToken ct)
     {
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (await IsGuestOnlyCheckoutAsync(currentBasket, ct: ct))
+        {
+            return BadRequest(new SignInResultDto
+            {
+                Success = false,
+                ErrorMessage = "Account sign-in is disabled for guest-only checkout."
+            });
+        }
+
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         {
             return Ok(new SignInResultDto
@@ -1601,6 +1636,16 @@ public class CheckoutApiController(
     [HttpPost("sign-out")]
     public async Task<IActionResult> SignOut(CancellationToken ct)
     {
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (await IsGuestOnlyCheckoutAsync(currentBasket, ct: ct))
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "Account sign-out is disabled for guest-only checkout."
+            });
+        }
+
         await checkoutMemberService.SignOutAsync(ct);
         Response.Cookies.Delete(
             ConfirmationTokenCookieName,
@@ -1641,6 +1686,13 @@ public class CheckoutApiController(
 
         if (string.IsNullOrWhiteSpace(request.Email))
         {
+            return Ok(new ForgotPasswordResultDto());
+        }
+
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (await IsGuestOnlyCheckoutAsync(currentBasket, ct: ct))
+        {
+            logger.LogDebug("Suppressed checkout password reset request under GuestOnly policy.");
             return Ok(new ForgotPasswordResultDto());
         }
 
@@ -1762,7 +1814,7 @@ public class CheckoutApiController(
             return BadRequest(new { success = false, message = "No items in basket." });
         }
 
-        var email = await ResolveEmailAsync(request.Email.Trim());
+        var email = await ResolveEmailAsync(request.Email.Trim(), basket, ct);
 
         // Save email to checkout session for payment initialization
         await checkoutSessionService.SaveEmailAsync(basket.Id, email, ct);
@@ -1839,7 +1891,7 @@ public class CheckoutApiController(
             var result = await checkoutService.SaveAddressesAsync(new SaveAddressesParameters
             {
                 Basket = basket,
-                Email = await ResolveEmailAsync(request.Email),
+                Email = await ResolveEmailAsync(request.Email, basket, ct),
                 BillingAddress = request.BillingAddress,
                 ShippingAddress = request.ShippingAddress,
                 ShippingSameAsBilling = request.ShippingSameAsBilling,
@@ -1912,8 +1964,9 @@ public class CheckoutApiController(
         }
 
         var validatedBasket = validationResult.ResultObject;
+        var isGuestOnlyRecovery = await IsGuestOnlyCheckoutAsync(validatedBasket, ct: ct);
         var isOwnerAuthenticated = false;
-        if (validatedBasket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
+        if (!isGuestOnlyRecovery && validatedBasket.CustomerId.HasValue && memberManager != null && memberManager.IsLoggedIn())
         {
             var currentMember = await memberManager.GetCurrentMemberAsync();
             if (currentMember != null && customerService != null)
@@ -2008,7 +2061,7 @@ public class CheckoutApiController(
             success = true,
             message = unavailableItems.Count > 0
                 ? "Your basket has been restored, but some items may no longer be available."
-                : isUnownedCustomerBasket
+                : isUnownedCustomerBasket && !isGuestOnlyRecovery
                     ? "Your basket has been restored. Sign in to use your saved shipping and billing details."
                     : "Your basket has been restored.",
             basket = basketDto,
@@ -2163,11 +2216,16 @@ public class CheckoutApiController(
 
     /// <summary>
     /// Resolves the canonical email for the current request.
-    /// For authenticated members, always returns the member's email (defense in depth).
-    /// For guests, returns the request email as-is.
+    /// For authenticated members (outside strict GuestOnly mode), returns the member's email (defense in depth).
+    /// For guests and strict GuestOnly checkouts, returns the request email as-is.
     /// </summary>
-    private async Task<string> ResolveEmailAsync(string? requestEmail)
+    private async Task<string> ResolveEmailAsync(string? requestEmail, Basket? basket, CancellationToken ct)
     {
+        if (await IsGuestOnlyCheckoutAsync(basket, ct: ct))
+        {
+            return requestEmail ?? "";
+        }
+
         if (memberManager != null && memberManager.IsLoggedIn())
         {
             var member = await memberManager.GetCurrentMemberAsync();
@@ -2178,15 +2236,76 @@ public class CheckoutApiController(
         return requestEmail ?? "";
     }
 
+    private async Task<bool> IsGuestOnlyCheckoutAsync(
+        Basket? basket = null,
+        Invoice? invoice = null,
+        CancellationToken ct = default)
+    {
+        if (_storeSettingsService != null)
+        {
+            var runtime = await _storeSettingsService.GetRuntimeSettingsAsync(ct);
+            if (runtime.Checkout.GuestCheckoutPolicy != GuestCheckoutPolicy.GuestOnly)
+            {
+                return false;
+            }
+
+            if (HasSubscriptionLineItem(basket) || HasSubscriptionLineItem(invoice))
+            {
+                return false;
+            }
+
+            if (HasDigitalLineItem(invoice))
+            {
+                return false;
+            }
+
+            if (basket is { LineItems.Count: > 0 } &&
+                await checkoutService.BasketHasDigitalProductsAsync(
+                    new BasketHasDigitalProductsParameters { Basket = basket },
+                    ct))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        return guardService != null &&
+               await guardService.IsGuestOnlyCheckoutAsync(basket, invoice, cancellationToken: ct);
+    }
+
+    private static bool HasSubscriptionLineItem(Basket? basket) =>
+        basket?.LineItems.Any(IsSubscriptionLineItem) == true;
+
+    private static bool HasSubscriptionLineItem(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
+
+    private static bool IsSubscriptionLineItem(LineItem lineItem) =>
+        lineItem.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.IsSubscription, out var value) &&
+        value.UnwrapJsonElement() is var unwrapped &&
+        (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed));
+
+    private static bool HasDigitalLineItem(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(li =>
+            li.ExtendedData.TryGetValue("IsDigital", out var value) &&
+            value.UnwrapJsonElement() is var unwrapped &&
+            (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))) == true;
+
     /// <summary>
     /// Returns saved billing/shipping addresses for the signed-in Umbraco Member so checkout can pre-fill addresses.
-    /// Returns an empty list for anonymous guests or members without a linked customer record.
+    /// Returns an empty list for anonymous guests, strict GuestOnly checkouts, or members without a linked customer record.
     /// </summary>
     [HttpGet("saved-addresses")]
     [ProducesResponseType<List<Core.Customers.Dtos.CustomerAddressDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetSavedAddresses(CancellationToken ct = default)
     {
         if (memberManager == null || customerService == null || customerAddressService == null)
+        {
+            return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
+        }
+
+        var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+        if (await IsGuestOnlyCheckoutAsync(currentBasket, ct: ct))
         {
             return Ok(new List<Core.Customers.Dtos.CustomerAddressDto>());
         }
