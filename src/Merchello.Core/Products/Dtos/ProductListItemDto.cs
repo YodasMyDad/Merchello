@@ -86,4 +86,7 @@ public class ProductListItemDto
 
     /// <summary>Whether this variant is configured as a product bundle (P5.2).</summary>
     public bool IsBundle { get; set; }
+
+    /// <summary>Number of unreviewed product URL/slug changes awaiting redirect activation or dismissal.</summary>
+    public int PendingUrlChangeCount { get; set; }
 }

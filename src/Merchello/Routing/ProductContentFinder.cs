@@ -3,6 +3,9 @@ using Merchello.Core.Localization.Models;
 using Merchello.Core.Localization.Services.Interfaces;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Seo.Helpers;
+using Merchello.Core.Seo.Services.Interfaces;
+using Merchello.Core.Seo.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Factories;
 using Merchello.Models;
@@ -42,6 +45,7 @@ public class ProductContentFinder(
         var localizationService = scope.ServiceProvider.GetService<ICatalogLocalizationService>();
         var storeContext = scope.ServiceProvider.GetService<IStoreContext>();
         var multiStoreService = scope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+        var urlRedirectService = scope.ServiceProvider.GetService<IUrlRedirectService>();
 
         // Resolve active store & optional path prefix (e.g. "/uk") during UseRouting before MerchelloStoreContextMiddleware runs
         var (resolvedStore, _, storePathPrefix) = await StoreRoutingHelper.ResolveForContentFinderAsync(
@@ -118,25 +122,66 @@ public class ProductContentFinder(
             }
         }
 
+        var effectiveStoreId = resolvedStore?.Id ?? storeContext?.CurrentStoreId ?? Guid.Empty;
+        var isDefaultStore = resolvedStore?.IsDefault ?? storeContext?.IsDefaultStore ?? true;
+
         if (productRoot is null)
         {
+            if (await TryApplyRedirectAsync(
+                    request,
+                    urlRedirectService,
+                    rawPath,
+                    path,
+                    storePathPrefix,
+                    requestedCulture,
+                    effectiveStoreId,
+                    isDefaultStore))
+            {
+                return true;
+            }
+
             logger.LogDebug("No ProductRoot found for URL path: {Path}", path);
             return false;
         }
 
         if (!productRoot.IsCurrentlyPublished())
         {
+            if (await TryApplyRedirectAsync(
+                    request,
+                    urlRedirectService,
+                    rawPath,
+                    path,
+                    storePathPrefix,
+                    requestedCulture,
+                    effectiveStoreId,
+                    isDefaultStore))
+            {
+                return true;
+            }
+
             logger.LogDebug("ProductRoot {ProductRootId} is not currently published (Status={Status})", productRoot.Id, productRoot.Status);
             return false;
         }
 
         // Enforce multi-store catalog restriction (if active store restricts catalog to assigned products)
-        var effectiveStoreId = resolvedStore?.Id ?? storeContext?.CurrentStoreId ?? Guid.Empty;
         if (multiStoreService != null && effectiveStoreId != Guid.Empty)
         {
             var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(effectiveStoreId);
             if (allowedProductIds != null && !allowedProductIds.Contains(productRoot.Id))
             {
+                if (await TryApplyRedirectAsync(
+                        request,
+                        urlRedirectService,
+                        rawPath,
+                        path,
+                        storePathPrefix,
+                        requestedCulture,
+                        effectiveStoreId,
+                        isDefaultStore))
+                {
+                    return true;
+                }
+
                 logger.LogDebug("ProductRoot {ProductRootId} is not assigned to active store {StoreId}", productRoot.Id, effectiveStoreId);
                 return false;
             }
@@ -151,6 +196,19 @@ public class ProductContentFinder(
 
             if (selectedVariant is null)
             {
+                if (await TryApplyRedirectAsync(
+                        request,
+                        urlRedirectService,
+                        rawPath,
+                        path,
+                        storePathPrefix,
+                        requestedCulture,
+                        effectiveStoreId,
+                        isDefaultStore))
+                {
+                    return true;
+                }
+
                 logger.LogDebug("Variant not found: {VariantUrl} for product {ProductRoot}", variantUrl, productRoot.RootName);
                 return false;
             }
@@ -237,6 +295,84 @@ public class ProductContentFinder(
         request.SetPublishedContent(publishedProduct);
         logger.LogDebug("Resolved product: {ProductName}, Variant: {VariantName}",
             productRoot.RootName, selectedVariant.Name ?? "default");
+
+        return true;
+    }
+
+    private async Task<bool> TryApplyRedirectAsync(
+        IPublishedRequestBuilder request,
+        IUrlRedirectService? urlRedirectService,
+        string rawPath,
+        string strippedPath,
+        string storePathPrefix,
+        string? requestedCulture,
+        Guid effectiveStoreId,
+        bool isDefaultStore)
+    {
+        if (urlRedirectService is null)
+        {
+            return false;
+        }
+
+        var normalizedLookup = strippedPath.StartsWith('/') ? strippedPath : "/" + strippedPath;
+        var match = await urlRedirectService.ResolveRedirectAsync(new ResolveUrlRedirectParameters
+        {
+            Path = normalizedLookup,
+            Culture = requestedCulture,
+            StoreId = effectiveStoreId == Guid.Empty ? null : effectiveStoreId,
+            IsDefaultStore = isDefaultStore
+        });
+
+        if (match is null || string.IsNullOrWhiteSpace(match.TargetPath))
+        {
+            return false;
+        }
+
+        var targetPath = match.TargetPath;
+        if (!string.IsNullOrEmpty(storePathPrefix))
+        {
+            if (targetPath == "/")
+            {
+                targetPath = storePathPrefix + "/";
+            }
+            else if (!StoreRoutingHelper.MatchesPathPrefix(targetPath, storePathPrefix))
+            {
+                targetPath = storePathPrefix + targetPath;
+            }
+        }
+
+        // Defensive loop guard against redirecting back to the incoming request path
+        if (string.Equals(targetPath.Trim('/'), rawPath.Trim('/'), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var escapedLocation = targetPath == "/"
+            ? "/"
+            : UrlRedirectPathHelper.EscapePathPreservingSlashes(targetPath);
+
+        if (targetPath.EndsWith('/') && targetPath.Length > 1 && !escapedLocation.EndsWith('/'))
+        {
+            escapedLocation += "/";
+        }
+
+        var queryString = httpContextAccessor?.HttpContext?.Request.QueryString.Value;
+        if (!string.IsNullOrEmpty(queryString))
+        {
+            escapedLocation += queryString;
+        }
+
+        if (match.StatusCode == 301)
+        {
+            request.SetRedirectPermanent(escapedLocation);
+        }
+        else
+        {
+            request.SetRedirect(escapedLocation, match.StatusCode);
+        }
+
+        logger.LogDebug("Redirected product path '{RawPath}' -> '{Location}' ({StatusCode})",
+            rawPath, escapedLocation, match.StatusCode);
 
         return true;
     }

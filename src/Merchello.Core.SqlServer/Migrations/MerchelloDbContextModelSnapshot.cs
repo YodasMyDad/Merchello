@@ -5698,6 +5698,148 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.ToTable("merchelloSearchProviderSettings", (string)null);
                 });
 
+            modelBuilder.Entity("Merchello.Core.Seo.Models.ProductUrlHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ChangeKind")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("ChangedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("DateChangedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("NewPath")
+                        .IsRequired()
+                        .HasMaxLength(800)
+                        .HasColumnType("nvarchar(800)");
+
+                    b.Property<string>("PreviousPath")
+                        .IsRequired()
+                        .HasMaxLength(800)
+                        .HasColumnType("nvarchar(800)");
+
+                    b.Property<Guid?>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Resolution")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ResolvedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<Guid?>("UrlRedirectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DateChangedUtc");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("Resolution");
+
+                    b.HasIndex("UrlRedirectId");
+
+                    b.HasIndex("ProductRootId", "Resolution");
+
+                    b.ToTable("merchelloProductUrlHistory", (string)null);
+                });
+
+            modelBuilder.Entity("Merchello.Core.Seo.Models.UrlRedirect", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("CultureKey")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsFromHistory")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid?>("ProductRootId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SourcePath")
+                        .IsRequired()
+                        .HasMaxLength(800)
+                        .HasColumnType("nvarchar(800)");
+
+                    b.Property<int>("StatusCode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(301);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TargetPath")
+                        .IsRequired()
+                        .HasMaxLength(800)
+                        .HasColumnType("nvarchar(800)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("TargetPath");
+
+                    b.HasIndex("CultureKey", "SourcePath")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloUrlRedirects_CultureKey_SourcePath_Global")
+                        .HasFilter("[StoreId] IS NULL");
+
+                    b.HasIndex("StoreId", "CultureKey", "SourcePath")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloUrlRedirects_StoreId_CultureKey_SourcePath")
+                        .HasFilter("[StoreId] IS NOT NULL");
+
+                    b.ToTable("merchelloUrlRedirects", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Settings.Models.MerchelloStore", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8042,6 +8184,34 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired();
 
                     b.Navigation("Review");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Seo.Models.ProductUrlHistory", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Merchello.Core.Seo.Models.UrlRedirect", "UrlRedirect")
+                        .WithMany()
+                        .HasForeignKey("UrlRedirectId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.Navigation("ProductRoot");
+
+                    b.Navigation("UrlRedirect");
+                });
+
+            modelBuilder.Entity("Merchello.Core.Seo.Models.UrlRedirect", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("ProductRoot");
                 });
 
             modelBuilder.Entity("Merchello.Core.Settings.Models.MerchelloStoreDomain", b =>

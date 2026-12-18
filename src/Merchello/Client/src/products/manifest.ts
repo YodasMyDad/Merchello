@@ -41,6 +41,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@products/modals/product-bulk-edit-modal.element.js"),
   },
 
+  // URL redirect modal
+  {
+    type: "modal",
+    alias: "Merchello.UrlRedirect.Modal",
+    name: "Merchello URL Redirect Modal",
+    js: () => import("@products/modals/url-redirect-modal.element.js"),
+  },
+
   // Workspace for products list (when clicking "Products" in tree)
   {
     type: "workspace",
@@ -64,6 +72,26 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "#merchello_products",
       pathname: "products",
       icon: "icon-box",
+    },
+    conditions: [
+      {
+        alias: "Umb.Condition.WorkspaceAlias",
+        match: "Merchello.Products.Workspace",
+      },
+    ],
+  },
+
+  // Workspace view for product SEO (URL change history, explicit 301/302 redirects & XML sitemap)
+  {
+    type: "workspaceView",
+    alias: "Merchello.Products.SeoView",
+    name: "Merchello Product SEO View",
+    js: () => import("@products/components/product-seo-view.element.js"),
+    weight: 90,
+    meta: {
+      label: "#merchelloSeo_tabTitle",
+      pathname: "seo",
+      icon: "icon-sitemap",
     },
     conditions: [
       {

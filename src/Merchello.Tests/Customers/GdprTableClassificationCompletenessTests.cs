@@ -146,6 +146,8 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.McpOAuthGrants),
         nameof(MerchelloDbContext.McpApiKeys),
         nameof(MerchelloDbContext.ReviewVotes),
+        nameof(MerchelloDbContext.UrlRedirects),
+        nameof(MerchelloDbContext.ProductUrlHistories),
 
         // Mapped without a DbSet: provider settings and many-to-many join entities (catalog/configuration only)
         "AddressLookupProviderSetting",

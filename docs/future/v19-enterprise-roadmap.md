@@ -50,10 +50,10 @@ Implemented via companion services `IFinancialReportingService` & `IReportExport
 - **Clone (`POST /umbraco/api/v1/products/{id}/clone`):** Deep-clones `ProductRoot`, options/values, variants, packages, warehouse links (optional zeroed stock), collections, and media refs into `Draft` with unique SKUs/slug.
 - **Bulk Edit (`POST /umbraco/api/v1/products/bulk-edit`):** Sync batch (≤200) or background job for larger sets: price/compare-at adjustments, status, tax group, vendor, add/remove tags/collections, warehouse assignment.
 
-### 2.2 Automatic 301 URL Redirects & Virtual Product Sitemap
-- Add `UrlRedirect` (`StoreId`, `Culture?`, unique `SourcePath` per store/culture, `TargetPath`, `StatusCode = 301`, `ProductRootId?`, `IsAutomatic`, `DateCreatedUtc`).
-- On `ProductSavedNotification`, auto-create `301` redirect when `RootUrl` or localized slug changes, flatten chains (`A→B→C` ⇒ `A→C`), prevent loops. Check cached redirects in middleware/`ProductContentFinder`; provide Backoffice CRUD + CSV import/export.
-- Add `IProductSitemapService` & `/sitemap-products.xml` (50k-URL index pagination, `hreflang` alternates, excludes `Draft`/`Archived`/`NoIndex`).
+### 2.2 Product URL Change History, Explicit 301/302 Redirects & Virtual Product Sitemap *(Shipped in `2.x` Phase 12)*
+- Added `UrlRedirect` (`StoreId`, `Culture?`, `CultureKey`, paired filtered unique indexes on `(StoreId, CultureKey, SourcePath)`, `TargetPath`, `StatusCode = 301|302`, `ProductRootId?`, `IsFromHistory`) and `ProductUrlHistory` (`ProductRootId`, `ProductId?`, `Culture?`, `PreviousPath`, `NewPath`, `ChangeKind`, `Resolution`: `Pending|RedirectActive|Dismissed`, `UrlRedirectId?` with `NoAction` FK).
+- On `ProductSavedNotification`, `ProductUrlHistoryNotificationHandler` (`1650`) records immutable `Pending` URL change history and flags the product in Backoffice **without** auto-creating 301 redirects; merchants explicitly **Activate 301/302**, **Dismiss**, or **Export CSV** (plus manual redirect CRUD & CSV import/export with two-way chain flattening, loop/open-redirect guards, and cached O(1) `ProductContentFinder` fallback execution after live content/products).
+- Added `IProductSitemapService` & `ProductSitemapController` (`/sitemap-products.xml`, store-prefixed & 50k-URL index pagination, `hreflang` alternates + `x-default`, `ETag`/`304`, rate limited, excluding `Draft`/`Archived`/scheduled-unpublished/`NoIndex`/missing-URL products).
 
 ### 3.1 Backorders & Pre-Orders *(Shipped in `2.x` Phase 8)*
 - Add `AllowBackorder` (`false`), `BackorderLimit` (`int?`) on `ProductWarehouse` (with product defaults), plus `IsPreOrder` (`bool`) and `ExpectedReleaseDateUtc` (`DateTime?`) on `Product`.

@@ -105,6 +105,9 @@ using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Returns.Factories;
 using Merchello.Core.Returns.Services;
 using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Seo.Factories;
+using Merchello.Core.Seo.Services;
+using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -212,6 +215,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<ProductFeedFactory>();
         builder.Services.AddSingleton<ProductSyncRunFactory>();
         builder.Services.AddSingleton<ProductSyncIssueFactory>();
+        builder.Services.AddSingleton<UrlRedirectFactory>();
+        builder.Services.AddSingleton<ProductUrlHistoryFactory>();
 
         // Customers
         builder.Services.AddSingleton<CustomerFactory>();
@@ -321,6 +326,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IProductTypeService, ProductTypeService>();
         builder.Services.AddScoped<IProductCollectionService, ProductCollectionService>();
         builder.Services.AddScoped<ISmartCollectionService, SmartCollectionService>();
+        builder.Services.AddScoped<IUrlRedirectService, UrlRedirectService>();
+        builder.Services.AddScoped<IProductSitemapService, ProductSitemapService>();
         builder.Services.AddScoped<IGoogleShoppingCategoryService, GoogleShoppingCategoryService>();
         builder.Services.AddScoped<IInventoryService, InventoryService>();
         builder.Services.AddScoped<IBackorderPromotionService, BackorderPromotionService>();

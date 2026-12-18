@@ -219,6 +219,9 @@ public class CatalogLocalizationService(
             return result;
         }
 
+        string? previousLocalizedRootUrl = null;
+        string? currentLocalizedRootUrl = null;
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -233,6 +236,8 @@ public class CatalogLocalizationService(
                 var existing = await db.ProductRootTranslations
                     .FirstOrDefaultAsync(t => t.ProductRootId == dto.ProductRootId && t.Culture == culture, ct);
 
+                previousLocalizedRootUrl = existing?.RootUrl;
+
                 if (existing == null)
                 {
                     existing = translationFactory.CreateProductRootTranslation(dto.ProductRootId, culture);
@@ -241,6 +246,7 @@ public class CatalogLocalizationService(
 
                 existing.RootName = NullIfWhiteSpace(dto.RootName);
                 existing.RootUrl = NormalizeSlug(dto.RootUrl);
+                currentLocalizedRootUrl = existing.RootUrl;
                 existing.PageTitle = NullIfWhiteSpace(dto.PageTitle);
                 existing.MetaDescription = NullIfWhiteSpace(dto.MetaDescription);
                 existing.Description = dto.Description;
@@ -315,7 +321,17 @@ public class CatalogLocalizationService(
 
             if (savedRoot != null)
             {
-                await notificationPublisher.PublishAsync(new ProductSavedNotification(savedRoot), ct);
+                var savedNotification = new ProductSavedNotification(savedRoot);
+                if (!string.IsNullOrWhiteSpace(previousLocalizedRootUrl) &&
+                    !string.IsNullOrWhiteSpace(currentLocalizedRootUrl) &&
+                    !string.Equals(previousLocalizedRootUrl, currentLocalizedRootUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    savedNotification.State[Constants.NotificationStateKeys.LocalizedCulture] = culture;
+                    savedNotification.State[Constants.NotificationStateKeys.PreviousLocalizedRootUrl] = previousLocalizedRootUrl;
+                    savedNotification.State[Constants.NotificationStateKeys.CurrentLocalizedRootUrl] = currentLocalizedRootUrl;
+                }
+
+                await notificationPublisher.PublishAsync(savedNotification, ct);
             }
         }
 

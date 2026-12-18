@@ -114,6 +114,11 @@ using Merchello.Core.Reporting.Services.Interfaces;
 using Merchello.Core.Returns.Factories;
 using Merchello.Core.Returns.Services;
 using Merchello.Core.Returns.Services.Interfaces;
+using Merchello.Core.Seo.Factories;
+using Merchello.Core.Seo.Handlers;
+using Merchello.Core.Seo.Models;
+using Merchello.Core.Seo.Services;
+using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Reviews.Dtos;
 using Merchello.Core.Reviews.Factories;
 using Merchello.Core.Reviews.Providers;
@@ -428,6 +433,7 @@ public class ServiceTestFixture : IDisposable
         RegisterNotificationHandler<GiftCardPurchaseFulfilmentHandler>(services);
         RegisterNotificationHandler<BackorderPromotionHandler>(services);
         RegisterNotificationHandler<SmartCollectionSyncNotificationHandler>(services);
+        RegisterNotificationHandler<ProductUrlHistoryNotificationHandler>(services);
 
         // Mock IContentTypeService (Umbraco service used by ProductService for product type rendering)
         var mockContentTypeService = new Mock<IContentTypeService>();
@@ -545,6 +551,10 @@ public class ServiceTestFixture : IDisposable
         services.AddSingleton<DiscountFactory>();
         services.AddSingleton<ReturnFactory>();
         services.AddScoped<IReturnService, ReturnService>();
+        services.AddSingleton<UrlRedirectFactory>();
+        services.AddSingleton<ProductUrlHistoryFactory>();
+        services.AddScoped<IUrlRedirectService, UrlRedirectService>();
+        services.AddScoped<IProductSitemapService, ProductSitemapService>();
         services.AddSingleton<DownloadLinkFactory>();
         services.AddSingleton<AuditTrailEntryFactory>();
         services.AddSingleton<McpOAuthClientFactory>();
@@ -1295,6 +1305,30 @@ public class ServiceTestFixture : IDisposable
                 It.IsAny<IEnumerable<string>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns((string _, Func<CancellationToken, Task<List<CatalogFilterGroupDto>>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<UrlRedirectService.StoreRedirectLookupTable>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<UrlRedirectService.StoreRedirectLookupTable>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ProductSitemapService.SitemapDataset>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ProductSitemapService.SitemapDataset>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
+        _cacheServiceMock
+            .Setup(x => x.GetOrCreateAsync(
+                It.IsAny<string>(),
+                It.IsAny<Func<CancellationToken, Task<ProductSitemapResult>>>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<IEnumerable<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns((string _, Func<CancellationToken, Task<ProductSitemapResult>> factory, TimeSpan? _, IEnumerable<string>? _, CancellationToken ct) => factory(ct));
         _cacheServiceMock
             .Setup(x => x.RemoveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);

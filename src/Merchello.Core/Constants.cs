@@ -271,6 +271,8 @@ public static class Constants
         public const string CatalogPrefix = "merchello:catalog:";
         public const string SearchPrefix = "merchello:search:";
         public const string ReviewsPrefix = "merchello:reviews:";
+        public const string RedirectsPrefix = "merchello:redirects:";
+        public const string SitemapPrefix = "merchello:sitemap:";
         public const string CheckoutSessionPrefix = "MerchelloCheckout_";
         public const string BasketSessionKey = "Basket";
     }
@@ -290,6 +292,8 @@ public static class Constants
         public const string Catalog = "merchello:catalog";
         public const string Search = "merchello:search";
         public const string Reviews = "merchello:reviews";
+        public const string Redirects = "merchello:redirects";
+        public const string Sitemap = "merchello:sitemap";
     }
 
     public static class MultiStore
@@ -833,5 +837,19 @@ public static class Constants
             public const string Trustpilot = "trustpilot";
             public const string Feefo = "feefo";
         }
+    }
+
+    /// <summary>
+    /// Well-known keys stored in <c>MerchelloNotification.State</c> for cross-handler metadata.
+    /// </summary>
+    public static class NotificationStateKeys
+    {
+        public const string PreviousRootUrl = "merchello:seo:previousRootUrl";
+        public const string PreviousLocalizedRootUrl = "merchello:seo:previousLocalizedRootUrl";
+        public const string CurrentLocalizedRootUrl = "merchello:seo:currentLocalizedRootUrl";
+        public const string LocalizedCulture = "merchello:seo:localizedCulture";
+        public const string ChangedVariantId = "merchello:seo:changedVariantId";
+        public const string PreviousVariantUrl = "merchello:seo:previousVariantUrl";
+        public const string CurrentVariantUrl = "merchello:seo:currentVariantUrl";
     }
 }

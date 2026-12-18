@@ -30,6 +30,7 @@ using Merchello.Core.Mcp.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Search.Models;
+using Merchello.Core.Seo.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
@@ -202,6 +203,10 @@ public class MerchelloDbContext : DbContext
     public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
     public DbSet<ReviewInvitation> ReviewInvitations => Set<ReviewInvitation>();
     public DbSet<ReviewVote> ReviewVotes => Set<ReviewVote>();
+
+    // SEO: Product URL Change History & Redirects DbSets
+    public DbSet<UrlRedirect> UrlRedirects => Set<UrlRedirect>();
+    public DbSet<ProductUrlHistory> ProductUrlHistories => Set<ProductUrlHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

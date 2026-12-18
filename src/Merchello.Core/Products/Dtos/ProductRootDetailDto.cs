@@ -71,6 +71,7 @@ public class ProductRootDetailDto
     public bool NoIndex { get; set; }
     public string? OpenGraphImage { get; set; }
     public string? CanonicalUrl { get; set; }
+    public int PendingUrlChangeCount { get; set; }
 
     // Related entities
     public Guid TaxGroupId { get; set; }

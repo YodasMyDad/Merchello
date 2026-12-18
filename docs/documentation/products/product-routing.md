@@ -30,7 +30,7 @@ ProductContentFinder:
 MerchelloProductController.Index() → resolves ~/Views/Products/{ViewAlias}.cshtml (or 404 if view missing)
 ```
 
-If no `ProductRoot` matches the first segment, or if a second segment does not match any variant, `ProductContentFinder` returns `false` and Umbraco falls through to normal 404 handling.
+If no `ProductRoot` matches the first segment, or if a second segment does not match any variant, `ProductContentFinder` checks any merchant-activated or manual `301`/`302` redirects for the active store (preserving store path prefixes and query strings); if no redirect matches, it returns `false` and Umbraco falls through to normal 404 handling. See [Product SEO, Redirects & Sitemap](product-seo.md) for URL change history flags, explicit redirect management, and `/sitemap-products.xml`.
 
 ## Root-Level URLs vs. Custom Prefixes
 

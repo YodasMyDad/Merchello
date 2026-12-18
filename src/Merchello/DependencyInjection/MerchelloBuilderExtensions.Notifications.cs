@@ -27,6 +27,7 @@ using Merchello.Core.Payments.Handlers;
 using Merchello.Core.Products.Handlers;
 using Merchello.Core.Protocols.UCP.Handlers;
 using Merchello.Core.Returns.Handlers;
+using Merchello.Core.Seo.Handlers;
 using Merchello.Core.Settings.Handlers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Services;
@@ -87,6 +88,9 @@ internal static partial class MerchelloBuilderExtensions
         // Products
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, SmartCollectionSyncNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductSavedNotification, SmartCollectionSyncNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductCreatedNotification, ProductUrlHistoryNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductSavedNotification, ProductUrlHistoryNotificationHandler>();
+        builder.AddNotificationAsyncHandler<ProductDeletedNotification, ProductUrlHistoryNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductSavedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ProductDeletedNotification, WebhookNotificationHandler>();

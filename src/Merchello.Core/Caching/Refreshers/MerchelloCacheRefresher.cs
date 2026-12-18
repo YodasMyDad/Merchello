@@ -104,11 +104,19 @@ public sealed class MerchelloCacheRefresher(
             ClearStorePartitionedRegex(runtimeCache, mappedPrefix);
         }
 
-        // StoreDirectory invalidation also clears per-store catalog/warehouse allow-lists
+        // StoreDirectory invalidation also clears per-store catalog/warehouse allow-lists and sitemaps
         if (string.Equals(tag, Constants.CacheTags.StoreDirectory, StringComparison.OrdinalIgnoreCase))
         {
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:catalog:allowed-products");
             runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:warehouses:allowed-warehouses");
+            runtimeCache.ClearByRegex("^merchello:sitemap:");
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:sitemap:");
+        }
+        else if (string.Equals(tag, Constants.CacheTags.Translations, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(tag, Constants.CacheTags.StoreSettings, StringComparison.OrdinalIgnoreCase))
+        {
+            runtimeCache.ClearByRegex("^merchello:sitemap:");
+            runtimeCache.ClearByRegex("^merchello:s:[0-9a-fA-F]{32}:sitemap:");
         }
         else if (string.Equals(tag, Constants.CacheTags.ShippingQuotes, StringComparison.OrdinalIgnoreCase))
         {
@@ -205,6 +213,16 @@ public sealed class MerchelloCacheRefresher(
         if (string.Equals(tag, Constants.CacheTags.Reviews, StringComparison.OrdinalIgnoreCase))
         {
             return Constants.CacheKeys.ReviewsPrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.Redirects, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.RedirectsPrefix;
+        }
+
+        if (string.Equals(tag, Constants.CacheTags.Sitemap, StringComparison.OrdinalIgnoreCase))
+        {
+            return Constants.CacheKeys.SitemapPrefix;
         }
 
         // Store-partitioned tags follow merchello:s:{storeId:N}:{domain} or merchello:s:{storeId:N}

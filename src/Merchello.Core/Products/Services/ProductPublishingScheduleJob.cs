@@ -355,6 +355,7 @@ public class ProductPublishingScheduleJob(
             {
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
                 await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
+                await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
             }
 
             if (changedCount > 0)

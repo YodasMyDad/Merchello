@@ -138,6 +138,8 @@ export interface ProductListItemDto {
   isSubscriptionProduct?: boolean;
   /** Whether this variant is configured as a product bundle */
   isBundle?: boolean;
+  /** Number of unreviewed product URL/slug changes awaiting redirect activation or dismissal */
+  pendingUrlChangeCount?: number;
 }
 
 // Full product root for editing
@@ -185,6 +187,7 @@ export interface ProductRootDetailDto {
   noIndex: boolean;
   openGraphImage: string | null;
   canonicalUrl: string | null;
+  pendingUrlChangeCount?: number;
 
   taxGroupId: string;
   taxGroupName: string | null;

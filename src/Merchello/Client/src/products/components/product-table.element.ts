@@ -363,6 +363,27 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
   private _getProductWarnings(product: ProductListItemDto): WarningItem[] {
     const warnings: WarningItem[] = [];
 
+    // Pending URL change flag applies to both physical and digital products
+    const pendingUrlChanges = product.pendingUrlChangeCount ?? 0;
+    if (pendingUrlChanges > 0) {
+      warnings.push({
+        type: "warning",
+        message:
+          pendingUrlChanges === 1
+            ? localizeTerm(
+                this,
+                "merchelloSeo_productGridPendingUrlSingle",
+                "1 product URL change awaiting review on the SEO tab (no automatic redirect created).",
+              )
+            : localizeTerm(
+                this,
+                "merchelloSeo_productGridPendingUrlPlural",
+                "%0% product URL changes awaiting review on the SEO tab (no automatic redirect created).",
+                pendingUrlChanges,
+              ),
+      });
+    }
+
     // Digital products don't need warehouse or shipping
     if (product.isDigitalProduct) {
       return warnings;

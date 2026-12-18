@@ -165,9 +165,10 @@ export class MerchelloProductsWorkspaceContext
           this.#unique.setValue("new");
         },
       },
-      // Product detail route (GUID parameter)
+      // Product detail route (GUID parameter — exclude "view" so workspace views like
+      // "edit/products/view/products" and "edit/products/view/seo" fall through to "edit/products")
       {
-        path: "edit/products/:id",
+        path: "edit/products/(?!view(?:/|$)):id",
         component: () => import("@products/components/product-detail.element.js"),
         setup: (_component, info) => {
           this.#isNew = false;

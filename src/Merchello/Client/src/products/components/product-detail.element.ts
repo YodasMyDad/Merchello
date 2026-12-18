@@ -59,6 +59,8 @@ import "@products/components/product-warehouse-selector.element.js";
 import "@products/components/product-bundle-panel.element.js";
 import "@products/components/product-stores-panel.element.js";
 import "@products/components/product-translations-panel.element.js";
+import "@products/components/product-url-history-panel.element.js";
+import type { PendingUrlCountChangeDetail } from "@products/components/product-url-history-panel.element.js";
 import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
 import type {
@@ -169,6 +171,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _inlineStockWarehouseId = "";
   @state() private _isSavingInlineVariants = false;
   @state() private _tagFeedback: string | null = null;
+  @state() private _pendingUrlChangeCount: number | null = null;
+  @state() private _seoHistoryRefreshToken = 0;
 
   // ============================================
   // State: Reference Data (dropdowns)
@@ -288,7 +292,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             return;
           }
           this._product = product ?? null;
+          this._pendingUrlChangeCount = null;
           if (product) {
+            this._seoHistoryRefreshToken++;
             this._formData = { ...product };
             // Initialize shipping options from product data
             this._shippingOptions = product.availableShippingOptions ?? [];
@@ -1874,6 +1880,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           href="${this._routerPath}/tab/seo"
           ?active=${activeTab === "seo"}>
           ${seoLabel}
+          ${(() => {
+            const pendingCount = this._pendingUrlChangeCount ?? this._product?.pendingUrlChangeCount ?? 0;
+            return pendingCount > 0
+              ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">${pendingCount}</uui-badge>`
+              : nothing;
+          })()}
         </uui-tab>
 
         <uui-tab
@@ -2556,6 +2568,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 productRootId=${this._product.id}
                 .productOptions=${this._formData.productOptions}
                 ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
+                @translation-saved=${() => void this._handleTranslationSaved()}
               ></merchello-product-translations-panel>
 
               <merchello-product-stores-panel
@@ -2833,8 +2846,33 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         <uui-box headline=${localizeTerm(this, "merchelloProducts_searchPreview", "Search Preview")}>
           <div>${this._renderGoogleSearchPreview()}</div>
         </uui-box>
+
+        ${!(this.#workspaceContext?.isNew ?? true) && this._product?.id
+          ? html`
+              <merchello-product-url-history-panel
+                productRootId=${this._product.id}
+                productName=${this._formData.rootName || this._product.rootName || ""}
+                .currentRootUrl=${this._product.rootUrl ?? null}
+                ?canWrite=${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)}
+                .refreshToken=${this._seoHistoryRefreshToken}
+                @pending-count-change=${this._handlePendingUrlCountChange}>
+              </merchello-product-url-history-panel>
+            `
+          : nothing}
       </div>
     `;
+  }
+
+  private _handlePendingUrlCountChange(e: CustomEvent<PendingUrlCountChangeDetail>): void {
+    this._pendingUrlChangeCount = e.detail.pendingCount;
+  }
+
+  private async _handleTranslationSaved(): Promise<void> {
+    this._seoHistoryRefreshToken++;
+    if (!this._product?.id) return;
+    const { data } = await MerchelloApi.getProductUrlHistory(this._product.id, 0);
+    if (!this.#isConnected || !data) return;
+    this._pendingUrlChangeCount = data.length;
   }
 
   private _renderGoogleSearchPreview(): unknown {

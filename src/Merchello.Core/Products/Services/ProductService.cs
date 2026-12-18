@@ -13,6 +13,7 @@ using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
+using Merchello.Core.Seo.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -1982,6 +1983,23 @@ public class ProductService(
                         }
                     }
                 }
+
+                // Batch-load pending URL change flag counts (single query, zero N+1)
+                var pendingUrlCounts = await db.ProductUrlHistories
+                    .AsNoTracking()
+                    .Where(h => productRootIds.Contains(h.ProductRootId) &&
+                                h.Resolution == ProductUrlChangeResolution.Pending)
+                    .GroupBy(h => h.ProductRootId)
+                    .Select(g => new { ProductRootId = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.ProductRootId, x => x.Count, cancellationToken);
+
+                foreach (var item in items)
+                {
+                    if (pendingUrlCounts.TryGetValue(item.ProductRootId, out var pendingCount))
+                    {
+                        item.PendingUrlChangeCount = pendingCount;
+                    }
+                }
             }
 
             // Populate display labels from backend (source of truth)
@@ -2026,7 +2044,14 @@ public class ProductService(
                 return null;
             }
 
-            return MapToProductRootDetailDto(productRoot, lowStockThreshold);
+            var detailDto = MapToProductRootDetailDto(productRoot, lowStockThreshold);
+            detailDto.PendingUrlChangeCount = await db.ProductUrlHistories
+                .AsNoTracking()
+                .CountAsync(
+                    h => h.ProductRootId == productRootId &&
+                         h.Resolution == ProductUrlChangeResolution.Pending,
+                    cancellationToken);
+            return detailDto;
         });
         scope.Complete();
         return result;
@@ -2404,10 +2429,12 @@ public class ProductService(
 
         const int maxUpdateTagRetryAttempts = 3;
         bool saved = false;
+        string? previousRootUrl = null;
         for (var tagAttempt = 1; tagAttempt <= maxUpdateTagRetryAttempts; tagAttempt++)
         {
             result = new CrudResult<ProductRoot>();
             productRoot = null;
+            previousRootUrl = null;
             saved = false;
             try
             {
@@ -2430,6 +2457,8 @@ public class ProductService(
                 result.AddErrorMessage("Product root not found");
                 return false;
             }
+
+            previousRootUrl = productRoot.RootUrl;
 
             // Reject flipping IsDigitalProduct = true while variant options or multiple variants exist
             if (request.IsDigitalProduct == true &&
@@ -2779,8 +2808,16 @@ public class ProductService(
         // Publish "After" notification
         if (result.ResultObject != null)
         {
+            var savedNotification = new ProductSavedNotification(result.ResultObject);
+            if (!string.IsNullOrWhiteSpace(previousRootUrl) &&
+                !string.IsNullOrWhiteSpace(result.ResultObject.RootUrl) &&
+                !string.Equals(previousRootUrl, result.ResultObject.RootUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                savedNotification.State[Constants.NotificationStateKeys.PreviousRootUrl] = previousRootUrl;
+            }
+
             await notificationPublisher.PublishAsync(
-                new ProductSavedNotification(result.ResultObject),
+                savedNotification,
                 cancellationToken);
         }
 
@@ -2927,6 +2964,7 @@ public class ProductService(
         {
             var result = new CrudResult<Product>();
             Product? variant = null;
+            string? previousVariantUrl = null;
             var shouldCheckDefaultReassignment = false;
             var stockAdjustments = new List<(Guid WarehouseId, int PreviousStock, int NewStock)>();
             var disabledTrackStockWarehouses = new List<Guid>();
@@ -2996,6 +3034,7 @@ public class ProductService(
 
                     var oldAvailableForPurchase = variant.AvailableForPurchase;
                     var oldCanPurchase = variant.CanPurchase;
+                    previousVariantUrl = variant.Url;
 
                     // Update properties if provided
                     if (request.Name != null) variant.Name = request.Name;
@@ -3228,7 +3267,20 @@ public class ProductService(
                     await EnsureDefaultVariantIsAvailableAsync(productRootId, cancellationToken);
                 }
 
-                await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken);
+                Dictionary<string, object>? notificationState = null;
+                if (!string.IsNullOrWhiteSpace(previousVariantUrl) &&
+                    !string.IsNullOrWhiteSpace(variant?.Url) &&
+                    !string.Equals(previousVariantUrl, variant.Url, StringComparison.OrdinalIgnoreCase))
+                {
+                    notificationState = new Dictionary<string, object>
+                    {
+                        [Constants.NotificationStateKeys.ChangedVariantId] = variantId,
+                        [Constants.NotificationStateKeys.PreviousVariantUrl] = previousVariantUrl,
+                        [Constants.NotificationStateKeys.CurrentVariantUrl] = variant.Url
+                    };
+                }
+
+                await PublishProductSavedNotificationByIdAsync(productRootId, cancellationToken, notificationState);
 
                 result.ResultObject = variant;
                 return result;
@@ -5113,7 +5165,10 @@ public class ProductService(
         return allowedIds == null || allowedIds.Contains(productRootId);
     }
 
-    private async Task PublishProductSavedNotificationByIdAsync(Guid productRootId, CancellationToken cancellationToken)
+    private async Task PublishProductSavedNotificationByIdAsync(
+        Guid productRootId,
+        CancellationToken cancellationToken,
+        IDictionary<string, object>? state = null)
     {
         ProductRoot? savedRoot;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -5128,8 +5183,17 @@ public class ProductService(
 
         if (savedRoot != null)
         {
+            var savedNotification = new ProductSavedNotification(savedRoot);
+            if (state != null)
+            {
+                foreach (var kvp in state)
+                {
+                    savedNotification.State[kvp.Key] = kvp.Value;
+                }
+            }
+
             await notificationPublisher.PublishAsync(
-                new ProductSavedNotification(savedRoot),
+                savedNotification,
                 cancellationToken);
         }
     }

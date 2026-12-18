@@ -164,6 +164,10 @@ export function getProductVariantsTabHref(productId: string): string {
   return getMerchelloWorkspaceHref(PRODUCTS_ENTITY_TYPE, `edit/products/${productId}/tab/variants`);
 }
 
+export function getProductSeoTabHref(productId: string): string {
+  return getMerchelloWorkspaceHref(PRODUCTS_ENTITY_TYPE, `edit/products/${productId}/tab/seo`);
+}
+
 /**
  * Navigate programmatically to a product detail page using SPA routing.
  */

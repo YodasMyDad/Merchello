@@ -10,6 +10,20 @@ import type {
   TestReviewProviderResultDto,
 } from "@reviews/types/review.types.js";
 import type {
+  ActivateRedirectFromHistoryDto,
+  CreateUrlRedirectDto,
+  ProductSitemapSummaryDto,
+  ProductUrlChangeResolution,
+  ProductUrlHistoryItemDto,
+  ProductUrlHistoryPageDto,
+  ProductUrlHistoryQueryParams,
+  UpdateUrlRedirectDto,
+  UrlRedirectCsvImportResultDto,
+  UrlRedirectDto,
+  UrlRedirectPageDto,
+  UrlRedirectQueryParams,
+} from "@products/types/product-seo.types.js";
+import type {
   ApproveReturnDto,
   CancelReturnDto,
   CreateReturnReasonDto,
@@ -4595,4 +4609,90 @@ export const MerchelloApi = {
 
   deleteReturnReason: (id: string) =>
     apiDelete(`return-reasons/${encodeURIComponent(id)}`),
+
+  // ============================================
+  // Product SEO: URL Change History, Redirects & Sitemap API (Phase 12)
+  // ============================================
+
+  getProductSitemapSummary: () =>
+    apiGet<ProductSitemapSummaryDto>('products/seo/sitemap-summary'),
+
+  getProductUrlHistory: (productRootId: string, resolution?: ProductUrlChangeResolution) => {
+    const queryString = buildQueryString({ resolution });
+    return apiGet<ProductUrlHistoryItemDto[]>(
+      `products/${encodeURIComponent(productRootId)}/url-history${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  queryProductUrlHistory: (params?: ProductUrlHistoryQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<ProductUrlHistoryPageDto>(`products/url-history${queryString ? `?${queryString}` : ''}`);
+  },
+
+  exportProductUrlHistoryCsv: (params?: {
+    resolution?: ProductUrlChangeResolution | '';
+    productRootId?: string;
+    search?: string;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `products/url-history/export${queryString ? `?${queryString}` : ''}`,
+      'product-url-changes.csv',
+    );
+  },
+
+  dismissProductUrlChange: (historyId: string) =>
+    apiPost<{ dismissedCount: number }>(`products/url-history/${encodeURIComponent(historyId)}/dismiss`),
+
+  dismissAllProductUrlChanges: (productRootId: string) =>
+    apiPost<{ dismissedCount: number }>(`products/${encodeURIComponent(productRootId)}/url-history/dismiss-all`),
+
+  activateRedirectFromHistory: (historyId: string, dto?: ActivateRedirectFromHistoryDto) =>
+    apiPost<UrlRedirectDto>(
+      `products/url-history/${encodeURIComponent(historyId)}/activate-redirect`,
+      dto ?? { statusCode: 301 },
+    ),
+
+  queryUrlRedirects: (params?: UrlRedirectQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<UrlRedirectPageDto>(`products/redirects${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getUrlRedirect: (id: string) =>
+    apiGet<UrlRedirectDto>(`products/redirects/${encodeURIComponent(id)}`),
+
+  createUrlRedirect: (dto: CreateUrlRedirectDto) =>
+    apiPost<UrlRedirectDto>('products/redirects', dto),
+
+  updateUrlRedirect: (id: string, dto: UpdateUrlRedirectDto) =>
+    apiPut<UrlRedirectDto>(`products/redirects/${encodeURIComponent(id)}`, dto),
+
+  deleteUrlRedirect: (id: string) =>
+    apiDelete(`products/redirects/${encodeURIComponent(id)}`),
+
+  exportUrlRedirectsCsv: (params?: {
+    search?: string;
+    productRootId?: string;
+    culture?: string;
+    statusCode?: number;
+    isFromHistory?: boolean;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `products/redirects/export${queryString ? `?${queryString}` : ''}`,
+      'product-url-redirects.csv',
+    );
+  },
+
+  importUrlRedirectsCsv: (file: File, overwriteExisting = false) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const queryString = buildQueryString({ overwriteExisting });
+    return apiPostMultipart<UrlRedirectCsvImportResultDto>(
+      `products/redirects/import${queryString ? `?${queryString}` : ''}`,
+      formData,
+    );
+  },
 };
