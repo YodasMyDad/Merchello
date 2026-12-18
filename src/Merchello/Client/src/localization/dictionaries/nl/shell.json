@@ -59,7 +59,12 @@
     "estimatedAbbrev": "gesch.",
     "calculatedAtCheckout": "Berekend bij afrekenen",
     "addSelected": "Selectie toevoegen",
-    "addSelectedCount": "Selectie toevoegen (%0%)"
+    "addSelectedCount": "Selectie toevoegen (%0%)",
+    "searchEntityProduct": "Product",
+    "searchEntityOrder": "Bestelling",
+    "searchEntityCustomer": "Klant",
+    "searchEntityDiscount": "Korting",
+    "searchEntityDraftOrder": "Conceptbestelling"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kan winkeloverzicht niet laden.",

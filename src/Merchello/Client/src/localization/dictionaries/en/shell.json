@@ -59,7 +59,12 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Calculated at checkout",
     "addSelected": "Add Selected",
-    "addSelectedCount": "Add Selected (%0%)"
+    "addSelectedCount": "Add Selected (%0%)",
+    "searchEntityProduct": "Product",
+    "searchEntityOrder": "Order",
+    "searchEntityCustomer": "Customer",
+    "searchEntityDiscount": "Discount",
+    "searchEntityDraftOrder": "Draft Order"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Failed to load store overview.",

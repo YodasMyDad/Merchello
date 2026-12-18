@@ -59,7 +59,12 @@
     "estimatedAbbrev": "ước tính",
     "calculatedAtCheckout": "Được tính khi thanh toán",
     "addSelected": "Thêm mục đã chọn",
-    "addSelectedCount": "Thêm mục đã chọn (%0%)"
+    "addSelectedCount": "Thêm mục đã chọn (%0%)",
+    "searchEntityProduct": "Sản phẩm",
+    "searchEntityOrder": "Đơn hàng",
+    "searchEntityCustomer": "Khách hàng",
+    "searchEntityDiscount": "Giảm giá",
+    "searchEntityDraftOrder": "Đơn hàng nháp"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Không thể tải tổng quan cửa hàng.",

@@ -39,7 +39,7 @@ All notifications carry `State` (`Dictionary<string, object>`) for passing data 
 | 2000 | `FulfilmentTimelineHandler` | `Fulfilment{Submitted,SubmissionFailed,SubmissionAttemptFailed}` |
 | 2050 | `UpsellEmailEnrichmentHandler` | `OrderCreated`, `InvoiceSaved`, `PaymentCreated`, `PaymentCaptured` (attaches `State["UpsellSuggestions"]`) |
 | 2100 | `EmailNotificationHandler` | **35** notifications across **40** topics / **11** categories; switches `IStoreContext` to entity's owning store (preventing All-Stores cross-tenant dispatch); inline dispatch (5s budget); sets `State["EmailsQueued"]` + `State["LastEmailDeliveryId"]` (including `PaymentCapturedNotification`); catches/logs, never rethrows |
-| 2150 | `SearchIndexNotificationHandler` | `Product{Created,Saved,Deleted}` (incremental active `ISearchProvider` index updates) |
+| 2150 | `SearchIndexNotificationHandler` | `Product{Created,Saved,Deleted}`, `Stock{Adjusted,Allocated,Released,Reserved}`, `ReviewApproved`, `OrderStatusChanged` (`Completed`) (incremental active `ISearchProvider` index updates including rating & bestselling metrics) |
 | 2200 | `WebhookNotificationHandler` | **67** notifications across **63** registered topics / **14** categories (`WebhookTopicRegistry.cs`); switches `IStoreContext` to entity's owning store (preventing All-Stores cross-tenant exfiltration); sets `State["WebhooksQueued"]` + `State["LastWebhookDeliveryId"]`; catches/logs, never rethrows |
 | 2200 | `UpsellConversionHandler` | `OrderCreatedNotification` (attributes conversions from `MerchelloUpsellImpressions`) |
 | 2250 | `AutoAddRemovalTracker` | `BasketItemRemovedNotification` (tracks customer-removed auto-add items before `2300`) |

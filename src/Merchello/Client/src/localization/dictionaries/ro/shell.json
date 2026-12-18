@@ -59,7 +59,12 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Calculat la finalizarea comenzii",
     "addSelected": "Adaugă selecția",
-    "addSelectedCount": "Adaugă selecția (%0%)"
+    "addSelectedCount": "Adaugă selecția (%0%)",
+    "searchEntityProduct": "Produs",
+    "searchEntityOrder": "Comandă",
+    "searchEntityCustomer": "Client",
+    "searchEntityDiscount": "Reducere",
+    "searchEntityDraftOrder": "Schiță de comandă"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nu s-a putut încărca prezentarea generală a magazinului.",

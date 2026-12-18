@@ -59,7 +59,12 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Beregnes ved betaling",
     "addSelected": "Tilføj valgte",
-    "addSelectedCount": "Tilføj valgte (%0%)"
+    "addSelectedCount": "Tilføj valgte (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Ordre",
+    "searchEntityCustomer": "Kunde",
+    "searchEntityDiscount": "Rabat",
+    "searchEntityDraftOrder": "Ordrekladde"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Kunne ikke indlæse butiksoversigten.",

@@ -462,6 +462,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<Core.Checkout.Services.Interfaces.ICustomLineItemFileService, Core.Checkout.Services.CustomLineItemFileService>();
         builder.Services.AddSingleton<Core.Search.Providers.Interfaces.ISearchProviderManager, Core.Search.Providers.SearchProviderManager>();
         builder.Services.AddScoped<Core.Search.Services.Interfaces.IProductSearchService, Core.Search.Services.ProductSearchService>();
+        builder.Services.AddScoped<Core.Search.Services.Interfaces.IBackofficeGlobalSearchService, Core.Search.Services.BackofficeGlobalSearchService>();
         builder.Services.AddScoped<Core.Storefront.Services.Interfaces.IStorefrontCatalogService, Core.Storefront.Services.StorefrontCatalogService>();
 
         // Exchange Rates

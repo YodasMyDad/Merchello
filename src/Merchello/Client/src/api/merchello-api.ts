@@ -1,4 +1,8 @@
 import type {
+  BackofficeGlobalSearchQueryParams,
+  BackofficeGlobalSearchResultDto,
+} from "@search/types/global-search.types.js";
+import type {
   ReviewAdminDto,
   ReviewAdminPageDto,
   ReviewProviderDto,
@@ -4693,6 +4697,30 @@ export const MerchelloApi = {
     return apiPostMultipart<UrlRedirectCsvImportResultDto>(
       `products/redirects/import${queryString ? `?${queryString}` : ''}`,
       formData,
+    );
+  },
+
+  searchBackofficeGlobal: (params: BackofficeGlobalSearchQueryParams) => {
+    const queryParts: string[] = [];
+    if (params.query.trim()) {
+      queryParts.push(`query=${encodeURIComponent(params.query.trim())}`);
+    }
+    if (typeof params.skip === 'number' && params.skip > 0) {
+      queryParts.push(`skip=${encodeURIComponent(String(params.skip))}`);
+    }
+    if (typeof params.take === 'number' && params.take > 0) {
+      queryParts.push(`take=${encodeURIComponent(String(params.take))}`);
+    }
+    if (params.entityTypes && params.entityTypes.length > 0) {
+      for (const entityType of params.entityTypes) {
+        if (entityType.trim()) {
+          queryParts.push(`entityTypes=${encodeURIComponent(entityType.trim())}`);
+        }
+      }
+    }
+    const queryString = queryParts.join('&');
+    return apiGet<BackofficeGlobalSearchResultDto>(
+      `search/global${queryString ? `?${queryString}` : ''}`,
     );
   },
 };

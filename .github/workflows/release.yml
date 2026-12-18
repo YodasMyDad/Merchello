@@ -301,6 +301,7 @@ jobs:
             "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.uSync"
             "Umbraco.Community.Merchello.Deploy"
+            "Umbraco.Community.Merchello.Search"
             "Umbraco.Community.Merchello.Testing"
             "Umbraco.Community.Merchello.StarterSite"
           )
@@ -387,6 +388,7 @@ jobs:
             "Umbraco.Community.Merchello.Automate"
             "Umbraco.Community.Merchello.uSync"
             "Umbraco.Community.Merchello.Deploy"
+            "Umbraco.Community.Merchello.Search"
             "Umbraco.Community.Merchello.StarterSite"
           )
 

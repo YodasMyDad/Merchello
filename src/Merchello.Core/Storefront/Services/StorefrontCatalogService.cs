@@ -18,6 +18,7 @@ using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Models;
+using Merchello.Core.Search.Providers.BuiltIn;
 using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -179,13 +180,14 @@ public class StorefrontCatalogService(
         var nowUtc = DateTime.UtcNow;
         var normalizedCulture = string.IsNullOrWhiteSpace(parameters.Culture) ? null : parameters.Culture.Trim();
         var neutralCulture = normalizedCulture?.Split('-')[0];
-        var normalizedSort = (parameters.SortBy ?? "name-asc").Trim().ToLowerInvariant();
+        var normalizedSort = SearchSortOptions.Normalize(parameters.SortBy, SearchSortOptions.NameAsc);
 
-        var isPriceSort = normalizedSort is "price-asc" or "price_asc" or "price-desc" or "price_desc";
-        var isFeaturedSort = normalizedSort is "featured" && parameters.CollectionId.HasValue;
-        var isDateOrPopularitySort = normalizedSort is "newest" or "date-desc" or "date_desc" or
-            "oldest" or "date-asc" or "date_asc" or
-            "bestselling" or "best-selling" or "best_selling" or "popularity";
+        var isPriceSort = normalizedSort is SearchSortOptions.PriceAsc or SearchSortOptions.PriceDesc;
+        var isFeaturedSort = normalizedSort == SearchSortOptions.Featured && parameters.CollectionId.HasValue;
+        var isFeaturedGlobalSort = normalizedSort == SearchSortOptions.Featured && !parameters.CollectionId.HasValue;
+        var isRatingSort = normalizedSort == SearchSortOptions.Rating;
+        var isDateOrPopularitySort = normalizedSort is SearchSortOptions.Newest or SearchSortOptions.Oldest or
+            SearchSortOptions.BestSelling or SearchSortOptions.Rating || isFeaturedGlobalSort;
         var hasPriceFilter = parameters.MinPrice.HasValue || parameters.MaxPrice.HasValue;
         var needsLocalizedSort = !string.IsNullOrWhiteSpace(normalizedCulture);
 
@@ -286,12 +288,14 @@ public class StorefrontCatalogService(
         Dictionary<Guid, List<Guid>> bundleWarehousesByVariant = [];
         Dictionary<Guid, int> featuredOrderByRoot = [];
         Dictionary<Guid, int> salesQtyByRoot = [];
+        Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratingsByRoot = [];
         var requiresBundleStockEvaluation = false;
-        var isBestSellingSort = normalizedSort is "bestselling" or "best-selling" or "best_selling" or "popularity";
+        var isBestSellingSort = normalizedSort == SearchSortOptions.BestSelling;
+        var activeStoreId = storeContext?.CurrentStoreId is { } activeSid && activeSid != Guid.Empty ? activeSid : (Guid?)null;
 
         using (var candidateScope = efCoreScopeProvider.CreateScope())
         {
-            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant, featuredOrderByRoot, salesQtyByRoot) =
+            (variantRows, localizedNamesByRoot, requiresBundleStockEvaluation, bundleWarehousesByRoot, bundleWarehousesByVariant, featuredOrderByRoot, salesQtyByRoot, ratingsByRoot) =
                 await candidateScope.ExecuteWithContextAsync(async db =>
                 {
                     var query = BuildCatalogRootsQuery(db, parameters, allowedProductIds, nowUtc);
@@ -338,7 +342,8 @@ public class StorefrontCatalogService(
                     {
                         return (rows, new Dictionary<Guid, string>(), false,
                             new Dictionary<Guid, List<Guid>>(), new Dictionary<Guid, List<Guid>>(),
-                            new Dictionary<Guid, int>(), new Dictionary<Guid, int>());
+                            new Dictionary<Guid, int>(), new Dictionary<Guid, int>(),
+                            new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>());
                     }
 
                     var locNames = new Dictionary<Guid, string>();
@@ -369,48 +374,21 @@ public class StorefrontCatalogService(
                         }
                     }
 
-                    var featuredMap = new Dictionary<Guid, int>();
-                    if (isFeaturedSort && parameters.CollectionId.HasValue)
-                    {
-                        var featuredCollId = parameters.CollectionId.Value;
-                        var candidateRootIds = rows.Select(r => r.RootId).Distinct().ToList();
-                        var sortRows = await db.ProductRootCollections
-                            .AsNoTracking()
-                            .Where(prc => prc.CollectionId == featuredCollId && candidateRootIds.Contains(prc.ProductRootId))
-                            .Select(prc => new { prc.ProductRootId, prc.SortOrder })
-                            .ToListAsync(ct);
-                        foreach (var sr in sortRows)
-                        {
-                            featuredMap[sr.ProductRootId] = sr.SortOrder;
-                        }
-                    }
+                    var candidateRootIdsForMetrics = rows.Select(r => r.RootId).Distinct().ToList();
+                    var featuredMap = (isFeaturedSort || isFeaturedGlobalSort)
+                        ? await SearchProductMetricsHelper.LoadFeaturedSortOrderByRootAsync(
+                            db, candidateRootIdsForMetrics, parameters.CollectionId, ct)
+                        : new Dictionary<Guid, int>();
 
-                    var salesMap = new Dictionary<Guid, int>();
-                    if (isBestSellingSort)
-                    {
-                        var variantToRoot = rows.ToDictionary(r => r.VariantId, r => r.RootId);
-                        var variantIds = variantToRoot.Keys.ToList();
-                        foreach (var chunk in variantIds.Chunk(500))
-                        {
-                            var chunkList = chunk.ToList();
-                            var lineSales = await db.LineItems
-                                .AsNoTracking()
-                                .Where(li => li.LineItemType == LineItemType.Product &&
-                                             li.ProductId != null &&
-                                             chunkList.Contains(li.ProductId.Value) &&
-                                             li.Order != null &&
-                                             li.Order.Status == OrderStatus.Completed)
-                                .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity })
-                                .ToListAsync(ct);
-                            foreach (var ls in lineSales)
-                            {
-                                if (variantToRoot.TryGetValue(ls.ProductId, out var rId))
-                                {
-                                    salesMap[rId] = salesMap.GetValueOrDefault(rId) + ls.Quantity;
-                                }
-                            }
-                        }
-                    }
+                    var salesMap = isBestSellingSort
+                        ? await SearchProductMetricsHelper.LoadSalesQuantityByRootAsync(
+                            db, candidateRootIdsForMetrics, activeStoreId, ct)
+                        : new Dictionary<Guid, int>();
+
+                    var ratingsMap = isRatingSort
+                        ? await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(
+                            db, candidateRootIdsForMetrics, activeStoreId, ct)
+                        : new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>();
 
                     var rootWhMap = new Dictionary<Guid, List<Guid>>();
                     var varWhMap = new Dictionary<Guid, List<Guid>>();
@@ -453,7 +431,7 @@ public class StorefrontCatalogService(
                         }
                     }
 
-                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap, featuredMap, salesMap);
+                    return (rows, locNames, hasExplodeBundles, rootWhMap, varWhMap, featuredMap, salesMap, ratingsMap);
                 });
             candidateScope.Complete();
         }
@@ -564,43 +542,58 @@ public class StorefrontCatalogService(
             var createdAt = variants.Min(v => v.DateCreated);
             var featuredSort = featuredOrderByRoot.GetValueOrDefault(rootId, int.MaxValue);
             var salesQty = salesQtyByRoot.GetValueOrDefault(rootId, 0);
+            var hasRating = ratingsByRoot.TryGetValue(rootId, out var ratingSummary);
 
-            candidates.Add(new CatalogSortCandidate(rootId, displayName, minPrice, featuredSort, createdAt, salesQty));
+            candidates.Add(new CatalogSortCandidate(
+                rootId,
+                displayName,
+                minPrice,
+                featuredSort,
+                createdAt,
+                salesQty,
+                hasRating ? ratingSummary.AverageRating : 0d,
+                hasRating ? ratingSummary.ReviewCount : 0));
         }
 
         var orderedCandidates = normalizedSort switch
         {
-            "featured" when parameters.CollectionId.HasValue => candidates
+            SearchSortOptions.Featured => candidates
                 .OrderBy(c => c.FeaturedSortOrder)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "bestselling" or "best-selling" or "best_selling" or "popularity" => candidates
+            SearchSortOptions.BestSelling => candidates
                 .OrderByDescending(c => c.SalesQuantity)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "newest" or "date-desc" or "date_desc" => candidates
+            SearchSortOptions.Rating => candidates
+                .OrderByDescending(c => c.AverageRating)
+                .ThenByDescending(c => c.ReviewCount)
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(c => c.RootId)
+                .ToList(),
+            SearchSortOptions.Newest => candidates
                 .OrderByDescending(c => c.DateCreated)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "oldest" or "date-asc" or "date_asc" => candidates
+            SearchSortOptions.Oldest => candidates
                 .OrderBy(c => c.DateCreated)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "price-asc" or "price_asc" => candidates
+            SearchSortOptions.PriceAsc => candidates
                 .OrderBy(c => c.MinPrice)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "price-desc" or "price_desc" => candidates
+            SearchSortOptions.PriceDesc => candidates
                 .OrderByDescending(c => c.MinPrice)
                 .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
-            "name-desc" or "name_desc" => candidates
+            SearchSortOptions.NameDesc => candidates
                 .OrderByDescending(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(c => c.RootId)
                 .ToList(),
@@ -2580,7 +2573,9 @@ public class StorefrontCatalogService(
         decimal MinPrice,
         int FeaturedSortOrder,
         DateTime DateCreated,
-        int SalesQuantity);
+        int SalesQuantity,
+        double AverageRating,
+        int ReviewCount);
 
     private sealed record PricingContext(
         string StoreCurrencyCode,

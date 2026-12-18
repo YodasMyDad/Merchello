@@ -10,6 +10,7 @@
     <UmbracoCmsPackageVersion Condition="'$(UmbracoCmsPackageVersion)' == ''">[17.4.0, 18.0.0)</UmbracoCmsPackageVersion>
     <UmbracoAiPackageVersion Condition="'$(UmbracoAiPackageVersion)' == ''">[17.9.0, 18.0.0)</UmbracoAiPackageVersion>
     <UmbracoAutomatePackageVersion Condition="'$(UmbracoAutomatePackageVersion)' == ''">[17.6.0, 18.0.0)</UmbracoAutomatePackageVersion>
+    <UmbracoSearchPackageVersion Condition="'$(UmbracoSearchPackageVersion)' == ''">[17.2.0, 18.0.0)</UmbracoSearchPackageVersion>
     <USyncPackageVersion Condition="'$(USyncPackageVersion)' == ''">[17.6.0, 18.0.0)</USyncPackageVersion>
   </PropertyGroup>
 
@@ -33,6 +34,11 @@
   <ItemGroup>
     <PackageVersion Include="Umbraco.Automate.Core" Version="$(UmbracoAutomatePackageVersion)" />
     <PackageVersion Include="Umbraco.Automate.Testing" Version="$(UmbracoAutomatePackageVersion)" />
+  </ItemGroup>
+
+  <!-- Umbraco Search v17 (companion package Umbraco.Community.Merchello.Search) -->
+  <ItemGroup>
+    <PackageVersion Include="Umbraco.Cms.Search.Core" Version="$(UmbracoSearchPackageVersion)" />
   </ItemGroup>
 
   <!-- uSync v17 (companion package Umbraco.Community.Merchello.uSync) -->

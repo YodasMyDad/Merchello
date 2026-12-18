@@ -59,7 +59,12 @@
     "estimatedAbbrev": "ca",
     "calculatedAtCheckout": "Beräknas i kassan",
     "addSelected": "Lägg till valda",
-    "addSelectedCount": "Lägg till valda (%0%)"
+    "addSelectedCount": "Lägg till valda (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Beställning",
+    "searchEntityCustomer": "Kund",
+    "searchEntityDiscount": "Rabatt",
+    "searchEntityDraftOrder": "Orderutkast"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Det gick inte att läsa in butiksöversikten.",

@@ -682,6 +682,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ICustomLineItemFileService, CustomLineItemFileService>();
         services.AddSingleton<Core.Search.Providers.Interfaces.ISearchProviderManager, Core.Search.Providers.SearchProviderManager>();
         services.AddScoped<Core.Search.Services.Interfaces.IProductSearchService, Core.Search.Services.ProductSearchService>();
+        services.AddScoped<Core.Search.Services.Interfaces.IBackofficeGlobalSearchService, Core.Search.Services.BackofficeGlobalSearchService>();
         services.AddScoped<Core.Storefront.Services.Interfaces.IStorefrontCatalogService, Core.Storefront.Services.StorefrontCatalogService>();
 
         services.AddScoped<IDigitalProductService, DigitalProductService>();

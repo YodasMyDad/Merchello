@@ -5,6 +5,7 @@ import {
   MERCHELLO_REFUND_CAP_SCHEMA_TYPE,
   MERCHELLO_REFUND_CAP_USER_PERMISSION_TYPE,
 } from "@permissions/constants.js";
+import { MerchelloPermissionCondition } from "@permissions/conditions/permission.condition.js";
 import { MerchelloRefundCapPermissionFromManagementApiDataMapping } from "@permissions/data/from-server.management-api.mapping.js";
 import { MerchelloRefundCapPermissionToManagementApiDataMapping } from "@permissions/data/to-server.management-api.mapping.js";
 
@@ -240,6 +241,6 @@ export const manifests: Array<UmbExtensionManifest> = [
     type: "condition",
     name: "Merchello Permission Condition",
     alias: "Merchello.Condition.Permission",
-    api: () => import("@permissions/conditions/permission.condition.js"),
+    api: MerchelloPermissionCondition,
   },
 ];

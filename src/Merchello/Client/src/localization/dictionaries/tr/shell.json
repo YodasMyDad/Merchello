@@ -59,7 +59,12 @@
     "estimatedAbbrev": "tahm.",
     "calculatedAtCheckout": "Ödeme adımında hesaplanır",
     "addSelected": "Seçilenleri Ekle",
-    "addSelectedCount": "Seçilenleri Ekle (%0%)"
+    "addSelectedCount": "Seçilenleri Ekle (%0%)",
+    "searchEntityProduct": "Ürün",
+    "searchEntityOrder": "Sipariş",
+    "searchEntityCustomer": "Müşteri",
+    "searchEntityDiscount": "İndirim",
+    "searchEntityDraftOrder": "Taslak Sipariş"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Mağaza genel bakışı yüklenemedi.",

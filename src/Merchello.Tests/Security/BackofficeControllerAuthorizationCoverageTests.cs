@@ -91,6 +91,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead,
         MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead,
         MerchelloAuthorizationPolicies.ReportsReadOrSettingsRead,
+        MerchelloAuthorizationPolicies.BackofficeGlobalSearch,
     };
 
     /// <summary>
@@ -141,7 +142,8 @@ public class BackofficeControllerAuthorizationCoverageTests
         "Merchello.AI",
         "Merchello.Automate",
         "Merchello.uSync",
-        "Merchello.Deploy"
+        "Merchello.Deploy",
+        "Merchello.Search"
     ];
 
     [Fact]

@@ -74,6 +74,13 @@ public static class MerchelloAuthorizationPolicies
     public const string ReportsReadOrSettingsRead = nameof(ReportsReadOrSettingsRead);
 
     /// <summary>
+    /// Requires <c>Merchello.Section</c> access plus read permission for at least one searchable backoffice
+    /// entity domain (Catalog, Orders, Customers, or Discounts). Exact per-domain filtering is enforced
+    /// inside <c>BackofficeSearchApiController</c>.
+    /// </summary>
+    public const string BackofficeGlobalSearch = nameof(BackofficeGlobalSearch);
+
+    /// <summary>
     /// Requires <c>Merchello.Section</c> access plus at least one Merchello granular capability verb.
     /// Used for MCP OAuth consent and proposal endpoints that enforce exact per-scope/per-proposal
     /// permissions against the authorizing user inside the service layer.
@@ -199,6 +206,17 @@ public static class MerchelloAuthorizationPolicies
             options,
             ReportsReadOrSettingsRead,
             [MerchelloPermissions.Reports.Read, MerchelloPermissions.Settings.Read],
+            requireAll: false);
+
+        AddCompositePolicy(
+            options,
+            BackofficeGlobalSearch,
+            [
+                MerchelloPermissions.Catalog.Read,
+                MerchelloPermissions.Orders.Read,
+                MerchelloPermissions.Customers.Read,
+                MerchelloPermissions.Discounts.Read
+            ],
             requireAll: false);
 
         AddCompositePolicy(

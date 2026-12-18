@@ -59,7 +59,12 @@
     "estimatedAbbrev": "예상",
     "calculatedAtCheckout": "결제 시 계산됨",
     "addSelected": "선택 항목 추가",
-    "addSelectedCount": "선택 항목 추가 (%0%)"
+    "addSelectedCount": "선택 항목 추가 (%0%)",
+    "searchEntityProduct": "상품",
+    "searchEntityOrder": "주문",
+    "searchEntityCustomer": "고객",
+    "searchEntityDiscount": "할인",
+    "searchEntityDraftOrder": "임시 주문"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "스토어 개요를 불러오지 못했습니다.",

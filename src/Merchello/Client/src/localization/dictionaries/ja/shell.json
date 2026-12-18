@@ -59,7 +59,12 @@
     "estimatedAbbrev": "概算",
     "calculatedAtCheckout": "チェックアウト時に計算",
     "addSelected": "選択項目を追加",
-    "addSelectedCount": "選択項目を追加（%0%）"
+    "addSelectedCount": "選択項目を追加（%0%）",
+    "searchEntityProduct": "商品",
+    "searchEntityOrder": "注文",
+    "searchEntityCustomer": "顧客",
+    "searchEntityDiscount": "割引",
+    "searchEntityDraftOrder": "下書き注文"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "ストア概要の読み込みに失敗しました。",

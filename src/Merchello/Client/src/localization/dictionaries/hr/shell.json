@@ -59,7 +59,12 @@
     "estimatedAbbrev": "proc.",
     "calculatedAtCheckout": "Izračunava se na blagajni",
     "addSelected": "Dodaj odabrano",
-    "addSelectedCount": "Dodaj odabrano (%0%)"
+    "addSelectedCount": "Dodaj odabrano (%0%)",
+    "searchEntityProduct": "Proizvod",
+    "searchEntityOrder": "Narudžba",
+    "searchEntityCustomer": "Kupac",
+    "searchEntityDiscount": "Popust",
+    "searchEntityDraftOrder": "Nacrt narudžbe"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Učitavanje pregleda trgovine nije uspjelo.",

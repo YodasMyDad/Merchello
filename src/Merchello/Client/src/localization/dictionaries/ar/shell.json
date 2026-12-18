@@ -59,7 +59,12 @@
     "estimatedAbbrev": "تقديري",
     "calculatedAtCheckout": "يُحسب عند إتمام الطلب",
     "addSelected": "إضافة المحدد",
-    "addSelectedCount": "إضافة المحدد (%0%)"
+    "addSelectedCount": "إضافة المحدد (%0%)",
+    "searchEntityProduct": "منتج",
+    "searchEntityOrder": "طلب",
+    "searchEntityCustomer": "عميل",
+    "searchEntityDiscount": "خصم",
+    "searchEntityDraftOrder": "مسودة طلب"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "فشل تحميل نظرة عامة على المتجر.",

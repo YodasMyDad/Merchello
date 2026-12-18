@@ -59,7 +59,12 @@
     "estimatedAbbrev": "орієнт.",
     "calculatedAtCheckout": "Розраховується під час оформлення замовлення",
     "addSelected": "Додати вибрані",
-    "addSelectedCount": "Додати вибрані (%0%)"
+    "addSelectedCount": "Додати вибрані (%0%)",
+    "searchEntityProduct": "Товар",
+    "searchEntityOrder": "Замовлення",
+    "searchEntityCustomer": "Клієнт",
+    "searchEntityDiscount": "Знижка",
+    "searchEntityDraftOrder": "Чернетка замовлення"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Не вдалося завантажити огляд магазину.",

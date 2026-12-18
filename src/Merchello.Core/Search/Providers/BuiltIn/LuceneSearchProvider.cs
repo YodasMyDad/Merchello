@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.RegularExpressions;
 using Merchello.Core.Data;
 using Merchello.Core.Localization.Models;
 using Merchello.Core.Products.Models;
@@ -11,22 +10,23 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Search.Providers.BuiltIn;
 
 /// <summary>
-/// Built-in high-speed tokenized BM25/TF-IDF inverted-index search provider (<c>lucene</c>) (P5.4).
+/// Built-in high-speed tokenized BM25/TF-IDF inverted-index search provider (<c>lucene</c>) (P5.4 / Phase 13).
 /// Supports live incremental product updates (<see cref="IndexProductAsync"/> / <see cref="RemoveProductAsync"/>),
-/// full index rebuilds, weighted field relevance scoring, prefix autocomplete suggestions, and faceted counts.
+/// full index rebuilds, stop-word stripping, plural/inflection stemming, bounded Damerau-Levenshtein fuzzy typo
+/// tolerance, weighted field relevance scoring, merchandising sorts (<c>bestselling</c>, <c>newest</c>,
+/// <c>featured</c>, <c>rating</c>), prefix autocomplete suggestions, and faceted counts.
 /// </summary>
 public partial class LuceneSearchProvider(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase, IDisposable
 {
     public const string ProviderKey = "lucene";
-    private const int MaxQueryLength = 256;
-    private const int MaxQueryTokens = 16;
 
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly Dictionary<Guid, IndexedProductDoc> _documents = [];
     private readonly Dictionary<string, HashSet<Guid>> _invertedIndex = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<Guid>> _stemIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly SortedSet<string> _sortedTerms = new(StringComparer.Ordinal);
     private bool _initialized;
     private int _disposed;
@@ -40,7 +40,7 @@ public partial class LuceneSearchProvider(
     public override SearchProviderMetadata Metadata { get; } = new(
         Key: ProviderKey,
         DisplayName: "Merchello Inverted Index (BM25 / Lucene-compatible)",
-        Description: "High-speed tokenized BM25 inverted-index search with weighted fields, facets, prefix suggestions, and live incremental updates.",
+        Description: "High-speed tokenized BM25 inverted-index search with stemming, fuzzy typo tolerance, weighted fields, facets, prefix suggestions, and live incremental updates.",
         Icon: "icon-search",
         SupportsFacets: true,
         SupportsSuggestions: true,
@@ -55,15 +55,7 @@ public partial class LuceneSearchProvider(
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var rawQuery = query.Query?.Trim();
         var hasRawQuery = !string.IsNullOrWhiteSpace(rawQuery);
-        if (rawQuery != null && rawQuery.Length > MaxQueryLength)
-        {
-            rawQuery = rawQuery[..MaxQueryLength];
-        }
-
-        var queryTokens = Tokenize(rawQuery)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(MaxQueryTokens)
-            .ToList();
+        var queryTokens = SearchTextAnalyzer.AnalyzeQuery(rawQuery);
 
         HashSet<Guid>? allowedProductIds = null;
         HashSet<Guid>? allowedWarehouseIds = null;
@@ -94,62 +86,31 @@ public partial class LuceneSearchProvider(
 
         var nowUtc = DateTime.UtcNow;
         var normalizedCulture = NormalizeCulture(query.Culture);
+        var normalizedSort = SearchSortOptions.Normalize(query.SortBy);
+        var primaryCollectionId = query.CollectionIds is { Count: > 0 } ? query.CollectionIds[0] : (Guid?)null;
 
         List<(IndexedProductDoc Doc, double Score)> matched = [];
         _lock.EnterReadLock();
         try
         {
             IEnumerable<IndexedProductDoc> candidates;
+            Dictionary<string, List<(string MatchedTerm, int EditDistance)>>? fuzzyTermsByQueryToken = null;
+
             if (queryTokens.Count == 0)
             {
                 candidates = _documents.Values;
             }
             else
             {
-                // Candidate selection: O(log V + M) sorted prefix range lookup across inverted index
-                HashSet<Guid>? candidateIds = null;
-                foreach (var qToken in queryTokens)
+                var candidateIds = SelectCandidatesUnlocked(queryTokens, includeFuzzyForAll: false, out fuzzyTermsByQueryToken);
+
+                // If strict exact/stem/prefix intersection returned nothing, re-evaluate with fuzzy expansion enabled for all eligible tokens
+                if (candidateIds.Count == 0 && queryTokens.Any(t => t.MaxFuzzyDistance > 0))
                 {
-                    var tokenMatches = new HashSet<Guid>();
-                    if (qToken.Length > 0 && qToken[^1] < char.MaxValue)
-                    {
-                        var upperBound = qToken[..^1] + (char)(qToken[^1] + 1);
-                        foreach (var term in _sortedTerms.GetViewBetween(qToken, upperBound))
-                        {
-                            if (!term.StartsWith(qToken, StringComparison.Ordinal))
-                            {
-                                break;
-                            }
-
-                            if (_invertedIndex.TryGetValue(term, out var postings))
-                            {
-                                tokenMatches.UnionWith(postings);
-                            }
-                        }
-                    }
-                    else if (_invertedIndex.TryGetValue(qToken, out var exactPostings))
-                    {
-                        tokenMatches.UnionWith(exactPostings);
-                    }
-
-                    if (candidateIds == null)
-                    {
-                        candidateIds = tokenMatches;
-                    }
-                    else
-                    {
-                        candidateIds.IntersectWith(tokenMatches);
-                    }
-
-                    if (candidateIds.Count == 0)
-                    {
-                        break;
-                    }
+                    candidateIds = SelectCandidatesUnlocked(queryTokens, includeFuzzyForAll: true, out fuzzyTermsByQueryToken);
                 }
 
-                candidates = candidateIds != null
-                    ? candidateIds.Select(id => _documents[id])
-                    : [];
+                candidates = candidateIds.Select(id => _documents[id]);
             }
 
             var docCount = Math.Max(1, _documents.Count);
@@ -160,7 +121,10 @@ public partial class LuceneSearchProvider(
                     continue;
                 }
 
-                var score = queryTokens.Count == 0 ? 1.0 : ComputeBm25Score(doc, queryTokens, docCount);
+                var score = queryTokens.Count == 0
+                    ? 1.0
+                    : ComputeBm25Score(doc, queryTokens, fuzzyTermsByQueryToken, docCount);
+
                 if (score > 0)
                 {
                     matched.Add((doc, score));
@@ -174,13 +138,50 @@ public partial class LuceneSearchProvider(
 
         var facets = query.IncludeFacets ? BuildFacets(matched) : [];
 
-        var ordered = (query.SortBy ?? "relevance").ToLowerInvariant() switch
+        var ordered = normalizedSort switch
         {
-            "price-asc" => matched.OrderBy(x => x.Doc.MinPrice).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
-            "price-desc" => matched.OrderByDescending(x => x.Doc.MinPrice).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
-            "name-asc" => matched.OrderBy(x => ResolveDisplayName(x.Doc, normalizedCulture)),
-            "name-desc" => matched.OrderByDescending(x => ResolveDisplayName(x.Doc, normalizedCulture)),
-            _ => matched.OrderByDescending(x => x.Score).ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture))
+            SearchSortOptions.PriceAsc => matched
+                .OrderBy(x => x.Doc.MinPrice)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.PriceDesc => matched
+                .OrderByDescending(x => x.Doc.MinPrice)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.NameAsc => matched
+                .OrderBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.NameDesc => matched
+                .OrderByDescending(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.BestSelling => matched
+                .OrderByDescending(x => x.Doc.SalesQuantity)
+                .ThenByDescending(x => x.Score)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.Newest => matched
+                .OrderByDescending(x => x.Doc.DateCreatedUtc)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.Oldest => matched
+                .OrderBy(x => x.Doc.DateCreatedUtc)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.Featured => matched
+                .OrderBy(x => ResolveFeaturedSortOrder(x.Doc, primaryCollectionId))
+                .ThenByDescending(x => x.Score)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            SearchSortOptions.Rating => matched
+                .OrderByDescending(x => x.Doc.AverageRating ?? 0d)
+                .ThenByDescending(x => x.Doc.ReviewCount)
+                .ThenByDescending(x => x.Score)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId),
+            _ => matched
+                .OrderByDescending(x => x.Score)
+                .ThenBy(x => ResolveDisplayName(x.Doc, normalizedCulture), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Doc.ProductRootId)
         };
 
         var hits = ordered
@@ -206,7 +207,9 @@ public partial class LuceneSearchProvider(
                         allowedWarehouseIds),
                     Score = Math.Round(x.Score, 4),
                     ProductTypeName = x.Doc.ProductTypeName,
-                    CollectionNames = x.Doc.CollectionNames
+                    CollectionNames = x.Doc.CollectionNames,
+                    AverageRating = x.Doc.ReviewCount > 0 ? x.Doc.AverageRating : null,
+                    ReviewCount = x.Doc.ReviewCount
                 };
             })
             .ToList();
@@ -244,10 +247,13 @@ public partial class LuceneSearchProvider(
         }
 
         var trimmed = prefix.Trim();
-        if (trimmed.Length > MaxQueryLength)
+        if (trimmed.Length > SearchTextAnalyzer.MaxQueryLength)
         {
-            trimmed = trimmed[..MaxQueryLength];
+            trimmed = trimmed[..SearchTextAnalyzer.MaxQueryLength];
         }
+
+        var analyzed = SearchTextAnalyzer.AnalyzeQuery(trimmed);
+        var stemmedSingle = analyzed.Count == 1 && analyzed[0].Stem.Length >= 3 ? analyzed[0].Stem : null;
         var limit = Math.Clamp(maxResults, 1, 20);
         var nowUtc = DateTime.UtcNow;
         var normalizedCulture = NormalizeCulture(culture);
@@ -259,7 +265,10 @@ public partial class LuceneSearchProvider(
                 .Where(d => IsDocumentPublished(d, nowUtc) &&
                             (allowedProductIds == null || allowedProductIds.Contains(d.ProductRootId)))
                 .Select(d => ResolveDisplayName(d, normalizedCulture))
-                .Where(name => name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+                .Where(name =>
+                    name.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                    (stemmedSingle != null && SearchTextAnalyzer.Tokenize(name).Any(t =>
+                        string.Equals(SearchTextAnalyzer.Stem(t), stemmedSingle, StringComparison.Ordinal))))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(n => n.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
                 .ThenBy(n => n, StringComparer.OrdinalIgnoreCase)
@@ -278,43 +287,62 @@ public partial class LuceneSearchProvider(
         ProductRoot? root;
         List<ProductRootTranslation> translations;
         Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
+        Dictionary<Guid, int> salesByRoot;
+        Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratingsByRoot;
+        Dictionary<Guid, Dictionary<Guid, int>> collectionSortsByRoot;
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (root, translations, explodedBundleWarehouses) = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var found = await db.RootProducts
-                    .AsNoTracking()
-                    .Include(pr => pr.ProductType)
-                    .Include(pr => pr.Collections)
-                    .Include(pr => pr.ProductRootWarehouses)
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.Filters)
-                            .ThenInclude(f => f.ParentGroup)
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.ProductWarehouses)
-                    .AsSplitQuery()
-                    .FirstOrDefaultAsync(pr => pr.Id == productRootId, ct);
+            (root, translations, explodedBundleWarehouses, salesByRoot, ratingsByRoot, collectionSortsByRoot) =
+                await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var found = await db.RootProducts
+                        .AsNoTracking()
+                        .Include(pr => pr.ProductType)
+                        .Include(pr => pr.Collections)
+                        .Include(pr => pr.ProductRootTags)
+                            .ThenInclude(prt => prt.ProductTag)
+                        .Include(pr => pr.ProductRootWarehouses)
+                        .Include(pr => pr.Products)
+                            .ThenInclude(p => p.Filters)
+                                .ThenInclude(f => f.ParentGroup)
+                        .Include(pr => pr.Products)
+                            .ThenInclude(p => p.ProductWarehouses)
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(pr => pr.Id == productRootId, ct);
 
-                var tr = found != null
-                    ? await db.ProductRootTranslations
+                    if (found == null)
+                    {
+                        return (
+                            (ProductRoot?)null,
+                            new List<ProductRootTranslation>(),
+                            new Dictionary<Guid, HashSet<Guid>>(),
+                            new Dictionary<Guid, int>(),
+                            new Dictionary<Guid, SearchProductMetricsHelper.RatingSummary>(),
+                            new Dictionary<Guid, Dictionary<Guid, int>>());
+                    }
+
+                    var tr = await db.ProductRootTranslations
                         .AsNoTracking()
                         .Where(t => t.ProductRootId == productRootId)
-                        .ToListAsync(ct)
-                    : [];
+                        .ToListAsync(ct);
 
-                var bundleIds = found != null
-                    ? found.Products
+                    var bundleIds = found.Products
                         .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                         .Select(p => p.Id)
-                        .ToList()
-                    : [];
+                        .ToList();
 
-                var bundleWarehouses = bundleIds.Count > 0
-                    ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
-                    : new Dictionary<Guid, HashSet<Guid>>();
+                    var bundleWarehouses = bundleIds.Count > 0
+                        ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
+                        : new Dictionary<Guid, HashSet<Guid>>();
 
-                return (found, tr, bundleWarehouses);
-            });
+                    Guid[] targetIds = [productRootId];
+                    var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAsync(db, targetIds, storeId: null, ct);
+                    var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(db, targetIds, storeId: null, ct);
+                    var collectionSorts = await SearchProductMetricsHelper.LoadAllCollectionSortOrdersByRootAsync(db, targetIds, ct);
+
+                    return (found, tr, bundleWarehouses, sales, ratings, collectionSorts);
+                });
             scope.Complete();
         }
 
@@ -324,7 +352,16 @@ public partial class LuceneSearchProvider(
             RemoveDocumentUnlocked(productRootId);
             if (root != null && !root.NoIndex && root.IsCurrentlyPublished(nowUtc) && root.Products.Count > 0)
             {
-                AddDocumentUnlocked(BuildDoc(root, translations, explodedBundleWarehouses));
+                salesByRoot.TryGetValue(root.Id, out var salesQty);
+                ratingsByRoot.TryGetValue(root.Id, out var ratingSummary);
+                collectionSortsByRoot.TryGetValue(root.Id, out var collSorts);
+                AddDocumentUnlocked(BuildDoc(
+                    root,
+                    translations,
+                    explodedBundleWarehouses,
+                    salesQty,
+                    ratingSummary,
+                    collSorts));
             }
 
             _lastUpdatedUtc = DateTime.UtcNow;
@@ -377,47 +414,68 @@ public partial class LuceneSearchProvider(
         List<ProductRoot> roots;
         Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
         Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
+        Dictionary<Guid, int> salesByRoot;
+        Dictionary<Guid, SearchProductMetricsHelper.RatingSummary> ratingsByRoot;
+        Dictionary<Guid, Dictionary<Guid, int>> collectionSortsByRoot;
+
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (roots, translationsByRoot, explodedBundleWarehouses) = await scope.ExecuteWithContextAsync(async db =>
-            {
-                var foundRoots = await db.RootProducts
-                    .AsNoTracking()
-                    .Where(pr => !pr.NoIndex &&
-                                 pr.Status == ProductStatus.Active &&
-                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
-                    .Include(pr => pr.ProductType)
-                    .Include(pr => pr.Collections)
-                    .Include(pr => pr.ProductRootWarehouses)
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.Filters)
-                            .ThenInclude(f => f.ParentGroup)
-                    .Include(pr => pr.Products)
-                        .ThenInclude(p => p.ProductWarehouses)
-                    .AsSplitQuery()
-                    .ToListAsync(ct);
-
-                var rootIds = foundRoots.Select(r => r.Id).ToList();
-                var allTranslations = rootIds.Count > 0
-                    ? await db.ProductRootTranslations
+            (roots, translationsByRoot, explodedBundleWarehouses, salesByRoot, ratingsByRoot, collectionSortsByRoot) =
+                await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var foundRoots = await db.RootProducts
                         .AsNoTracking()
-                        .Where(t => rootIds.Contains(t.ProductRootId))
-                        .ToListAsync(ct)
-                    : [];
+                        .Where(pr => !pr.NoIndex &&
+                                     pr.Status == ProductStatus.Active &&
+                                     (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                                     (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                        .Include(pr => pr.ProductType)
+                        .Include(pr => pr.Collections)
+                        .Include(pr => pr.ProductRootTags)
+                            .ThenInclude(prt => prt.ProductTag)
+                        .Include(pr => pr.ProductRootWarehouses)
+                        .Include(pr => pr.Products)
+                            .ThenInclude(p => p.Filters)
+                                .ThenInclude(f => f.ParentGroup)
+                        .Include(pr => pr.Products)
+                            .ThenInclude(p => p.ProductWarehouses)
+                        .AsSplitQuery()
+                        .ToListAsync(ct);
 
-                var bundleIds = foundRoots
-                    .SelectMany(r => r.Products)
-                    .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                    .Select(p => p.Id)
-                    .ToList();
+                    var rootIds = foundRoots.Select(r => r.Id).ToList();
+                    var allTranslations = new List<ProductRootTranslation>();
+                    foreach (var chunk in rootIds.Chunk(500))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var rows = await db.ProductRootTranslations
+                            .AsNoTracking()
+                            .Where(t => chunkIds.Contains(t.ProductRootId))
+                            .ToListAsync(ct);
+                        allTranslations.AddRange(rows);
+                    }
 
-                var bundleWarehouses = bundleIds.Count > 0
-                    ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
-                    : new Dictionary<Guid, HashSet<Guid>>();
+                    var bundleIds = foundRoots
+                        .SelectMany(r => r.Products)
+                        .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                        .Select(p => p.Id)
+                        .ToList();
 
-                return (foundRoots, allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()), bundleWarehouses);
-            });
+                    var bundleWarehouses = bundleIds.Count > 0
+                        ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
+                        : new Dictionary<Guid, HashSet<Guid>>();
+
+                    var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAsync(db, rootIds, storeId: null, ct);
+                    var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(db, rootIds, storeId: null, ct);
+                    var collectionSorts = await SearchProductMetricsHelper.LoadAllCollectionSortOrdersByRootAsync(db, rootIds, ct);
+
+                    return (
+                        foundRoots,
+                        allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()),
+                        bundleWarehouses,
+                        sales,
+                        ratings,
+                        collectionSorts);
+                });
             scope.Complete();
         }
 
@@ -426,13 +484,23 @@ public partial class LuceneSearchProvider(
         {
             _documents.Clear();
             _invertedIndex.Clear();
+            _stemIndex.Clear();
             _sortedTerms.Clear();
             foreach (var root in roots)
             {
                 if (root.Products.Count > 0)
                 {
                     translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
-                    AddDocumentUnlocked(BuildDoc(root, rootTranslations, explodedBundleWarehouses));
+                    salesByRoot.TryGetValue(root.Id, out var salesQty);
+                    ratingsByRoot.TryGetValue(root.Id, out var ratingSummary);
+                    collectionSortsByRoot.TryGetValue(root.Id, out var collSorts);
+                    AddDocumentUnlocked(BuildDoc(
+                        root,
+                        rootTranslations,
+                        explodedBundleWarehouses,
+                        salesQty,
+                        ratingSummary,
+                        collSorts));
                 }
             }
 
@@ -499,6 +567,107 @@ public partial class LuceneSearchProvider(
         }
     }
 
+    private HashSet<Guid> SelectCandidatesUnlocked(
+        List<SearchTextAnalyzer.AnalyzedQueryToken> queryTokens,
+        bool includeFuzzyForAll,
+        out Dictionary<string, List<(string MatchedTerm, int EditDistance)>> fuzzyTermsByQueryToken)
+    {
+        fuzzyTermsByQueryToken = new Dictionary<string, List<(string MatchedTerm, int EditDistance)>>(StringComparer.Ordinal);
+        HashSet<Guid>? candidateIds = null;
+
+        foreach (var qToken in queryTokens)
+        {
+            var tokenMatches = new HashSet<Guid>();
+            var hasExactOrStemMatch = false;
+
+            // 1. Exact + sorted prefix range matches
+            if (qToken.Raw.Length > 0 && qToken.Raw[^1] < char.MaxValue)
+            {
+                var upperBound = qToken.Raw[..^1] + (char)(qToken.Raw[^1] + 1);
+                foreach (var term in _sortedTerms.GetViewBetween(qToken.Raw, upperBound))
+                {
+                    if (!term.StartsWith(qToken.Raw, StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+
+                    if (_invertedIndex.TryGetValue(term, out var postings))
+                    {
+                        tokenMatches.UnionWith(postings);
+                        if (string.Equals(term, qToken.Raw, StringComparison.Ordinal))
+                        {
+                            hasExactOrStemMatch = true;
+                        }
+                    }
+                }
+            }
+            else if (_invertedIndex.TryGetValue(qToken.Raw, out var exactPostings))
+            {
+                tokenMatches.UnionWith(exactPostings);
+                hasExactOrStemMatch = true;
+            }
+
+            // 2. Stemmed matches (e.g. "hoodies" -> stem "hoodi" matches "hoodie")
+            if (_stemIndex.TryGetValue(qToken.Stem, out var stemPostings))
+            {
+                tokenMatches.UnionWith(stemPostings);
+                hasExactOrStemMatch = true;
+            }
+
+            // 3. Bounded Damerau-Levenshtein fuzzy typo fallback (triggered whenever exact+stem found nothing, or on global fuzzy retry)
+            if (qToken.MaxFuzzyDistance > 0 && (includeFuzzyForAll || !hasExactOrStemMatch))
+            {
+                var fuzzyList = new List<(string MatchedTerm, int EditDistance)>();
+
+                foreach (var term in _sortedTerms)
+                {
+                    if (SearchTextAnalyzer.TryFuzzyMatch(qToken.Raw, term, out var dist))
+                    {
+                        fuzzyList.Add((term, dist));
+                        if (_invertedIndex.TryGetValue(term, out var fuzzyPostings))
+                        {
+                            tokenMatches.UnionWith(fuzzyPostings);
+                        }
+                    }
+                }
+
+                // Also fuzzy-match against stems (e.g., typo in plural "hoddies" -> stem "hoddi" matches stem "hoodi")
+                if (qToken.Stem.Length >= 5 && !string.Equals(qToken.Stem, qToken.Raw, StringComparison.Ordinal))
+                {
+                    foreach (var (indexedStem, stemDocs) in _stemIndex)
+                    {
+                        if (SearchTextAnalyzer.TryFuzzyMatch(qToken.Stem, indexedStem, out var dist))
+                        {
+                            fuzzyList.Add((indexedStem, dist));
+                            tokenMatches.UnionWith(stemDocs);
+                        }
+                    }
+                }
+
+                if (fuzzyList.Count > 0)
+                {
+                    fuzzyTermsByQueryToken[qToken.Raw] = fuzzyList;
+                }
+            }
+
+            if (candidateIds == null)
+            {
+                candidateIds = tokenMatches;
+            }
+            else
+            {
+                candidateIds.IntersectWith(tokenMatches);
+            }
+
+            if (candidateIds.Count == 0)
+            {
+                break;
+            }
+        }
+
+        return candidateIds ?? [];
+    }
+
     private void AddDocumentUnlocked(IndexedProductDoc doc)
     {
         _documents[doc.ProductRootId] = doc;
@@ -509,6 +678,16 @@ public partial class LuceneSearchProvider(
                 set = [];
                 _invertedIndex[token] = set;
                 _sortedTerms.Add(token);
+            }
+            set.Add(doc.ProductRootId);
+        }
+
+        foreach (var stem in doc.StemWeights.Keys)
+        {
+            if (!_stemIndex.TryGetValue(stem, out var set))
+            {
+                set = [];
+                _stemIndex[stem] = set;
             }
             set.Add(doc.ProductRootId);
         }
@@ -533,28 +712,88 @@ public partial class LuceneSearchProvider(
                 }
             }
         }
+
+        foreach (var stem in oldDoc.StemWeights.Keys)
+        {
+            if (_stemIndex.TryGetValue(stem, out var set))
+            {
+                set.Remove(productRootId);
+                if (set.Count == 0)
+                {
+                    _stemIndex.Remove(stem);
+                }
+            }
+        }
     }
 
-    private double ComputeBm25Score(IndexedProductDoc doc, List<string> queryTokens, int totalDocs)
+    private double ComputeBm25Score(
+        IndexedProductDoc doc,
+        List<SearchTextAnalyzer.AnalyzedQueryToken> queryTokens,
+        Dictionary<string, List<(string MatchedTerm, int EditDistance)>>? fuzzyTermsByQueryToken,
+        int totalDocs)
     {
         double score = 0;
         foreach (var qToken in queryTokens)
         {
             double bestTermScore = 0;
+
+            // 1. Exact and prefix matches on raw indexed terms
             foreach (var (term, weight) in doc.TermWeights)
             {
-                if (!term.StartsWith(qToken, StringComparison.OrdinalIgnoreCase))
+                if (!term.StartsWith(qToken.Raw, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
                 var df = _invertedIndex.TryGetValue(term, out var postings) ? postings.Count : 1;
                 var idf = Math.Log(1.0 + ((totalDocs - df + 0.5) / (df + 0.5)));
-                var exactBoost = string.Equals(term, qToken, StringComparison.OrdinalIgnoreCase) ? 1.5 : 1.0;
+                var exactBoost = string.Equals(term, qToken.Raw, StringComparison.OrdinalIgnoreCase) ? 1.5 : 1.0;
                 var candidate = weight * Math.Max(0.1, idf) * exactBoost;
                 if (candidate > bestTermScore)
                 {
                     bestTermScore = candidate;
+                }
+            }
+
+            // 2. Stemmed match (e.g. "hoodies" matching "hoodie")
+            if (doc.StemWeights.TryGetValue(qToken.Stem, out var stemWeight))
+            {
+                var df = _stemIndex.TryGetValue(qToken.Stem, out var stemPostings) ? stemPostings.Count : 1;
+                var idf = Math.Log(1.0 + ((totalDocs - df + 0.5) / (df + 0.5)));
+                var candidate = stemWeight * Math.Max(0.1, idf) * 1.25;
+                if (candidate > bestTermScore)
+                {
+                    bestTermScore = candidate;
+                }
+            }
+
+            // 3. Fuzzy typo match (ranked strictly below exact/stem/prefix)
+            if (fuzzyTermsByQueryToken != null &&
+                fuzzyTermsByQueryToken.TryGetValue(qToken.Raw, out var fuzzyMatches))
+            {
+                foreach (var (matchedTerm, editDistance) in fuzzyMatches)
+                {
+                    var fuzzyMultiplier = editDistance == 1 ? 0.65 : 0.45;
+                    if (doc.TermWeights.TryGetValue(matchedTerm, out var termWeight))
+                    {
+                        var df = _invertedIndex.TryGetValue(matchedTerm, out var postings) ? postings.Count : 1;
+                        var idf = Math.Log(1.0 + ((totalDocs - df + 0.5) / (df + 0.5)));
+                        var candidate = termWeight * Math.Max(0.1, idf) * fuzzyMultiplier;
+                        if (candidate > bestTermScore)
+                        {
+                            bestTermScore = candidate;
+                        }
+                    }
+                    else if (doc.StemWeights.TryGetValue(matchedTerm, out var fStemWeight))
+                    {
+                        var df = _stemIndex.TryGetValue(matchedTerm, out var postings) ? postings.Count : 1;
+                        var idf = Math.Log(1.0 + ((totalDocs - df + 0.5) / (df + 0.5)));
+                        var candidate = fStemWeight * Math.Max(0.1, idf) * fuzzyMultiplier * 0.9;
+                        if (candidate > bestTermScore)
+                        {
+                            bestTermScore = candidate;
+                        }
+                    }
                 }
             }
 
@@ -567,6 +806,17 @@ public partial class LuceneSearchProvider(
         }
 
         return score;
+    }
+
+    private static int ResolveFeaturedSortOrder(IndexedProductDoc doc, Guid? primaryCollectionId)
+    {
+        if (primaryCollectionId.HasValue &&
+            doc.CollectionSortOrders.TryGetValue(primaryCollectionId.Value, out var explicitOrder))
+        {
+            return explicitOrder;
+        }
+
+        return doc.DefaultFeaturedSortOrder;
     }
 
     private static bool IsDocumentPublished(IndexedProductDoc doc, DateTime nowUtc) =>
@@ -631,11 +881,16 @@ public partial class LuceneSearchProvider(
     private static IndexedProductDoc BuildDoc(
         ProductRoot root,
         List<ProductRootTranslation>? translations,
-        IReadOnlyDictionary<Guid, HashSet<Guid>> explodedBundleWarehouses)
+        IReadOnlyDictionary<Guid, HashSet<Guid>> explodedBundleWarehouses,
+        int salesQuantity,
+        SearchProductMetricsHelper.RatingSummary ratingSummary,
+        Dictionary<Guid, int>? collectionSortOrders)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
         var minPrice = root.Products.Min(p => p.Price);
         var maxPrice = root.Products.Max(p => p.Price);
+        var dateCreated = root.Products.Min(p => p.DateCreated);
+
         SearchBundleAvailabilityHelper.CollectRootAvailability(
             root,
             explodedBundleWarehouses,
@@ -648,18 +903,25 @@ public partial class LuceneSearchProvider(
             allowedWarehouseIds: null);
 
         var weights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        AddFieldTokens(weights, root.RootName, 5.0);
+        var stemWeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        AddFieldTokens(weights, stemWeights, root.RootName, 5.0);
         foreach (var p in root.Products)
         {
-            AddFieldTokens(weights, p.Sku, 6.0);
-            AddFieldTokens(weights, p.Name, 3.0);
+            AddFieldTokens(weights, stemWeights, p.Sku, 6.0);
+            AddFieldTokens(weights, stemWeights, p.Name, 3.0);
         }
-        AddFieldTokens(weights, root.ProductType?.Name, 2.5);
+        AddFieldTokens(weights, stemWeights, root.Vendor, 3.0);
+        foreach (var prt in root.ProductRootTags)
+        {
+            AddFieldTokens(weights, stemWeights, prt.ProductTag?.Name, 3.0);
+        }
+        AddFieldTokens(weights, stemWeights, root.ProductType?.Name, 2.5);
         foreach (var c in root.Collections)
         {
-            AddFieldTokens(weights, c.Name, 2.5);
+            AddFieldTokens(weights, stemWeights, c.Name, 2.5);
         }
-        AddFieldTokens(weights, root.Description, 1.0);
+        AddFieldTokens(weights, stemWeights, root.Description, 1.0);
 
         var localizedFields = new Dictionary<string, LocalizedDocFields>(StringComparer.OrdinalIgnoreCase);
         if (translations is { Count: > 0 })
@@ -672,8 +934,8 @@ public partial class LuceneSearchProvider(
                 }
 
                 localizedFields[tr.Culture.Trim()] = new LocalizedDocFields(tr.RootName, tr.RootUrl);
-                AddFieldTokens(weights, tr.RootName, 5.0);
-                AddFieldTokens(weights, tr.Description, 1.0);
+                AddFieldTokens(weights, stemWeights, tr.RootName, 5.0);
+                AddFieldTokens(weights, stemWeights, tr.Description, 1.0);
             }
         }
 
@@ -682,6 +944,11 @@ public partial class LuceneSearchProvider(
             .DistinctBy(f => f.Id)
             .Select(f => (f.Id, f.Name ?? string.Empty, f.ProductFilterGroupId, f.ParentGroup?.Name ?? "Filter"))
             .ToList();
+
+        var sortMap = collectionSortOrders != null
+            ? new Dictionary<Guid, int>(collectionSortOrders)
+            : new Dictionary<Guid, int>();
+        var defaultFeatured = sortMap.Count > 0 ? sortMap.Values.Min() : int.MaxValue;
 
         return new IndexedProductDoc
         {
@@ -693,6 +960,12 @@ public partial class LuceneSearchProvider(
             ImageUrl = defaultVariant.Images.FirstOrDefault() ?? root.RootImages.FirstOrDefault(),
             MinPrice = minPrice,
             MaxPrice = maxPrice,
+            DateCreatedUtc = dateCreated,
+            SalesQuantity = salesQuantity,
+            AverageRating = ratingSummary.ReviewCount > 0 ? ratingSummary.AverageRating : null,
+            ReviewCount = ratingSummary.ReviewCount,
+            CollectionSortOrders = sortMap,
+            DefaultFeaturedSortOrder = defaultFeatured,
             InStock = inStock,
             IsDigitalProduct = root.IsDigitalProduct,
             HasNoWarehousesUnrestrictedInStock = hasNoWarehousesUnrestrictedInStock,
@@ -707,7 +980,8 @@ public partial class LuceneSearchProvider(
             FilterIds = filterEntries.Select(f => f.Id).ToList(),
             FilterEntries = filterEntries,
             LocalizedFields = localizedFields,
-            TermWeights = weights
+            TermWeights = weights,
+            StemWeights = stemWeights
         };
     }
 
@@ -748,26 +1022,22 @@ public partial class LuceneSearchProvider(
         return !string.IsNullOrWhiteSpace(tr?.Name) ? tr.Name : doc.Name;
     }
 
-    private static void AddFieldTokens(Dictionary<string, double> weights, string? text, double boost)
+    private static void AddFieldTokens(
+        Dictionary<string, double> weights,
+        Dictionary<string, double> stemWeights,
+        string? text,
+        double boost)
     {
-        foreach (var token in Tokenize(text))
+        foreach (var token in SearchTextAnalyzer.Tokenize(text))
         {
             weights[token] = weights.TryGetValue(token, out var existing) ? existing + boost : boost;
-        }
-    }
 
-    private static List<string> Tokenize(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return [];
+            var stem = SearchTextAnalyzer.Stem(token);
+            if (!string.IsNullOrEmpty(stem))
+            {
+                stemWeights[stem] = stemWeights.TryGetValue(stem, out var existingStem) ? existingStem + boost : boost;
+            }
         }
-
-        return TokenRegex()
-            .Matches(text.ToLowerInvariant())
-            .Select(m => m.Value)
-            .Where(t => t.Length > 0)
-            .ToList();
     }
 
     private static List<SearchFacetGroup> BuildFacets(List<(IndexedProductDoc Doc, double Score)> matched)
@@ -862,9 +1132,6 @@ public partial class LuceneSearchProvider(
         GC.SuppressFinalize(this);
     }
 
-    [GeneratedRegex(@"[\p{L}\p{N}]+", RegexOptions.Compiled)]
-    private static partial Regex TokenRegex();
-
     private sealed record LocalizedDocFields(string? Name, string? RootUrl);
 
     private sealed class IndexedProductDoc
@@ -877,6 +1144,12 @@ public partial class LuceneSearchProvider(
         public string? ImageUrl { get; init; }
         public decimal MinPrice { get; init; }
         public decimal MaxPrice { get; init; }
+        public DateTime DateCreatedUtc { get; init; }
+        public int SalesQuantity { get; init; }
+        public double? AverageRating { get; init; }
+        public int ReviewCount { get; init; }
+        public Dictionary<Guid, int> CollectionSortOrders { get; init; } = [];
+        public int DefaultFeaturedSortOrder { get; init; } = int.MaxValue;
         public bool InStock { get; init; }
         public bool IsDigitalProduct { get; init; }
         public bool HasNoWarehousesUnrestrictedInStock { get; init; }
@@ -892,5 +1165,6 @@ public partial class LuceneSearchProvider(
         public List<(Guid Id, string Name, Guid GroupId, string GroupName)> FilterEntries { get; init; } = [];
         public Dictionary<string, LocalizedDocFields> LocalizedFields { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, double> TermWeights { get; init; } = [];
+        public Dictionary<string, double> StemWeights { get; init; } = [];
     }
 }

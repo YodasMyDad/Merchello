@@ -1,7 +1,10 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Inventory;
+using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Notifications.Reviews;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -12,8 +15,9 @@ using Umbraco.Cms.Persistence.EFCore.Scoping;
 namespace Merchello.Core.Search.Handlers;
 
 /// <summary>
-/// Keeps the active <see cref="Providers.Interfaces.ISearchProvider"/> synchronized on product create/save/delete
-/// and inventory mutation notifications (including parent <see cref="BundleFulfilmentMode.ExplodeComponents"/> bundles).
+/// Keeps the active <see cref="Providers.Interfaces.ISearchProvider"/> synchronized on product create/save/delete,
+/// inventory mutation notifications (including parent <see cref="BundleFulfilmentMode.ExplodeComponents"/> bundles),
+/// approved reviews (rating sort), and completed order status transitions (bestselling sort).
 /// Catches and logs failures without ever rethrowing.
 /// </summary>
 [NotificationHandlerPriority(2150)]
@@ -27,7 +31,9 @@ public class SearchIndexNotificationHandler(
     INotificationAsyncHandler<StockReservedNotification>,
     INotificationAsyncHandler<StockAllocatedNotification>,
     INotificationAsyncHandler<StockReleasedNotification>,
-    INotificationAsyncHandler<StockAdjustedNotification>
+    INotificationAsyncHandler<StockAdjustedNotification>,
+    INotificationAsyncHandler<ReviewApprovedNotification>,
+    INotificationAsyncHandler<OrderStatusChangedNotification>
 {
     private const int MaxAncestorBundleDepth = 16;
 
@@ -78,6 +84,77 @@ public class SearchIndexNotificationHandler(
 
     public Task HandleAsync(StockAdjustedNotification notification, CancellationToken cancellationToken) =>
         ReindexForStockChangeAsync(notification.ProductId, cancellationToken);
+
+    public async Task HandleAsync(ReviewApprovedNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.Review.ProductRootId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            await productSearchService.IndexProductAsync(notification.Review.ProductRootId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to re-index ProductRoot {ProductRootId} after review approval", notification.Review.ProductRootId);
+        }
+    }
+
+    public async Task HandleAsync(OrderStatusChangedNotification notification, CancellationToken cancellationToken)
+    {
+        if (notification.NewStatus != OrderStatus.Completed && notification.OldStatus != OrderStatus.Completed)
+        {
+            return;
+        }
+
+        if (notification.Order.Id == Guid.Empty || efCoreScopeProvider == null)
+        {
+            return;
+        }
+
+        try
+        {
+            List<Guid> rootIds;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                rootIds = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var productIds = await db.LineItems
+                        .AsNoTracking()
+                        .Where(li => li.OrderId == notification.Order.Id &&
+                                     li.LineItemType == LineItemType.Product &&
+                                     li.ProductId != null)
+                        .Select(li => li.ProductId!.Value)
+                        .Distinct()
+                        .ToListAsync(cancellationToken);
+
+                    if (productIds.Count == 0)
+                    {
+                        return [];
+                    }
+
+                    return await db.Products
+                        .AsNoTracking()
+                        .Where(p => productIds.Contains(p.Id))
+                        .Select(p => p.ProductRootId)
+                        .Distinct()
+                        .ToListAsync(cancellationToken);
+                });
+                scope.Complete();
+            }
+
+            foreach (var rootId in rootIds)
+            {
+                await productSearchService.IndexProductAsync(rootId, cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to re-index products for Order {OrderId} after status change", notification.Order.Id);
+        }
+    }
 
     private async Task ReindexForStockChangeAsync(Guid productId, CancellationToken cancellationToken)
     {

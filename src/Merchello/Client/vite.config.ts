@@ -42,6 +42,7 @@ export default defineConfig({
       "@providers": resolve(__dirname, "src/providers"),
       "@returns": resolve(__dirname, "src/returns"),
       "@reviews": resolve(__dirname, "src/reviews"),
+      "@search": resolve(__dirname, "src/search"),
       "@seed-data": resolve(__dirname, "src/seed-data"),
       "@section": resolve(__dirname, "src/section"),
       "@settings": resolve(__dirname, "src/settings"),

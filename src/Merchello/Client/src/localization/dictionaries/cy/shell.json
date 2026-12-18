@@ -59,7 +59,12 @@
     "estimatedAbbrev": "amc.",
     "calculatedAtCheckout": "Cyfrifir wrth y ddesg dalu",
     "addSelected": "Ychwanegu'r Dewis",
-    "addSelectedCount": "Ychwanegu'r Dewis (%0%)"
+    "addSelectedCount": "Ychwanegu'r Dewis (%0%)",
+    "searchEntityProduct": "Cynnyrch",
+    "searchEntityOrder": "Archeb",
+    "searchEntityCustomer": "Cwsmer",
+    "searchEntityDiscount": "Gostyngiad",
+    "searchEntityDraftOrder": "Archeb Drafft"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Methodd â llwytho trosolwg y siop.",

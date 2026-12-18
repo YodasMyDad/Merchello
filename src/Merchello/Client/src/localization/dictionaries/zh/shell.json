@@ -59,7 +59,12 @@
     "estimatedAbbrev": "预估",
     "calculatedAtCheckout": "结账时计算",
     "addSelected": "添加所选",
-    "addSelectedCount": "添加所选 (%0%)"
+    "addSelectedCount": "添加所选 (%0%)",
+    "searchEntityProduct": "商品",
+    "searchEntityOrder": "订单",
+    "searchEntityCustomer": "客户",
+    "searchEntityDiscount": "折扣",
+    "searchEntityDraftOrder": "草稿订单"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "加载商店概览失败。",

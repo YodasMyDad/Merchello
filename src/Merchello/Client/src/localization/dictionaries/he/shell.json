@@ -59,7 +59,12 @@
     "estimatedAbbrev": "משוער",
     "calculatedAtCheckout": "יחושב בקופה",
     "addSelected": "הוספת הנבחרים",
-    "addSelectedCount": "הוספת הנבחרים (%0%)"
+    "addSelectedCount": "הוספת הנבחרים (%0%)",
+    "searchEntityProduct": "מוצר",
+    "searchEntityOrder": "הזמנה",
+    "searchEntityCustomer": "לקוח",
+    "searchEntityDiscount": "הנחה",
+    "searchEntityDraftOrder": "טיוטת הזמנה"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "טעינת סקירת החנות נכשלה.",

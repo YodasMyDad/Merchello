@@ -59,7 +59,12 @@
     "estimatedAbbrev": "odhad.",
     "calculatedAtCheckout": "Vypočítá se v pokladně",
     "addSelected": "Přidat vybrané",
-    "addSelectedCount": "Přidat vybrané (%0%)"
+    "addSelectedCount": "Přidat vybrané (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Objednávka",
+    "searchEntityCustomer": "Zákazník",
+    "searchEntityDiscount": "Sleva",
+    "searchEntityDraftOrder": "Koncept objednávky"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nepodařilo se načíst přehled obchodu.",

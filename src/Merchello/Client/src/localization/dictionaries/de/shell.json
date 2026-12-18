@@ -59,7 +59,12 @@
     "estimatedAbbrev": "ca.",
     "calculatedAtCheckout": "Wird an der Kasse berechnet",
     "addSelected": "Ausgewählte hinzufügen",
-    "addSelectedCount": "Ausgewählte hinzufügen (%0%)"
+    "addSelectedCount": "Ausgewählte hinzufügen (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Bestellung",
+    "searchEntityCustomer": "Kunde",
+    "searchEntityDiscount": "Rabatt",
+    "searchEntityDraftOrder": "Bestellentwurf"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Shop-Übersicht konnte nicht geladen werden.",

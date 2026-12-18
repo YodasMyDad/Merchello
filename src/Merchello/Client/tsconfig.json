@@ -60,6 +60,7 @@
       "@providers/*": [ "src/providers/*" ],
       "@returns/*": [ "src/returns/*" ],
       "@reviews/*": [ "src/reviews/*" ],
+      "@search/*": [ "src/search/*" ],
       "@seed-data/*": [ "src/seed-data/*" ],
       "@section/*": [ "src/section/*" ],
       "@settings/*": [ "src/settings/*" ],

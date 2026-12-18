@@ -59,7 +59,12 @@
     "estimatedAbbrev": "預估",
     "calculatedAtCheckout": "於結帳時計算",
     "addSelected": "加入已選項目",
-    "addSelectedCount": "加入已選項目 (%0%)"
+    "addSelectedCount": "加入已選項目 (%0%)",
+    "searchEntityProduct": "商品",
+    "searchEntityOrder": "訂單",
+    "searchEntityCustomer": "客戶",
+    "searchEntityDiscount": "折扣",
+    "searchEntityDraftOrder": "草稿訂單"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "無法載入商店總覽。",

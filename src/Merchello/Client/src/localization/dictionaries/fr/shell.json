@@ -59,7 +59,12 @@
     "estimatedAbbrev": "est.",
     "calculatedAtCheckout": "Calculé lors du paiement",
     "addSelected": "Ajouter la sélection",
-    "addSelectedCount": "Ajouter la sélection (%0%)"
+    "addSelectedCount": "Ajouter la sélection (%0%)",
+    "searchEntityProduct": "Produit",
+    "searchEntityOrder": "Commande",
+    "searchEntityCustomer": "Client",
+    "searchEntityDiscount": "Remise",
+    "searchEntityDraftOrder": "Brouillon de commande"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Échec du chargement de la vue d'ensemble de la boutique.",

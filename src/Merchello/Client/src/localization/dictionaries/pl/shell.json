@@ -59,7 +59,12 @@
     "estimatedAbbrev": "szac.",
     "calculatedAtCheckout": "Obliczane w kasie",
     "addSelected": "Dodaj wybrane",
-    "addSelectedCount": "Dodaj wybrane (%0%)"
+    "addSelectedCount": "Dodaj wybrane (%0%)",
+    "searchEntityProduct": "Produkt",
+    "searchEntityOrder": "Zamówienie",
+    "searchEntityCustomer": "Klient",
+    "searchEntityDiscount": "Rabat",
+    "searchEntityDraftOrder": "Szkic zamówienia"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Nie udało się załadować przeglądu sklepu.",

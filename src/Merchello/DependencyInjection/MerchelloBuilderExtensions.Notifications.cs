@@ -178,6 +178,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<StockAllocatedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockReleasedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewApprovedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Search.Handlers.SearchIndexNotificationHandler>();
 
         // =====================================================
         // Gift Card Purchase & Draft Order Checkout Completion Handlers

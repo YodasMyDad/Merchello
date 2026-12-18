@@ -17,4 +17,6 @@ public class SearchHit
     public double Score { get; set; }
     public string? ProductTypeName { get; set; }
     public List<string> CollectionNames { get; set; } = [];
+    public double? AverageRating { get; set; }
+    public int ReviewCount { get; set; }
 }

@@ -59,7 +59,12 @@
     "estimatedAbbrev": "ориент.",
     "calculatedAtCheckout": "Рассчитывается при оформлении заказа",
     "addSelected": "Добавить выбранные",
-    "addSelectedCount": "Добавить выбранные (%0%)"
+    "addSelectedCount": "Добавить выбранные (%0%)",
+    "searchEntityProduct": "Товар",
+    "searchEntityOrder": "Заказ",
+    "searchEntityCustomer": "Клиент",
+    "searchEntityDiscount": "Скидка",
+    "searchEntityDraftOrder": "Черновик заказа"
   },
   "merchelloDashboard": {
     "failedToLoadOverview": "Не удалось загрузить обзор магазина.",
