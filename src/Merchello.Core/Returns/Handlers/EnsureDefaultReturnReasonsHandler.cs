@@ -60,7 +60,7 @@ public class EnsureDefaultReturnReasonsHandler(
                         }
                     }
 
-                    logger.LogDebug("Default return reasons verified across {StoreCount} store(s).", stores.Count);
+                    logger.LogInformation("Default return reasons verified across {StoreCount} store(s).", stores.Count);
                     return;
                 }
             }
@@ -70,7 +70,7 @@ public class EnsureDefaultReturnReasonsHandler(
                 logger,
                 "EnsureDefaultReturnReasons",
                 cancellationToken);
-            logger.LogDebug("Default return reasons verified.");
+            logger.LogInformation("Default return reasons verified.");
         }
         catch (Exception ex)
         {
