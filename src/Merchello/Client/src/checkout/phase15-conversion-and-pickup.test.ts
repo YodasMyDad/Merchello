@@ -368,6 +368,23 @@ describe("Phase 15: Unified Promo Input & Click-and-Collect Checkout UI", () => 
     expect(pickupRadios[1].value).toBe("wh-brooklyn");
     expect(pickupRadios[1].disabled).toBe(true);
 
+    // Delivery-method and pickup rows are built from the same choice primitives as shipping and payment rows,
+    // and every select carries the one checkout chevron, so no list or dropdown drifts from the design system.
+    const choiceRows = Array.from(el.querySelectorAll<HTMLElement>(".checkout-choice-group .checkout-choice"));
+    expect(choiceRows.length).toBeGreaterThanOrEqual(4);
+    for (const row of choiceRows) {
+      expect(row.querySelector(".checkout-choice-title")).not.toBeNull();
+    }
+    const pickupRows = Array.from(el.querySelectorAll<HTMLElement>("[data-pickup-location]"));
+    expect(pickupRows[0].querySelector(".checkout-choice-price")?.textContent?.trim()).toBe("FREE");
+    expect(pickupRows[1].classList.contains("checkout-choice--disabled")).toBe(true);
+    const selects = Array.from(el.querySelectorAll("select"));
+    expect(selects.length).toBeGreaterThan(0);
+    for (const select of selects) {
+      const siblings = Array.from(select.parentElement?.children ?? []);
+      expect(siblings.some((sibling) => sibling.classList.contains("checkout-field-chevron"))).toBe(true);
+    }
+
     // Shipping address form, express checkout wallets, and delivery instructions are hidden in pickup mode
     expect(el.querySelector('merchello-address-form[addressType="shipping"]')).toBeNull();
     expect(el.querySelector("merchello-express-checkout")).toBeNull();

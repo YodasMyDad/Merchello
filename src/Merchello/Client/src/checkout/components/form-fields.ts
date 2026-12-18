@@ -119,6 +119,16 @@ export function renderTextField(o: CheckoutTextFieldOptions): TemplateResult {
   `;
 }
 
+/**
+ * The one dropdown chevron in checkout. Every select renders it (floating-label selects through
+ * renderSelectField, static-label selects inside a .checkout-select wrapper) so none shows the browser's native arrow.
+ */
+export const selectChevronIcon: TemplateResult = html`
+  <svg class="checkout-field-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+  </svg>
+`;
+
 export function renderSelectField(o: CheckoutSelectFieldOptions): TemplateResult {
   return html`
     <div>
@@ -141,9 +151,7 @@ export function renderSelectField(o: CheckoutSelectFieldOptions): TemplateResult
           ${o.options}
         </select>
         <label for=${o.id} class="checkout-field-label">${labelText(o)}</label>
-        <svg class="checkout-field-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-        </svg>
+        ${selectChevronIcon}
       </div>
       ${renderFieldError(`${o.id}-error`, o.error)}
       ${o.hint && !o.error ? html`<p id="${o.id}-hint" class="checkout-field-hint">${o.hint}</p>` : nothing}

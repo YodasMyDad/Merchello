@@ -4,7 +4,7 @@ import { CheckoutEngine } from "../engine/checkout-engine.js";
 import type { CheckoutInitialPayload, CheckoutShippingOptionDto, UpsellSuggestionDto, WarehousePickupHoursEntryDto } from "../types/checkout.types.js";
 import { findMatchingSavedAddressId } from "../utils/saved-addresses.js";
 import { buildUpsellElementStyle, isValidRedirectUrl } from "../utils/security.js";
-import { noticeIcons, renderSelectField } from "./form-fields.js";
+import { noticeIcons, renderSelectField, selectChevronIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 import "./merchello-address-form.js";
 import "./merchello-contact-section.js";
@@ -333,9 +333,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                       ?disabled=${s.isUpdatingFulfillmentMode}
                                       @change=${() => void this.engine!.setFulfillmentMode("ship")}
                                     />
-                                    <span class="flex-1 flex items-center justify-between gap-2 text-[0.9375rem] font-medium text-gray-900">
-                                      <span>${this.engine.t("checkout.shipToAddress", "Ship")}</span>
-                                      <svg class="w-5 h-5 text-gray-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <span class="checkout-choice-title flex-1 min-w-0">${this.engine.t("checkout.shipToAddress", "Ship")}</span>
+                                    <span class="checkout-choice-icon">
+                                      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 16.5v-9A1.5 1.5 0 014.5 6h9A1.5 1.5 0 0115 7.5V16.5m0 0h4.5a1.5 1.5 0 001.5-1.5v-3.172a1.5 1.5 0 00-.44-1.06l-2.328-2.329A1.5 1.5 0 0017.172 8H15m0 8.5a2 2 0 11-4 0m4 0H9m0 0a2 2 0 11-4 0m4 0H5"></path>
                                       </svg>
                                     </span>
@@ -350,9 +350,9 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                       ?disabled=${s.isUpdatingFulfillmentMode}
                                       @change=${() => void this.engine!.setFulfillmentMode("pickup")}
                                     />
-                                    <span class="flex-1 flex items-center justify-between gap-2 text-[0.9375rem] font-medium text-gray-900">
-                                      <span>${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
-                                      <svg class="w-5 h-5 text-gray-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                    <span class="checkout-choice-title flex-1 min-w-0">${this.engine.t("checkout.pickUpInStore", "Pick up in store")}</span>
+                                    <span class="checkout-choice-icon">
+                                      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 9.75L4.5 4.5h15L21 9.75M3 9.75v9.75A1.5 1.5 0 004.5 21h15a1.5 1.5 0 001.5-1.5V9.75M3 9.75h18M9 21v-6a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 15v6"></path>
                                       </svg>
                                     </span>
@@ -479,47 +479,46 @@ export class MerchelloCheckoutElement extends LightDomElement {
 
             return html`
               <label
-                class="checkout-choice items-start ${isSelected ? "checkout-choice--selected" : ""} ${!isAvailable ? "opacity-60 cursor-not-allowed" : ""}"
+                class="checkout-choice ${isSelected ? "checkout-choice--selected" : ""} ${!isAvailable ? "checkout-choice--disabled" : ""}"
                 data-pickup-location=${warehouseId}
               >
                 <input
                   type="radio"
                   name="checkout-pickup-location"
                   value=${warehouseId}
-                  class="mt-1"
                   .checked=${isSelected}
                   ?disabled=${!isAvailable || s.isUpdatingFulfillmentMode}
                   @change=${() => void this.engine!.selectPickupLocation(warehouseId)}
                 />
-                <div class="flex-1 min-w-0 space-y-1">
-                  <div class="flex items-baseline justify-between gap-3">
-                    <span class="text-[0.9375rem] font-medium text-gray-900">${loc.name}</span>
-                    <span class="text-[0.875rem] font-semibold flex-shrink-0 ${isAvailable ? "text-emerald-700" : "text-gray-500"}">
-                      ${isAvailable
-                        ? this.engine!.t("checkout.pickupFree", "Free")
-                        : this.engine!.t("checkout.pickupUnavailable", "Out of stock")}
-                    </span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span class="checkout-choice-title">${loc.name}</span>
                   </div>
                   ${loc.pickupAddressSummary
-                    ? html`<p class="text-[0.8125rem] text-gray-600">${loc.pickupAddressSummary}</p>`
+                    ? html`<p class="checkout-choice-description">${loc.pickupAddressSummary}</p>`
                     : nothing}
                   ${isAvailable && loc.expectedReadyTimeLabel
-                    ? html`<p class="text-[0.8125rem] font-medium text-gray-700">${loc.expectedReadyTimeLabel}</p>`
+                    ? html`<p class="checkout-choice-description font-medium !text-gray-700">${loc.expectedReadyTimeLabel}</p>`
                     : nothing}
                   ${!isAvailable && loc.unavailableReason
-                    ? html`<p class="text-[0.8125rem] text-red-700">${loc.unavailableReason}</p>`
+                    ? html`<p class="checkout-choice-description !text-error">${loc.unavailableReason}</p>`
                     : nothing}
                   ${isSelected && loc.pickupInstructions
-                    ? html`<p class="text-[0.8125rem] text-gray-600 pt-1">${loc.pickupInstructions}</p>`
+                    ? html`<p class="checkout-choice-description !mt-2">${loc.pickupInstructions}</p>`
                     : nothing}
                   ${isSelected && openHours.length > 0
                     ? html`
-                        <div class="text-[0.75rem] text-gray-500 pt-1 space-y-0.5">
+                        <div class="checkout-choice-description !mt-2 space-y-0.5">
                           ${openHours.map((line) => html`<div>${line}</div>`)}
                         </div>
                       `
                     : nothing}
                 </div>
+                <span class="checkout-choice-price ${isAvailable ? "checkout-text-success" : ""}">
+                  ${isAvailable
+                    ? this.engine!.t("checkout.free", "FREE")
+                    : this.engine!.t("checkout.pickupUnavailable", "Out of stock")}
+                </span>
               </label>
             `;
           })}
@@ -627,9 +626,10 @@ export class MerchelloCheckoutElement extends LightDomElement {
                               </div>
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
+                                    <div class="checkout-select mt-2.5">
                                     <select
                                       aria-label=${this.engine!.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                      class="checkout-input-compact mt-2.5"
+                                      class="checkout-input-compact"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
                                       @change=${(e: Event) =>
@@ -647,6 +647,8 @@ export class MerchelloCheckoutElement extends LightDomElement {
                                         `,
                                       )}
                                     </select>
+                                    ${selectChevronIcon}
+                                    </div>
                                   `
                                 : nothing}
                             </div>

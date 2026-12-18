@@ -9,8 +9,10 @@
  *   Sections ........ .checkout-section / .checkout-section-header / .checkout-section-title
  *   Fields .......... .checkout-field (+ -input / -label / -error / -hint)  floating labels
  *                     .checkout-input-compact / .checkout-label-compact       static labels (SDK + inline forms)
+ *                     .checkout-select                                        wrapper for a static-label select (chevron)
  *                     .checkout-hosted-field                                  PCI iframe hosts
  *   Choices ......... .checkout-choice-group / .checkout-choice / .checkout-choice-panel
+ *                     (every radio list: delivery method, pickup locations, shipping methods, payment methods)
  *   Checks .......... .checkout-check
  *   Notices ......... .checkout-notice + --info | --success | --warning | --error | --neutral
  *   Buttons ......... .checkout-button-primary / -secondary / -cta / -apply, .checkout-link
@@ -381,6 +383,28 @@ merchello-express-checkout {
     cursor: not-allowed;
   }
 
+  /* Static-label select wrapper: the same chevron as floating-label selects, never the browser's native arrow.
+   * Markup: <div class="checkout-select"><select class="checkout-input-compact">…</select>{selectChevronIcon}</div> */
+  .checkout-select {
+    @apply relative;
+  }
+
+  .checkout-select > select {
+    padding-inline-end: 2.5rem;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .checkout-select > select:disabled {
+    cursor: not-allowed;
+  }
+
+  .checkout-select > .checkout-field-chevron {
+    top: calc(50% - 0.5rem);
+  }
+
   .checkout-label-compact {
     @apply block text-[0.8125rem] font-medium mb-1.5;
     color: var(--checkout-gray-700);
@@ -535,11 +559,16 @@ merchello-express-checkout {
     margin-top: -1px;
   }
 
+  /* Outer corners come from the group's own first / last child, so no list can render square by
+   * forgetting a modifier. A group that reorders its children with CSS order (payment: the SDK panel
+   * sits under the selected row) opts out of the last-child rule and marks its visual last row itself. */
+  .checkout-choice-group > :first-child,
   .checkout-choice--first {
     border-start-start-radius: var(--checkout-radius-lg);
     border-start-end-radius: var(--checkout-radius-lg);
   }
 
+  .checkout-choice-group:not(.checkout-choice-group--ordered) > :last-child,
   .checkout-choice--last {
     border-end-start-radius: var(--checkout-radius-lg);
     border-end-end-radius: var(--checkout-radius-lg);

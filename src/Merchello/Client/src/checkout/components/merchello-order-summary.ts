@@ -5,6 +5,7 @@ import type { CheckoutLineItemDto, UpsellSuggestionDto } from "../types/checkout
 import { formatCurrency, formatCustomPropertyValue, getEffectiveDiscount } from "../utils/formatting.js";
 import { buildUpsellElementStyle } from "../utils/security.js";
 import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
+import { selectChevronIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 function isProductOrCustomLine(item: CheckoutLineItemDto): boolean {
@@ -696,9 +697,10 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               </div>
                               ${product.hasVariants && product.variants && product.variants.length > 0
                                 ? html`
+                                    <div class="checkout-select mt-2">
                                     <select
                                       aria-label=${this.engine.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                      class="checkout-input-compact mt-2"
+                                      class="checkout-input-compact"
                                       style=${selectStyle || nothing}
                                       .value=${selectedVariant}
                                       @change=${(e: Event) =>
@@ -716,6 +718,8 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                                         `,
                                       )}
                                     </select>
+                                    ${selectChevronIcon}
+                                    </div>
                                   `
                                 : nothing}
                             </div>

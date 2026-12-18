@@ -7,7 +7,7 @@ import type { PaymentMethodDto, StorefrontSavedMethodDto, UpsellSuggestionDto } 
 import { formatCurrency, parseOrderTermsTokens } from "../utils/formatting.js";
 import { buildUpsellElementStyle, sanitizeIconHtml } from "../utils/security.js";
 import { formatCheckoutRecurringCadence } from "../utils/subscription-cadence.js";
-import { noticeIcons, renderFieldError, spinnerIcon } from "./form-fields.js";
+import { noticeIcons, renderFieldError, selectChevronIcon, spinnerIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
 @customElement("merchello-payment-section")
@@ -201,7 +201,7 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
             : rowCount > 0
               ? html`
                   <div
-                    class="checkout-choice-group"
+                    class="checkout-choice-group checkout-choice-group--ordered"
                     role=${isSingleChoice ? "group" : "radiogroup"}
                     aria-label=${this.engine.t("checkout.paymentMethods", "Payment methods")}
                   >
@@ -685,9 +685,10 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                         </div>
                         ${product.hasVariants && product.variants && product.variants.length > 0
                           ? html`
+                              <div class="checkout-select mt-2">
                               <select
                                 aria-label=${this.engine.t("checkout.selectOptionFor", "Select option for {0}", product.name)}
-                                class="checkout-input-compact mt-2"
+                                class="checkout-input-compact"
                                 style=${selectStyle || nothing}
                                 ?disabled=${isChecked || isBusy}
                                 .value=${selectedVariant}
@@ -706,6 +707,8 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                                   `,
                                 )}
                               </select>
+                              ${selectChevronIcon}
+                              </div>
                             `
                           : nothing}
                       </div>
