@@ -29,4 +29,19 @@ public class CriteriaFieldMetadata
     /// Operators supported by this field.
     /// </summary>
     public List<SegmentCriteriaOperator> SupportedOperators { get; set; } = [];
+
+    /// <summary>
+    /// Optional UI input hint ("country", "tag", "boolean", "product", "collection", "culture", "currency", "channel", "sku").
+    /// </summary>
+    public string? InputHint { get; set; }
+
+    /// <summary>
+    /// Optional logical grouping category ("Orders", "Customer", "Purchases", "Engagement").
+    /// </summary>
+    public string? Category { get; set; }
+
+    /// <summary>
+    /// True for legacy fields preserved for backward compatibility (e.g., free-text Country superseded by CountryCode).
+    /// </summary>
+    public bool IsDeprecated { get; set; }
 }

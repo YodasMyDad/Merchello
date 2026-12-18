@@ -12,4 +12,7 @@ public class CriteriaFieldMetadataDto
     public string Description { get; set; } = string.Empty;
     public CriteriaValueType ValueType { get; set; }
     public List<string> SupportedOperators { get; set; } = [];
+    public string? InputHint { get; set; }
+    public string? Category { get; set; }
+    public bool IsDeprecated { get; set; }
 }

@@ -118,4 +118,16 @@ public interface ICustomerSegmentService
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Dictionary mapping segment ID to member count.</returns>
     Task<Dictionary<Guid, int>> GetMemberCountsAsync(List<Guid> segmentIds, CancellationToken ct = default);
+
+    /// <summary>
+    /// Computes live segment statistics for an unsaved criteria set (pre-save preview).
+    /// </summary>
+    Task<SegmentStatisticsDto> GetStatisticsForCriteriaAsync(SegmentCriteriaSet criteriaSet, CancellationToken ct = default) =>
+        Task.FromResult(new SegmentStatisticsDto());
+
+    /// <summary>
+    /// Gets all customer IDs belonging to a segment (manual or automated), excluding anonymized customers.
+    /// </summary>
+    Task<List<Guid>> GetAllMatchingCustomerIdsAsync(Guid segmentId, CancellationToken ct = default) =>
+        Task.FromResult<List<Guid>>([]);
 }

@@ -291,6 +291,44 @@ describe("MerchelloOrder, Customer, Discount, Email, and Upsell AI adapters", ()
     expect(customerAdapter.canHandle(customerCtx)).toBe(true);
     expect((await customerAdapter.serializeForLlm(customerCtx)).name).toBe("VIP Buyers");
 
+    const customerDetailCtx = {
+      getEntityType: () => MERCHELLO_CUSTOMERS_ENTITY_TYPE,
+      getUnique: () => "cust-42",
+      getIsNew: () => false,
+      getName: () => "Ada Lovelace",
+      hasActiveCustomer: () => true,
+      hasActiveSegment: () => false,
+      getCustomerData: () => ({
+        id: "cust-42",
+        email: "ada@example.com",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        orderCount: 4,
+        totalSpend: 520,
+        averageOrderValue: 130,
+        currencyCode: "GBP",
+        tags: ["VIP"],
+        isFlagged: false,
+        acceptsMarketing: true,
+        taxExempt: false,
+        hasAccountTerms: true,
+        paymentTermsDays: 30,
+        totalStoreCreditBalance: 25,
+        totalGiftCardBalance: 50,
+        segments: [{ id: "seg-1", name: "VIP Buyers", segmentType: "Automated" }],
+        addresses: [],
+        savedPaymentMethods: [],
+        subscriptions: [],
+        abandonedCheckouts: [],
+      }),
+    };
+    expect(customerAdapter.canHandle(customerDetailCtx)).toBe(true);
+    const serializedCustomer = await customerAdapter.serializeForLlm(customerDetailCtx);
+    expect(serializedCustomer.unique).toBe("cust-42");
+    expect(serializedCustomer.name).toBe("Ada Lovelace");
+    expect((serializedCustomer.data as Record<string, unknown>).totalSpend).toBe(520);
+    expect((serializedCustomer.data as Record<string, unknown>).tags).toEqual(["VIP"]);
+
     const discountAdapter = new MerchelloDiscountAiEntityAdapter();
     const discountApply = vi.fn().mockResolvedValue({ success: true });
     const discountSave = vi.fn().mockResolvedValue(undefined);

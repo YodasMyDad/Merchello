@@ -867,7 +867,7 @@ public class CustomerSegmentService(
         }
 
         var availableFields = criteriaEvaluator.GetAvailableFields();
-        var fieldNames = availableFields.Select(f => f.Field.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var fieldLookup = availableFields.ToDictionary(f => f.Field.ToString(), StringComparer.OrdinalIgnoreCase);
 
         foreach (var criterion in criteria)
         {
@@ -879,7 +879,7 @@ public class CustomerSegmentService(
                 continue;
             }
 
-            if (!fieldNames.Contains(criterion.Field))
+            if (!fieldLookup.TryGetValue(criterion.Field, out var fieldMeta))
             {
                 result.IsValid = false;
                 result.Errors.Add($"Unknown field: {criterion.Field}");
@@ -901,14 +901,34 @@ public class CustomerSegmentService(
             var requiresValue = criterion.Operator != SegmentCriteriaOperator.IsEmpty &&
                                criterion.Operator != SegmentCriteriaOperator.IsNotEmpty;
 
-            if (requiresValue && criterion.Value == null)
+            var unwrappedValue = criterion.Value.UnwrapJsonElement();
+            if (requiresValue && (unwrappedValue == null || string.IsNullOrWhiteSpace(unwrappedValue.ToString())))
             {
                 result.IsValid = false;
                 result.Errors.Add($"Value is required for operator '{criterion.Operator}'.");
+                continue;
+            }
+
+            if (requiresValue)
+            {
+                if (fieldMeta.ValueType == CriteriaValueType.Boolean &&
+                    !SegmentCriteriaEvaluator.TryConvertToBool(unwrappedValue, out _))
+                {
+                    result.IsValid = false;
+                    result.Errors.Add($"Field '{criterion.Field}' requires a boolean value (true or false).");
+                }
+                else if (field is SegmentCriteriaField.PurchasedProduct or SegmentCriteriaField.PurchasedCollection &&
+                         !SegmentCriteriaEvaluator.TryConvertToGuid(unwrappedValue, out _))
+                {
+                    result.IsValid = false;
+                    result.Errors.Add($"Field '{criterion.Field}' requires a valid selection.");
+                }
             }
 
             // Validate second value for Between
-            if (criterion.Operator == SegmentCriteriaOperator.Between && criterion.Value2 == null)
+            var unwrappedValue2 = criterion.Value2.UnwrapJsonElement();
+            if (criterion.Operator == SegmentCriteriaOperator.Between &&
+                (unwrappedValue2 == null || string.IsNullOrWhiteSpace(unwrappedValue2.ToString())))
             {
                 result.IsValid = false;
                 result.Errors.Add("Second value is required for 'Between' operator.");
@@ -1028,13 +1048,53 @@ public class CustomerSegmentService(
     }
 
     /// <inheritdoc />
+    public async Task<List<Guid>> GetAllMatchingCustomerIdsAsync(Guid segmentId, CancellationToken ct = default)
+    {
+        var segment = await GetByIdAsync(segmentId, ct);
+        if (segment == null)
+            return [];
+
+        if (segment.SegmentType == CustomerSegmentType.Manual)
+        {
+            using var scope = efCoreScopeProvider.CreateScope();
+            var ids = await scope.ExecuteWithContextAsync(async db =>
+                await (
+                    from m in db.CustomerSegmentMembers.AsNoTracking()
+                    join c in db.Customers.AsNoTracking() on m.CustomerId equals c.Id
+                    where m.SegmentId == segmentId && !c.IsAnonymized
+                    orderby m.DateAdded descending
+                    select m.CustomerId)
+                    .ToListAsync(ct));
+            scope.Complete();
+            return ids;
+        }
+
+        var criteriaSet = ParseCriteria(segment);
+        if (criteriaSet.Criteria.Count == 0)
+            return [];
+
+        return await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<SegmentStatisticsDto> GetStatisticsForCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        CancellationToken ct = default)
+    {
+        if (criteriaSet.Criteria.Count == 0)
+            return new SegmentStatisticsDto { TotalMembers = 0 };
+
+        var memberIds = await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+        return await ComputeStatisticsForMemberIdsAsync(memberIds, memberIds.Count, ct);
+    }
+
+    /// <inheritdoc />
     public async Task<SegmentStatisticsDto> GetStatisticsAsync(Guid segmentId, CancellationToken ct = default)
     {
         var segment = await GetByIdAsync(segmentId, ct);
         if (segment == null)
             return new SegmentStatisticsDto();
 
-        // Get all member IDs based on segment type (paging automated segments so statistics are never silently truncated)
         List<Guid> memberIds;
         int totalMembers;
 
@@ -1049,30 +1109,42 @@ public class CustomerSegmentService(
             if (criteriaSet.Criteria.Count == 0)
                 return new SegmentStatisticsDto { TotalMembers = 0 };
 
-            memberIds = [];
-            var page = 1;
-            int totalPages;
-            totalMembers = 0;
-
-            do
-            {
-                var matchResult = await criteriaEvaluator.QueryMatchingCustomersAsync(
-                    criteriaSet,
-                    page,
-                    AutomatedStatsPageSize,
-                    ct);
-
-                if (page == 1)
-                {
-                    totalMembers = matchResult.TotalItems;
-                }
-
-                memberIds.AddRange(matchResult.Items);
-                totalPages = matchResult.TotalPages;
-                page++;
-            } while (page <= totalPages);
+            memberIds = await CollectAllMatchingIdsForCriteriaAsync(criteriaSet, ct);
+            totalMembers = memberIds.Count;
         }
 
+        return await ComputeStatisticsForMemberIdsAsync(memberIds, totalMembers, ct);
+    }
+
+    private async Task<List<Guid>> CollectAllMatchingIdsForCriteriaAsync(
+        SegmentCriteriaSet criteriaSet,
+        CancellationToken ct)
+    {
+        List<Guid> memberIds = [];
+        var page = 1;
+        int totalPages;
+
+        do
+        {
+            var matchResult = await criteriaEvaluator.QueryMatchingCustomersAsync(
+                criteriaSet,
+                page,
+                AutomatedStatsPageSize,
+                ct);
+
+            memberIds.AddRange(matchResult.Items);
+            totalPages = matchResult.TotalPages;
+            page++;
+        } while (page <= totalPages);
+
+        return memberIds;
+    }
+
+    private async Task<SegmentStatisticsDto> ComputeStatisticsForMemberIdsAsync(
+        List<Guid> memberIds,
+        int totalMembers,
+        CancellationToken ct)
+    {
         if (totalMembers == 0 || memberIds.Count == 0)
             return new SegmentStatisticsDto { TotalMembers = totalMembers };
 

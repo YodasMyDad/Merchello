@@ -34,4 +34,44 @@ public class CustomerQueryParameters
     /// Optional marketing consent filter ("subscribed", "confirmed", "single", "pending", "unsubscribed").
     /// </summary>
     public string? MarketingStatus { get; set; }
+
+    /// <summary>
+    /// Optional exact tag filter (case-insensitive).
+    /// </summary>
+    public string? Tag { get; set; }
+
+    /// <summary>
+    /// Optional filter by flagged status.
+    /// </summary>
+    public bool? IsFlagged { get; set; }
+
+    /// <summary>
+    /// Optional filter by tax-exempt status.
+    /// </summary>
+    public bool? TaxExempt { get; set; }
+
+    /// <summary>
+    /// Optional filter by account payment terms status.
+    /// </summary>
+    public bool? HasAccountTerms { get; set; }
+
+    /// <summary>
+    /// Optional ISO 2-letter country code filter (e.g. "GB", "US").
+    /// </summary>
+    public string? CountryCode { get; set; }
+
+    /// <summary>
+    /// Optional customer segment ID filter (supports both Manual and Automated segments).
+    /// </summary>
+    public Guid? SegmentId { get; set; }
+
+    /// <summary>
+    /// Sort column ("dateCreated", "name", "email", "orders", "totalSpend", "lastOrderDate").
+    /// </summary>
+    public string? SortBy { get; set; }
+
+    /// <summary>
+    /// Sort direction ("desc" or "asc"). Defaults to "desc".
+    /// </summary>
+    public string? SortDir { get; set; }
 }

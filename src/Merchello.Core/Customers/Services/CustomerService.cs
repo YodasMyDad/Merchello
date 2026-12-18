@@ -14,6 +14,7 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
@@ -70,31 +71,70 @@ public class CustomerService(
         return result;
     }
 
+    private sealed record CustomerListMetrics(
+        int OrderCount,
+        decimal TotalSpend,
+        DateTime? LastOrderDate,
+        string? CountryCode,
+        string? Country,
+        string? TownCity,
+        string? CurrencyCode);
+
+    private sealed record RawCustomerInvoiceMetricRow(
+        Guid CustomerId,
+        decimal Amount,
+        DateTime DateCreated,
+        string? StoreCurrencyCode,
+        string? CurrencyCode,
+        string? BillingCountryCode,
+        string? BillingCountry,
+        string? BillingTownCity,
+        string? ShippingCountryCode,
+        string? ShippingCountry,
+        string? ShippingTownCity);
+
+    private sealed record RawCustomerAddressLocationRow(
+        Guid CustomerId,
+        bool IsDefault,
+        DateTime DateUpdated,
+        string? CountryCode,
+        string? Country,
+        string? TownCity);
+
     /// <inheritdoc />
     public async Task<CustomerListItemDto?> GetDtoByIdAsync(Guid customerId, CancellationToken ct = default)
     {
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        Customer? customer;
+        List<RawCustomerInvoiceMetricRow> invoiceRows;
+        List<RawCustomerAddressLocationRow> addressRows;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var customer = await db.Customers
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == customerId, ct);
-
-            if (customer == null)
+            (customer, invoiceRows, addressRows) = await scope.ExecuteWithContextAsync(async db =>
             {
-                return null;
-            }
+                var found = await db.Customers
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(c => c.Id == customerId, ct);
 
-            var orderCount = await db.Invoices
-                .ApplyStoreScope(storeContext, i => i.StoreId)
-                .CountAsync(
-                    i => i.CustomerId == customer.Id && !i.IsDeleted && !i.IsCancelled,
-                    ct);
+                if (found == null)
+                {
+                    return ((Customer?)null, new List<RawCustomerInvoiceMetricRow>(), new List<RawCustomerAddressLocationRow>());
+                }
 
-            return MapToCustomerListItemDto(customer, orderCount);
-        });
-        scope.Complete();
-        return result;
+                var inv = await LoadRawInvoiceMetricRowsAsync(db, [found.Id], ct);
+                var addr = await LoadRawAddressLocationRowsAsync(db, [found.Id], ct);
+                return (found, inv, addr);
+            });
+            scope.Complete();
+        }
+
+        if (customer == null)
+        {
+            return null;
+        }
+
+        var metricsByCustomer = await BuildCustomerMetricsMapAsync([customer.Id], invoiceRows, addressRows, ct);
+        return MapToCustomerListItemDto(customer, metricsByCustomer.GetValueOrDefault(customer.Id));
     }
 
     /// <inheritdoc />
@@ -1780,156 +1820,625 @@ public class CustomerService(
         if (pageSize < 1) pageSize = 50;
         if (pageSize > 200) pageSize = 200;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        // Resolve optional Segment filter outside our EF Core scope to avoid nested scopes on SQLite
+        HashSet<Guid>? segmentAllowedIds = null;
+        if (parameters.SegmentId.HasValue && parameters.SegmentId.Value != Guid.Empty)
         {
-            var query = db.Customers.AsNoTracking();
-            if (!parameters.IncludeAnonymized)
+            var segmentService = serviceProvider?.GetService<ICustomerSegmentService>();
+            if (segmentService != null)
             {
-                query = query.Where(c => !c.IsAnonymized);
-            }
-
-            // Apply search filter
-            query = ApplySearchFilter(query, parameters.Search);
-
-            // Apply optional marketing consent status filter
-            if (!string.IsNullOrWhiteSpace(parameters.MarketingStatus))
-            {
-                query = parameters.MarketingStatus.Trim().ToLowerInvariant() switch
+                var ids = await segmentService.GetAllMatchingCustomerIdsAsync(parameters.SegmentId.Value, ct);
+                segmentAllowedIds = ids.ToHashSet();
+                if (segmentAllowedIds.Count == 0)
                 {
-                    "confirmed" => query.Where(c => c.AcceptsMarketing && c.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn),
-                    "single" => query.Where(c => c.AcceptsMarketing && c.MarketingOptInLevel != MarketingOptInLevel.ConfirmedOptIn),
-                    "pending" => query.Where(c => !c.AcceptsMarketing && c.MarketingOptInLevel == MarketingOptInLevel.PendingConfirmation),
-                    "unsubscribed" => query.Where(c => !c.AcceptsMarketing && c.MarketingOptInLevel != MarketingOptInLevel.PendingConfirmation),
-                    "subscribed" => query.Where(c => c.AcceptsMarketing),
-                    _ => query
-                };
-            }
-
-            // Exclude specific IDs (applied before pagination for consistent page sizes).
-            // Chunk SQL NOT IN clauses to stay safely below SQLite's 999 / SQL Server's 2,100 parameter limits.
-            if (parameters.ExcludeIds is { Count: > 0 })
-            {
-                if (parameters.ExcludeIds.Count <= SqlInClauseChunkSize)
-                {
-                    var excludeIds = parameters.ExcludeIds;
-                    query = query.Where(c => !excludeIds.Contains(c.Id));
-                }
-                else
-                {
-                    var distinctExcludeIds = parameters.ExcludeIds.Distinct().ToList();
-                    var excludeSet = distinctExcludeIds.ToHashSet();
-
-                    var totalMatching = await query.CountAsync(ct);
-                    var excludedMatchingCount = 0;
-                    foreach (var chunk in distinctExcludeIds.Chunk(SqlInClauseChunkSize))
-                    {
-                        var chunkIds = chunk.ToList();
-                        excludedMatchingCount += await query
-                            .Where(c => chunkIds.Contains(c.Id))
-                            .CountAsync(ct);
-                    }
-
-                    var totalFiltered = Math.Max(0, totalMatching - excludedMatchingCount);
-                    var totalFilteredPages = (int)Math.Ceiling(totalFiltered / (double)pageSize);
-
-                    var toSkip = (page - 1) * pageSize;
-                    var skipped = 0;
-                    var pageIds = new List<Guid>(pageSize);
-
-                    await foreach (var id in query
-                        .OrderByDescending(c => c.DateCreated)
-                        .Select(c => c.Id)
-                        .AsAsyncEnumerable()
-                        .WithCancellation(ct))
-                    {
-                        if (excludeSet.Contains(id))
-                        {
-                            continue;
-                        }
-
-                        if (skipped < toSkip)
-                        {
-                            skipped++;
-                            continue;
-                        }
-
-                        pageIds.Add(id);
-                        if (pageIds.Count >= pageSize)
-                        {
-                            break;
-                        }
-                    }
-
-                    var pageCustomers = pageIds.Count > 0
-                        ? await db.Customers
-                            .AsNoTracking()
-                            .Where(c => pageIds.Contains(c.Id))
-                            .OrderByDescending(c => c.DateCreated)
-                            .ToListAsync(ct)
-                        : [];
-
-                    var pageOrderCounts = pageIds.Count > 0
-                        ? await db.Invoices
-                            .AsNoTracking()
-                            .ApplyStoreScope(storeContext, i => i.StoreId)
-                            .Where(i => pageIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                            .GroupBy(i => i.CustomerId)
-                            .Select(g => new { g.Key, Count = g.Count() })
-                            .ToDictionaryAsync(x => x.Key, x => x.Count, ct)
-                        : [];
-
                     return new CustomerPageDto
                     {
-                        Items = pageCustomers
-                            .Select(c => MapToCustomerListItemDto(c, pageOrderCounts.GetValueOrDefault(c.Id, 0)))
-                            .ToList(),
+                        Items = [],
                         Page = page,
                         PageSize = pageSize,
-                        TotalItems = totalFiltered,
-                        TotalPages = totalFilteredPages
+                        TotalItems = 0,
+                        TotalPages = 0
                     };
                 }
             }
+        }
 
-            // Get total count for pagination
-            var totalItems = await query.CountAsync(ct);
+        var sortBy = (parameters.SortBy ?? "dateCreated").Trim().ToLowerInvariant();
+        var sortAsc = string.Equals(parameters.SortDir, "asc", StringComparison.OrdinalIgnoreCase);
+        var hasTagFilter = !string.IsNullOrWhiteSpace(parameters.Tag);
+        var hasCountryFilter = !string.IsNullOrWhiteSpace(parameters.CountryCode);
+        var needsMetricSort = sortBy is "orders" or "totalspend" or "lastorderdate";
+        var needsFullCandidatePass =
+            hasTagFilter ||
+            hasCountryFilter ||
+            needsMetricSort ||
+            (segmentAllowedIds is { Count: > SqlInClauseChunkSize }) ||
+            (parameters.ExcludeIds is { Count: > SqlInClauseChunkSize });
+
+        if (!needsFullCandidatePass)
+        {
+            List<Customer> pageCustomers;
+            int totalItems;
+            List<RawCustomerInvoiceMetricRow> invoiceRows;
+            List<RawCustomerAddressLocationRow> addressRows;
+
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                (pageCustomers, totalItems, invoiceRows, addressRows) = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = BuildFilteredCustomerQuery(db, parameters, segmentAllowedIds);
+
+                    var total = await query.CountAsync(ct);
+                    var ordered = ApplyCustomerColumnSort(query, sortBy, sortAsc);
+                    var customers = await ordered
+                        .Skip((page - 1) * pageSize)
+                        .Take(pageSize)
+                        .AsNoTracking()
+                        .ToListAsync(ct);
+
+                    var customerIds = customers.Select(c => c.Id).ToList();
+                    var inv = await LoadRawInvoiceMetricRowsAsync(db, customerIds, ct);
+                    var addr = await LoadRawAddressLocationRowsAsync(db, customerIds, ct);
+
+                    return (customers, total, inv, addr);
+                });
+                scope.Complete();
+            }
+
+            var metricsByCustomer = await BuildCustomerMetricsMapAsync(
+                pageCustomers.Select(c => c.Id).ToList(),
+                invoiceRows,
+                addressRows,
+                ct);
+
             var totalPages = (int)Math.Ceiling(totalItems / (double)pageSize);
-
-            var customers = await query
-                .OrderByDescending(c => c.DateCreated)
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .AsNoTracking()
-                .ToListAsync(ct);
-
-            var customerIds = customers.Select(c => c.Id).ToList();
-            var orderCounts = customerIds.Count > 0
-                ? await db.Invoices
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Where(i => customerIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                    .GroupBy(i => i.CustomerId)
-                    .Select(g => new { g.Key, Count = g.Count() })
-                    .ToDictionaryAsync(x => x.Key, x => x.Count, ct)
-                : [];
-
-            var items = customers
-                .Select(c => MapToCustomerListItemDto(c, orderCounts.GetValueOrDefault(c.Id, 0)))
-                .ToList();
-
             return new CustomerPageDto
             {
-                Items = items,
+                Items = pageCustomers
+                    .Select(c => MapToCustomerListItemDto(c, metricsByCustomer.GetValueOrDefault(c.Id)))
+                    .ToList(),
                 Page = page,
                 PageSize = pageSize,
                 TotalItems = totalItems,
                 TotalPages = totalPages
             };
-        });
+        }
 
-        scope.Complete();
+        // Hybrid candidate pass: SQL filters on Customer columns -> minimal projection -> exact tag/country/metric filter & sort
+        List<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> candidates;
+        List<RawCustomerInvoiceMetricRow> candidateInvoiceRows = [];
+        List<RawCustomerAddressLocationRow> candidateAddressRows = [];
+
+        using (var candidateScope = efCoreScopeProvider.CreateScope())
+        {
+            (candidates, candidateInvoiceRows, candidateAddressRows) = await candidateScope.ExecuteWithContextAsync(async db =>
+            {
+                var query = BuildFilteredCustomerQuery(
+                    db,
+                    parameters,
+                    segmentAllowedIds is { Count: <= SqlInClauseChunkSize } ? segmentAllowedIds : null,
+                    applyExcludeIdsInSql: parameters.ExcludeIds is { Count: <= SqlInClauseChunkSize });
+
+                var projected = await query
+                    .Select(c => new
+                    {
+                        c.Id,
+                        c.Email,
+                        c.FirstName,
+                        c.LastName,
+                        c.DateCreated,
+                        c.TagsJson
+                    })
+                    .ToListAsync(ct);
+
+                IEnumerable<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> filtered =
+                    projected.Select(c => (c.Id, c.Email, c.FirstName, c.LastName, c.DateCreated, c.TagsJson));
+
+                if (segmentAllowedIds is { Count: > SqlInClauseChunkSize })
+                {
+                    filtered = filtered.Where(c => segmentAllowedIds.Contains(c.Id));
+                }
+
+                if (parameters.ExcludeIds is { Count: > SqlInClauseChunkSize })
+                {
+                    var excludeSet = parameters.ExcludeIds;
+                    filtered = filtered.Where(c => !excludeSet.Contains(c.Id));
+                }
+
+                if (hasTagFilter)
+                {
+                    var tagTarget = parameters.Tag!.Trim();
+                    filtered = filtered.Where(c =>
+                        ParseCustomerTags(c.TagsJson).Contains(tagTarget, StringComparer.OrdinalIgnoreCase));
+                }
+
+                var candidateList = filtered.ToList();
+                if (candidateList.Count == 0)
+                {
+                    return (candidateList, new List<RawCustomerInvoiceMetricRow>(), new List<RawCustomerAddressLocationRow>());
+                }
+
+                var candidateIds = candidateList.Select(c => c.Id).ToList();
+                var inv = (hasCountryFilter || needsMetricSort)
+                    ? await LoadRawInvoiceMetricRowsAsync(db, candidateIds, ct)
+                    : [];
+                var addr = hasCountryFilter
+                    ? await LoadRawAddressLocationRowsAsync(db, candidateIds, ct)
+                    : [];
+
+                return (candidateList, inv, addr);
+            });
+            candidateScope.Complete();
+        }
+
+        if (candidates.Count == 0)
+        {
+            return new CustomerPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = 0,
+                TotalPages = 0
+            };
+        }
+
+        Dictionary<Guid, CustomerListMetrics> candidateMetrics = (hasCountryFilter || needsMetricSort)
+            ? await BuildCustomerMetricsMapAsync(
+                candidates.Select(c => c.Id).ToList(),
+                candidateInvoiceRows,
+                candidateAddressRows,
+                ct)
+            : [];
+
+        IEnumerable<(Guid Id, string Email, string? FirstName, string? LastName, DateTime DateCreated, string? TagsJson)> working = candidates;
+
+        if (hasCountryFilter)
+        {
+            var countryTarget = parameters.CountryCode!.Trim();
+            working = working.Where(c =>
+                candidateMetrics.TryGetValue(c.Id, out var m) &&
+                (string.Equals(m.CountryCode, countryTarget, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(m.Country, countryTarget, StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var sortedCandidates = sortBy switch
+        {
+            "name" => sortAsc
+                ? working.OrderBy(c => $"{c.FirstName} {c.LastName}".Trim(), StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Email, StringComparer.OrdinalIgnoreCase)
+                : working.OrderByDescending(c => $"{c.FirstName} {c.LastName}".Trim(), StringComparer.OrdinalIgnoreCase).ThenByDescending(c => c.Email, StringComparer.OrdinalIgnoreCase),
+            "email" => sortAsc
+                ? working.OrderBy(c => c.Email, StringComparer.OrdinalIgnoreCase)
+                : working.OrderByDescending(c => c.Email, StringComparer.OrdinalIgnoreCase),
+            "orders" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.OrderCount : 0).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.OrderCount : 0).ThenByDescending(c => c.DateCreated),
+            "totalspend" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.TotalSpend : 0m).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.TotalSpend : 0m).ThenByDescending(c => c.DateCreated),
+            "lastorderdate" => sortAsc
+                ? working.OrderBy(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.LastOrderDate ?? DateTime.MaxValue : DateTime.MaxValue).ThenByDescending(c => c.DateCreated)
+                : working.OrderByDescending(c => candidateMetrics.TryGetValue(c.Id, out var m) ? m.LastOrderDate ?? DateTime.MinValue : DateTime.MinValue).ThenByDescending(c => c.DateCreated),
+            _ => sortAsc
+                ? working.OrderBy(c => c.DateCreated).ThenBy(c => c.Id)
+                : working.OrderByDescending(c => c.DateCreated).ThenByDescending(c => c.Id)
+        };
+
+        var orderedList = sortedCandidates.ToList();
+        var filteredTotalItems = orderedList.Count;
+        var filteredTotalPages = (int)Math.Ceiling(filteredTotalItems / (double)pageSize);
+        var pagedIds = orderedList
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(c => c.Id)
+            .ToList();
+
+        if (pagedIds.Count == 0)
+        {
+            return new CustomerPageDto
+            {
+                Items = [],
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = filteredTotalItems,
+                TotalPages = filteredTotalPages
+            };
+        }
+
+        List<Customer> hydratedCustomers;
+        List<RawCustomerInvoiceMetricRow> pageInvoiceRows = [];
+        List<RawCustomerAddressLocationRow> pageAddressRows = [];
+
+        using (var hydrateScope = efCoreScopeProvider.CreateScope())
+        {
+            (hydratedCustomers, pageInvoiceRows, pageAddressRows) = await hydrateScope.ExecuteWithContextAsync(async db =>
+            {
+                var custs = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => pagedIds.Contains(c.Id))
+                    .ToListAsync(ct);
+
+                var inv = (hasCountryFilter || needsMetricSort)
+                    ? []
+                    : await LoadRawInvoiceMetricRowsAsync(db, pagedIds, ct);
+                var addr = hasCountryFilter
+                    ? []
+                    : await LoadRawAddressLocationRowsAsync(db, pagedIds, ct);
+
+                return (custs, inv, addr);
+            });
+            hydrateScope.Complete();
+        }
+
+        Dictionary<Guid, CustomerListMetrics> finalMetrics;
+        if (hasCountryFilter || needsMetricSort)
+        {
+            // Fill in saved address fallback if not already loaded during candidate pass
+            if (!hasCountryFilter && pageAddressRows.Count > 0)
+            {
+                var addrMetrics = await BuildCustomerMetricsMapAsync(pagedIds, [], pageAddressRows, ct);
+                finalMetrics = new Dictionary<Guid, CustomerListMetrics>(pagedIds.Count);
+                foreach (var id in pagedIds)
+                {
+                    if (candidateMetrics.TryGetValue(id, out var existing))
+                    {
+                        if (string.IsNullOrEmpty(existing.CountryCode) && addrMetrics.TryGetValue(id, out var am))
+                        {
+                            finalMetrics[id] = existing with
+                            {
+                                CountryCode = am.CountryCode,
+                                Country = existing.Country ?? am.Country,
+                                TownCity = existing.TownCity ?? am.TownCity
+                            };
+                        }
+                        else
+                        {
+                            finalMetrics[id] = existing;
+                        }
+                    }
+                    else if (addrMetrics.TryGetValue(id, out var am))
+                    {
+                        finalMetrics[id] = am;
+                    }
+                }
+            }
+            else
+            {
+                finalMetrics = candidateMetrics;
+            }
+        }
+        else
+        {
+            finalMetrics = await BuildCustomerMetricsMapAsync(pagedIds, pageInvoiceRows, pageAddressRows, ct);
+        }
+
+        var customerById = hydratedCustomers.ToDictionary(c => c.Id);
+        var orderedDtos = pagedIds
+            .Where(customerById.ContainsKey)
+            .Select(id => MapToCustomerListItemDto(customerById[id], finalMetrics.GetValueOrDefault(id)))
+            .ToList();
+
+        return new CustomerPageDto
+        {
+            Items = orderedDtos,
+            Page = page,
+            PageSize = pageSize,
+            TotalItems = filteredTotalItems,
+            TotalPages = filteredTotalPages
+        };
+    }
+
+    private IQueryable<Customer> BuildFilteredCustomerQuery(
+        MerchelloDbContext db,
+        CustomerQueryParameters parameters,
+        HashSet<Guid>? segmentAllowedIds,
+        bool applyExcludeIdsInSql = true)
+    {
+        var query = db.Customers.AsNoTracking();
+        if (!parameters.IncludeAnonymized)
+        {
+            query = query.Where(c => !c.IsAnonymized);
+        }
+
+        query = ApplySearchFilter(query, parameters.Search);
+
+        if (!string.IsNullOrWhiteSpace(parameters.MarketingStatus))
+        {
+            query = parameters.MarketingStatus.Trim().ToLowerInvariant() switch
+            {
+                "confirmed" => query.Where(c => c.AcceptsMarketing && c.MarketingOptInLevel == MarketingOptInLevel.ConfirmedOptIn),
+                "single" => query.Where(c => c.AcceptsMarketing && c.MarketingOptInLevel != MarketingOptInLevel.ConfirmedOptIn),
+                "pending" => query.Where(c => !c.AcceptsMarketing && c.MarketingOptInLevel == MarketingOptInLevel.PendingConfirmation),
+                "unsubscribed" => query.Where(c => !c.AcceptsMarketing && c.MarketingOptInLevel != MarketingOptInLevel.PendingConfirmation),
+                "subscribed" => query.Where(c => c.AcceptsMarketing),
+                _ => query
+            };
+        }
+
+        if (parameters.IsFlagged.HasValue)
+        {
+            var isFlagged = parameters.IsFlagged.Value;
+            query = query.Where(c => c.IsFlagged == isFlagged);
+        }
+
+        if (parameters.TaxExempt.HasValue)
+        {
+            var taxExempt = parameters.TaxExempt.Value;
+            query = query.Where(c => c.TaxExempt == taxExempt);
+        }
+
+        if (parameters.HasAccountTerms.HasValue)
+        {
+            var hasAccountTerms = parameters.HasAccountTerms.Value;
+            query = query.Where(c => c.HasAccountTerms == hasAccountTerms);
+        }
+
+        if (!string.IsNullOrWhiteSpace(parameters.Tag))
+        {
+            var rawTag = parameters.Tag.Trim();
+            query = query.Where(c => c.TagsJson != null && c.TagsJson != "" && c.TagsJson != "[]");
+            if (!rawTag.Any(ch => ch < 32 || ch > 127 || ch is '"' or '\'' or '\\' or '<' or '>' or '&' or '+'))
+            {
+                var lowered = rawTag.ToLowerInvariant();
+                query = query.Where(c => c.TagsJson!.ToLower().Contains(lowered));
+            }
+        }
+
+        if (segmentAllowedIds is { Count: > 0 and <= SqlInClauseChunkSize })
+        {
+            var allowedList = segmentAllowedIds.ToList();
+            query = query.Where(c => allowedList.Contains(c.Id));
+        }
+
+        if (applyExcludeIdsInSql && parameters.ExcludeIds is { Count: > 0 and <= SqlInClauseChunkSize })
+        {
+            var excludeIds = parameters.ExcludeIds;
+            query = query.Where(c => !excludeIds.Contains(c.Id));
+        }
+
+        return query;
+    }
+
+    private static IOrderedQueryable<Customer> ApplyCustomerColumnSort(
+        IQueryable<Customer> query,
+        string sortBy,
+        bool sortAsc)
+    {
+        return sortBy switch
+        {
+            "name" => sortAsc
+                ? query.OrderBy(c => c.FirstName ?? "").ThenBy(c => c.LastName ?? "").ThenBy(c => c.Email)
+                : query.OrderByDescending(c => c.FirstName ?? "").ThenByDescending(c => c.LastName ?? "").ThenByDescending(c => c.Email),
+            "email" => sortAsc
+                ? query.OrderBy(c => c.Email)
+                : query.OrderByDescending(c => c.Email),
+            _ => sortAsc
+                ? query.OrderBy(c => c.DateCreated).ThenBy(c => c.Id)
+                : query.OrderByDescending(c => c.DateCreated).ThenByDescending(c => c.Id)
+        };
+    }
+
+    private async Task<List<RawCustomerInvoiceMetricRow>> LoadRawInvoiceMetricRowsAsync(
+        MerchelloDbContext db,
+        List<Guid> customerIds,
+        CancellationToken ct)
+    {
+        if (customerIds.Count == 0)
+        {
+            return [];
+        }
+
+        List<RawCustomerInvoiceMetricRow> rows = [];
+        foreach (var chunk in customerIds.Distinct().Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var batch = await db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
+                .Select(i => new RawCustomerInvoiceMetricRow(
+                    i.CustomerId,
+                    i.TotalInStoreCurrency ?? i.Total,
+                    i.DateCreated,
+                    i.StoreCurrencyCode,
+                    i.CurrencyCode,
+                    i.BillingAddress.CountryCode,
+                    i.BillingAddress.Country,
+                    i.BillingAddress.TownCity,
+                    i.ShippingAddress.CountryCode,
+                    i.ShippingAddress.Country,
+                    i.ShippingAddress.TownCity))
+                .ToListAsync(ct);
+
+            rows.AddRange(batch);
+        }
+
+        return rows;
+    }
+
+    private static async Task<List<RawCustomerAddressLocationRow>> LoadRawAddressLocationRowsAsync(
+        MerchelloDbContext db,
+        List<Guid> customerIds,
+        CancellationToken ct)
+    {
+        if (customerIds.Count == 0)
+        {
+            return [];
+        }
+
+        List<RawCustomerAddressLocationRow> rows = [];
+        foreach (var chunk in customerIds.Distinct().Chunk(SqlInClauseChunkSize))
+        {
+            var chunkIds = chunk.ToList();
+            var batch = await db.CustomerAddresses
+                .AsNoTracking()
+                .Where(a => chunkIds.Contains(a.CustomerId))
+                .Select(a => new RawCustomerAddressLocationRow(
+                    a.CustomerId,
+                    a.IsDefault,
+                    a.DateUpdated,
+                    a.CountryCode,
+                    a.Country,
+                    a.TownCity))
+                .ToListAsync(ct);
+
+            rows.AddRange(batch);
+        }
+
+        return rows;
+    }
+
+    private async Task<Dictionary<Guid, CustomerListMetrics>> BuildCustomerMetricsMapAsync(
+        List<Guid> customerIds,
+        List<RawCustomerInvoiceMetricRow> invoiceRows,
+        List<RawCustomerAddressLocationRow> addressRows,
+        CancellationToken ct)
+    {
+        string? storeCurrencyCode = null;
+        var effectiveStoreSettings = storeSettingsService ?? serviceProvider?.GetService<IMerchelloStoreSettingsService>();
+        if (effectiveStoreSettings != null)
+        {
+            try
+            {
+                var runtime = await effectiveStoreSettings.GetRuntimeSettingsAsync(ct);
+                if (!string.IsNullOrWhiteSpace(runtime.Merchello.StoreCurrencyCode))
+                {
+                    storeCurrencyCode = runtime.Merchello.StoreCurrencyCode.Trim().ToUpperInvariant();
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to resolve runtime store currency code for customer metrics.");
+            }
+        }
+
+        storeCurrencyCode ??= merchelloSettings?.Value.StoreCurrencyCode?.Trim().ToUpperInvariant();
+
+        var isConcreteStoreScope = storeContext != null && !storeContext.IsAllStoresScope;
+        var distinctCurrencies = invoiceRows
+            .Select(r => !string.IsNullOrWhiteSpace(r.StoreCurrencyCode)
+                ? r.StoreCurrencyCode.Trim().ToUpperInvariant()
+                : (r.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty))
+            .Where(c => !string.IsNullOrEmpty(c))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var targetCurrency = storeCurrencyCode ?? distinctCurrencies.FirstOrDefault();
+        var needsConversion = !isConcreteStoreScope &&
+            !string.IsNullOrEmpty(targetCurrency) &&
+            distinctCurrencies.Any(c => !string.Equals(c, targetCurrency, StringComparison.OrdinalIgnoreCase));
+
+        Dictionary<string, decimal?> conversionRates = new(StringComparer.OrdinalIgnoreCase);
+        if (needsConversion)
+        {
+            var exchangeRateCache = serviceProvider?.GetService<IExchangeRateCache>();
+            if (exchangeRateCache != null)
+            {
+                foreach (var currency in distinctCurrencies)
+                {
+                    if (string.Equals(currency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        conversionRates[currency] = 1m;
+                        continue;
+                    }
+
+                    var rate = await exchangeRateCache.GetRateAsync(currency, targetCurrency!, ct);
+                    conversionRates[currency] = rate is > 0m ? rate.Value : null;
+                }
+            }
+        }
+
+        var invoicesByCustomer = invoiceRows
+            .GroupBy(r => r.CustomerId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var bestAddressByCustomer = addressRows
+            .GroupBy(a => a.CustomerId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(a => a.IsDefault).ThenByDescending(a => a.DateUpdated).First());
+
+        var result = new Dictionary<Guid, CustomerListMetrics>(customerIds.Count);
+        foreach (var id in customerIds.Distinct())
+        {
+            invoicesByCustomer.TryGetValue(id, out var custInvoices);
+            bestAddressByCustomer.TryGetValue(id, out var addr);
+
+            var orderCount = custInvoices?.Count ?? 0;
+            decimal totalSpend = 0m;
+            DateTime? lastOrderDate = null;
+            string? countryCode = null;
+            string? country = null;
+            string? townCity = null;
+
+            if (custInvoices is { Count: > 0 })
+            {
+                foreach (var inv in custInvoices)
+                {
+                    var cur = !string.IsNullOrWhiteSpace(inv.StoreCurrencyCode)
+                        ? inv.StoreCurrencyCode.Trim().ToUpperInvariant()
+                        : (inv.CurrencyCode?.Trim().ToUpperInvariant() ?? string.Empty);
+
+                    if (!needsConversion ||
+                        string.IsNullOrEmpty(cur) ||
+                        string.Equals(cur, targetCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        totalSpend += inv.Amount;
+                    }
+                    else if (conversionRates.TryGetValue(cur, out var rate) && rate.HasValue)
+                    {
+                        totalSpend += inv.Amount * rate.Value;
+                    }
+                }
+
+                var latest = custInvoices.OrderByDescending(i => i.DateCreated).First();
+                lastOrderDate = latest.DateCreated;
+                countryCode = !string.IsNullOrWhiteSpace(latest.BillingCountryCode)
+                    ? latest.BillingCountryCode.Trim().ToUpperInvariant()
+                    : (!string.IsNullOrWhiteSpace(latest.ShippingCountryCode) ? latest.ShippingCountryCode.Trim().ToUpperInvariant() : null);
+                country = !string.IsNullOrWhiteSpace(latest.BillingCountry)
+                    ? latest.BillingCountry.Trim()
+                    : (!string.IsNullOrWhiteSpace(latest.ShippingCountry) ? latest.ShippingCountry.Trim() : null);
+                townCity = !string.IsNullOrWhiteSpace(latest.BillingTownCity)
+                    ? latest.BillingTownCity.Trim()
+                    : (!string.IsNullOrWhiteSpace(latest.ShippingTownCity) ? latest.ShippingTownCity.Trim() : null);
+            }
+
+            if (addr != null)
+            {
+                countryCode ??= !string.IsNullOrWhiteSpace(addr.CountryCode) ? addr.CountryCode.Trim().ToUpperInvariant() : null;
+                country ??= !string.IsNullOrWhiteSpace(addr.Country) ? addr.Country.Trim() : null;
+                townCity ??= !string.IsNullOrWhiteSpace(addr.TownCity) ? addr.TownCity.Trim() : null;
+            }
+
+            result[id] = new CustomerListMetrics(
+                orderCount,
+                Math.Round(totalSpend, 2, MidpointRounding.AwayFromZero),
+                lastOrderDate,
+                countryCode,
+                country,
+                townCity,
+                targetCurrency);
+        }
+
         return result;
+    }
+
+    private static List<string> ParseCustomerTags(string? tagsJson)
+    {
+        if (string.IsNullOrWhiteSpace(tagsJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<string>>(tagsJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     /// <inheritdoc />
@@ -1986,40 +2495,36 @@ public class CustomerService(
             return [];
 
         var distinctIds = customerIds.Distinct().ToList();
-        using var scope = efCoreScopeProvider.CreateScope();
-        var result = await scope.ExecuteWithContextAsync(async db =>
+        List<Customer> customers;
+        List<RawCustomerInvoiceMetricRow> invoiceRows;
+        List<RawCustomerAddressLocationRow> addressRows;
+
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            List<Customer> customers = [];
-            Dictionary<Guid, int> orderCounts = [];
-
-            foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
+            (customers, invoiceRows, addressRows) = await scope.ExecuteWithContextAsync(async db =>
             {
-                var chunkIds = chunk.ToList();
-                var batchCustomers = await db.Customers
-                    .AsNoTracking()
-                    .Where(c => chunkIds.Contains(c.Id))
-                    .ToListAsync(ct);
-                customers.AddRange(batchCustomers);
-
-                var batchCounts = await db.Invoices
-                    .AsNoTracking()
-                    .Where(i => chunkIds.Contains(i.CustomerId) && !i.IsDeleted && !i.IsCancelled)
-                    .GroupBy(i => i.CustomerId)
-                    .Select(g => new { g.Key, Count = g.Count() })
-                    .ToListAsync(ct);
-
-                foreach (var entry in batchCounts)
+                List<Customer> loaded = [];
+                foreach (var chunk in distinctIds.Chunk(SqlInClauseChunkSize))
                 {
-                    orderCounts[entry.Key] = entry.Count;
+                    var chunkIds = chunk.ToList();
+                    var batchCustomers = await db.Customers
+                        .AsNoTracking()
+                        .Where(c => chunkIds.Contains(c.Id))
+                        .ToListAsync(ct);
+                    loaded.AddRange(batchCustomers);
                 }
-            }
 
-            return customers
-                .Select(c => MapToCustomerListItemDto(c, orderCounts.GetValueOrDefault(c.Id, 0)))
-                .ToList();
-        });
-        scope.Complete();
-        return result;
+                var inv = await LoadRawInvoiceMetricRowsAsync(db, distinctIds, ct);
+                var addr = await LoadRawAddressLocationRowsAsync(db, distinctIds, ct);
+                return (loaded, inv, addr);
+            });
+            scope.Complete();
+        }
+
+        var metricsByCustomer = await BuildCustomerMetricsMapAsync(distinctIds, invoiceRows, addressRows, ct);
+        return customers
+            .Select(c => MapToCustomerListItemDto(c, metricsByCustomer.GetValueOrDefault(c.Id)))
+            .ToList();
     }
 
     /// <inheritdoc />
@@ -2321,13 +2826,18 @@ public class CustomerService(
 
         var term = searchTerm.Trim().ToLowerInvariant();
         return query.Where(c =>
-            c.Email.Contains(term) ||
+            c.Email.ToLower().Contains(term) ||
             (c.FirstName != null && c.FirstName.ToLower().Contains(term)) ||
-            (c.LastName != null && c.LastName.ToLower().Contains(term)));
+            (c.LastName != null && c.LastName.ToLower().Contains(term)) ||
+            (((c.FirstName ?? "") + " " + (c.LastName ?? "")).ToLower().Contains(term)));
     }
 
-    private static CustomerListItemDto MapToCustomerListItemDto(Customer customer, int orderCount)
+    private static CustomerListItemDto MapToCustomerListItemDto(Customer customer, CustomerListMetrics? metrics)
     {
+        var orderCount = metrics?.OrderCount ?? 0;
+        var totalSpend = metrics?.TotalSpend ?? 0m;
+        var aov = orderCount > 0 ? Math.Round(totalSpend / orderCount, 2, MidpointRounding.AwayFromZero) : 0m;
+
         return new CustomerListItemDto
         {
             Id = customer.Id,
@@ -2342,6 +2852,13 @@ public class CustomerService(
             MemberKey = customer.MemberKey,
             DateCreated = customer.DateCreated,
             OrderCount = orderCount,
+            TotalSpend = totalSpend,
+            AverageOrderValue = aov,
+            CurrencyCode = metrics?.CurrencyCode,
+            LastOrderDate = metrics?.LastOrderDate,
+            CountryCode = metrics?.CountryCode,
+            Country = metrics?.Country,
+            TownCity = metrics?.TownCity,
             Tags = customer.Tags,
             IsFlagged = customer.IsFlagged,
             AcceptsMarketing = customer.AcceptsMarketing,

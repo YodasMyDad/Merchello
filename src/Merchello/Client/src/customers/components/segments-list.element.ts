@@ -8,12 +8,14 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import type { CustomerSegmentListItemDto } from "@customers/types/segment.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatShortDate } from "@shared/utils/formatting.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getSegmentDetailHref, getSegmentCreateHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-empty-state.element.js";
 import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 @customElement("merchello-segments-list")
@@ -22,6 +24,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
   @state() private _deletingId: string | null = null;
+  @state() private _exportingId: string | null = null;
 
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
@@ -68,6 +71,27 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
     }
 
     this._isLoading = false;
+  }
+
+  private async _handleExport(segment: CustomerSegmentListItemDto): Promise<void> {
+    if (this._exportingId || !this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)) return;
+
+    this._exportingId = segment.id;
+    const { blob, filename, error } = await MerchelloApi.exportSegmentCsv(segment.id);
+    if (!this.#isConnected) return;
+    this._exportingId = null;
+
+    if (error || !blob) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_exportFailedHeadline", "Export failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloCustomers_exportSegmentFailedMessage", "Unable to export segment CSV."),
+        },
+      });
+      return;
+    }
+
+    triggerBlobDownload(blob, filename ?? "merchello-segment.csv");
   }
 
   private async _handleDelete(segment: CustomerSegmentListItemDto): Promise<void> {
@@ -177,6 +201,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
 
   private _renderSegmentRow(segment: CustomerSegmentListItemDto): unknown {
     const isDeleting = this._deletingId === segment.id;
+    const isExporting = this._exportingId === segment.id;
 
     return html`
       <uui-table-row>
@@ -212,6 +237,21 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
         <uui-table-cell>${formatShortDate(segment.dateCreated)}</uui-table-cell>
         <uui-table-cell>
           <div class="actions-cell">
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    compact
+                    label=${localizeTerm(this, "merchelloCustomers_exportNamedSegmentCsv", "Export %0% as CSV", segment.name)}
+                    title=${localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                    ?disabled=${isExporting}
+                    @click=${() => void this._handleExport(segment)}>
+                    ${isExporting
+                      ? html`<uui-loader-circle></uui-loader-circle>`
+                      : html`<uui-icon name="icon-download-alt"></uui-icon>`}
+                  </uui-button>
+                `
+              : nothing}
             <uui-button
               look="secondary"
               compact
@@ -301,6 +341,7 @@ export class MerchelloSegmentsListElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;

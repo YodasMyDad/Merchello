@@ -719,10 +719,15 @@ import type { CurrentUserPermissionsDto } from '@permissions/types/permissions.t
 
 // Import customer types
 import type {
+  BulkCustomerActionResultDto,
+  BulkCustomerSegmentDto,
+  BulkCustomerTagsDto,
   CreateCustomerAddressDto,
   CreateCustomerDto,
   CustomerAddressDto,
+  CustomerDetailDto,
   CustomerErasureResultDto,
+  CustomerFilterOptionsDto,
   CustomerListItemDto,
   CustomerMergePreviewDto,
   CustomerMergeResultDto,
@@ -730,6 +735,7 @@ import type {
   CustomerListParams,
   CustomerPrivacySummaryDto,
   EraseCustomerDto,
+  ExportCustomersRequestDto,
   MergeCustomersDto,
   MergeCustomersPreviewRequestDto,
   UpdateCustomerAddressDto,
@@ -772,6 +778,9 @@ import type {
   CriteriaValidationResultDto,
   SegmentCriteriaDto,
   CustomerSegmentBadgeDto,
+  SegmentCriteriaOptionsDto,
+  PreviewSegmentCriteriaRequestDto,
+  SegmentCriteriaPreviewResponseDto,
 } from '@customers/types/segment.types.js';
 
 // Import health check types
@@ -3044,6 +3053,58 @@ export const MerchelloApi = {
   /** Get a single customer by ID */
   getCustomer: (id: string) => apiGet<CustomerListItemDto>(`customers/${id}`),
 
+  /** Get unified Customer Detail profile for the Customer Detail workspace */
+  getCustomerDetail: (id: string) => apiGet<CustomerDetailDto>(`customers/${id}/detail`),
+
+  /** Get paginated orders for a customer by ID */
+  getCustomerOrdersById: (id: string, page = 1, pageSize = 20) =>
+    apiGet<OrderPageDto>(`customers/${id}/orders?page=${page}&pageSize=${pageSize}`),
+
+  /** Get dynamic filter options for Customers list (tags, countries, active segments) */
+  getCustomerFilterOptions: () => apiGet<CustomerFilterOptionsDto>('customers/filter-options'),
+
+  /** Revoke a vaulted saved payment method belonging to a customer */
+  revokeCustomerPaymentMethod: (customerId: string, paymentMethodId: string) =>
+    apiDelete(`customers/${customerId}/payment-methods/${paymentMethodId}`),
+
+  /** Bulk add/remove tags on up to 200 customers */
+  bulkUpdateCustomerTags: (data: BulkCustomerTagsDto) =>
+    apiPost<BulkCustomerActionResultDto>('customers/bulk-tags', data),
+
+  /** Bulk add/remove up to 200 customers from a manual segment */
+  bulkUpdateCustomerSegments: (data: BulkCustomerSegmentDto) =>
+    apiPost<BulkCustomerActionResultDto>('customers/bulk-segments', data),
+
+  /** Export selected or filtered customers as CSV */
+  exportCustomersCsv: async (
+    request?: ExportCustomersRequestDto,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/customers/export`, {
+        method: 'POST',
+        credentials: apiConfig.credentials,
+        headers,
+        body: JSON.stringify(request ?? {}),
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-customers-${new Date().toISOString().slice(0, 10)}.csv`,
+      );
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
   /** Update an existing customer */
   updateCustomer: (id: string, data: UpdateCustomerDto) =>
     apiPut<CustomerListItemDto>(`customers/${id}`, data),
@@ -3183,6 +3244,42 @@ export const MerchelloApi = {
       `customer-segments/${segmentId}/preview?page=${page}&pageSize=${pageSize}`
     ),
 
+  /** Live pre-save preview for unsaved automated segment criteria */
+  previewSegmentCriteria: (request: PreviewSegmentCriteriaRequestDto) =>
+    apiPost<SegmentCriteriaPreviewResponseDto>('customer-segments/preview', request),
+
+  /** 1-click CSV export of all customers in a segment */
+  exportSegmentCsv: async (
+    segmentId: string,
+  ): Promise<{ blob?: Blob; filename?: string; error?: Error }> => {
+    try {
+      const headers = await getHeaders();
+      const requestHeaders = { ...(headers as Record<string, string>) };
+      delete requestHeaders['Content-Type'];
+      delete requestHeaders['content-type'];
+      const baseUrl = apiConfig.baseUrl || '';
+      const response = await fetch(`${baseUrl}${API_BASE}/customer-segments/${segmentId}/export`, {
+        method: 'GET',
+        credentials: apiConfig.credentials,
+        headers: requestHeaders,
+      });
+
+      if (!response.ok) {
+        const message = await extractApiErrorMessage(response);
+        return { error: new Error(message) };
+      }
+
+      const blob = await response.blob();
+      const filename = extractFilenameFromContentDisposition(
+        response.headers.get('content-disposition'),
+        `merchello-segment-${segmentId}.csv`,
+      );
+      return { blob, filename };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
+  },
+
   /** Get statistics for a segment */
   getSegmentStatistics: (segmentId: string) =>
     apiGet<SegmentStatisticsDto>(`customer-segments/${segmentId}/statistics`),
@@ -3190,6 +3287,10 @@ export const MerchelloApi = {
   /** Get available criteria fields for automated segments */
   getCriteriaFields: () =>
     apiGet<CriteriaFieldMetadataDto[]>('customer-segments/criteria/fields'),
+
+  /** Get lookup options for segment criteria dropdowns and autocomplete */
+  getSegmentCriteriaOptions: () =>
+    apiGet<SegmentCriteriaOptionsDto>('customer-segments/criteria/options'),
 
   /** Validate criteria rules */
   validateCriteria: (criteria: SegmentCriteriaDto[]) =>

@@ -26,6 +26,8 @@
     "selectRegion": "Select state / province",
     "postalCode": "ZIP / Postal code",
     "marketingSourceAbandonedCheckoutUnsubscribe": "Abandoned cart unsubscribe",
-    "addressRequiredFieldsNoPostalError": "Name, street address, city, and country are required."
+    "addressRequiredFieldsNoPostalError": "Name, street address, city, and country are required.",
+    "basketTotal": "Cart total",
+    "cancelledOrdersCount": "%0% canceled"
   }
 }

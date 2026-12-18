@@ -58,6 +58,40 @@ export class MerchelloTagInputElement extends UmbElementMixin(LitElement) {
     this._selectedSuggestionIndex = -1;
   }
 
+  /**
+   * Commits any pending text currently typed into the input (supporting comma-separated entries)
+   * and returns the updated tag array. Useful before submitting a form or bulk action.
+   */
+  public commitPendingInput(): string[] {
+    const raw = this._inputValue.trim();
+    if (!raw) return this.tags;
+
+    const existingLower = new Set(this.tags.map((t) => t.toLowerCase()));
+    const nextTags = [...this.tags];
+    let changed = false;
+
+    for (const part of raw.split(",")) {
+      const candidate = part.trim();
+      if (!candidate) continue;
+      const lower = candidate.toLowerCase();
+      if (!existingLower.has(lower)) {
+        existingLower.add(lower);
+        nextTags.push(candidate);
+        changed = true;
+      }
+    }
+
+    this._inputValue = "";
+    this._showSuggestions = false;
+    this._filteredSuggestions = [];
+    this._selectedSuggestionIndex = -1;
+
+    if (changed) {
+      this._dispatchTagsChanged(nextTags);
+    }
+    return nextTags;
+  }
+
   private _addTag(tag: string): void {
     const trimmedTag = tag.trim();
     if (!trimmedTag) return;

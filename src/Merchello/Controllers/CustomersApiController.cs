@@ -12,6 +12,7 @@ using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Models;
+using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -31,7 +32,11 @@ public class CustomersApiController(
     ICustomerAddressService? customerAddressService = null,
     ICustomerMergeService? customerMergeService = null,
     ICustomerPrivacyService? customerPrivacyService = null,
-    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null) : MerchelloApiControllerBase
+    IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
+    ICustomerProfileService? customerProfileService = null,
+    IInvoiceService? invoiceService = null,
+    IOrdersDtoMapper? ordersDtoMapper = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
@@ -40,7 +45,7 @@ public class CustomersApiController(
     };
 
     /// <summary>
-    /// Get paginated list of customers with optional search
+    /// Get paginated list of customers with optional search, filters, and sorting
     /// </summary>
     [HttpGet("customers")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
@@ -51,6 +56,14 @@ public class CustomersApiController(
         [FromQuery] int pageSize = 50,
         [FromQuery] bool includeAnonymized = false,
         [FromQuery] string? marketingStatus = null,
+        [FromQuery] string? tag = null,
+        [FromQuery] bool? isFlagged = null,
+        [FromQuery] bool? taxExempt = null,
+        [FromQuery] bool? hasAccountTerms = null,
+        [FromQuery] string? countryCode = null,
+        [FromQuery] Guid? segmentId = null,
+        [FromQuery] string? sortBy = null,
+        [FromQuery] string? sortDir = null,
         CancellationToken ct = default)
     {
         return await customerService.GetPagedAsync(new CustomerQueryParameters
@@ -59,8 +72,249 @@ public class CustomersApiController(
             Page = page,
             PageSize = pageSize,
             IncludeAnonymized = includeAnonymized,
-            MarketingStatus = marketingStatus
+            MarketingStatus = marketingStatus,
+            Tag = tag,
+            IsFlagged = isFlagged,
+            TaxExempt = taxExempt,
+            HasAccountTerms = hasAccountTerms,
+            CountryCode = countryCode,
+            SegmentId = segmentId,
+            SortBy = sortBy,
+            SortDir = sortDir
         }, ct);
+    }
+
+    /// <summary>
+    /// Get dynamic filter dropdown options for the Customers list (tags, countries, active segments).
+    /// </summary>
+    [HttpGet("customers/filter-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<CustomerFilterOptionsDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCustomerFilterOptions(CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var options = await customerProfileService.GetCustomerFilterOptionsAsync(ct);
+        return Ok(options);
+    }
+
+    /// <summary>
+    /// Get the unified Customer Detail profile for the Backoffice Customer Detail workspace.
+    /// </summary>
+    [HttpGet("customers/{id:guid}/detail")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<CustomerDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCustomerDetail(Guid id, CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var detail = await customerProfileService.GetCustomerDetailAsync(id, ct);
+        if (detail == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        return Ok(detail);
+    }
+
+    /// <summary>
+    /// Get paginated orders/invoices for a customer by customer ID (store-scoped).
+    /// </summary>
+    [HttpGet("customers/{id:guid}/orders")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersReadOrCustomersRead)]
+    [ProducesResponseType<OrderPageDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCustomerOrdersById(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var customer = await customerService.GetByIdAsync(id, ct);
+        if (customer == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        if (invoiceService == null || ordersDtoMapper == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Order query service is unavailable.");
+        }
+
+        var clampedPage = Math.Max(1, page);
+        var clampedPageSize = Math.Clamp(pageSize, 1, 100);
+        var invoices = await invoiceService.QueryInvoices(new InvoiceQueryParameters
+        {
+            CustomerId = id,
+            CurrentPage = clampedPage,
+            AmountPerPage = clampedPageSize,
+            OrderBy = InvoiceOrderBy.DateDesc,
+            ArchiveStatusFilter = InvoiceArchiveStatusFilter.All,
+            CancellationStatusFilter = InvoiceCancellationStatusFilter.All
+        }, ct);
+
+        var items = invoices.Items.Select(ordersDtoMapper.MapToListItem).ToList();
+
+        if (multiStoreService != null && items.Count > 0)
+        {
+            var stores = await multiStoreService.GetAllStoresAsync(includeInactive: true, ct);
+            if (stores.Count > 1)
+            {
+                var storeById = stores.ToDictionary(s => s.Id);
+                var defaultStore = stores.FirstOrDefault(s => s.IsDefault) ?? stores[0];
+                foreach (var item in items)
+                {
+                    var owner = item.StoreId.HasValue && storeById.TryGetValue(item.StoreId.Value, out var matched)
+                        ? matched
+                        : defaultStore;
+                    item.StoreKey = owner.StoreKey;
+                    item.StoreName = !string.IsNullOrWhiteSpace(owner.DisplayName)
+                        ? owner.DisplayName
+                        : (!string.IsNullOrWhiteSpace(owner.StoreName) ? owner.StoreName : owner.StoreKey);
+                }
+            }
+        }
+
+        return Ok(new OrderPageDto
+        {
+            Items = items,
+            Page = clampedPage,
+            PageSize = clampedPageSize,
+            TotalItems = invoices.TotalItems,
+            TotalPages = invoices.TotalPages
+        });
+    }
+
+    /// <summary>
+    /// Revoke and delete a vaulted saved payment method belonging to a customer.
+    /// </summary>
+    [HttpDelete("customers/{id:guid}/payment-methods/{paymentMethodId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RevokeCustomerPaymentMethod(
+        Guid id,
+        Guid paymentMethodId,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var result = await customerProfileService.RevokeSavedPaymentMethodAsync(id, paymentMethodId, ct);
+        if (!result.Success)
+        {
+            var msg = result.Messages.FirstOrDefault()?.Message ?? "Failed to revoke payment method.";
+            return msg.Contains("not found", StringComparison.OrdinalIgnoreCase) ? NotFound(msg) : BadRequest(msg);
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Bulk add and/or remove tags across up to 200 customers.
+    /// </summary>
+    [HttpPost("customers/bulk-tags")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<BulkCustomerActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkUpdateCustomerTags(
+        [FromBody] BulkCustomerTagsDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var result = await customerProfileService.BulkUpdateTagsAsync(new BulkUpdateCustomerTagsParameters
+        {
+            CustomerIds = dto.CustomerIds,
+            AddTags = dto.AddTags,
+            RemoveTags = dto.RemoveTags
+        }, ct);
+
+        if (CrudError(result) is { } err) return err;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Bulk add or remove up to 200 customers from a manual customer segment.
+    /// </summary>
+    [HttpPost("customers/bulk-segments")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<BulkCustomerActionResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BulkUpdateCustomerSegments(
+        [FromBody] BulkCustomerSegmentDto dto,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerProfileService.BulkUpdateSegmentMembershipAsync(new BulkUpdateCustomerSegmentsParameters
+        {
+            CustomerIds = dto.CustomerIds,
+            SegmentId = dto.SegmentId,
+            Remove = string.Equals(dto.Action?.Trim(), "remove", StringComparison.OrdinalIgnoreCase),
+            Notes = dto.Notes,
+            ActorUserId = currentUser?.Key
+        }, ct);
+
+        if (CrudError(result) is { } err) return err;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Export selected or filtered customers to a formula-safe UTF-8 BOM CSV file.
+    /// </summary>
+    [HttpPost("customers/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ExportCustomersCsv(
+        [FromBody] ExportCustomersRequestDto? request,
+        CancellationToken ct = default)
+    {
+        if (customerProfileService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer profile service is unavailable.");
+        }
+
+        var req = request ?? new ExportCustomersRequestDto();
+        var fileName = $"merchello-customers-{DateTime.UtcNow:yyyy-MM-dd}.csv";
+        using var buffer = new MemoryStream();
+        await customerProfileService.WriteCustomersCsvExportAsync(new CustomerExportParameters
+        {
+            CustomerIds = req.CustomerIds,
+            Query = new CustomerQueryParameters
+            {
+                Search = req.Search,
+                IncludeAnonymized = req.IncludeAnonymized,
+                MarketingStatus = req.MarketingStatus,
+                Tag = req.Tag,
+                IsFlagged = req.IsFlagged,
+                TaxExempt = req.TaxExempt,
+                HasAccountTerms = req.HasAccountTerms,
+                CountryCode = req.CountryCode,
+                SegmentId = req.SegmentId,
+                SortBy = req.SortBy,
+                SortDir = req.SortDir
+            }
+        }, buffer, ct);
+
+        return File(buffer.ToArray(), "text/csv; charset=utf-8", fileName);
     }
 
     /// <summary>

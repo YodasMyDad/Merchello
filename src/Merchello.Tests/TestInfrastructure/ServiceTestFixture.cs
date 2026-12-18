@@ -638,6 +638,7 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<ILineItemService, LineItemService>();
         services.AddScoped<IBasketCleanupService, BasketCleanupService>();
         services.AddScoped<ICustomerService, CustomerService>();
+        services.AddScoped<ICustomerProfileService, CustomerProfileService>();
         services.AddScoped<ICustomerAddressService, CustomerAddressService>();
         services.AddScoped<ICustomerAccountService, CustomerAccountService>();
         services.AddScoped<ICustomerMergeService, CustomerMergeService>();

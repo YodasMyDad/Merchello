@@ -16,6 +16,8 @@ import type {
 import type { MerchelloCustomersWorkspaceContext } from "@customers/contexts/customers-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getSegmentsListHref, replaceToSegmentDetail } from "@shared/utils/navigation.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import "@customers/components/segment-members-table.element.js";
@@ -35,6 +37,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   @state() private _loadError: string | undefined;
   @state() private _formData: Partial<CustomerSegmentDetailDto> = {};
   @state() private _isSaving = false;
+  @state() private _isExporting = false;
   @state() private _activePath = "tab/details";
   @state() private _routerPath = "";
   @state() private _fieldErrors: Record<string, string> = {};
@@ -43,6 +46,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   #workspaceContext?: MerchelloCustomersWorkspaceContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
+  #isConnected = false;
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -53,28 +57,55 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => this._handleSave(),
+      canSave: () => !this._isSaving && this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite),
+    });
+
     this.consumeContext(UMB_WORKSPACE_CONTEXT, (context) => {
       this.#workspaceContext = context as MerchelloCustomersWorkspaceContext;
       if (!this.#workspaceContext) return;
       this._isNew = this.#workspaceContext.isNew;
-      this.observe(this.#workspaceContext.segment, (segment) => {
-        this._segment = segment;
-        // Update isNew state reactively when segment changes
-        this._isNew = this.#workspaceContext?.isNew ?? true;
-        if (segment) {
-          this._formData = { ...segment };
-        }
-      }, '_segment');
-      this.observe(this.#workspaceContext.isLoading, (isLoading) => {
-        this._isLoading = isLoading;
-      }, '_isLoading');
-      this.observe(this.#workspaceContext.loadError, (loadError) => {
-        this._loadError = loadError;
-      }, '_loadError');
+      this.observe(
+        this.#workspaceContext.segment,
+        (segment) => {
+          this._segment = segment;
+          // Update isNew state reactively when segment changes
+          this._isNew = this.#workspaceContext?.isNew ?? true;
+          if (segment) {
+            this._formData = { ...segment };
+          }
+        },
+        "_segment",
+      );
+      this.observe(
+        this.#workspaceContext.isLoading,
+        (isLoading) => {
+          this._isLoading = isLoading;
+        },
+        "_isLoading",
+      );
+      this.observe(
+        this.#workspaceContext.loadError,
+        (loadError) => {
+          this._loadError = loadError;
+        },
+        "_loadError",
+      );
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#isConnected = true;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.#isConnected = false;
   }
 
   private _handleNameChange(e: Event): void {
@@ -95,7 +126,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       ...this._formData,
       segmentType: newType,
       // Clear criteria if switching to manual
-      criteria: newType === "Manual" ? null : this._formData.criteria,
+      criteria: newType === "Manual" ? null : this._formData.criteria ?? [],
     };
   }
 
@@ -111,6 +142,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
   private _handleCriteriaChanged(e: CustomEvent<{ criteria: SegmentCriteriaDto[] }>): void {
     this._formData = { ...this._formData, criteria: e.detail.criteria };
+    this._clearFieldError("criteria");
   }
 
   private _onRouterInit(event: UmbRouterSlotInitEvent): void {
@@ -147,6 +179,28 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
 
     this._fieldErrors = errors;
     return Object.keys(errors).length === 0;
+  }
+
+  private async _handleExportCsv(): Promise<void> {
+    if (!this._segment?.id || this._isNew || this._isExporting) return;
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)) return;
+
+    this._isExporting = true;
+    const { blob, filename, error } = await MerchelloApi.exportSegmentCsv(this._segment.id);
+    if (!this.#isConnected) return;
+    this._isExporting = false;
+
+    if (error || !blob) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_exportFailedHeadline", "Export failed"),
+          message: error?.message ?? localizeTerm(this, "merchelloCustomers_exportSegmentFailedMessage", "Unable to export segment CSV."),
+        },
+      });
+      return;
+    }
+
+    triggerBlobDownload(blob, filename ?? "merchello-segment.csv");
   }
 
   private async _handleSave(): Promise<void> {
@@ -252,20 +306,22 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           ${localizeTerm(this, "merchelloCustomers_detailsTab", "Details")}
           ${this._hasDetailsErrors() ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>` : nothing}
         </uui-tab>
-        ${isAutomated && !this._isNew ? html`
-          <uui-tab
-            label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
-            href="${this._routerPath}/tab/preview"
-            ?active=${this._activePath.includes("tab/preview")}>
-            ${localizeTerm(this, "merchelloCommon_preview", "Preview")}
-          </uui-tab>
-        ` : nothing}
+        ${isAutomated
+          ? html`
+              <uui-tab
+                label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
+                href="${this._routerPath}/tab/preview"
+                ?active=${this._activePath.includes("tab/preview")}>
+                ${localizeTerm(this, "merchelloCommon_preview", "Preview")}
+              </uui-tab>
+            `
+          : nothing}
       </uui-tab-group>
     `;
   }
 
   private _renderActiveTabContent() {
-    if (this._activePath.includes("tab/preview")) {
+    if (this._activePath.includes("tab/preview") && this._formData.segmentType === "Automated") {
       return this._renderPreviewTab();
     }
     return this._renderDetailsTab();
@@ -317,66 +373,82 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           </uui-select>
         </umb-property-layout>
 
-        ${this._formData.segmentType === "Manual" && this._isNew ? html`
-          <div class="helper-text">
-            ${localizeTerm(
-              this,
-              "merchelloCustomers_manualSegmentSaveHint",
-              "After saving, you'll be able to add customers to this segment below.",
-            )}
-          </div>
-        ` : nothing}
+        ${this._formData.segmentType === "Manual" && this._isNew
+          ? html`
+              <div class="helper-text">
+                ${localizeTerm(
+                  this,
+                  "merchelloCustomers_manualSegmentSaveHint",
+                  "After saving, you'll be able to add customers to this segment below.",
+                )}
+              </div>
+            `
+          : nothing}
 
-        ${this._formData.segmentType === "Automated" ? html`
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
-            description=${localizeTerm(this, "merchelloCustomers_matchModeDescription", "How criteria rules are combined")}>
-            <uui-select
-              slot="editor"
-              label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
-              .options=${[
-                {
-                  name: localizeTerm(this, "merchelloCustomers_matchModeAll", "All conditions (AND)"),
-                  value: "All",
-                  selected: this._formData.matchMode === "All",
-                },
-                {
-                  name: localizeTerm(this, "merchelloCustomers_matchModeAny", "Any condition (OR)"),
-                  value: "Any",
-                  selected: this._formData.matchMode === "Any",
-                },
-              ]}
-              @change=${this._handleMatchModeChange}>
-            </uui-select>
-          </umb-property-layout>
-        ` : nothing}
+        ${this._formData.segmentType === "Automated"
+          ? html`
+              <umb-property-layout
+                label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
+                description=${localizeTerm(this, "merchelloCustomers_matchModeDescription", "How criteria rules are combined")}>
+                <uui-select
+                  slot="editor"
+                  label=${localizeTerm(this, "merchelloCustomers_matchMode", "Match mode")}
+                  .options=${[
+                    {
+                      name: localizeTerm(this, "merchelloCustomers_matchModeAll", "All conditions (AND)"),
+                      value: "All",
+                      selected: this._formData.matchMode === "All",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloCustomers_matchModeAny", "Any condition (OR)"),
+                      value: "Any",
+                      selected: this._formData.matchMode === "Any",
+                    },
+                  ]}
+                  @change=${this._handleMatchModeChange}>
+                </uui-select>
+              </umb-property-layout>
+            `
+          : nothing}
       </uui-box>
 
-      ${this._formData.segmentType === "Automated" ? html`
-        <merchello-segment-criteria-builder
-          .criteria=${this._formData.criteria || []}
-          .matchMode=${this._formData.matchMode || "All"}
-          @criteria-changed=${this._handleCriteriaChanged}>
-        </merchello-segment-criteria-builder>
-        ${this._fieldErrors.criteria ? html`
-          <div class="error-message" role="alert">${this._fieldErrors.criteria}</div>
-        ` : nothing}
-      ` : nothing}
+      ${this._formData.segmentType === "Automated"
+        ? html`
+            <merchello-segment-criteria-builder
+              .criteria=${this._formData.criteria || []}
+              .matchMode=${this._formData.matchMode || "All"}
+              @criteria-changed=${this._handleCriteriaChanged}>
+            </merchello-segment-criteria-builder>
+            ${this._fieldErrors.criteria
+              ? html`<div class="error-message" role="alert">${this._fieldErrors.criteria}</div>`
+              : nothing}
 
-      ${this._formData.segmentType === "Manual" && !this._isNew && this._segment?.id ? html`
-        <uui-box
-          headline=${localizeTerm(
-            this,
-            "merchelloCustomers_membersCountHeadline",
-            "Members (%0%)",
-            this._segment?.memberCount ?? 0,
-          )}>
-          <merchello-segment-members-table
-            .segmentId=${this._segment.id}
-            @members-changed=${() => this.#workspaceContext?.reloadSegment()}>
-          </merchello-segment-members-table>
-        </uui-box>
-      ` : nothing}
+            <uui-box headline=${localizeTerm(this, "merchelloCustomers_livePreviewHeadline", "Live preview")}>
+              <merchello-segment-preview
+                .liveMode=${true}
+                .criteria=${this._formData.criteria || []}
+                .matchMode=${this._formData.matchMode || "All"}>
+              </merchello-segment-preview>
+            </uui-box>
+          `
+        : nothing}
+
+      ${this._formData.segmentType === "Manual" && !this._isNew && this._segment?.id
+        ? html`
+            <uui-box
+              headline=${localizeTerm(
+                this,
+                "merchelloCustomers_membersCountHeadline",
+                "Members (%0%)",
+                this._segment?.memberCount ?? 0,
+              )}>
+              <merchello-segment-members-table
+                .segmentId=${this._segment.id}
+                @members-changed=${() => this.#workspaceContext?.reloadSegment()}>
+              </merchello-segment-members-table>
+            </uui-box>
+          `
+        : nothing}
 
       <uui-box headline=${localizeTerm(this, "merchelloCommon_status", "Status")}>
         <umb-property-layout
@@ -396,32 +468,29 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
         </umb-property-layout>
       </uui-box>
 
-      ${this._segment?.isSystemSegment ? html`
-        <uui-box headline=${localizeTerm(this, "merchelloCustomers_systemSegment", "System segment")}>
-          <p class="system-info">
-            ${localizeTerm(
-              this,
-              "merchelloCustomers_systemSegmentNotice",
-              "This is a system segment and cannot be deleted. Some settings may be restricted.",
-            )}
-          </p>
-        </uui-box>
-      ` : nothing}
+      ${this._segment?.isSystemSegment
+        ? html`
+            <uui-box headline=${localizeTerm(this, "merchelloCustomers_systemSegment", "System segment")}>
+              <p class="system-info">
+                ${localizeTerm(
+                  this,
+                  "merchelloCustomers_systemSegmentNotice",
+                  "This is a system segment and cannot be deleted. Some settings may be restricted.",
+                )}
+              </p>
+            </uui-box>
+          `
+        : nothing}
     `;
   }
 
   private _renderPreviewTab() {
-    if (!this._segment?.id) {
-      return html`
-        <uui-box headline=${localizeTerm(this, "merchelloCommon_preview", "Preview")}>
-          <p class="system-info">
-            ${localizeTerm(this, "merchelloCustomers_saveFirstToPreview", "Save this segment first to preview matching customers.")}
-          </p>
-        </uui-box>
-      `;
-    }
     return html`
-      <merchello-segment-preview .segmentId=${this._segment.id}></merchello-segment-preview>
+      <merchello-segment-preview
+        .liveMode=${true}
+        .criteria=${this._formData.criteria || []}
+        .matchMode=${this._formData.matchMode || "All"}>
+      </merchello-segment-preview>
     `;
   }
 
@@ -464,6 +533,8 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       return html`<div class="loading"><uui-loader></uui-loader></div>`;
     }
 
+    const canExport = !this._isNew && Boolean(this._segment.id) && this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport);
+
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <!-- Back button -->
@@ -476,7 +547,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           <uui-icon name="icon-arrow-left"></uui-icon>
         </uui-button>
 
-        <!-- Header: icon + name input -->
+        <!-- Header: icon + name input + 1-click export -->
         <div id="header" slot="header">
           <umb-icon name="icon-filter"></umb-icon>
           <uui-input
@@ -489,6 +560,20 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
           </uui-input>
           ${this._segment.isSystemSegment
             ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloCustomers_systemBadge", "System")}</uui-tag>`
+            : nothing}
+          ${canExport
+            ? html`
+                <uui-button
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                  ?disabled=${this._isExporting}
+                  @click=${() => void this._handleExportCsv()}>
+                  <uui-icon name="icon-download-alt"></uui-icon>
+                  ${this._isExporting
+                    ? localizeTerm(this, "merchelloCustomers_exporting", "Exporting...")
+                    : localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                </uui-button>
+              `
             : nothing}
         </div>
 

@@ -37,6 +37,7 @@ import { formatCurrency, formatDateTime, formatItemCount, formatShortDate, getSa
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import {
+  getCustomerDetailHref,
   getOrdersListHref,
   getReturnDetailHref,
   navigateToDraftOrder,
@@ -3161,7 +3162,21 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
             <!-- Customer -->
             <div class="card sidebar-card">
-              <h3>${localizeTerm(this, "merchelloOrders_customer", "Customer")}</h3>
+              <div class="card-header-with-action">
+                <h3>${localizeTerm(this, "merchelloOrders_customer", "Customer")}</h3>
+                ${this._hasValidCustomerId() && this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        href=${getCustomerDetailHref(order.customerId)}
+                        label=${localizeTerm(this, "merchelloCustomers_viewProfile", "View profile")}>
+                        <uui-icon name="icon-user"></uui-icon>
+                        ${localizeTerm(this, "merchelloCustomers_viewProfile", "View profile")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
               <div class="customer-info">
                 ${this._hasValidCustomerId() && this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead)
                   ? html`<button type="button" class="customer-name-link" @click=${this._openCustomerEditModal}>${order.billingAddress?.name || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}</button>`

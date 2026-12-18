@@ -101,6 +101,7 @@ public class BackofficeControllerAuthorizationCoverageTests
     private static readonly HashSet<string> AuditedReadOnlyMutatingVerbActions = new(StringComparer.Ordinal)
     {
         "ConfigSyncApiController.PreviewImport",
+        "CustomerSegmentsApiController.PreviewCriteria",
         "CustomerSegmentsApiController.ValidateCriteria",
         "DocumentTemplatesApiController.PreviewDocumentTemplate",
         "EmailConfigurationApiController.PreviewDraft",

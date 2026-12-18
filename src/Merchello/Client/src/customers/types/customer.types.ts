@@ -1,3 +1,6 @@
+import type { OutstandingBalanceDto } from "@outstanding/types/outstanding.types.js";
+import type { CustomerSegmentBadgeDto, SegmentLookupOptionDto } from "@customers/types/segment.types.js";
+
 // Customer address DTO
 export interface CustomerAddressDto {
   id: string;
@@ -76,6 +79,13 @@ export interface CustomerListItemDto {
   memberKey: string | null;
   dateCreated: string;
   orderCount: number;
+  totalSpend?: number;
+  averageOrderValue?: number;
+  currencyCode?: string | null;
+  lastOrderDate?: string | null;
+  countryCode?: string | null;
+  country?: string | null;
+  townCity?: string | null;
   tags: string[];
   isFlagged: boolean;
   acceptsMarketing: boolean;
@@ -107,12 +117,187 @@ export interface CustomerPageDto {
 }
 
 // Query parameters for customer list
+export type CustomerSortBy = "dateCreated" | "name" | "email" | "orders" | "totalSpend" | "lastOrderDate";
+export type CustomerSortDir = "asc" | "desc";
+
 export interface CustomerListParams {
   search?: string;
   page?: number;
   pageSize?: number;
   includeAnonymized?: boolean;
   marketingStatus?: string;
+  tag?: string;
+  isFlagged?: boolean;
+  taxExempt?: boolean;
+  hasAccountTerms?: boolean;
+  countryCode?: string;
+  segmentId?: string;
+  sortBy?: CustomerSortBy;
+  sortDir?: CustomerSortDir;
+}
+
+export interface CustomerMarketingConsentEventDto {
+  id: string;
+  dateCreated: string;
+  actionDescription: string | null;
+  previousAcceptsMarketing: boolean | null;
+  newAcceptsMarketing: boolean | null;
+  previousOptInLevel: string | null;
+  newOptInLevel: string | null;
+  consentSource: string | null;
+  userName: string | null;
+}
+
+export interface CustomerSavedPaymentMethodDto {
+  id: string;
+  providerAlias: string;
+  methodType: number | string;
+  methodTypeLabel: string;
+  cardBrand: string | null;
+  last4: string | null;
+  expiryMonth: number | null;
+  expiryYear: number | null;
+  displayLabel: string;
+  billingName: string | null;
+  billingEmail: string | null;
+  isDefault: boolean;
+  isVerified: boolean;
+  dateCreated: string;
+  dateLastUsed: string | null;
+}
+
+export interface CustomerGiftCardItemDto {
+  id: string;
+  maskedCode: string;
+  cardType: number | string;
+  cardTypeLabel: string;
+  initialBalance: number;
+  currentBalance: number;
+  currencyCode: string;
+  status: number | string;
+  statusLabel: string;
+  statusCssClass: string;
+  isReloadable: boolean;
+  expirationDate: string | null;
+  dateCreated: string;
+  relationship: string;
+}
+
+export interface CustomerSubscriptionSummaryDto {
+  id: string;
+  productId: string;
+  planName: string;
+  status: number | string;
+  statusLabel: string;
+  statusCssClass: string;
+  amount: number;
+  currencyCode: string;
+  billingInterval: number | string;
+  billingIntervalCount: number;
+  quantity: number;
+  nextBillingDate: string | null;
+  currentPeriodEnd: string | null;
+  isPaused: boolean;
+  cancelAtPeriodEnd: boolean;
+  paymentProviderAlias: string;
+  dateCreated: string;
+}
+
+export interface CustomerAbandonedCheckoutSummaryDto {
+  id: string;
+  status: number | string;
+  statusLabel: string;
+  statusCssClass: string;
+  basketTotal: number;
+  currencyCode: string | null;
+  currencySymbol: string | null;
+  itemCount: number;
+  recoveryEmailsSent: number;
+  lastRecoveryEmailSentUtc: string | null;
+  dateAbandoned: string | null;
+  dateRecovered: string | null;
+  dateConverted: string | null;
+  lastActivityUtc: string;
+  recoveredInvoiceId: string | null;
+  isUnsubscribed: boolean;
+}
+
+export interface CustomerEmailDeliveryDto {
+  id: string;
+  topic: string;
+  entityType: string | null;
+  entityId: string | null;
+  emailRecipients: string | null;
+  emailSubject: string | null;
+  status: number | string;
+  statusLabel: string;
+  statusCssClass: string;
+  errorMessage: string | null;
+  attemptNumber: number;
+  dateCreated: string;
+  dateSent: string | null;
+  dateCompleted: string | null;
+}
+
+export interface CustomerDetailDto extends CustomerListItemDto {
+  dateUpdated: string;
+  anonymizedBy: string | null;
+  firstOrderDate: string | null;
+  cancelledOrderCount: number;
+  totalStoreCreditBalance: number;
+  totalGiftCardBalance: number;
+  linkedMember: CustomerMemberAccountSummaryDto | null;
+  outstandingBalance: OutstandingBalanceDto | null;
+  segments: CustomerSegmentBadgeDto[];
+  addresses: CustomerAddressDto[];
+  marketingConsentHistory: CustomerMarketingConsentEventDto[];
+  savedPaymentMethods: CustomerSavedPaymentMethodDto[];
+  giftCards: CustomerGiftCardItemDto[];
+  subscriptions: CustomerSubscriptionSummaryDto[];
+  abandonedCheckouts: CustomerAbandonedCheckoutSummaryDto[];
+  emailDeliveries: CustomerEmailDeliveryDto[];
+}
+
+export interface CustomerFilterOptionsDto {
+  tags: string[];
+  countries: SegmentLookupOptionDto[];
+  segments: CustomerSegmentBadgeDto[];
+}
+
+export interface BulkCustomerTagsDto {
+  customerIds: string[];
+  addTags?: string[];
+  removeTags?: string[];
+}
+
+export interface BulkCustomerSegmentDto {
+  customerIds: string[];
+  segmentId: string;
+  action: "add" | "remove";
+  notes?: string | null;
+}
+
+export interface BulkCustomerActionResultDto {
+  totalRequested: number;
+  succeededCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+}
+
+export interface ExportCustomersRequestDto {
+  customerIds?: string[];
+  search?: string;
+  includeAnonymized?: boolean;
+  marketingStatus?: string;
+  tag?: string;
+  isFlagged?: boolean;
+  taxExempt?: boolean;
+  hasAccountTerms?: boolean;
+  countryCode?: string;
+  segmentId?: string;
+  sortBy?: CustomerSortBy;
+  sortDir?: CustomerSortDir;
 }
 
 // Create customer DTO

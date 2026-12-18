@@ -57,9 +57,11 @@ public class AccountController(ICustomerService customerService)
 
 Manage customer records in **Merchello > Customers** or via `/umbraco/api/v1/customers`:
 
-- **Manual creation & editing:** Create customers (`POST /umbraco/api/v1/customers`) or update contact details, **Preferred language / culture** (`PreferredCulture`), `Tags`, `IsFlagged`, `AcceptsMarketing` (with read-only consent audit metadata showing opt-in level, source, and UTC update timestamp), `Notes`, and `MemberKey` links (`PUT /umbraco/api/v1/customers/{id}`).
-- **Saved addresses CRUD:** Add, edit, set default, and delete customer billing/shipping addresses directly inside the Backoffice Edit Customer modal (`POST`/`PUT`/`DELETE /umbraco/api/v1/customers/{id}/addresses`) with populated Country and Region/State dropdowns.
-- **B2B account terms & tax exemptions:** Configure `HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit` warnings (orders still proceed if exceeded), and B2B tax exemption flags (`TaxExempt`, `TaxExemptionNumber` forwarded to tax providers during checkout and invoicing; see [Tax Overview](../tax/tax-overview.md#customer-tax-exemptions)).
+- **Customers list cockpit:** Inspect **Lifetime spend (LTV)**, **Location**, **Marketing status**, **Tags**, **Account terms / Tax exempt**, **Orders**, and **Created** columns; sort by Name, Email, Orders, Lifetime spend, or Created; filter by Marketing status, Tag, Segment, Country, Flagged, Tax exempt, Account terms, and Anonymised status; and execute built-in bulk actions (bulk add/remove tags, bulk add/remove manual segment membership, and formula-safe CSV export of selected or filtered rows via `POST /umbraco/api/v1/customers/export`).
+- **Unified Customer Detail workspace:** Click any customer row to open the routable Customer Detail workspace (`edit/customers/customer/:id`, backed by `GET /umbraco/api/v1/customers/{id}/detail` and `ICustomerProfileService`) organized into three tabs:
+  - **Profile & orders:** Lifetime spend (LTV), Average Order Value (AOV), order count, outstanding balance & store credit KPIs, paginated order history table, full Saved Addresses CRUD (`POST`/`PUT`/`DELETE /umbraco/api/v1/customers/{id}/addresses` with Country + Region dropdowns), internal notes, tags, active segments, and editable contact, **Preferred language / culture** (`PreferredCulture`), marketing consent (with pending double-opt-in resend/cancel), `IsFlagged`, B2B account terms (`HasAccountTerms`, `PaymentTermsDays`, soft `CreditLimit`), tax exemption (`TaxExempt`, `TaxExemptionNumber`), and GDPR/Merge tools.
+  - **Billing & commerce:** Vaulted saved payment methods (with provider revocation via `DELETE /umbraco/api/v1/customers/{id}/payment-methods/{paymentMethodId}`), gift cards & store credit balances (masked codes only), subscriptions, and abandoned checkouts.
+  - **Emails & consent:** Marketing consent audit history (`AuditTrailEntries` with `Source == "MarketingConsent"`) and exact-match outbound email delivery log.
 - **Customer merging & GDPR privacy:** Deduplicate guest/member accounts with atomic merging, download GDPR DSAR data packages, delete zero-history customers, or execute Right-to-Erasure PII anonymization while preserving financial/tax records. See [GDPR, Privacy & Customer Merging](gdpr-and-privacy.md).
 
 ## Customer Segments
@@ -86,15 +88,16 @@ Customer Segments group buyers in the backoffice to target discounts and promoti
 
 ### Criteria Fields (Automated Segments)
 
-Rules target fields from [`SegmentCriteriaField.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/SegmentCriteriaField.cs):
+Rules target 24 fields from [`SegmentCriteriaField.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Customers/Models/SegmentCriteriaField.cs) with rich backoffice editors (populated Country/Collection/Culture/Currency dropdowns, Tag & Channel autocomplete, Yes/No boolean selectors, and zero-GUID Product Picker):
 
 | Category | Fields |
 | --- | --- |
-| Order metrics | `OrderCount`, `TotalSpend`, `AverageOrderValue`, `FirstOrderDate`, `LastOrderDate`, `DaysSinceLastOrder` |
-| Customer properties | `DateCreated`, `Email`, `Country` |
-| Custom | `Tag` |
+| Order metrics & context | `OrderCount`, `TotalSpend`, `AverageOrderValue`, `FirstOrderDate`, `LastOrderDate`, `DaysSinceLastOrder`, `OrderCurrency`, `OrderChannel` |
+| Purchase history | `PurchasedProduct`, `PurchasedSku`, `PurchasedCollection` |
+| Customer profile & B2B | `DateCreated`, `Email`, `CountryCode` *(replaces legacy `Country` text field, which stays supported for existing segments)*, `Tag`, `PreferredCulture`, `IsRegisteredMember`, `TaxExempt`, `HasAccountTerms`, `IsFlagged` |
+| Engagement | `AcceptsMarketing`, `HasActiveSubscription`, `HasAbandonedCheckout` |
 
-Rules combine via `SegmentMatchMode` (`All` = AND, `Any` = OR) and `SegmentCriteriaOperator` (`Equals`, `NotEquals`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`, `Between`, `Contains`, `NotContains`, `StartsWith`, `EndsWith`, `IsEmpty`, `IsNotEmpty`). Only `IsActive = true` segments evaluate; built-in `IsSystemSegment = true` segments cannot be deleted.
+Rules combine via `SegmentMatchMode` (`All` = AND, `Any` = OR) and `SegmentCriteriaOperator` (`Equals`, `NotEquals`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual`, `Between`, `Contains`, `NotContains`, `StartsWith`, `EndsWith`, `IsEmpty`, `IsNotEmpty`). Automated segments support **live pre-save preview** (`POST /umbraco/api/v1/customer-segments/preview`) with KPI statistics and clickable customer profile rows before saving, plus **1-click CSV export** (`GET /umbraco/api/v1/customer-segments/{id}/export`) from both the Segments list and Segment Detail header for ESP or CRM sync. Only `IsActive = true` segments evaluate; built-in `IsSystemSegment = true` segments cannot be deleted.
 
 ### Storefront Discount Evaluation
 

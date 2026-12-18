@@ -10,6 +10,8 @@ import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagin
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_CUSTOMER_PICKER_MODAL } from "@customers/modals/customer-picker-modal.token.js";
 import { formatShortDate } from "@shared/utils/formatting.js";
+import { getCustomerDetailHref } from "@shared/utils/navigation.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -258,7 +260,9 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
     return html`
       <uui-table-row>
         <uui-table-cell>
-          <span class="member-name">${member.customerName || notAvailable}</span>
+          <a href=${getCustomerDetailHref(member.customerId)} class="member-name">
+            ${member.customerName || notAvailable}
+          </a>
         </uui-table-cell>
         <uui-table-cell>${member.customerEmail}</uui-table-cell>
         <uui-table-cell>${formatShortDate(member.dateAdded)}</uui-table-cell>
@@ -338,6 +342,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -372,6 +377,12 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
 
       .member-name {
         font-weight: 500;
+        color: var(--uui-color-interactive);
+        text-decoration: none;
+      }
+
+      .member-name:hover {
+        text-decoration: underline;
       }
 
       .actions-header {

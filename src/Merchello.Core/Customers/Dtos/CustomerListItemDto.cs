@@ -41,6 +41,41 @@ public class CustomerListItemDto
     public int OrderCount { get; set; }
 
     /// <summary>
+    /// Lifetime spend (LTV) across non-deleted, non-cancelled invoices in store currency.
+    /// </summary>
+    public decimal TotalSpend { get; set; }
+
+    /// <summary>
+    /// Average order value (TotalSpend / OrderCount) in store currency.
+    /// </summary>
+    public decimal AverageOrderValue { get; set; }
+
+    /// <summary>
+    /// Resolved currency code used to format TotalSpend and AverageOrderValue.
+    /// </summary>
+    public string? CurrencyCode { get; set; }
+
+    /// <summary>
+    /// UTC timestamp of the customer's most recent non-deleted, non-cancelled order.
+    /// </summary>
+    public DateTime? LastOrderDate { get; set; }
+
+    /// <summary>
+    /// Primary ISO 2-letter country code (latest invoice billing/shipping address, falling back to saved addresses).
+    /// </summary>
+    public string? CountryCode { get; set; }
+
+    /// <summary>
+    /// Primary country name.
+    /// </summary>
+    public string? Country { get; set; }
+
+    /// <summary>
+    /// Primary city/town for quick location display.
+    /// </summary>
+    public string? TownCity { get; set; }
+
+    /// <summary>
     /// Tags assigned to this customer
     /// </summary>
     public List<string> Tags { get; set; } = [];

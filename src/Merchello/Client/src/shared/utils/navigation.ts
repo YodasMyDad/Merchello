@@ -360,8 +360,37 @@ export function navigateToSuppliersList(): void {
   navigateToMerchelloWorkspace(SUPPLIERS_ENTITY_TYPE, "edit/suppliers");
 }
 
-/** Entity type for customers workspace (list and segment detail share same type for tree selection) */
+/** Entity type for customers workspace (list, customer detail, and segment detail share same type for tree selection) */
 export const CUSTOMERS_ENTITY_TYPE = "merchello-customers";
+
+/**
+ * Generate the URL to the customers list.
+ */
+export function getCustomersListHref(): string {
+  return getMerchelloWorkspaceHref(CUSTOMERS_ENTITY_TYPE, "edit/customers");
+}
+
+/**
+ * Navigate programmatically to the customers list using SPA routing.
+ */
+export function navigateToCustomersList(): void {
+  navigateToMerchelloWorkspace(CUSTOMERS_ENTITY_TYPE, "edit/customers");
+}
+
+/**
+ * Generate the URL to view/edit a customer profile detail.
+ * Nested under edit/customers/customer/:id so it never collides with view/list or view/segments.
+ */
+export function getCustomerDetailHref(customerId: string): string {
+  return getMerchelloWorkspaceHref(CUSTOMERS_ENTITY_TYPE, `edit/customers/customer/${customerId}`);
+}
+
+/**
+ * Navigate programmatically to a customer profile detail page using SPA routing.
+ */
+export function navigateToCustomerDetail(customerId: string): void {
+  navigateToMerchelloWorkspace(CUSTOMERS_ENTITY_TYPE, `edit/customers/customer/${customerId}`);
+}
 
 /**
  * Generate the URL to view/edit a customer segment detail.

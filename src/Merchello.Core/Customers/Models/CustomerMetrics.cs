@@ -50,12 +50,82 @@ public class CustomerMetrics
     public string? Email { get; set; }
 
     /// <summary>
-    /// Customer's country (from most recent invoice billing address).
+    /// Customer's country (from most recent invoice billing address, falling back to saved addresses).
     /// </summary>
     public string? Country { get; set; }
+
+    /// <summary>
+    /// Customer's ISO 2-letter country code (from most recent invoice billing/shipping address or saved addresses).
+    /// </summary>
+    public string? CountryCode { get; set; }
 
     /// <summary>
     /// Customer's tags.
     /// </summary>
     public List<string> Tags { get; set; } = [];
+
+    /// <summary>
+    /// Whether the customer has opted in to receive marketing communications.
+    /// </summary>
+    public bool AcceptsMarketing { get; set; }
+
+    /// <summary>
+    /// Whether the customer is marked tax-exempt.
+    /// </summary>
+    public bool TaxExempt { get; set; }
+
+    /// <summary>
+    /// Whether the customer has approved account payment terms.
+    /// </summary>
+    public bool HasAccountTerms { get; set; }
+
+    /// <summary>
+    /// Whether the customer is flagged for manual review.
+    /// </summary>
+    public bool IsFlagged { get; set; }
+
+    /// <summary>
+    /// Whether the customer is linked to a registered Umbraco member account (false for guests).
+    /// </summary>
+    public bool IsRegisteredMember { get; set; }
+
+    /// <summary>
+    /// Customer's preferred culture code (e.g., "en-GB").
+    /// </summary>
+    public string? PreferredCulture { get; set; }
+
+    /// <summary>
+    /// Whether the customer has at least one active, trialing, or past-due non-paused subscription.
+    /// </summary>
+    public bool HasActiveSubscription { get; set; }
+
+    /// <summary>
+    /// Whether the customer has an unconverted abandoned checkout.
+    /// </summary>
+    public bool HasAbandonedCheckout { get; set; }
+
+    /// <summary>
+    /// Distinct purchased Product IDs and ProductRoot IDs across non-deleted, non-cancelled invoices.
+    /// </summary>
+    public HashSet<Guid> PurchasedProductIds { get; set; } = [];
+
+    /// <summary>
+    /// Distinct purchased SKUs across non-deleted, non-cancelled invoices.
+    /// </summary>
+    public HashSet<string> PurchasedSkus { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Distinct collection IDs of purchased products across non-deleted, non-cancelled invoices.
+    /// </summary>
+    public HashSet<Guid> PurchasedCollectionIds { get; set; } = [];
+
+    /// <summary>
+    /// Distinct presentment currency codes used across non-deleted, non-cancelled invoices.
+    /// </summary>
+    public HashSet<string> OrderCurrencies { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Distinct sales channels used across non-deleted, non-cancelled invoices.
+    /// </summary>
+    public HashSet<string> OrderChannels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
