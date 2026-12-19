@@ -207,6 +207,12 @@ public class CheckoutStateDto
     public bool IsFullyCoveredByGiftCards { get; set; }
 
     /// <summary>
+    /// Available reloadable Store Credit (<c>GiftCardType.StoreCredit</c>) for the signed-in member
+    /// in the active display currency, ready for 1-click checkout application. Null for guests or when unavailable.
+    /// </summary>
+    public AvailableStoreCreditDto? AvailableStoreCredit { get; set; }
+
+    /// <summary>
     /// Optional customer-provided order note captured during checkout.
     /// </summary>
     public string? CustomerNote { get; set; }

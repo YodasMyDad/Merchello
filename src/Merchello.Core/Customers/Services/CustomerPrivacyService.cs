@@ -262,6 +262,12 @@ public class CustomerPrivacyService(
                 var discountUsageCount = await db.DiscountUsages.AsNoTracking()
                     .CountAsync(du => du.CustomerId == customerId, ct);
 
+                var backInStockIds = await db.BackInStockSubscriptions.AsNoTracking()
+                    .Where(b => b.CustomerId == customerId ||
+                                (!string.IsNullOrEmpty(normalizedEmail) && b.NormalizedEmail == normalizedEmail))
+                    .Select(b => b.Id)
+                    .ToListAsync(ct);
+
                 var matchingOutboundIds = await GetMatchingOutboundDeliveryIdsAsync(
                     db,
                     customerId,
@@ -277,7 +283,8 @@ public class CustomerPrivacyService(
                     draftOrderIds,
                     giftCardIds,
                     subscriptionIds,
-                    returnIds: returnIds);
+                    returnIds: returnIds,
+                    backInStockSubscriptionIds: backInStockIds);
                 var outboundCount = matchingOutboundIds.Count;
 
                 List<string> hardDeleteBlockers = [];
@@ -841,6 +848,29 @@ public class CustomerPrivacyService(
                     })
                     .ToListAsync(ct);
 
+                var backInStockEntities = await db.BackInStockSubscriptions.AsNoTracking()
+                    .Include(b => b.Product)
+                    .Include(b => b.ProductRoot)
+                    .Where(b => b.CustomerId == customer.Id ||
+                                (!string.IsNullOrEmpty(normalizedEmail) && b.NormalizedEmail == normalizedEmail))
+                    .OrderByDescending(b => b.DateCreatedUtc)
+                    .ToListAsync(ct);
+                var dsarBackInStockIds = backInStockEntities.Select(b => b.Id).ToList();
+                var backInStockDtos = backInStockEntities.Select(b => new DsarBackInStockSubscriptionDto
+                {
+                    Id = b.Id,
+                    ProductId = b.ProductId,
+                    ProductName = b.ProductRoot?.RootName ?? b.Product?.Name,
+                    Sku = b.Product?.Sku,
+                    Email = b.Email,
+                    Status = b.Status.ToString(),
+                    Culture = b.Culture,
+                    DateCreatedUtc = b.DateCreatedUtc,
+                    NotifiedAtUtc = b.NotifiedAtUtc,
+                    UnsubscribedAtUtc = b.UnsubscribedAtUtc,
+                    ExpiredAtUtc = b.ExpiredAtUtc
+                }).ToList();
+
                 List<DsarOutboundCommunicationDto> communications = [];
                 if (parameters.IncludeOperationalLogs)
                 {
@@ -871,7 +901,8 @@ public class CustomerPrivacyService(
                         dsarDraftOrderIds,
                         dsarGiftCardIds,
                         dsarSubscriptionIds,
-                        returnIds: dsarReturnIds);
+                        returnIds: dsarReturnIds,
+                        backInStockSubscriptionIds: dsarBackInStockIds);
 
                     foreach (var chunk in matchingEmailIds.Chunk(SqlInClauseChunkSize))
                     {
@@ -947,6 +978,7 @@ public class CustomerPrivacyService(
                     Subscriptions = subscriptionDtos,
                     GiftCards = giftCardDtos,
                     DiscountUsages = discountUsages,
+                    BackInStockSubscriptions = backInStockDtos,
                     OutboundCommunications = communications,
                     ExternalSystemsNotice = externalSystems
                 };
@@ -1784,6 +1816,12 @@ public class CustomerPrivacyService(
                 }
             }
 
+            var backInStockToDelete = await db.BackInStockSubscriptions
+                .Where(b => b.CustomerId == trackedCustomer.Id ||
+                            normalizedHistoricalEmails.Contains(b.NormalizedEmail))
+                .ToListAsync(ct);
+            var backInStockIdsForDeliveries = backInStockToDelete.Select(b => b.Id).ToList();
+
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup (single batched pass across all historical emails)
             var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
                 db,
@@ -1801,7 +1839,8 @@ public class CustomerPrivacyService(
                 giftCardIds,
                 subscriptionIds,
                 reviewInvitationIds,
-                customerReturnIdsForDeliveries.ToList());
+                customerReturnIdsForDeliveries.ToList(),
+                backInStockIdsForDeliveries);
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -2554,6 +2593,12 @@ public class CustomerPrivacyService(
                 }
             }
 
+            // (25) Hard-delete Back-in-Stock Waitlist subscriptions (non-financial marketing/restock alerts)
+            if (backInStockToDelete.Count > 0)
+            {
+                db.BackInStockSubscriptions.RemoveRange(backInStockToDelete);
+            }
+
             var complianceAuditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
             {
                 EntityType = "Customer",
@@ -3064,7 +3109,8 @@ public class CustomerPrivacyService(
         List<Guid>? giftCardIds = null,
         List<Guid>? subscriptionIds = null,
         List<Guid>? reviewInvitationIds = null,
-        List<Guid>? returnIds = null)
+        List<Guid>? returnIds = null,
+        List<Guid>? backInStockSubscriptionIds = null)
     {
         IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
         if (emailOnly)
@@ -3166,6 +3212,10 @@ public class CustomerPrivacyService(
         if (returnIds is { Count: > 0 })
         {
             await AddEntityMatchesAsync(baseQuery, "Return", returnIds, matchingIds, ct);
+        }
+        if (backInStockSubscriptionIds is { Count: > 0 })
+        {
+            await AddEntityMatchesAsync(baseQuery, "BackInStockSubscription", backInStockSubscriptionIds, matchingIds, ct);
         }
 
         return matchingIds;

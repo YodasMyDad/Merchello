@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Merchello.Core.Localization.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Providers.BuiltIn;
 using Umbraco.Cms.Search.Core.Models.Indexing;
@@ -240,7 +241,8 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
         }
 
         // Store-currency prices (strictly base/store currency; never display currency)
-        var prices = root.Products.Select(p => p.Price).ToList();
+        var nowUtc = DateTime.UtcNow;
+        var prices = root.Products.Select(p => p.GetEffectiveSalePricing(nowUtc).EffectivePrice).ToList();
         var minPrice = prices.Count > 0 ? prices.Min() : 0m;
         var maxPrice = prices.Count > 0 ? prices.Max() : 0m;
 

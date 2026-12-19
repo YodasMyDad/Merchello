@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Privacybeleid",
     "refundPolicyHeadline": "Retour- en terugbetalingsbeleid",
     "shippingPolicyHeadline": "Verzendbeleid",
-    "termsPolicyHeadline": "Algemene voorwaarden"
+    "termsPolicyHeadline": "Algemene voorwaarden",
+    "backInStockHeadline": "Voorraadmeldingen (wachtlijst)",
+    "backInStockEnabledLabel": "Voorraadmeldingen inschakelen",
+    "backInStockEnabledDescription": "Laat klanten zich aanmelden voor e-mailmeldingen bij uitverkochte producten en stuur automatisch gegroepeerde meldingen bij aanvulling.",
+    "backInStockMinStockLabel": "Minimale beschikbare voorraad voor melding",
+    "backInStockMinStockDescription": "Minimaal aantal verkoopbare eenheden voordat voorraadmeldingen worden verzonden.",
+    "backInStockBatchSizeLabel": "Batchgrootte meldingen",
+    "backInStockBatchSizeDescription": "Maximaal aantal wachtenden dat per product per batch wordt gemaild (oudste aanmeldingen eerst).",
+    "backInStockMaxPerRunLabel": "Max. meldingen per taak",
+    "backInStockMaxPerRunDescription": "Totaal aantal voorraadmails per achtergrondtaak over alle producten ter bescherming van de verzendreputatie.",
+    "backInStockExpireDaysLabel": "Aanmeldingen laten verlopen na (dagen)",
+    "backInStockExpireDaysDescription": "Laat niet-verzonden wachtlijstmeldingen na dit aantal dagen automatisch verlopen (0 = nooit).",
+    "discountSelectionModeLabel": "Kortingsselectiemodus",
+    "discountSelectionModePriority": "Prioriteitsvolgorde (standaard)",
+    "discountSelectionModeBest": "Beste korting wint (hoogste voordeel voor klant)",
+    "discountSelectionModeDescription": "Bepaalt hoe niet-combineerbare kortingen bij het afrekenen concurreren. Prioriteitsvolgorde kiest het laagste prioriteitsnummer; Beste korting berekent geldige combinaties en past het hoogste voordeel toe."
   },
   "merchelloEmail": {
     "addCustomEmail": "Aangepaste e-mail toevoegen",

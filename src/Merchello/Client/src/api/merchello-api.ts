@@ -1161,6 +1161,8 @@ export interface StoreSettingsDto {
   enableCrossBorderDynamicVat?: boolean;
   /** Home country ISO-2 code used for embedded gross VAT rate lookup. */
   homeTaxCountryCode?: string | null;
+  /** Discount conflict arbitration mode ("Priority" or "BestDiscountWins"). */
+  discountSelectionMode?: "Priority" | "BestDiscountWins" | number;
 }
 
 export interface InvoiceNumberPreviewDto {
@@ -1198,6 +1200,7 @@ export interface StoreConfigurationStorePanelDto {
   storeMode: StoreModeValue;
   defaultWarehouseId?: string | null;
   setupCompleted: boolean;
+  discountSelectionMode?: "Priority" | "BestDiscountWins" | number;
 }
 
 export interface StoreConfigurationInvoiceRemindersDto {
@@ -1322,6 +1325,60 @@ export interface StoreConfigurationReturnsDto {
   returnAddressOverride?: string | null;
 }
 
+export interface StoreConfigurationBackInStockDto {
+  enabled: boolean;
+  minimumAvailableStock: number;
+  notificationBatchSize: number;
+  maxNotificationsPerRun: number;
+  expireAfterDays: number;
+}
+
+export interface BackInStockSubscriptionDto {
+  id: string;
+  productId: string;
+  productRootId: string;
+  productName: string;
+  variantName?: string | null;
+  sku?: string | null;
+  email: string;
+  customerId?: string | null;
+  culture?: string | null;
+  status: "Active" | "Notified" | "Unsubscribed" | "Expired" | string;
+  statusLabel: string;
+  statusCssClass: string;
+  dateCreatedUtc: string;
+  notifiedAtUtc?: string | null;
+  unsubscribedAtUtc?: string | null;
+  expiredAtUtc?: string | null;
+  notificationAttempts: number;
+  lastError?: string | null;
+}
+
+export interface BackInStockSubscriptionPageDto {
+  items: BackInStockSubscriptionDto[];
+  pageIndex: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface BackInStockWaitingProductDto {
+  productId: string;
+  productRootId: string;
+  productName: string;
+  variantName?: string | null;
+  sku?: string | null;
+  activeSubscriberCount: number;
+  oldestSubscriptionUtc: string;
+}
+
+export interface BackInStockSummaryDto {
+  isEnabled: boolean;
+  activeCount: number;
+  notifiedLast30DaysCount: number;
+  uniqueProductsWaitingCount: number;
+  topWaitingProducts: BackInStockWaitingProductDto[];
+}
+
 export interface StoreConfigurationDto {
   storeKey: string;
   store: StoreConfigurationStorePanelDto;
@@ -1334,6 +1391,7 @@ export interface StoreConfigurationDto {
   mcp?: StoreConfigurationMcpDto;
   reviews?: StoreConfigurationReviewsDto;
   returns?: StoreConfigurationReturnsDto;
+  backInStock?: StoreConfigurationBackInStockDto;
 }
 
 export type { StoreConfigurationReviewsDto };
@@ -4256,6 +4314,45 @@ export const MerchelloApi = {
 
   revokeDiscountBulkCode: (discountId: string, codeId: string) =>
     apiDelete(`discounts/${encodeURIComponent(discountId)}/bulk-codes/${encodeURIComponent(codeId)}`),
+
+  exportDiscountBulkCodes: (
+    discountId: string,
+    params?: { batchName?: string; redeemedOnly?: boolean },
+  ) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiDownloadBlob(
+      'GET',
+      `discounts/${encodeURIComponent(discountId)}/bulk-codes/export${queryString ? `?${queryString}` : ''}`,
+      `discount-${discountId}-codes.csv`,
+    );
+  },
+
+  // ============================================
+  // Back-in-Stock Waitlist API
+  // ============================================
+
+  getBackInStockSubscriptions: (params?: {
+    productId?: string;
+    productRootId?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<BackInStockSubscriptionPageDto>(
+      `back-in-stock${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  getBackInStockSummary: () =>
+    apiGet<BackInStockSummaryDto>('back-in-stock/summary'),
+
+  deleteBackInStockSubscription: (id: string) =>
+    apiDelete(`back-in-stock/${encodeURIComponent(id)}`),
+
+  processBackInStockNow: () =>
+    apiPost<{ notifiedCount: number }>('back-in-stock/process', {}),
 
   // ============================================
   // Gift Cards API

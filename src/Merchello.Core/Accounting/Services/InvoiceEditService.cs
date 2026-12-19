@@ -24,6 +24,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -152,13 +153,14 @@ public class InvoiceEditService(
         string storeCurrencyCode,
         CancellationToken cancellationToken)
     {
+        var effectiveSale = product.GetEffectiveSalePricing();
         if (priceResolutionService != null)
         {
             var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
             {
                 ProductId = product.Id,
-                BasePriceInStoreCurrency = product.Price,
-                CompareAtPriceInStoreCurrency = product.PreviousPrice,
+                BasePriceInStoreCurrency = effectiveSale.EffectivePrice,
+                CompareAtPriceInStoreCurrency = effectiveSale.CompareAtPrice,
                 StoreCurrencyCode = storeCurrencyCode,
                 TargetCurrencyCode = presentmentCurrencyCode,
                 Quantity = Math.Max(1, quantity),
@@ -173,7 +175,7 @@ public class InvoiceEditService(
             }
         }
 
-        return ConvertStoreToPresentmentCurrency(invoice, product.Price, presentmentCurrencyCode, storeCurrencyCode);
+        return ConvertStoreToPresentmentCurrency(invoice, effectiveSale.EffectivePrice, presentmentCurrencyCode, storeCurrencyCode);
     }
 
     private async Task<string> GetEffectiveStoreCurrencyCodeAsync(CancellationToken cancellationToken)
@@ -1781,7 +1783,8 @@ public class InvoiceEditService(
                         {
                             if (preloadedProductsById.TryGetValue(addDto.ProductId, out var prodInfo))
                             {
-                                plannedProductsForPricing.Add((addDto.ProductId, prodInfo.Price, prodInfo.PreviousPrice, addDto.Quantity));
+                                var sale = prodInfo.GetEffectiveSalePricing();
+                                plannedProductsForPricing.Add((addDto.ProductId, sale.EffectivePrice, sale.CompareAtPrice, addDto.Quantity));
                             }
                         }
 

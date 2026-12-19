@@ -5,7 +5,7 @@ description: Built-in RCL Razor ViewComponents and TagHelpers in Umbraco.Communi
 
 # Customizable Razor Widgets
 
-`Umbraco.Community.Merchello` ships **12 Razor ViewComponents** and **4 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
+`Umbraco.Community.Merchello` ships **14 Razor ViewComponents** and **4 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
 
 ## Setup
 
@@ -124,6 +124,7 @@ Invoke any of the 8 interactive storefront ViewComponents via `@await Component.
 @await Component.InvokeAsync("MerchelloAddToCart", new { product = Model.SelectedVariant, showQuantity = true })
 @await Component.InvokeAsync("MerchelloUpsells", new { productId = Model.SelectedVariant.Id })
 @await Component.InvokeAsync("MerchelloProductAvailability", new { product = Model.SelectedVariant })
+@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })
 @await Component.InvokeAsync("MerchelloGiftCardBalance", new { heading = "Check Gift Card Balance" })
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
 @await Component.InvokeAsync("MerchelloProductReviews", new { productRootId = Model.ProductRoot.Id, sort = "MostHelpful" })
@@ -166,6 +167,7 @@ Every Merchello Razor widget resolves its `.cshtml` view in this exact priority 
 | `AccountPortal` | `MerchelloAccountPortalViewModel` |
 | `GiftCardBalance` | `MerchelloGiftCardBalanceViewModel` |
 | `ProductAvailability` | `MerchelloProductAvailabilityViewModel` |
+| `BackInStock` | `MerchelloBackInStockViewModel` |
 | `ProductReviews` | `MerchelloProductReviewsViewModel` |
 
 ### Starter Site Example

@@ -360,7 +360,9 @@
     "discardChanges": "変更を破棄",
     "dismiss": "閉じる",
     "other": "その他",
-    "unsavedChangesHeadline": "未保存の変更"
+    "unsavedChangesHeadline": "未保存の変更",
+    "clearFilter": "フィルターをクリア",
+    "product": "商品"
   },
   "merchelloStatus": {
     "paid": "支払い済み",

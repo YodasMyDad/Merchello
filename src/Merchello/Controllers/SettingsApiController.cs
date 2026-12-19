@@ -76,6 +76,7 @@ public class SettingsApiController(
             InvoiceNumberTemplate = runtimeSettings.Merchello.InvoiceNumberTemplate,
             MeasurementSystem = runtimeSettings.Merchello.MeasurementSystem,
             OrderRoundingMode = runtimeSettings.Merchello.OrderRoundingMode,
+            DiscountSelectionMode = runtimeSettings.Merchello.DiscountSelectionMode,
             TaxCalculationSource = runtimeSettings.Merchello.TaxCalculationSource,
             PricesIncludeTax = runtimeSettings.Merchello.PricesIncludeTax,
             ShippingPricesIncludeTax = runtimeSettings.Merchello.ShippingPricesIncludeTax,

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "请输入不小于 0 的整数。",
     "queueForRemoval": "加入移除列表",
     "tagDuplicateNotice": "该标签已添加。",
-    "tagTruncatedNotice": "标签长度不能超过 100 个字符。"
+    "tagTruncatedNotice": "标签长度不能超过 100 个字符。",
+    "saleStatusScheduled": "已排期",
+    "saleStatusEnded": "已结束（已恢复原价）",
+    "saleStatusActivePercent": "进行中（-%0%）",
+    "saleStatusActive": "进行中",
+    "saleRegularPriceCharged": "在促销时段之外，顾客当前看到的价格为 %0%。",
+    "saleStartUtc": "促销开始日期与时间",
+    "saleStartUtcDescription": "促销价生效的可选日期/时间（留空则立即生效）。",
+    "saleEndUtc": "促销结束日期与时间",
+    "saleEndUtcDescription": "价格自动恢复为原价的可选日期/时间。",
+    "saleEndAfterStart": "促销结束时间必须晚于开始时间",
+    "scheduledSalePreviousPriceRequired": "定时促销需要设置高于促销价的原价（以前价格）"
   },
   "merchelloCollections": {
     "addCollection": "添加集合",

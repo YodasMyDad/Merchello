@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Gizlilik Politikası",
     "refundPolicyHeadline": "İade ve Geri Ödeme Politikası",
     "shippingPolicyHeadline": "Kargo Politikası",
-    "termsPolicyHeadline": "Şartlar ve Koşullar"
+    "termsPolicyHeadline": "Şartlar ve Koşullar",
+    "backInStockHeadline": "Stoğa Dönüş Bekleme Listesi",
+    "backInStockEnabledLabel": "Stoğa Dönüş Bekleme Listesini Etkinleştir",
+    "backInStockEnabledDescription": "Alışveriş yapanların tükenen ürünler için e-posta uyarısına kaydolmasına izin verin ve stok yenilendiğinde toplu uyarı e-postaları gönderin.",
+    "backInStockMinStockLabel": "Bildirim İçin Minimum Kullanılabilir Stok",
+    "backInStockMinStockDescription": "Stok uyarı e-postalarının tetiklenmesi için gereken minimum satılabilir adet.",
+    "backInStockBatchSizeLabel": "Bildirim Toplu İşlem Boyutu",
+    "backInStockBatchSizeDescription": "Ürün ve parti başına bilgilendirilecek maksimum bekleme listesi abonesi (en eski kayıtlar önce).",
+    "backInStockMaxPerRunLabel": "Çalıştırma Başına Maks. Bildirim",
+    "backInStockMaxPerRunDescription": "Gönderici itibarını korumak için tek arka plan çalıştırmasında tüm ürünler genelinde gönderilecek toplam e-posta sayısı.",
+    "backInStockExpireDaysLabel": "Aboneliklerin Süresi Dolsun (Gün)",
+    "backInStockExpireDaysDescription": "Bildirim gönderilmemiş kayıtların bu gün sayısından sonra otomatik olarak süresi dolar (0 = süresiz).",
+    "discountSelectionModeLabel": "İndirim Seçim Modu",
+    "discountSelectionModePriority": "Öncelik Sırası (varsayılan)",
+    "discountSelectionModeBest": "En İyi İndirim Kazanır (müşteri için en yüksek tasarruf)",
+    "discountSelectionModeDescription": "Birleştirilemeyen indirimlerin ödeme sırasında nasıl yarışacağını belirler. Öncelik Sırası en düşük öncelik numarasını kullanır; En İyi İndirim geçerli kombinasyonları değerlendirip en yüksek tasarrufu uygular."
   },
   "merchelloEmail": {
     "addCustomEmail": "Özel E-posta Ekle",

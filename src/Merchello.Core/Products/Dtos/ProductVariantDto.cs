@@ -26,6 +26,9 @@ public class ProductVariantDto
     public decimal CostOfGoods { get; set; }
     public bool OnSale { get; set; }
     public decimal? PreviousPrice { get; set; }
+    public DateTime? SaleStartUtc { get; set; }
+    public DateTime? SaleEndUtc { get; set; }
+    public ProductSaleScheduleStatus SaleStatus { get; set; } = ProductSaleScheduleStatus.None;
     public bool AvailableForPurchase { get; set; }
     public bool CanPurchase { get; set; }
     public List<Guid> Images { get; set; } = [];

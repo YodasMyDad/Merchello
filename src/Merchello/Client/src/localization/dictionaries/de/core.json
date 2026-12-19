@@ -360,7 +360,9 @@
     "discardChanges": "Änderungen verwerfen",
     "dismiss": "Schließen",
     "other": "Sonstige",
-    "unsavedChangesHeadline": "Ungespeicherte Änderungen"
+    "unsavedChangesHeadline": "Ungespeicherte Änderungen",
+    "clearFilter": "Filter löschen",
+    "product": "Produkt"
   },
   "merchelloStatus": {
     "paid": "Bezahlt",

@@ -65,7 +65,15 @@ Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optio
 | **`Active`** *(default)* | `10` | Live on storefront while `IsCurrentlyPublished()` is `true` (`PublishAtUtc <= now` and `UnpublishAtUtc > now`) |
 | **`Archived`** | `20` | Removed from storefront and search index (also auto-set when `UnpublishAtUtc <= nowUtc`) |
 
-`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
+`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
+
+### Scheduled Price Sales (`SaleStartUtc` / `SaleEndUtc`)
+
+Every product variant (`Product`) supports optional UTC sale window timestamps (`SaleStartUtc` and `SaleEndUtc`) alongside `OnSale` and `PreviousPrice` (the regular / compare-at price):
+
+- **Instant UTC boundary accuracy:** `ProductSalePricingExtensions.GetEffectiveSalePricing()` evaluates `OnSale`, `Price`, `PreviousPrice`, `SaleStartUtc`, and `SaleEndUtc` immediately at runtime across storefront pricing, checkout/baskets, price freezes, invoice editing, Razor/Lit widgets, upsells, and search—so a flash sale activates on the exact second `SaleStartUtc` arrives and automatically reverts to `PreviousPrice` when `SaleEndUtc` passes without waiting for a cron tick.
+- **Product Feeds (`sale_price_effective_date`):** Google, Meta, TikTok, and Pinterest feeds automatically emit ISO-8601 `sale_price_effective_date` ranges for active scheduled sales.
+- **Backoffice status indicator:** Editing a variant displays a live **Scheduled**, **Active (-X%)**, or **Ended** badge with one-click **Clear** controls.
 
 ## Product URLs & Storefront Querying
 

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Введите целое число (0 или больше).",
     "queueForRemoval": "В очередь на удаление",
     "tagDuplicateNotice": "Тег уже добавлен.",
-    "tagTruncatedNotice": "Длина тега ограничена 100 символами."
+    "tagTruncatedNotice": "Длина тега ограничена 100 символами.",
+    "saleStatusScheduled": "Запланирована",
+    "saleStatusEnded": "Завершена (возвращена обычная цена)",
+    "saleStatusActivePercent": "Активна (-%0%)",
+    "saleStatusActive": "Активна",
+    "saleRegularPriceCharged": "Вне периода распродажи покупатели сейчас видят %0%.",
+    "saleStartUtc": "Дата и время начала распродажи",
+    "saleStartUtcDescription": "Необязательные дата и время активации цены со скидкой (оставьте пустым для немедленного старта).",
+    "saleEndUtc": "Дата и время окончания распродажи",
+    "saleEndUtcDescription": "Необязательные дата и время автоматического возврата к прежней цене.",
+    "saleEndAfterStart": "Дата окончания распродажи должна быть позже даты начала",
+    "scheduledSalePreviousPriceRequired": "Для запланированной распродажи требуется прежняя (обычная) цена выше цены со скидкой"
   },
   "merchelloCollections": {
     "addCollection": "Добавить коллекцию",

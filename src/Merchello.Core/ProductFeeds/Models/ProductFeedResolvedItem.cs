@@ -32,6 +32,7 @@ public class ProductFeedResolvedItem
     public bool HasValidSale { get; set; }
     public string? SalePriceFormatted { get; set; }
     public decimal? SalePriceConverted { get; set; }
+    public string? SalePriceEffectiveDate { get; set; }
 
     public string? CostOfGoodsFormatted { get; set; }
     public string? AutoPricingMinPriceFormatted { get; set; }

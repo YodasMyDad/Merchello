@@ -184,7 +184,10 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                 ${noticeIcons.success}
                 <span>
                   ${s.isFullyCoveredByGiftCards
-                    ? this.engine.t("checkout.giftCardCoversFullTotalPrefix", "Your gift card covers the full order total. Click")
+                    ? s.appliedGiftCards.length > 0 &&
+                      s.appliedGiftCards.every((g) => Boolean(g.isStoreCredit || g.cardType === "StoreCredit"))
+                      ? this.engine.t("checkout.storeCreditCoversFullTotalPrefix", "Your store credit covers the full order total. Click")
+                      : this.engine.t("checkout.giftCardCoversFullTotalPrefix", "Your gift card covers the full order total. Click")
                     : this.engine.t("checkout.zeroTotalPrefix", "No payment required — your order total is {0}. Click", totalLabel)}
                   <strong>${this.engine.t("checkout.completeOrder", "Complete Order")}</strong>
                   ${this.engine.t("checkout.belowToFinish", "below to finish.")}

@@ -33,6 +33,7 @@ import type {
   RichTextEditorValue,
   SettingsTabKey,
   StoreConfigurationDto,
+  StoreConfigurationBackInStockDto,
   StoreConfigurationMcpDto,
   StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
@@ -105,6 +106,14 @@ const DEFAULT_RETURNS_CONFIG: StoreConfigurationReturnsDto = {
   allowExchangeResolution: true,
   autoRestockResellableByDefault: true,
   returnAddressOverride: null,
+};
+
+const DEFAULT_BACK_IN_STOCK_CONFIG: StoreConfigurationBackInStockDto = {
+  enabled: true,
+  minimumAvailableStock: 1,
+  notificationBatchSize: 100,
+  maxNotificationsPerRun: 500,
+  expireAfterDays: 90,
 };
 
 @customElement("merchello-store-configuration-tabs")
@@ -617,6 +626,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ...this._configuration,
       returns: {
         ...this._getReturnsConfig(),
+        ...patch,
+      },
+    };
+    this._isDirty = true;
+  }
+
+  private _getBackInStockConfig(): StoreConfigurationBackInStockDto {
+    return {
+      ...DEFAULT_BACK_IN_STOCK_CONFIG,
+      ...(this._configuration?.backInStock ?? {}),
+    };
+  }
+
+  private _updateBackInStockConfig(patch: Partial<StoreConfigurationBackInStockDto>): void {
+    if (!this._configuration) return;
+    this._configuration = {
+      ...this._configuration,
+      backInStock: {
+        ...this._getBackInStockConfig(),
         ...patch,
       },
     };
@@ -2139,6 +2167,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
       ${this._renderOrderCalculationAndNumberingBox()}
 
+      ${this._renderBackInStockBox()}
+
       <uui-box
         headline=${localizeTerm(
           this,
@@ -2211,6 +2241,170 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         </umb-property-dataset>
       </uui-box>
 
+    `;
+  }
+
+  private _renderBackInStockBox(): unknown {
+    const bis = this._getBackInStockConfig();
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const enabledLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockEnabledLabel",
+      "Enable Back-in-Stock Waitlist",
+    );
+    const minStockLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockMinStockLabel",
+      "Minimum Available Stock to Notify",
+    );
+    const batchSizeLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockBatchSizeLabel",
+      "Notification Batch Size",
+    );
+    const maxPerRunLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockMaxPerRunLabel",
+      "Max Notifications Per Run",
+    );
+    const expireDaysLabel = localizeTerm(
+      this,
+      "merchelloSettings_backInStockExpireDaysLabel",
+      "Expire Subscriptions After (Days)",
+    );
+
+    return html`
+      <uui-box
+        headline=${localizeTerm(
+          this,
+          "merchelloSettings_backInStockHeadline",
+          "Back-in-Stock Waitlist",
+        )}>
+        <umb-property-layout
+          label=${enabledLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_backInStockEnabledDescription",
+            "Allow shoppers to sign up for email alerts on out-of-stock products and automatically send batched restock emails when stock returns.",
+          )}>
+          <div slot="editor">
+            <uui-toggle
+              label=${enabledLabel}
+              .checked=${bis.enabled}
+              ?disabled=${!canWriteSettings}
+              @change=${(e: Event) =>
+                this._updateBackInStockConfig({
+                  enabled: (e.target as HTMLInputElement).checked,
+                })}>
+              <uui-visually-hidden>${enabledLabel}</uui-visually-hidden>
+            </uui-toggle>
+          </div>
+        </umb-property-layout>
+
+        ${bis.enabled
+          ? html`
+              <umb-property-layout
+                label=${minStockLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_backInStockMinStockDescription",
+                  "Minimum sellable units required before restock alert emails are triggered.",
+                )}>
+                <div slot="editor">
+                  <uui-input
+                    label=${minStockLabel}
+                    type="number"
+                    min="1"
+                    max="10000"
+                    ?disabled=${!canWriteSettings}
+                    .value=${String(bis.minimumAvailableStock)}
+                    @input=${(e: Event) => {
+                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        this._updateBackInStockConfig({ minimumAvailableStock: parsed });
+                      }
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label=${batchSizeLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_backInStockBatchSizeDescription",
+                  "Maximum waitlisted shoppers to notify per product per restock batch (oldest sign-ups first).",
+                )}>
+                <div slot="editor">
+                  <uui-input
+                    label=${batchSizeLabel}
+                    type="number"
+                    min="1"
+                    max="5000"
+                    ?disabled=${!canWriteSettings}
+                    .value=${String(bis.notificationBatchSize)}
+                    @input=${(e: Event) => {
+                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        this._updateBackInStockConfig({ notificationBatchSize: parsed });
+                      }
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label=${maxPerRunLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_backInStockMaxPerRunDescription",
+                  "Total restock emails sent per background run across all products to protect sender reputation.",
+                )}>
+                <div slot="editor">
+                  <uui-input
+                    label=${maxPerRunLabel}
+                    type="number"
+                    min="1"
+                    max="10000"
+                    ?disabled=${!canWriteSettings}
+                    .value=${String(bis.maxNotificationsPerRun)}
+                    @input=${(e: Event) => {
+                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        this._updateBackInStockConfig({ maxNotificationsPerRun: parsed });
+                      }
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+
+              <umb-property-layout
+                label=${expireDaysLabel}
+                description=${localizeTerm(
+                  this,
+                  "merchelloSettings_backInStockExpireDaysDescription",
+                  "Automatically expire unnotified waitlist entries after this many days (0 = never expire).",
+                )}>
+                <div slot="editor">
+                  <uui-input
+                    label=${expireDaysLabel}
+                    type="number"
+                    min="0"
+                    max="3650"
+                    ?disabled=${!canWriteSettings}
+                    .value=${String(bis.expireAfterDays)}
+                    @input=${(e: Event) => {
+                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
+                      if (Number.isFinite(parsed) && parsed >= 0) {
+                        this._updateBackInStockConfig({ expireAfterDays: parsed });
+                      }
+                    }}
+                  ></uui-input>
+                </div>
+              </umb-property-layout>
+            `
+          : nothing}
+      </uui-box>
     `;
   }
 
@@ -4828,6 +5022,35 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "merchelloSettings_measurementSystemLabel",
       "Measurement System",
     );
+    const discountSelectionModeLabel = localizeTerm(
+      this,
+      "merchelloSettings_discountSelectionModeLabel",
+      "Discount Selection Mode",
+    );
+    const currentDiscountMode =
+      store.discountSelectionMode === "BestDiscountWins" || store.discountSelectionMode === 10
+        ? "BestDiscountWins"
+        : "Priority";
+    const discountSelectionModeOptions = [
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_discountSelectionModePriority",
+          "Priority Order (default)",
+        ),
+        value: "Priority",
+        selected: currentDiscountMode === "Priority",
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloSettings_discountSelectionModeBest",
+          "Best Discount Wins (highest savings for shopper)",
+        ),
+        value: "BestDiscountWins",
+        selected: currentDiscountMode === "BestDiscountWins",
+      },
+    ];
     const freezePricesLabel = localizeTerm(
       this,
       "merchelloSettings_freezeBasketPricesLabel",
@@ -4932,6 +5155,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               .options=${taxSourceOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
+            ></uui-select>
+          </div>
+        </umb-property-layout>
+
+        <umb-property-layout
+          label=${discountSelectionModeLabel}
+          description=${localizeTerm(
+            this,
+            "merchelloSettings_discountSelectionModeDescription",
+            "Controls how non-combinable discounts compete at checkout. Priority Order uses lowest priority number first; Best Discount Wins evaluates valid combinations and applies whichever saves the shopper the most.",
+          )}>
+          <div slot="editor">
+            <uui-select
+              label=${discountSelectionModeLabel}
+              .options=${discountSelectionModeOptions}
+              @change=${(e: Event) =>
+                updateStorePatch({
+                  discountSelectionMode: (e.target as HTMLSelectElement).value as "Priority" | "BestDiscountWins",
+                })}
             ></uui-select>
           </div>
         </umb-property-layout>

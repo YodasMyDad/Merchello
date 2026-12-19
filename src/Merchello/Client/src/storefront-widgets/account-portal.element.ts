@@ -139,6 +139,10 @@ export interface PortalGiftCard {
   id: string;
   maskedCode: string;
   status: string;
+  cardType?: "Standard" | "StoreCredit" | string;
+  cardTypeLabel?: string;
+  isStoreCredit?: boolean;
+  isReloadable?: boolean;
   currentBalance: number;
   formattedBalance?: string;
   formattedCurrentBalance?: string;
@@ -5125,7 +5129,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (this._tabErrors["gift-cards"] && this._giftCards.length === 0) {
       return html`
         <div>
-          <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards")}</h3>
+          <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards & Store Credit")}</h3>
           ${this._renderTabError("gift-cards")}
         </div>
       `;
@@ -5133,28 +5137,74 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (this._giftCards.length === 0) {
       return html`
         <div>
-          <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards")}</h3>
-          <p class="muted">${this._t("account.noGiftCards", "You do not have any gift cards associated with your account.")}</p>
+          <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards & Store Credit")}</h3>
+          <p class="muted">${this._t("account.noGiftCards", "You do not have any gift cards or store credit associated with your account.")}</p>
         </div>
       `;
     }
+
+    const activeStoreCredits = this._giftCards.filter(
+      (gc) =>
+        (gc.isStoreCredit || gc.cardType === "StoreCredit") &&
+        gc.currentBalance > 0 &&
+        gc.status.toLowerCase() === "active" &&
+        (!gc.expirationDate || Date.parse(gc.expirationDate) > Date.now()),
+    );
+    const creditTotalsByCurrency = new Map<string, number>();
+    for (const sc of activeStoreCredits) {
+      const code = (sc.currencyCode || "USD").toUpperCase();
+      creditTotalsByCurrency.set(code, (creditTotalsByCurrency.get(code) ?? 0) + sc.currentBalance);
+    }
+
     return html`
       <div>
-        <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards")}</h3>
+        <h3 class="section-heading">${this._t("account.giftCards", "Gift Cards & Store Credit")}</h3>
+        ${creditTotalsByCurrency.size > 0
+          ? html`
+              <article class="card" style="margin-bottom: 1rem; border-color: var(--merchello-success, #059669); background: color-mix(in srgb, var(--merchello-success, #059669) 7%, transparent);" data-testid="account-store-credit-summary">
+                <div class="card-row">
+                  <div>
+                    <strong>${this._t("account.storeCreditBalanceHeading", "Available Store Credit")}</strong>
+                    <p class="muted" style="margin: 0.25rem 0 0;">
+                      ${this._t("account.storeCreditCheckoutHint", "Apply your store credit with 1 click at checkout.")}
+                    </p>
+                  </div>
+                  <div style="text-align: end;">
+                    ${Array.from(creditTotalsByCurrency.entries()).map(
+                      ([currency, total]) => html`
+                        <div class="numeric" style="font-size: 1.25rem; font-weight: 700;">
+                          ${formatMoney(total, currency, locale)}
+                        </div>
+                      `,
+                    )}
+                  </div>
+                </div>
+              </article>
+            `
+          : nothing}
         <div class="cards">
           ${this._giftCards.map(
-            (gc) => html`
-              <article class="card">
-                <div class="card-row">
-                  <code>${gc.maskedCode}</code>
-                  <strong class="numeric">${gc.formattedBalance ?? gc.formattedCurrentBalance ?? formatMoney(gc.currentBalance, gc.currencyCode, locale)}</strong>
-                </div>
-                <p class="muted">
-                  ${this._t("account.statusLabel", "Status: {0}", gc.status)}
-                  ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDate(gc.expirationDate))}` : ""}
-                </p>
-              </article>
-            `,
+            (gc) => {
+              const isCredit = Boolean(gc.isStoreCredit || gc.cardType === "StoreCredit");
+              const typeBadge = isCredit
+                ? this._t("account.storeCreditBadge", "Store Credit")
+                : this._t("account.giftCardBadge", "Gift Card");
+              return html`
+                <article class="card">
+                  <div class="card-row">
+                    <div>
+                      <span class="badge" style="margin-inline-end: 0.5rem;">${typeBadge}</span>
+                      <code>${gc.maskedCode}</code>
+                    </div>
+                    <strong class="numeric">${gc.formattedBalance ?? gc.formattedCurrentBalance ?? formatMoney(gc.currentBalance, gc.currencyCode, locale)}</strong>
+                  </div>
+                  <p class="muted">
+                    ${this._t("account.statusLabel", "Status: {0}", gc.status)}
+                    ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDate(gc.expirationDate))}` : ""}
+                  </p>
+                </article>
+              `;
+            },
           )}
         </div>
       </div>

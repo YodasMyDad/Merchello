@@ -849,7 +849,7 @@ public class UpsellEngine(
             TaxRate = displayPrice.TaxRate,
             TaxAmount = displayPrice.IncludesTax ? displayPrice.TaxAmount : null,
             FormattedTaxAmount = formattedTaxAmount,
-            OnSale = product.OnSale,
+            OnSale = product.GetEffectiveSalePricing().IsOnSale || (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount),
             PreviousPrice = displayPrice.CompareAtAmount,
             FormattedPreviousPrice = formattedPreviousPrice,
             Url = url,
@@ -929,11 +929,12 @@ public class UpsellEngine(
             return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
         }
 
+        var effectiveSale = product.GetEffectiveSalePricing();
         var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
         {
             ProductId = product.Id,
-            BasePriceInStoreCurrency = product.Price,
-            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            BasePriceInStoreCurrency = effectiveSale.EffectivePrice,
+            CompareAtPriceInStoreCurrency = effectiveSale.CompareAtPrice,
             StoreCurrencyCode = displayContext.StoreCurrencyCode,
             TargetCurrencyCode = displayContext.CurrencyCode,
             Quantity = 1,
@@ -958,7 +959,9 @@ public class UpsellEngine(
         }
 
         var resolvedAmount = resolved.UnitPrice;
-        var resolvedCompareAt = product.OnSale ? resolved.CompareAtPrice : null;
+        var resolvedCompareAt = effectiveSale.IsOnSale || (resolved.CompareAtPrice is decimal resolvedCmp && resolvedCmp > resolved.UnitPrice)
+            ? resolved.CompareAtPrice
+            : null;
         decimal finalAmount;
         decimal? finalCompareAt;
         decimal taxAmount;

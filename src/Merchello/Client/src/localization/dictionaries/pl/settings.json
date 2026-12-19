@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Polityka prywatności",
     "refundPolicyHeadline": "Polityka zwrotów",
     "shippingPolicyHeadline": "Polityka wysyłki",
-    "termsPolicyHeadline": "Regulamin"
+    "termsPolicyHeadline": "Regulamin",
+    "backInStockHeadline": "Lista oczekujących na powrót do magazynu",
+    "backInStockEnabledLabel": "Włącz listę oczekujących na powrót do magazynu",
+    "backInStockEnabledDescription": "Pozwól klientom zapisywać się na powiadomienia e-mail o niedostępnych produktach i automatycznie wysyłaj partie powiadomień po uzupełnieniu zapasów.",
+    "backInStockMinStockLabel": "Minimalny dostępny stan do powiadomienia",
+    "backInStockMinStockDescription": "Minimalna liczba dostępnych sztuk wymagana przed wysłaniem powiadomień o dostępności.",
+    "backInStockBatchSizeLabel": "Rozmiar partii powiadomień",
+    "backInStockBatchSizeDescription": "Maksymalna liczba oczekujących klientów powiadamianych na produkt w jednej partii (najstarsze zapisy jako pierwsze).",
+    "backInStockMaxPerRunLabel": "Maks. powiadomień na uruchomienie",
+    "backInStockMaxPerRunDescription": "Łączna liczba e-maili o powrocie do sprzedaży wysyłanych podczas jednego uruchomienia w tle w celu ochrony reputacji nadawcy.",
+    "backInStockExpireDaysLabel": "Wygasanie subskrypcji po (dniach)",
+    "backInStockExpireDaysDescription": "Automatycznie oznaczaj niepowiadomione zapisy jako wygasłe po tej liczbie dni (0 = bez wygasania).",
+    "discountSelectionModeLabel": "Tryb wyboru rabatów",
+    "discountSelectionModePriority": "Kolejność priorytetów (domyślny)",
+    "discountSelectionModeBest": "Wygrywa najlepszy rabat (najwyższa oszczędność dla klienta)",
+    "discountSelectionModeDescription": "Określa sposób rywalizacji niełączących się rabatów w kasie. Kolejność priorytetów stosuje najniższy numer priorytetu; Najlepszy rabat wybiera kombinację dającą największą oszczędność."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj własny e-mail",

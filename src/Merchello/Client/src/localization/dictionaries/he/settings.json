@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "מדיניות פרטיות",
     "refundPolicyHeadline": "מדיניות החזרים",
     "shippingPolicyHeadline": "מדיניות משלוחים",
-    "termsPolicyHeadline": "תנאים והגבלות"
+    "termsPolicyHeadline": "תנאים והגבלות",
+    "backInStockHeadline": "רשימת המתנה לחזרה למלאי",
+    "backInStockEnabledLabel": "הפעל רשימת המתנה לחזרה למלאי",
+    "backInStockEnabledDescription": "אפשר לקונים להירשם להתראות אימייל עבור מוצרים שאזלו ושלח התראות חידוש מלאי אוטומטיות בקבוצות כשהמלאי חוזר.",
+    "backInStockMinStockLabel": "מלאי זמין מינימלי להתראה",
+    "backInStockMinStockDescription": "כמות מינימלית של יחידות זמינות למכירה לפני שליחת התראות חידוש מלאי.",
+    "backInStockBatchSizeLabel": "גודל אצוות התראות",
+    "backInStockBatchSizeDescription": "מספר מרבי של ממתינים שיקבלו התראה לכל מוצר בכל אצווה (הרשמות ותיקות קודם).",
+    "backInStockMaxPerRunLabel": "מקסימום התראות להרצה",
+    "backInStockMaxPerRunDescription": "סך הודעות חידוש המלאי שיישלחו בכל הרצת רקע בכלל המוצרים להגנה על מוניטין השולח.",
+    "backInStockExpireDaysLabel": "תפוגת הרשמות לאחר (ימים)",
+    "backInStockExpireDaysDescription": "סימון אוטומטי של רשומות שלא נשלחה להן התראה כפגות תוקף לאחר מספר ימים זה (0 = ללא תפוגה).",
+    "discountSelectionModeLabel": "מצב בחירת הנחות",
+    "discountSelectionModePriority": "סדר עדיפות (ברירת מחדל)",
+    "discountSelectionModeBest": "ההנחה הטובה ביותר מנצחת (חיסכון מרבי לקונה)",
+    "discountSelectionModeDescription": "קובע כיצד הנחות שלא ניתן לשלב מתחרות בקופה. סדר עדיפות משתמש במספר העדיפות הנמוך ביותר; ההנחה הטובה ביותר מעריכה שילובים תקפים ומחילה את החיסכון הגבוה ביותר."
   },
   "merchelloEmail": {
     "addCustomEmail": "הוספת דוא\"ל מותאם אישית",

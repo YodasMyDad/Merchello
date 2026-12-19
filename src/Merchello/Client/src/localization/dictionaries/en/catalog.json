@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Enter a whole number (0 or greater).",
     "queueForRemoval": "Queue for removal",
     "tagDuplicateNotice": "Tag is already added.",
-    "tagTruncatedNotice": "Tags are limited to 100 characters."
+    "tagTruncatedNotice": "Tags are limited to 100 characters.",
+    "saleStatusScheduled": "Scheduled",
+    "saleStatusEnded": "Ended (reverted to regular price)",
+    "saleStatusActivePercent": "Active (-%0%)",
+    "saleStatusActive": "Active",
+    "saleRegularPriceCharged": "Shoppers currently see %0% outside the sale window.",
+    "saleStartUtc": "Sale Start Date & Time",
+    "saleStartUtcDescription": "Optional date/time when the sale price becomes active (leave blank to start immediately).",
+    "saleEndUtc": "Sale End Date & Time",
+    "saleEndUtcDescription": "Optional date/time when the sale price automatically reverts to Previous Price.",
+    "saleEndAfterStart": "Sale end date must be after sale start date",
+    "scheduledSalePreviousPriceRequired": "Scheduled sales require a previous (regular) price higher than the sale price"
   },
   "merchelloCollections": {
     "addCollection": "Add collection",

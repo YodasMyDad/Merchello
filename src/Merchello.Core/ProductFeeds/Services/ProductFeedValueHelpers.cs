@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Merchello.Core.ProductFeeds.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Warehouses.Models;
 
@@ -44,8 +45,11 @@ public static partial class ProductFeedValueHelpers
     [GeneratedRegex(@"\n{3,}", RegexOptions.Compiled)]
     private static partial Regex ExcessiveNewlinesRegex();
 
-    public static bool HasValidSale(Product product) =>
-        product.OnSale && product.PreviousPrice.HasValue && product.PreviousPrice.Value > product.Price;
+    public static bool HasValidSale(Product product)
+    {
+        var sale = product.GetEffectiveSalePricing();
+        return sale.IsOnSale && sale.CompareAtPrice.HasValue && sale.CompareAtPrice.Value > sale.EffectivePrice;
+    }
 
     public static string? ResolveSupplierName(ProductRoot root)
     {

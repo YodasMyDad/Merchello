@@ -8,6 +8,7 @@ using Merchello.Core.Checkout;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Email;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Mcp.Security;
@@ -130,6 +131,7 @@ public class MerchelloStoreSettingsService(
         var mcpSection = store.Mcp ?? new MerchelloStoreMcpSettings();
         var reviewsSection = store.Reviews ?? new MerchelloStoreReviewsSettings();
         var returnsSection = store.Returns ?? new MerchelloStoreReturnsSettings();
+        var backInStockSection = store.BackInStock ?? new MerchelloStoreBackInStockSettings();
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
             policiesSection.TermsUrl,
@@ -152,6 +154,7 @@ public class MerchelloStoreSettingsService(
         merchello.InvoiceNumberPrefix = store.InvoiceNumberPrefix;
         merchello.InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate);
         merchello.OrderRoundingMode = store.OrderRoundingMode;
+        merchello.DiscountSelectionMode = store.DiscountSelectionMode;
         merchello.TaxCalculationSource = store.TaxCalculationSource;
         merchello.MeasurementSystem = store.MeasurementSystem;
         merchello.FreezeBasketPrices = store.FreezeBasketPrices;
@@ -286,7 +289,8 @@ public class MerchelloStoreSettingsService(
             Ucp = runtimeUcp,
             Mcp = CloneMcpSettings(mcpSection),
             Reviews = CloneReviewsSettings(reviewsSection),
-            Returns = CloneReturnsSettings(returnsSection)
+            Returns = CloneReturnsSettings(returnsSection),
+            BackInStock = CloneBackInStockSettings(backInStockSection)
         };
 
         if (!isErrorFallback)
@@ -1094,6 +1098,7 @@ public class MerchelloStoreSettingsService(
         var mcp = store.Mcp ?? new MerchelloStoreMcpSettings();
         var reviews = store.Reviews ?? new MerchelloStoreReviewsSettings();
         var returns = store.Returns ?? new MerchelloStoreReturnsSettings();
+        var backInStock = store.BackInStock ?? new MerchelloStoreBackInStockSettings();
         var effectiveProtocols = BuildEffectiveProtocolSettings(protocolOptions?.CurrentValue, ucp);
 
         var effectiveTermsUrl = ResolveEffectivePolicyUrl(
@@ -1118,6 +1123,7 @@ public class MerchelloStoreSettingsService(
                 InvoiceNumberPrefix = store.InvoiceNumberPrefix,
                 InvoiceNumberTemplate = NullIfWhiteSpace(store.InvoiceNumberTemplate),
                 OrderRoundingMode = store.OrderRoundingMode,
+                DiscountSelectionMode = store.DiscountSelectionMode,
                 TaxCalculationSource = store.TaxCalculationSource,
                 MeasurementSystem = store.MeasurementSystem,
                 FreezeBasketPrices = store.FreezeBasketPrices,
@@ -1301,6 +1307,14 @@ public class MerchelloStoreSettingsService(
                 AllowExchangeResolution = returns.AllowExchangeResolution,
                 AutoRestockResellableByDefault = returns.AutoRestockResellableByDefault,
                 ReturnAddressOverride = returns.ReturnAddressOverride
+            },
+            BackInStock = new StoreConfigurationBackInStockDto
+            {
+                Enabled = backInStock.Enabled,
+                MinimumAvailableStock = Math.Clamp(backInStock.MinimumAvailableStock, 1, 10000),
+                NotificationBatchSize = Math.Clamp(backInStock.NotificationBatchSize, 1, 1000),
+                MaxNotificationsPerRun = Math.Clamp(backInStock.MaxNotificationsPerRun, 1, 5000),
+                ExpireAfterDays = Math.Clamp(backInStock.ExpireAfterDays, 0, 3650)
             }
         };
     }
@@ -1749,6 +1763,30 @@ public class MerchelloStoreSettingsService(
                 result.AddErrorMessage("Return address override cannot exceed 2,000 characters.");
             }
         }
+
+        var backInStock = configuration.BackInStock;
+        if (backInStock != null)
+        {
+            if (backInStock.MinimumAvailableStock is < 1 or > 10000)
+            {
+                result.AddErrorMessage("Back-in-stock minimum available stock must be between 1 and 10,000.");
+            }
+
+            if (backInStock.NotificationBatchSize is < 1 or > 1000)
+            {
+                result.AddErrorMessage("Back-in-stock notification batch size must be between 1 and 1,000.");
+            }
+
+            if (backInStock.MaxNotificationsPerRun is < 1 or > 5000)
+            {
+                result.AddErrorMessage("Back-in-stock max notifications per run must be between 1 and 5,000.");
+            }
+
+            if (backInStock.ExpireAfterDays is < 0 or > 3650)
+            {
+                result.AddErrorMessage("Back-in-stock subscription expiry must be between 0 and 3,650 days (0 = never expire).");
+            }
+        }
     }
 
     private static void ValidateHexColor(string? value, string label, CrudResult<StoreConfigurationDto> result)
@@ -1970,6 +2008,9 @@ public class MerchelloStoreSettingsService(
         store.OrderRoundingMode = Enum.IsDefined(storePanel.OrderRoundingMode)
             ? storePanel.OrderRoundingMode
             : OrderRoundingMode.Default;
+        store.DiscountSelectionMode = Enum.IsDefined(storePanel.DiscountSelectionMode)
+            ? storePanel.DiscountSelectionMode
+            : DiscountSelectionMode.Priority;
         store.TaxCalculationSource = Enum.IsDefined(storePanel.TaxCalculationSource)
             ? storePanel.TaxCalculationSource
             : TaxCalculationSource.Destination;
@@ -2174,6 +2215,18 @@ public class MerchelloStoreSettingsService(
                 ReturnAddressOverride = NullIfWhiteSpace(configuration.Returns.ReturnAddressOverride)
             };
         }
+
+        if (configuration.BackInStock != null)
+        {
+            store.BackInStock = new MerchelloStoreBackInStockSettings
+            {
+                Enabled = configuration.BackInStock.Enabled,
+                MinimumAvailableStock = Math.Clamp(configuration.BackInStock.MinimumAvailableStock, 1, 10000),
+                NotificationBatchSize = Math.Clamp(configuration.BackInStock.NotificationBatchSize, 1, 1000),
+                MaxNotificationsPerRun = Math.Clamp(configuration.BackInStock.MaxNotificationsPerRun, 1, 5000),
+                ExpireAfterDays = Math.Clamp(configuration.BackInStock.ExpireAfterDays, 0, 3650)
+            };
+        }
     }
 
     private static LogoPosition ParseLogoPosition(string? value)
@@ -2212,6 +2265,7 @@ public class MerchelloStoreSettingsService(
             InvoiceNumberPrefix = source.InvoiceNumberPrefix,
             InvoiceNumberTemplate = source.InvoiceNumberTemplate,
             OrderRoundingMode = source.OrderRoundingMode,
+            DiscountSelectionMode = source.DiscountSelectionMode,
             TaxCalculationSource = source.TaxCalculationSource,
             MeasurementSystem = source.MeasurementSystem,
             FreezeBasketPrices = source.FreezeBasketPrices,
@@ -2564,6 +2618,23 @@ public class MerchelloStoreSettingsService(
         };
     }
 
+    private static MerchelloStoreBackInStockSettings CloneBackInStockSettings(MerchelloStoreBackInStockSettings? source)
+    {
+        if (source == null)
+        {
+            return new MerchelloStoreBackInStockSettings();
+        }
+
+        return new MerchelloStoreBackInStockSettings
+        {
+            Enabled = source.Enabled,
+            MinimumAvailableStock = Math.Clamp(source.MinimumAvailableStock, 1, 10000),
+            NotificationBatchSize = Math.Clamp(source.NotificationBatchSize, 1, 1000),
+            MaxNotificationsPerRun = Math.Clamp(source.MaxNotificationsPerRun, 1, 5000),
+            ExpireAfterDays = Math.Clamp(source.ExpireAfterDays, 0, 3650)
+        };
+    }
+
     private static void EnsureStoreSections(MerchelloStore store)
     {
         store.Ucp ??= new MerchelloStoreUcpSettings();
@@ -2577,6 +2648,8 @@ public class MerchelloStoreSettingsService(
         store.Mcp ??= new MerchelloStoreMcpSettings();
         store.Mcp.AllowedScopes ??= [];
         store.Reviews ??= new MerchelloStoreReviewsSettings();
+        store.Returns ??= new MerchelloStoreReturnsSettings();
+        store.BackInStock ??= new MerchelloStoreBackInStockSettings();
     }
 
     private string? ResolveRuntimeWebsiteUrl(string? configuredWebsiteUrl, string? fallbackWebsiteUrl)
@@ -2750,6 +2823,7 @@ public class MerchelloStoreSettingsService(
         store.InvoiceNumberPrefix = NullIfWhiteSpace(baseMerchello.InvoiceNumberPrefix) ?? "INV-";
         store.InvoiceNumberTemplate = NullIfWhiteSpace(baseMerchello.InvoiceNumberTemplate);
         store.OrderRoundingMode = baseMerchello.OrderRoundingMode;
+        store.DiscountSelectionMode = baseMerchello.DiscountSelectionMode;
         store.TaxCalculationSource = baseMerchello.TaxCalculationSource;
         store.MeasurementSystem = baseMerchello.MeasurementSystem;
         store.FreezeBasketPrices = baseMerchello.FreezeBasketPrices;

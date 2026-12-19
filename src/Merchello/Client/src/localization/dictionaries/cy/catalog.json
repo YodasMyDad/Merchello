@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Rhowch rif cyfan (0 neu fwy).",
     "queueForRemoval": "Rhoi yn y ciw i'w dynnu",
     "tagDuplicateNotice": "Mae'r tag eisoes wedi'i ychwanegu.",
-    "tagTruncatedNotice": "Mae tagiau wedi'u cyfyngu i 100 nod."
+    "tagTruncatedNotice": "Mae tagiau wedi'u cyfyngu i 100 nod.",
+    "saleStatusScheduled": "Wedi'i drefnu",
+    "saleStatusEnded": "Wedi dod i ben (wedi dychwelyd i'r pris arferol)",
+    "saleStatusActivePercent": "Gweithredol (-%0%)",
+    "saleStatusActive": "Gweithredol",
+    "saleRegularPriceCharged": "Mae siopwyr yn gweld %0% y tu allan i gyfnod y sêl ar hyn o bryd.",
+    "saleStartUtc": "Dyddiad ac Amser Dechrau'r Sêl",
+    "saleStartUtcDescription": "Dyddiad/amser dewisol pan ddaw'r pris sêl yn weithredol (gadewch yn wag i ddechrau ar unwaith).",
+    "saleEndUtc": "Dyddiad ac Amser Gorffen y Sêl",
+    "saleEndUtcDescription": "Dyddiad/amser dewisol pan fydd y pris yn dychwelyd yn awtomatig i'r Pris Blaenorol.",
+    "saleEndAfterStart": "Rhaid i ddyddiad gorffen y sêl fod ar ôl y dyddiad dechrau",
+    "scheduledSalePreviousPriceRequired": "Mae sêls wedi'u trefnu angen pris blaenorol (arferol) sy'n uwch na'r pris sêl"
   },
   "merchelloCollections": {
     "addCollection": "Ychwanegu casgliad",

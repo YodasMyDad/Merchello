@@ -12,6 +12,10 @@ using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
+using Merchello.Core.BackInStock.Factories;
+using Merchello.Core.BackInStock.Handlers;
+using Merchello.Core.BackInStock.Services;
+using Merchello.Core.BackInStock.Services.Interfaces;
 using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Protocols;
 using Merchello.Core.Protocols.Interfaces;
@@ -664,6 +668,12 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IBuyXGetYCalculator, BuyXGetYCalculator>();
         services.AddScoped<IPriceAdjusterPipeline, PriceAdjusterPipeline>();
         services.AddScoped<IGiftCardService, GiftCardService>();
+        services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        services.AddSingleton<BackInStockSubscriptionFactory>();
+        services.AddSingleton<IBackInStockNotificationTrigger, BackInStockNotificationTrigger>();
+        services.AddScoped<IBackInStockService, BackInStockService>();
+        RegisterNotificationHandler<BackInStockTriggerHandler>(services);
         services.AddScoped<IDraftOrderService, DraftOrderService>();
         services.AddScoped<IMarketService, MarketService>();
         services.AddScoped<IPriceListService, PriceListService>();

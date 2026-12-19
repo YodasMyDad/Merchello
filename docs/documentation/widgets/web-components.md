@@ -26,6 +26,7 @@ Or load **only the widgets you use**:
 | `<merchello-product-grid>` | `/App_Plugins/Merchello/js/storefront/product-grid.js` |
 | `<merchello-upsells>` | `/App_Plugins/Merchello/js/storefront/upsells.js` |
 | `<merchello-product-availability>` | `/App_Plugins/Merchello/js/storefront/product-availability.js` |
+| `<merchello-back-in-stock>` | `/App_Plugins/Merchello/js/storefront/back-in-stock.js` |
 | `<merchello-gift-card-balance>` | `/App_Plugins/Merchello/js/storefront/gift-card-balance.js` |
 | `<merchello-account-portal>` | `/App_Plugins/Merchello/js/storefront/account-portal.js` |
 | `<merchello-product-reviews>` | `/App_Plugins/Merchello/js/storefront/product-reviews.js` |
@@ -235,6 +236,28 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 
 ---
 
+## `<merchello-back-in-stock>`
+
+Out-of-stock "Notify Me" waitlist form backed by `/api/merchello/storefront/back-in-stock` (automatically checks product waitlist eligibility, hides when the variant is in stock or waitlists are disabled, includes a hidden anti-bot honeypot field, and displays localized confirmation/error states).
+
+```html
+<merchello-back-in-stock
+  product-id="00000000-0000-0000-0000-000000000000"
+  email="shopper@example.com">
+</merchello-back-in-stock>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-id` | *(required)* | Merchello variant `Product.Id` GUID |
+| `email` | `""` | Optional prefilled email address (for example for a signed-in member) |
+| `api-base` | `"/api/merchello/storefront/back-in-stock"` | Storefront waitlist API root |
+
+**Events dispatched:** `merchello:waitlist-subscribed`.  
+**CSS Parts:** `container`, `heading`, `description`, `form`, `input`, `button`, `message`.
+
+---
+
 ## `<merchello-gift-card-balance>`
 
 Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merchello/checkout/gift-cards/check-balance`.
@@ -259,7 +282,7 @@ Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merch
 
 ## `<merchello-account-portal>`
 
-Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` (CSRF-protected): paginated Orders with full financial breakdown, addresses, `application/pdf` invoice download, and 1-click Reorder; paginated self-service Returns with status timeline, return shipping instructions, and restocking fee visibility; Subscriptions (pause/resume/cancel/billing portal); WCAG-labeled Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password (with marketing double opt-in pending controls); Gift Cards; Digital Downloads; Saved Payment Methods (add via Light-DOM `<slot name="vault-mount">` for Stripe/Braintree or `<slot name="vault-custom-form">` for custom providers, set-default, remove); and header Sign Out with safe same-origin `returnUrl` preservation.
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` (CSRF-protected): paginated Orders with full financial breakdown, addresses, `application/pdf` invoice download, and 1-click Reorder; paginated self-service Returns with status timeline, return shipping instructions, and restocking fee visibility; Subscriptions (pause/resume/cancel/skip/quantity/shipping address/payment method switch/billing portal); WCAG-labeled Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password (with marketing double opt-in pending controls); Gift Cards &amp; Available Store Credit summary banner (grouped by currency with Store Credit / Gift Card badges); Digital Downloads; Saved Payment Methods (add via Light-DOM `<slot name="vault-mount">` for Stripe/Braintree or `<slot name="vault-custom-form">` for custom providers, set-default, remove); and header Sign Out with safe same-origin `returnUrl` preservation.
 
 ```html
 <merchello-account-portal

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "0 veya daha büyük bir tam sayı girin.",
     "queueForRemoval": "Kaldırmak için sıraya al",
     "tagDuplicateNotice": "Etiket zaten eklendi.",
-    "tagTruncatedNotice": "Etiketler en fazla 100 karakter olabilir."
+    "tagTruncatedNotice": "Etiketler en fazla 100 karakter olabilir.",
+    "saleStatusScheduled": "Planlandı",
+    "saleStatusEnded": "Sona erdi (normal fiyata döndü)",
+    "saleStatusActivePercent": "Aktif (-%0%)",
+    "saleStatusActive": "Aktif",
+    "saleRegularPriceCharged": "İndirim dönemi dışında müşteriler şu anda %0% görüyor.",
+    "saleStartUtc": "İndirim Başlangıç Tarih ve Saati",
+    "saleStartUtcDescription": "İndirimli fiyatın etkinleşeceği isteğe bağlı tarih/saat (hemen başlamak için boş bırakın).",
+    "saleEndUtc": "İndirim Bitiş Tarih ve Saati",
+    "saleEndUtcDescription": "Fiyatın otomatik olarak önceki fiyata döneceği isteğe bağlı tarih/saat.",
+    "saleEndAfterStart": "İndirim bitiş tarihi başlangıç tarihinden sonra olmalıdır",
+    "scheduledSalePreviousPriceRequired": "Planlanan indirimler, indirimli fiyattan yüksek bir önceki (normal) fiyat gerektirir"
   },
   "merchelloCollections": {
     "addCollection": "Koleksiyon ekle",

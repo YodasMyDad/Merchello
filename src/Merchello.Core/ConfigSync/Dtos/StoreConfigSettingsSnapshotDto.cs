@@ -20,10 +20,12 @@ public class StoreConfigSettingsSnapshotDto
     public string InvoiceNumberPrefix { get; set; } = "INV-";
     public string? InvoiceNumberTemplate { get; set; }
     public string OrderRoundingMode { get; set; } = "Default";
+    public string? DiscountSelectionMode { get; set; }
     public string TaxCalculationSource { get; set; } = "Destination";
     public string MeasurementSystem { get; set; } = "Metric";
     public bool? HeadlessCatalogRequireApiKey { get; set; }
     public MerchelloStoreReviewsSettings? Reviews { get; set; }
     public MerchelloStoreReturnsSettings? Returns { get; set; }
+    public MerchelloStoreBackInStockSettings? BackInStock { get; set; }
     public StoreConfigEmailBrandingSnapshotDto? EmailBranding { get; set; }
 }

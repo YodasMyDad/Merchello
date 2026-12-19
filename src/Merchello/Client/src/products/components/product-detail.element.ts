@@ -1722,6 +1722,16 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       costOfGoods: this._variantFormData.costOfGoods,
       onSale: this._variantFormData.onSale,
       previousPrice: this._variantFormData.previousPrice ?? undefined,
+      clearPreviousPrice:
+        (this._variantFormData.previousPrice === null || this._variantFormData.previousPrice === undefined) &&
+        this._product?.variants[0]?.previousPrice !== null &&
+        this._product?.variants[0]?.previousPrice !== undefined,
+      saleStartUtc: this._variantFormData.saleStartUtc ?? null,
+      clearSaleStartUtc:
+        !this._variantFormData.saleStartUtc && Boolean(this._product?.variants[0]?.saleStartUtc),
+      saleEndUtc: this._variantFormData.saleEndUtc ?? null,
+      clearSaleEndUtc:
+        !this._variantFormData.saleEndUtc && Boolean(this._product?.variants[0]?.saleEndUtc),
       availableForPurchase: this._variantFormData.availableForPurchase,
       canPurchase: this._variantFormData.canPurchase,
       url: this._variantFormData.url ?? undefined,

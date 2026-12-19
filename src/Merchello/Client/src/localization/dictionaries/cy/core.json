@@ -360,7 +360,9 @@
     "discardChanges": "Taflu newidiadau",
     "dismiss": "Cau",
     "other": "Arall",
-    "unsavedChangesHeadline": "Newidiadau heb eu cadw"
+    "unsavedChangesHeadline": "Newidiadau heb eu cadw",
+    "clearFilter": "Clirio hidlydd",
+    "product": "Cynnyrch"
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",

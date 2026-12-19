@@ -322,6 +322,10 @@ public class SocialProductFeedGenerator(
                 if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
                 {
                     await WriteGoogleElementAsync(writer, "sale_price", item.SalePriceFormatted);
+                    if (!string.IsNullOrWhiteSpace(item.SalePriceEffectiveDate))
+                    {
+                        await WriteGoogleElementAsync(writer, "sale_price_effective_date", item.SalePriceEffectiveDate);
+                    }
                 }
 
                 await WriteOptionalGoogleElementAsync(writer, "brand", ConsumeOverride("brand", item.Brand));
@@ -470,6 +474,10 @@ public class SocialProductFeedGenerator(
         if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
         {
             record["sale_price"] = item.SalePriceFormatted;
+            if (!string.IsNullOrWhiteSpace(item.SalePriceEffectiveDate))
+            {
+                record["sale_price_effective_date"] = item.SalePriceEffectiveDate;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(item.GroupId))
@@ -620,6 +628,7 @@ public class SocialProductFeedGenerator(
         if (run.Options.IncludeSalePrice)
         {
             columns.Add("sale_price");
+            columns.Add("sale_price_effective_date");
         }
 
         if (run.Options.IncludeAdditionalImages && run.Options.MaxAdditionalImages > 0)

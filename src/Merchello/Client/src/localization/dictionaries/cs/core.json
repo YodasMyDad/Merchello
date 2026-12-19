@@ -360,7 +360,9 @@
     "discardChanges": "Zahodit změny",
     "dismiss": "Zavřít",
     "other": "Ostatní",
-    "unsavedChangesHeadline": "Neuložené změny"
+    "unsavedChangesHeadline": "Neuložené změny",
+    "clearFilter": "Vymazat filtr",
+    "product": "Produkt"
   },
   "merchelloStatus": {
     "paid": "Zaplaceno",

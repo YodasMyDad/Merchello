@@ -360,7 +360,9 @@
     "discardChanges": "Rejeitar alterações",
     "dismiss": "Dispensar",
     "other": "Outro",
-    "unsavedChangesHeadline": "Alterações por guardar"
+    "unsavedChangesHeadline": "Alterações por guardar",
+    "clearFilter": "Limpar filtro",
+    "product": "Produto"
   },
   "merchelloStatus": {
     "paid": "Pago",

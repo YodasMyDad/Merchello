@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Chính sách bảo mật",
     "refundPolicyHeadline": "Chính sách hoàn tiền",
     "shippingPolicyHeadline": "Chính sách vận chuyển",
-    "termsPolicyHeadline": "Điều khoản & Điều kiện"
+    "termsPolicyHeadline": "Điều khoản & Điều kiện",
+    "backInStockHeadline": "Danh sách chờ có hàng lại",
+    "backInStockEnabledLabel": "Bật danh sách chờ có hàng lại",
+    "backInStockEnabledDescription": "Cho phép khách hàng đăng ký nhận email thông báo với sản phẩm hết hàng và tự động gửi email theo lô khi hàng về kho.",
+    "backInStockMinStockLabel": "Tồn kho khả dụng tối thiểu để thông báo",
+    "backInStockMinStockDescription": "Số lượng sản phẩm có thể bán tối thiểu cần đạt trước khi kích hoạt email thông báo có hàng.",
+    "backInStockBatchSizeLabel": "Kích thước lô thông báo",
+    "backInStockBatchSizeDescription": "Số khách hàng tối đa được thông báo cho mỗi sản phẩm trong mỗi lô (ưu tiên người đăng ký sớm nhất).",
+    "backInStockMaxPerRunLabel": "Số thông báo tối đa mỗi lần chạy",
+    "backInStockMaxPerRunDescription": "Tổng số email thông báo gửi trong mỗi lượt chạy nền trên tất cả sản phẩm để bảo vệ uy tín người gửi.",
+    "backInStockExpireDaysLabel": "Hết hạn đăng ký sau (ngày)",
+    "backInStockExpireDaysDescription": "Tự động đánh dấu hết hạn các lượt đăng ký chưa được thông báo sau số ngày này (0 = không bao giờ hết hạn).",
+    "discountSelectionModeLabel": "Chế độ chọn giảm giá",
+    "discountSelectionModePriority": "Theo thứ tự ưu tiên (mặc định)",
+    "discountSelectionModeBest": "Giảm giá tốt nhất thắng (tiết kiệm cao nhất cho khách)",
+    "discountSelectionModeDescription": "Điều khiển cách các chương trình giảm giá không thể kết hợp cạnh tranh khi thanh toán. Thứ tự ưu tiên chọn số ưu tiên nhỏ nhất; Giảm giá tốt nhất đánh giá các tổ hợp hợp lệ và áp dụng mức tiết kiệm lớn nhất."
   },
   "merchelloEmail": {
     "addCustomEmail": "Thêm email tùy chỉnh",

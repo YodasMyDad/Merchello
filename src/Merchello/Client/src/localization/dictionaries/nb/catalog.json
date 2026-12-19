@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Skriv inn et heltall (0 eller høyere).",
     "queueForRemoval": "Legg til for fjerning",
     "tagDuplicateNotice": "Taggen er allerede lagt til.",
-    "tagTruncatedNotice": "Tagger er begrenset til 100 tegn."
+    "tagTruncatedNotice": "Tagger er begrenset til 100 tegn.",
+    "saleStatusScheduled": "Planlagt",
+    "saleStatusEnded": "Avsluttet (tilbake til ordinær pris)",
+    "saleStatusActivePercent": "Aktiv (-%0%)",
+    "saleStatusActive": "Aktiv",
+    "saleRegularPriceCharged": "Kunder ser for øyeblikket %0% utenfor tilbudsperioden.",
+    "saleStartUtc": "Startdato og -tid for salg",
+    "saleStartUtcDescription": "Valgfri dato/tid når salgsprisen aktiveres (la stå tom for umiddelbar start).",
+    "saleEndUtc": "Sluttdato og -tid for salg",
+    "saleEndUtcDescription": "Valgfri dato/tid når prisen automatisk går tilbake til tidligere pris.",
+    "saleEndAfterStart": "Sluttdato for salget må være etter startdatoen",
+    "scheduledSalePreviousPriceRequired": "Planlagte salg krever en tidligere (ordinær) pris som er høyere enn salgsprisen"
   },
   "merchelloCollections": {
     "addCollection": "Legg til samling",

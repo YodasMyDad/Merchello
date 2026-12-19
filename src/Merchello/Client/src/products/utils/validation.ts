@@ -102,6 +102,26 @@ export function validateVariant(data: Partial<ProductVariantDto>): ValidationRes
       lookupLocalizedTerm("merchelloProducts_previousPriceMinZero") ?? "Previous price must be 0 or greater";
   }
 
+  // Scheduled sale date & regular price checks
+  if (data.onSale) {
+    const hasStart = Boolean(data.saleStartUtc);
+    const hasEnd = Boolean(data.saleEndUtc);
+    if (hasStart && hasEnd) {
+      const startMs = Date.parse(data.saleStartUtc!);
+      const endMs = Date.parse(data.saleEndUtc!);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs) {
+        errors.saleEndUtc =
+          lookupLocalizedTerm("merchelloProducts_saleEndAfterStart") ??
+          "Sale end date must be after sale start date";
+      }
+    }
+    if ((hasStart || hasEnd) && (data.previousPrice === null || data.previousPrice === undefined || data.previousPrice <= (data.price ?? 0))) {
+      errors.previousPrice =
+        lookupLocalizedTerm("merchelloProducts_scheduledSalePreviousPriceRequired") ??
+        "Scheduled sales require a previous (regular) price higher than the sale price";
+    }
+  }
+
   return {
     isValid: Object.keys(errors).length === 0,
     errors,

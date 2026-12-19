@@ -1,5 +1,6 @@
 import type {
   StoreConfigurationAbandonedCheckoutDto,
+  StoreConfigurationBackInStockDto,
   StoreConfigurationCheckoutDto,
   StoreConfigurationDto,
   StoreConfigurationEmailDto,
@@ -27,6 +28,7 @@ export type {
   StoreConfigurationUcpDto,
   StoreConfigurationMcpDto,
   StoreConfigurationReturnsDto,
+  StoreConfigurationBackInStockDto,
   StoreConfigurationReviewsDto,
 };
 

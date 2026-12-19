@@ -118,6 +118,25 @@ Enable backorders per variant & location on `ProductWarehouse` (`AllowBackorder 
 - Search across all tracked & untracked physical SKUs by product name, SKU, vendor, or location, and filter by stock status (`In Stock`, `Low Stock`, `Out of Stock`, `Backordered / Backorder Open`, `Untracked`).
 - Apply inline **Adjust (+/-)** or **Set Exact** stock changes with preset or custom reasons (plus **Transfer** between locations in multi-warehouse Enterprise Mode).
 - Inspect the cross-location **Movement History** tab filtered by location, movement type, or search query.
+- Manage shopper restock alerts in the **Back-in-Stock Waitlist** tab (KPI cards, top waitlisted products, status/search filtering, delete, and manual **Process Restock Alerts** trigger).
+
+## Back-in-Stock Waitlist ("Notify Me")
+
+Capture shopper demand when tracked products or exploded bundles sell out and automatically notify waitlisted shoppers FIFO when stock returns above your threshold:
+
+- **Store Configuration (**Merchello &rarr; Store Settings &rarr; Back-in-Stock Waitlist**):** Toggle `Enabled`, set `MinStockToNotify` (default `1`), `BatchSize`, `MaxNotificationsPerRun`, and `ExpireAfterDays` (auto-expiring stale active requests). Settings are store-scoped and round-trip through `StoreConfigSyncService`.
+- **Storefront Capture &amp; Drop-In Widget:** Out-of-stock variants render the "Notify me when back in stock" form on the Starter Site PDP, or embed `<merchello-back-in-stock product-id="..." />` / `@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })` anywhere in your storefront. Public endpoints (`GET /api/merchello/storefront/back-in-stock/product/{productId}/status`, `POST /subscribe`, `POST /unsubscribe`) enforce per-IP rate limiting, silent bot honeypot trapping, store-scoped deduplication (`StoreId` + `ProductId` + normalized email), and RFC 8058 one-click unsubscribe at `/waitlist/unsubscribe`.
+- **Batched Restock Alerts &amp; GDPR Parity:** Whenever stock increases (`StockAdjustedNotification` or `StockReleasedNotification`), `BackInStockTriggerHandler` signals `BackInStockNotificationJob` to dispatch FIFO batched `BackInStockNotification` alerts using the built-in `inventory.back_in_stock` MJML template (`BackInStock.cshtml`), including for `ExplodeComponents` bundles when component inventory becomes sufficient. Subscriptions are fully integrated with GDPR DSAR export, Right-to-Erasure (including `OutboundDelivery` scrubbing), customer hard-delete, and customer merge.
+
+| Method | Route | Surface | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/merchello/storefront/back-in-stock/product/{productId}/status` | Storefront | Check waitlist availability and stock status for a variant |
+| `POST` | `/api/merchello/storefront/back-in-stock/subscribe` | Storefront (`10/min` + `40/hr` per IP) | Register email for restock alert (deduplicated per store + variant) |
+| `POST` | `/api/merchello/storefront/back-in-stock/unsubscribe` | Storefront (`20/min/IP`) | Token-based opt-out (plus `/waitlist/unsubscribe` browser + RFC 8058 one-click) |
+| `GET` | `/umbraco/api/v1/back-in-stock` | Backoffice (`Catalog.Read`) | Paginated waitlist subscriptions (`?status=&productId=&search=`) |
+| `GET` | `/umbraco/api/v1/back-in-stock/summary` | Backoffice (`Catalog.Read`) | Waitlist KPIs &amp; top waitlisted products |
+| `DELETE` | `/umbraco/api/v1/back-in-stock/{id}` | Backoffice (`Catalog.Write`) | Remove a subscription |
+| `POST` | `/umbraco/api/v1/back-in-stock/process` | Backoffice (`Catalog.Write`) | Trigger immediate restock alert dispatch pass |
 
 ## Immutable Inventory Movement Ledger
 

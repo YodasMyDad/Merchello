@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Markets.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -164,7 +165,7 @@ public class MerchelloProductGridViewComponent(
                 preferVariantUrl && !product.Default && !string.IsNullOrEmpty(product.Url) ? product.Url : null,
                 product.Id);
 
-            var isOnSale = product.OnSale ||
+            var isOnSale = product.GetEffectiveSalePricing().IsOnSale ||
                 (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
 
             cards.Add(new MerchelloProductCardViewModel

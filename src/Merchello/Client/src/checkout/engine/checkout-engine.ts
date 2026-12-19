@@ -445,6 +445,10 @@ export class CheckoutEngine extends EventTarget {
       remainingBalanceDue: dto.remainingBalanceDue ?? dto.basket.displayTotal,
       formattedRemainingBalanceDue: dto.formattedRemainingBalanceDue ?? dto.basket.formattedDisplayTotal,
       isFullyCoveredByGiftCards: Boolean(dto.isFullyCoveredByGiftCards),
+      availableStoreCredit: dto.availableStoreCredit ?? null,
+      isApplyingStoreCredit: false,
+      storeCreditError: "",
+      storeCreditSuccess: "",
 
       savedAddresses: [],
 
@@ -1051,6 +1055,10 @@ export class CheckoutEngine extends EventTarget {
         invoiceId: null,
         paymentError: null,
         isCreditLimitExceeded: false,
+        availableStoreCredit: null,
+        isApplyingStoreCredit: false,
+        storeCreditError: "",
+        storeCreditSuccess: "",
         createAccount: this.isAccountRequired,
       });
       await this.refreshStateFromServer();
@@ -2167,6 +2175,7 @@ export class CheckoutEngine extends EventTarget {
           formattedRemainingBalanceDue:
             gc.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
           isFullyCoveredByGiftCards: Boolean(gc.isFullyCoveredByGiftCards),
+          ...(gc.availableStoreCredit !== undefined ? { availableStoreCredit: gc.availableStoreCredit } : {}),
         });
         this._syncExpressConfigAmounts();
         this._invalidatePaymentSessionAndScheduleReinit();
@@ -2264,6 +2273,9 @@ export class CheckoutEngine extends EventTarget {
         remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
         formattedRemainingBalanceDue: response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
         isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+        ...(response.availableStoreCredit !== undefined
+          ? { availableStoreCredit: response.availableStoreCredit }
+          : {}),
       });
 
       this._syncExpressConfigAmounts();
@@ -2302,6 +2314,9 @@ export class CheckoutEngine extends EventTarget {
         remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
         formattedRemainingBalanceDue: response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
         isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+        ...(response.availableStoreCredit !== undefined
+          ? { availableStoreCredit: response.availableStoreCredit }
+          : {}),
       });
 
       this._syncExpressConfigAmounts();
@@ -2315,8 +2330,97 @@ export class CheckoutEngine extends EventTarget {
     }
   }
 
+  public async applyStoreCredit(amount?: number | null): Promise<void> {
+    if (this._state.isApplyingStoreCredit) {
+      return;
+    }
+
+    this._patch({ isApplyingStoreCredit: true, storeCreditError: "", storeCreditSuccess: "" });
+    try {
+      const response = await this._enqueueBasketWrite(() => this._api.applyStoreCredit(amount));
+      if (!response.success) {
+        this._patch({
+          isApplyingStoreCredit: false,
+          storeCreditError:
+            response.errorMessage || this.t("checkout.storeCreditApplyError", "Unable to apply store credit right now."),
+        });
+        return;
+      }
+
+      const appliedMsg = this.t("checkout.storeCreditApplied", "Store credit applied.");
+      this._patch({
+        isApplyingStoreCredit: false,
+        storeCreditSuccess: appliedMsg,
+        appliedGiftCards: response.appliedGiftCards ?? [],
+        giftCardTotal: response.giftCardTotal ?? 0,
+        formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
+        remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
+        formattedRemainingBalanceDue:
+          response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+        isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+        ...(response.availableStoreCredit !== undefined
+          ? { availableStoreCredit: response.availableStoreCredit }
+          : {}),
+      });
+
+      this._syncExpressConfigAmounts();
+      this._invalidatePaymentSessionAndScheduleReinit();
+      this.announce(appliedMsg);
+    } catch {
+      this._patch({
+        isApplyingStoreCredit: false,
+        storeCreditError: this.t("checkout.storeCreditApplyError", "Unable to apply store credit right now."),
+      });
+    }
+  }
+
+  public async removeStoreCredit(): Promise<void> {
+    if (this._state.isApplyingStoreCredit) {
+      return;
+    }
+
+    this._patch({ isApplyingStoreCredit: true, storeCreditError: "", storeCreditSuccess: "" });
+    try {
+      const response = await this._enqueueBasketWrite(() => this._api.removeStoreCredit());
+      if (!response.success) {
+        this._patch({
+          isApplyingStoreCredit: false,
+          storeCreditError:
+            response.errorMessage || this.t("checkout.storeCreditRemoveError", "Unable to remove store credit right now."),
+        });
+        return;
+      }
+
+      const wasZeroTotal = this.isZeroTotalOrder;
+      const removedMsg = this.t("checkout.storeCreditRemoved", "Store credit removed.");
+      this._patch({
+        isApplyingStoreCredit: false,
+        storeCreditSuccess: "",
+        appliedGiftCards: response.appliedGiftCards ?? [],
+        giftCardTotal: response.giftCardTotal ?? 0,
+        formattedGiftCardTotal: response.formattedGiftCardTotal ?? "",
+        remainingBalanceDue: response.remainingBalanceDue ?? this._state.basket.displayTotal,
+        formattedRemainingBalanceDue:
+          response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
+        isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+        ...(response.availableStoreCredit !== undefined
+          ? { availableStoreCredit: response.availableStoreCredit }
+          : {}),
+      });
+
+      this._syncExpressConfigAmounts();
+      this._invalidatePaymentSessionAndScheduleReinit(wasZeroTotal && !this.isZeroTotalOrder);
+      this.announce(removedMsg);
+    } catch {
+      this._patch({
+        isApplyingStoreCredit: false,
+        storeCreditError: this.t("checkout.storeCreditRemoveError", "Unable to remove store credit right now."),
+      });
+    }
+  }
+
   public async refreshAppliedGiftCards(): Promise<void> {
-    if (this._state.appliedGiftCards.length === 0) {
+    if (this._state.appliedGiftCards.length === 0 && !this._state.availableStoreCredit) {
       return;
     }
     try {
@@ -2331,6 +2435,9 @@ export class CheckoutEngine extends EventTarget {
           formattedRemainingBalanceDue:
             response.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
           isFullyCoveredByGiftCards: Boolean(response.isFullyCoveredByGiftCards),
+          ...(response.availableStoreCredit !== undefined
+            ? { availableStoreCredit: response.availableStoreCredit }
+            : {}),
         });
         this._syncExpressConfigAmounts();
         if (wasZeroTotal && !this.isZeroTotalOrder) {
@@ -3969,6 +4076,11 @@ export class CheckoutEngine extends EventTarget {
               isFullyCoveredByGiftCards: Boolean(dto.isFullyCoveredByGiftCards),
             }
           : {}),
+        ...(dto.availableStoreCredit !== undefined
+          ? { availableStoreCredit: dto.availableStoreCredit }
+          : !nextIsLoggedIn
+            ? { availableStoreCredit: null }
+            : {}),
         createAccount: nextIsGuestOnly
           ? false
           : nextRequiresAccount && !nextIsLoggedIn

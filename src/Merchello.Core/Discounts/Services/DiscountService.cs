@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Data;
@@ -249,9 +250,19 @@ public class DiscountService(
             }
         }
 
-        // Validate value (FreeShipping, BuyXGetY, Free value type, tiered discounts, and per-currency fixed pools do not require a positive top-level Value)
+        // Preserve backward compatibility for programmatic callers creating FreeShipping discounts
+        // without explicitly specifying ValueType (defaults to FixedAmount=0, Value=0).
+        if (parameters.Category == DiscountCategory.FreeShipping &&
+            parameters.ValueType == Accounting.Models.DiscountValueType.FixedAmount &&
+            parameters.Value == 0m &&
+            !(parameters.Tiers is { Count: > 0 } || parameters.CurrencyValues is { Count: > 0 }))
+        {
+            parameters.ValueType = Accounting.Models.DiscountValueType.Free;
+        }
+
+        // Validate value (BuyXGetY, Free value type, tiered discounts, and per-currency fixed pools do not require a positive top-level Value)
         var hasDynamicRewardValues = parameters.Tiers is { Count: > 0 } || parameters.CurrencyValues is { Count: > 0 };
-        var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+        var requiresPositiveValue = parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping
             && parameters.ValueType != Accounting.Models.DiscountValueType.Free
             && !hasDynamicRewardValues;
         if (requiresPositiveValue && parameters.Value <= 0)
@@ -267,11 +278,17 @@ public class DiscountService(
         }
 
         // Validate percentage doesn't exceed 100
-        if (parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+        if (parameters.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping &&
             parameters.ValueType == Accounting.Models.DiscountValueType.Percentage &&
             parameters.Value > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            return result;
+        }
+
+        if (parameters.MaxDiscountAmount.HasValue && parameters.MaxDiscountAmount.Value <= 0)
+        {
+            result.AddErrorMessage("Maximum discount amount cap must be greater than zero.");
             return result;
         }
 
@@ -510,7 +527,7 @@ public class DiscountService(
         var hasDynamicRewardValues =
             (parameters.ClearTiers ? [] : parameters.Tiers ?? discount.Tiers).Count > 0 ||
             (parameters.ClearCurrencyValues ? [] : parameters.CurrencyValues ?? discount.CurrencyValues).Count > 0;
-        var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder
+        var requiresPositiveValue = discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping
             && effectiveValueType != Accounting.Models.DiscountValueType.Free
             && !hasDynamicRewardValues;
         if (parameters.Value.HasValue)
@@ -528,12 +545,18 @@ public class DiscountService(
             }
         }
 
-        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder &&
+        if (discount.Category is DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder or DiscountCategory.FreeShipping &&
             (parameters.Value.HasValue || parameters.ValueType.HasValue) &&
             effectiveValueType == Accounting.Models.DiscountValueType.Percentage &&
             effectiveValue > 100)
         {
             result.AddErrorMessage("Percentage discount cannot exceed 100%.");
+            return result;
+        }
+
+        if (parameters.MaxDiscountAmount.HasValue && parameters.MaxDiscountAmount.Value <= 0)
+        {
+            result.AddErrorMessage("Maximum discount amount cap must be greater than zero.");
             return result;
         }
 
@@ -654,6 +677,24 @@ public class DiscountService(
             discount.PerOrderUsageLimit = parameters.PerOrderUsageLimit.Value;
         else if (parameters.ClearPerOrderUsageLimit)
             discount.PerOrderUsageLimit = null;
+
+        if (parameters.MaxDiscountAmount.HasValue)
+            discount.MaxDiscountAmount = parameters.MaxDiscountAmount.Value;
+        else if (parameters.ClearMaxDiscountAmount)
+            discount.MaxDiscountAmount = null;
+
+        if (parameters.FirstOrderOnly.HasValue)
+            discount.FirstOrderOnly = parameters.FirstOrderOnly.Value;
+
+        if (parameters.ClearAllowedChannels)
+            discount.SetAllowedChannels(null);
+        else if (parameters.AllowedChannels != null)
+            discount.SetAllowedChannels(parameters.AllowedChannels);
+
+        if (parameters.ClearAllowedMarketIds)
+            discount.SetAllowedMarketIds(null);
+        else if (parameters.AllowedMarketIds != null)
+            discount.SetAllowedMarketIds(parameters.AllowedMarketIds);
 
         if (parameters.RequirementType.HasValue)
         {
@@ -2874,7 +2915,11 @@ public class DiscountService(
             }
             else if (redeemedOnly == false)
             {
-                query = query.Where(c => c.RedemptionCount == 0 && !c.IsRevoked);
+                var nowUtc = DateTime.UtcNow;
+                query = query.Where(c =>
+                    c.RedemptionCount < c.MaxRedemptions &&
+                    !c.IsRevoked &&
+                    (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= nowUtc));
             }
 
             var totalCount = await query.CountAsync(ct);
@@ -2978,6 +3023,150 @@ public class DiscountService(
         scope.Complete();
 
         return updated > 0;
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<DiscountCouponCode> StreamBulkCouponCodesAsync(
+        Guid discountId,
+        string? batchName = null,
+        bool? redeemedOnly = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        const int chunkSize = 1000;
+        var normalizedBatch = string.IsNullOrWhiteSpace(batchName) ? null : batchName.Trim();
+        var nowUtc = DateTime.UtcNow;
+        string? lastCode = null;
+
+        while (!ct.IsCancellationRequested)
+        {
+            List<DiscountCouponCode> batch;
+            using (var scope = efCoreScopeProvider.CreateScope())
+            {
+                batch = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var query = db.DiscountCouponCodes
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, c => c.StoreId)
+                        .Where(c => c.DiscountId == discountId);
+
+                    if (normalizedBatch != null)
+                    {
+                        query = query.Where(c => c.BatchName == normalizedBatch);
+                    }
+
+                    if (redeemedOnly == true)
+                    {
+                        query = query.Where(c => c.RedemptionCount > 0);
+                    }
+                    else if (redeemedOnly == false)
+                    {
+                        query = query.Where(c =>
+                            c.RedemptionCount < c.MaxRedemptions &&
+                            !c.IsRevoked &&
+                            (c.ExpiresAtUtc == null || c.ExpiresAtUtc >= nowUtc));
+                    }
+
+                    if (lastCode != null)
+                    {
+                        query = query.Where(c => string.Compare(c.Code, lastCode) > 0);
+                    }
+
+                    return await query
+                        .OrderBy(c => c.Code)
+                        .Take(chunkSize)
+                        .ToListAsync(ct);
+                });
+                scope.Complete();
+            }
+
+            if (batch.Count == 0)
+            {
+                yield break;
+            }
+
+            foreach (var coupon in batch)
+            {
+                yield return coupon;
+            }
+
+            lastCode = batch[^1].Code;
+            if (batch.Count < chunkSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId = null,
+        CancellationToken ct = default)
+    {
+        var normalizedEmail = string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();
+        if (!customerId.HasValue && normalizedEmail == null)
+        {
+            return false;
+        }
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var hasPrior = await scope.ExecuteWithContextAsync(async db =>
+        {
+            var matchedCustomerIds = new HashSet<Guid>();
+            if (customerId.HasValue && customerId.Value != Guid.Empty)
+            {
+                matchedCustomerIds.Add(customerId.Value);
+            }
+
+            if (normalizedEmail != null)
+            {
+                var idsByEmail = await db.Customers
+                    .AsNoTracking()
+                    .Where(c => c.Email.ToLower() == normalizedEmail)
+                    .Select(c => c.Id)
+                    .ToListAsync(ct);
+                foreach (var id in idsByEmail)
+                {
+                    matchedCustomerIds.Add(id);
+                }
+            }
+
+            var invoiceQuery = db.Invoices
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, i => i.StoreId)
+                .Where(i =>
+                    !i.IsDeleted &&
+                    !i.IsCancelled &&
+                    !(i.Orders != null && i.Orders.Any() && i.Orders.All(o => o.Status == OrderStatus.Cancelled)));
+
+            if (excludeBasketId.HasValue)
+            {
+                var basketId = excludeBasketId.Value;
+                invoiceQuery = invoiceQuery.Where(i =>
+                    !(i.BasketId == basketId &&
+                      !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
+            }
+
+            if (matchedCustomerIds.Count > 0 && normalizedEmail != null)
+            {
+                return await invoiceQuery.AnyAsync(i =>
+                    matchedCustomerIds.Contains(i.CustomerId) ||
+                    (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                    (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail), ct);
+            }
+
+            if (matchedCustomerIds.Count > 0)
+            {
+                return await invoiceQuery.AnyAsync(i => matchedCustomerIds.Contains(i.CustomerId), ct);
+            }
+
+            return await invoiceQuery.AnyAsync(i =>
+                (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower() == normalizedEmail) ||
+                (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower() == normalizedEmail), ct);
+        });
+        scope.Complete();
+        return hasPrior;
     }
 
     #endregion

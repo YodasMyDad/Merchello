@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "プライバシーポリシー",
     "refundPolicyHeadline": "返金ポリシー",
     "shippingPolicyHeadline": "配送ポリシー",
-    "termsPolicyHeadline": "利用規約"
+    "termsPolicyHeadline": "利用規約",
+    "backInStockHeadline": "再入荷待ちリスト",
+    "backInStockEnabledLabel": "再入荷待ちリストを有効にする",
+    "backInStockEnabledDescription": "在庫切れ商品の再入荷メール通知登録を許可し、在庫回復時にバッチで自動配信します。",
+    "backInStockMinStockLabel": "通知トリガーの最小利用可能在庫",
+    "backInStockMinStockDescription": "再入荷通知メールを送信するために必要な最小販売可能数量。",
+    "backInStockBatchSizeLabel": "通知バッチサイズ",
+    "backInStockBatchSizeDescription": "1回のバッチで商品ごとに通知する最大登録者数（登録日時が古い順）。",
+    "backInStockMaxPerRunLabel": "1回の実行あたりの最大通知数",
+    "backInStockMaxPerRunDescription": "送信元レピュテーション保護のため、1回のバックグラウンド実行で全商品合計送信する最大通数。",
+    "backInStockExpireDaysLabel": "登録の有効期限（日数）",
+    "backInStockExpireDaysDescription": "未通知の登録がこの日数を過ぎると自動的に期限切れになります（0 = 無期限）。",
+    "discountSelectionModeLabel": "割引選択モード",
+    "discountSelectionModePriority": "優先順位順（デフォルト）",
+    "discountSelectionModeBest": "最大割引を優先（購入者の割引額が最大）",
+    "discountSelectionModeDescription": "併用できない割引の競合解決方法を制御します。優先順位順は優先度番号が小さい割引を適用し、最大割引を優先は有効な組み合わせのうち最も割引額が大きいものを適用します。"
   },
   "merchelloEmail": {
     "addCustomEmail": "カスタムメールを追加",

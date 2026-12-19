@@ -360,7 +360,9 @@
     "discardChanges": "Wijzigingen negeren",
     "dismiss": "Sluiten",
     "other": "Overig",
-    "unsavedChangesHeadline": "Niet-opgeslagen wijzigingen"
+    "unsavedChangesHeadline": "Niet-opgeslagen wijzigingen",
+    "clearFilter": "Filter wissen",
+    "product": "Product"
   },
   "merchelloStatus": {
     "paid": "Betaald",

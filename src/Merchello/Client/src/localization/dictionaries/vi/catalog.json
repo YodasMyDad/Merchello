@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Nhập số nguyên (0 trở lên).",
     "queueForRemoval": "Đưa vào danh sách xóa",
     "tagDuplicateNotice": "Thẻ đã được thêm.",
-    "tagTruncatedNotice": "Thẻ giới hạn tối đa 100 ký tự."
+    "tagTruncatedNotice": "Thẻ giới hạn tối đa 100 ký tự.",
+    "saleStatusScheduled": "Đã lên lịch",
+    "saleStatusEnded": "Đã kết thúc (quay về giá thường)",
+    "saleStatusActivePercent": "Đang chạy (-%0%)",
+    "saleStatusActive": "Đang chạy",
+    "saleRegularPriceCharged": "Ngoài khung giờ giảm giá, khách hàng hiện thấy %0%.",
+    "saleStartUtc": "Ngày & giờ bắt đầu giảm giá",
+    "saleStartUtcDescription": "Ngày/giờ tùy chọn khi giá khuyến mãi bắt đầu có hiệu lực (để trống để bắt đầu ngay).",
+    "saleEndUtc": "Ngày & giờ kết thúc giảm giá",
+    "saleEndUtcDescription": "Ngày/giờ tùy chọn khi giá tự động quay về giá gốc trước đó.",
+    "saleEndAfterStart": "Ngày kết thúc giảm giá phải sau ngày bắt đầu",
+    "scheduledSalePreviousPriceRequired": "Giảm giá theo lịch yêu cầu giá gốc (trước đó) cao hơn giá khuyến mãi"
   },
   "merchelloCollections": {
     "addCollection": "Thêm bộ sưu tập",

@@ -248,6 +248,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Inventory",
                 NotificationType = typeof(LowStockNotification)
             },
+            [Constants.EmailTopics.InventoryBackInStock] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.InventoryBackInStock,
+                DisplayName = "Back in Stock Alert",
+                Description = "Sent to waitlisted shoppers when an out-of-stock product returns to stock.",
+                Category = "Inventory",
+                NotificationType = typeof(BackInStockNotification)
+            },
 
             // Checkout - Legacy (generic abandoned notification)
             [Constants.EmailTopics.CheckoutAbandoned] = new EmailTopic

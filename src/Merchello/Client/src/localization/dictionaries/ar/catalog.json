@@ -707,7 +707,18 @@
     "inlineInvalidStock": "أدخل عدداً صحيحاً (0 أو أكثر).",
     "queueForRemoval": "إضافة للإزالة",
     "tagDuplicateNotice": "تمت إضافة الوسم مسبقاً.",
-    "tagTruncatedNotice": "الحد الأقصى للوسم هو 100 حرف."
+    "tagTruncatedNotice": "الحد الأقصى للوسم هو 100 حرف.",
+    "saleStatusScheduled": "مجدول",
+    "saleStatusEnded": "منتهي (عاد إلى السعر العادي)",
+    "saleStatusActivePercent": "نشط (-%0%)",
+    "saleStatusActive": "نشط",
+    "saleRegularPriceCharged": "يرى المتسوقون حالياً %0% خارج فترة التخفيض.",
+    "saleStartUtc": "تاريخ ووقت بدء التخفيض",
+    "saleStartUtcDescription": "تاريخ ووقت اختياري لتفعيل سعر التخفيض (اتركه فارغاً للبدء فوراً).",
+    "saleEndUtc": "تاريخ ووقت انتهاء التخفيض",
+    "saleEndUtcDescription": "تاريخ ووقت اختياري لعودة السعر تلقائياً إلى السعر السابق.",
+    "saleEndAfterStart": "يجب أن يكون تاريخ انتهاء التخفيض بعد تاريخ البدء",
+    "scheduledSalePreviousPriceRequired": "تتطلب التخفيضات المجدولة سعراً سابقاً (عادياً) أعلى من سعر التخفيض"
   },
   "merchelloCollections": {
     "addCollection": "إضافة مجموعة",

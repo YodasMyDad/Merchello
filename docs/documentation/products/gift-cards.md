@@ -47,6 +47,14 @@ flowchart LR
 3. Select any card to **Reload**, **Adjust Balance**, **Suspend**, or **Cancel**—every mutation appends a `GiftCardTransaction`.
 4. Drop Merchello's self-hosted **`<merchello-gift-card-balance>`** widget (or `@await Component.InvokeAsync("MerchelloGiftCardBalance")`) onto any storefront page so shoppers can check balances anytime ([Web Components Reference](../widgets/web-components.md#merchello-gift-card-balance)).
 
+## 1-Click Store Credit at Checkout &amp; Account Portal
+
+Reloadable `GiftCardType.StoreCredit` cards issued directly to a customer (for example via Backoffice [Returns &amp; RMA](../orders/returns-and-rma.md) store-credit settlements or `IGiftCardService.CreateGiftCardAsync`) automatically power **1-Click Store Credit** with zero duplicate ledger tables:
+
+- **Account Portal Balance Summary:** `<merchello-account-portal>` displays an **Available Store Credit** summary banner (total active balance grouped by currency) alongside **Store Credit** and **Gift Card** badges in the customer's Gift Cards tab (`GET /api/merchello/account/gift-cards`).
+- **1-Click Checkout Application:** When a signed-in member has active, PIN-free `GiftCardType.StoreCredit` matching the active checkout currency, Checkout automatically displays a **Store Credit** card in the Order Summary with one-click **Apply Store Credit** (`POST /api/merchello/checkout/gift-cards/apply-store-credit`) and **Remove** (`DELETE /api/merchello/checkout/gift-cards/store-credit`) controls.
+- **Security &amp; FIFO Guarantees:** Both endpoints enforce CSRF validation (`StorefrontCsrfValidator`), authenticated member ownership, and currency matching; raw store credit codes are never exposed in responses; expiring credits are consumed first (FIFO by `ExpirationDate`); signing out or switching accounts automatically prunes account-bound store credit from the checkout session; and standard gift card guards (no buying gift cards with store credit, recurring payment method required for subscriptions) apply consistently.
+
 !!! warning "GDPR &amp; Zero-Secret Safety"
     When a customer requests GDPR Right-to-Erasure (`ICustomerPrivacyService.EraseCustomerAsync`), Merchello scrubs recipient names, emails, and personal messages from gift cards while preserving accounting ledger balances and transaction amounts.
 
@@ -81,7 +89,7 @@ await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
 
 | Surface | Endpoints |
 | --- | --- |
-| **Storefront Checkout (`/api/merchello/checkout/gift-cards`)** | `GET ""`, `POST /check-balance`, `POST /apply`, `DELETE /{giftCardId:guid}` *(10 req/min/IP + 5-failure PIN lock)* |
+| **Storefront Checkout (`/api/merchello/checkout/gift-cards`)** | `GET ""`, `POST /check-balance`, `POST /apply`, `POST /apply-store-credit` *(authenticated 1-click FIFO store credit)*, `DELETE /store-credit`, `DELETE /{giftCardId:guid}` *(10 req/min/IP + 5-failure PIN lock)* |
 | **Customer Portal (`/api/merchello/account`)** | `GET /gift-cards` *(authenticated member's assigned cards)* |
 | **Backoffice (`/umbraco/api/v1/gift-cards`)** | `GET ""`, `GET /{id}`, `GET /by-code/{code}`, `POST ""`, `POST /bulk`, `POST /{id}/activate`, `POST /{id}/suspend`, `POST /{id}/cancel`, `POST /{id}/reload`, `POST /{id}/adjust`, `GET /{id}/transactions` |
 

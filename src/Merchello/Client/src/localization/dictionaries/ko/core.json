@@ -360,7 +360,9 @@
     "discardChanges": "변경 사항 취소",
     "dismiss": "닫기",
     "other": "기타",
-    "unsavedChangesHeadline": "저장되지 않은 변경 사항"
+    "unsavedChangesHeadline": "저장되지 않은 변경 사항",
+    "clearFilter": "필터 지우기",
+    "product": "상품"
   },
   "merchelloStatus": {
     "paid": "결제 완료",

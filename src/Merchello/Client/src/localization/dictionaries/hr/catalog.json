@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Unesite cijeli broj (0 ili veći).",
     "queueForRemoval": "Dodaj za uklanjanje",
     "tagDuplicateNotice": "Oznaka je već dodana.",
-    "tagTruncatedNotice": "Oznake su ograničene na 100 znakova."
+    "tagTruncatedNotice": "Oznake su ograničene na 100 znakova.",
+    "saleStatusScheduled": "Zakazano",
+    "saleStatusEnded": "Završeno (vraćeno na redovnu cijenu)",
+    "saleStatusActivePercent": "Aktivno (-%0%)",
+    "saleStatusActive": "Aktivno",
+    "saleRegularPriceCharged": "Kupci trenutačno vide %0% izvan razdoblja sniženja.",
+    "saleStartUtc": "Datum i vrijeme početka sniženja",
+    "saleStartUtcDescription": "Neobavezni datum/vrijeme aktivacije akcijske cijene (ostavite prazno za odmah).",
+    "saleEndUtc": "Datum i vrijeme završetka sniženja",
+    "saleEndUtcDescription": "Neobavezni datum/vrijeme automatskog povratka na prethodnu cijenu.",
+    "saleEndAfterStart": "Datum završetka sniženja mora biti nakon datuma početka",
+    "scheduledSalePreviousPriceRequired": "Zakazana sniženja zahtijevaju prethodnu (redovnu) cijenu višu od snižene cijene"
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",

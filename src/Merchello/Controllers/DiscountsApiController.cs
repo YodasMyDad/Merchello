@@ -317,6 +317,41 @@ public class DiscountsApiController(
     }
 
     /// <summary>
+    /// Streams bulk coupon codes for a discount as a UTF-8 BOM CSV file without loading all codes into memory.
+    /// </summary>
+    [HttpGet("discounts/{id:guid}/bulk-codes/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.DiscountsRead)]
+    [Produces("text/csv")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExportBulkCodes(
+        Guid id,
+        [FromQuery] string? batchName = null,
+        [FromQuery] bool? redeemedOnly = null,
+        CancellationToken ct = default)
+    {
+        var discount = await discountService.GetByIdAsync(id, ct);
+        if (discount == null)
+        {
+            return NotFound();
+        }
+
+        var safeName = new string(
+            (discount.Name ?? "discount")
+                .ToLowerInvariant()
+                .Select(ch => char.IsLetterOrDigit(ch) ? ch : '-')
+                .ToArray())
+            .Trim('-');
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            safeName = "discount";
+        }
+
+        var fileName = $"coupon-codes-{safeName}-{DateTime.UtcNow:yyyyMMdd}.csv";
+        return new BulkCouponCsvExportActionResult(discountService, id, batchName, redeemedOnly, fileName);
+    }
+
+    /// <summary>
     /// Revokes an individual bulk coupon code.
     /// </summary>
     [HttpDelete("discounts/{id:guid}/bulk-codes/{codeId:guid}")]
@@ -450,6 +485,10 @@ public class DiscountsApiController(
             CanCombineWithOrderDiscounts = discount.CanCombineWithOrderDiscounts,
             CanCombineWithShippingDiscounts = discount.CanCombineWithShippingDiscounts,
             ApplyAfterTax = discount.ApplyAfterTax,
+            MaxDiscountAmount = discount.MaxDiscountAmount,
+            FirstOrderOnly = discount.FirstOrderOnly,
+            AllowedChannels = discount.AllowedChannels,
+            AllowedMarketIds = discount.AllowedMarketIds,
             DateCreated = discount.DateCreated
         };
     }
@@ -526,7 +565,11 @@ public class DiscountsApiController(
             CurrencyValues = discount.CurrencyValues.Count > 0 ? discount.CurrencyValues : null,
             Tiers = discount.Tiers.Count > 0 ? discount.Tiers : null,
             IsBulkCodePool = discount.IsBulkCodePool,
-            RewardType = discount.RewardType
+            RewardType = discount.RewardType,
+            MaxDiscountAmount = discount.MaxDiscountAmount,
+            FirstOrderOnly = discount.FirstOrderOnly,
+            AllowedChannels = discount.AllowedChannels,
+            AllowedMarketIds = discount.AllowedMarketIds
         };
     }
 
@@ -592,7 +635,11 @@ public class DiscountsApiController(
             CurrencyValues = dto.CurrencyValues,
             Tiers = dto.Tiers,
             IsBulkCodePool = dto.IsBulkCodePool,
-            RewardType = dto.RewardType
+            RewardType = dto.RewardType,
+            MaxDiscountAmount = dto.MaxDiscountAmount,
+            FirstOrderOnly = dto.FirstOrderOnly,
+            AllowedChannels = dto.AllowedChannels,
+            AllowedMarketIds = dto.AllowedMarketIds
         };
     }
 
@@ -663,7 +710,14 @@ public class DiscountsApiController(
             Tiers = dto.Tiers,
             ClearTiers = dto.ClearTiers,
             IsBulkCodePool = dto.IsBulkCodePool,
-            RewardType = dto.RewardType
+            RewardType = dto.RewardType,
+            MaxDiscountAmount = dto.MaxDiscountAmount,
+            ClearMaxDiscountAmount = dto.ClearMaxDiscountAmount,
+            FirstOrderOnly = dto.FirstOrderOnly,
+            AllowedChannels = dto.AllowedChannels,
+            ClearAllowedChannels = dto.ClearAllowedChannels,
+            AllowedMarketIds = dto.AllowedMarketIds,
+            ClearAllowedMarketIds = dto.ClearAllowedMarketIds
         };
     }
 

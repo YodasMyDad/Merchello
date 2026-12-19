@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Політика конфіденційності",
     "refundPolicyHeadline": "Політика повернення коштів",
     "shippingPolicyHeadline": "Політика доставки",
-    "termsPolicyHeadline": "Умови використання"
+    "termsPolicyHeadline": "Умови використання",
+    "backInStockHeadline": "Список очікування наявності",
+    "backInStockEnabledLabel": "Увімкнути список очікування наявності",
+    "backInStockEnabledDescription": "Дозвольте покупцям підписуватися на сповіщення про появу відсутніх товарів та автоматично надсилайте листи партіями після поповнення залишків.",
+    "backInStockMinStockLabel": "Мін. доступний залишок для сповіщення",
+    "backInStockMinStockDescription": "Мінімальна кількість доступних до продажу одиниць перед запуском розсилки сповіщень.",
+    "backInStockBatchSizeLabel": "Розмір партії сповіщень",
+    "backInStockBatchSizeDescription": "Максимум очікуючих покупців, яких сповіщають по одному товару за партію (найдавніші заявки першими).",
+    "backInStockMaxPerRunLabel": "Макс. сповіщень за запуск",
+    "backInStockMaxPerRunDescription": "Загальна кількість листів про наявність за один фоновий запуск по всіх товарах для захисту репутації відправника.",
+    "backInStockExpireDaysLabel": "Термін дії підписок (днів)",
+    "backInStockExpireDaysDescription": "Автоматично позначати несповіщені заявки як прострочені після цієї кількості днів (0 = безстроково).",
+    "discountSelectionModeLabel": "Режим вибору знижок",
+    "discountSelectionModePriority": "За пріоритетом (за замовчуванням)",
+    "discountSelectionModeBest": "Перемагає найкраща знижка (найбільша економія для покупця)",
+    "discountSelectionModeDescription": "Визначає конкуренцію несумісних знижок на касі. За пріоритетом перемагає менший номер пріоритету; Найкраща знижка оцінює допустимі комбінації й застосовує найвигіднішу."
   },
   "merchelloEmail": {
     "addCustomEmail": "Додати власний лист",

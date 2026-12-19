@@ -360,7 +360,9 @@
     "discardChanges": "Odbaci promjene",
     "dismiss": "Odbaci",
     "other": "Ostalo",
-    "unsavedChangesHeadline": "Nespremljene promjene"
+    "unsavedChangesHeadline": "Nespremljene promjene",
+    "clearFilter": "Očisti filtar",
+    "product": "Proizvod"
   },
   "merchelloStatus": {
     "paid": "Plaćeno",

@@ -9,6 +9,7 @@ using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services;
 using Merchello.Core.Markets.Factories;
@@ -133,11 +134,13 @@ public partial class StoreConfigSyncService(
                     InvoiceNumberPrefix = store?.InvoiceNumberPrefix ?? "INV-",
                     InvoiceNumberTemplate = store?.InvoiceNumberTemplate,
                     OrderRoundingMode = (store?.OrderRoundingMode ?? OrderRoundingMode.Default).ToString(),
+                    DiscountSelectionMode = (store?.DiscountSelectionMode ?? DiscountSelectionMode.Priority).ToString(),
                     TaxCalculationSource = (store?.TaxCalculationSource ?? TaxCalculationSource.Destination).ToString(),
                     MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
                     HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false,
                     Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings(),
                     Returns = store?.Returns ?? new MerchelloStoreReturnsSettings(),
+                    BackInStock = store?.BackInStock ?? new MerchelloStoreBackInStockSettings(),
                     EmailBranding = BuildEmailBrandingSnapshot(store?.Email)
                 },
                 TaxGroups = taxGroups.Select(tg => new ConfigSyncTaxGroupDto
@@ -1364,6 +1367,9 @@ public partial class StoreConfigSyncService(
                store.InvoiceNumberPrefix != dto.InvoiceNumberPrefix ||
                store.InvoiceNumberTemplate != dto.InvoiceNumberTemplate ||
                store.OrderRoundingMode != parsedRounding ||
+                (!string.IsNullOrWhiteSpace(dto.DiscountSelectionMode) &&
+                 Enum.TryParse<DiscountSelectionMode>(dto.DiscountSelectionMode, true, out var parsedDiscountMode) &&
+                 store.DiscountSelectionMode != parsedDiscountMode) ||
                 store.TaxCalculationSource != parsedTaxSource ||
                 store.MeasurementSystem != parsedMeasurement ||
                 (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value) ||
@@ -1374,6 +1380,10 @@ public partial class StoreConfigSyncService(
                 (dto.Returns != null && !string.Equals(
                     System.Text.Json.JsonSerializer.Serialize(store.Returns ?? new MerchelloStoreReturnsSettings()),
                     System.Text.Json.JsonSerializer.Serialize(dto.Returns),
+                    StringComparison.Ordinal)) ||
+                (dto.BackInStock != null && !string.Equals(
+                    System.Text.Json.JsonSerializer.Serialize(store.BackInStock ?? new MerchelloStoreBackInStockSettings()),
+                    System.Text.Json.JsonSerializer.Serialize(dto.BackInStock),
                     StringComparison.Ordinal)) ||
                 (dto.EmailBranding != null && !string.Equals(
                     JsonSerializer.Serialize(BuildEmailBrandingSnapshot(store.Email)),
@@ -1418,6 +1428,11 @@ public partial class StoreConfigSyncService(
         if (!string.IsNullOrWhiteSpace(dto.InvoiceNumberPrefix)) store.InvoiceNumberPrefix = dto.InvoiceNumberPrefix.Trim();
         store.InvoiceNumberTemplate = dto.InvoiceNumberTemplate;
         if (Enum.TryParse<OrderRoundingMode>(dto.OrderRoundingMode, true, out var orm)) store.OrderRoundingMode = orm;
+        if (!string.IsNullOrWhiteSpace(dto.DiscountSelectionMode) &&
+            Enum.TryParse<DiscountSelectionMode>(dto.DiscountSelectionMode, true, out var dsm))
+        {
+            store.DiscountSelectionMode = dsm;
+        }
         if (Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)) store.TaxCalculationSource = tcs;
         if (Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)) store.MeasurementSystem = ms;
         if (dto.HeadlessCatalogRequireApiKey.HasValue)
@@ -1462,6 +1477,18 @@ public partial class StoreConfigSyncService(
                 ReturnAddressOverride = string.IsNullOrWhiteSpace(dto.Returns.ReturnAddressOverride)
                     ? null
                     : dto.Returns.ReturnAddressOverride.Trim()
+            };
+        }
+
+        if (dto.BackInStock != null)
+        {
+            store.BackInStock = new MerchelloStoreBackInStockSettings
+            {
+                Enabled = dto.BackInStock.Enabled,
+                MinimumAvailableStock = Math.Clamp(dto.BackInStock.MinimumAvailableStock, 1, 10000),
+                NotificationBatchSize = Math.Clamp(dto.BackInStock.NotificationBatchSize, 1, 1000),
+                MaxNotificationsPerRun = Math.Clamp(dto.BackInStock.MaxNotificationsPerRun, 1, 5000),
+                ExpireAfterDays = Math.Clamp(dto.BackInStock.ExpireAfterDays, 0, 3650)
             };
         }
 

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Введіть ціле число (0 або більше).",
     "queueForRemoval": "Додати для видалення",
     "tagDuplicateNotice": "Тег уже додано.",
-    "tagTruncatedNotice": "Довжина тега обмежена 100 символами."
+    "tagTruncatedNotice": "Довжина тега обмежена 100 символами.",
+    "saleStatusScheduled": "Заплановано",
+    "saleStatusEnded": "Завершено (повернуто звичайну ціну)",
+    "saleStatusActivePercent": "Активна (-%0%)",
+    "saleStatusActive": "Активна",
+    "saleRegularPriceCharged": "Поза періодом розпродажу покупці зараз бачать %0%.",
+    "saleStartUtc": "Дата й час початку розпродажу",
+    "saleStartUtcDescription": "Необов'язкова дата/час активації акційної ціни (залиште порожнім для негайного старту).",
+    "saleEndUtc": "Дата й час завершення розпродажу",
+    "saleEndUtcDescription": "Необов'язкова дата/час автоматичного повернення до попередньої ціни.",
+    "saleEndAfterStart": "Дата завершення розпродажу має бути пізнішою за дату початку",
+    "scheduledSalePreviousPriceRequired": "Заплановані розпродажі потребують попередньої (звичайної) ціни, вищої за акційну"
   },
   "merchelloCollections": {
     "addCollection": "Додати колекцію",

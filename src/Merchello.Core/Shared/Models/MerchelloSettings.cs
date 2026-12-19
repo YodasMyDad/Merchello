@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Shared.Helpers;
 
@@ -43,6 +44,11 @@ public class MerchelloSettings
     /// Controls order/line tax rounding behavior (Default = legacy Merchello 2.x per-line rounding).
     /// </summary>
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    /// <summary>
+    /// Controls how conflicting non-combinable discounts are resolved on a basket (Priority vs BestDiscountWins).
+    /// </summary>
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
 
     /// <summary>
     /// Controls whether tax is resolved from destination or warehouse/store origin address.

@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Politique de confidentialité",
     "refundPolicyHeadline": "Politique de remboursement",
     "shippingPolicyHeadline": "Politique d'expédition",
-    "termsPolicyHeadline": "Conditions générales"
+    "termsPolicyHeadline": "Conditions générales",
+    "backInStockHeadline": "Liste d'attente retour en stock",
+    "backInStockEnabledLabel": "Activer la liste d'attente retour en stock",
+    "backInStockEnabledDescription": "Permet aux clients de s'inscrire aux alertes par e-mail pour les articles en rupture et envoie automatiquement des e-mails groupés lors du réapprovisionnement.",
+    "backInStockMinStockLabel": "Stock disponible minimum pour alerter",
+    "backInStockMinStockDescription": "Nombre minimum d'unités vendables requis avant le déclenchement des alertes de réassort.",
+    "backInStockBatchSizeLabel": "Taille des lots de notifications",
+    "backInStockBatchSizeDescription": "Nombre maximal d'inscrits avertis par produit et par lot (les plus anciens en premier).",
+    "backInStockMaxPerRunLabel": "Max. de notifications par exécution",
+    "backInStockMaxPerRunDescription": "Nombre total d'e-mails de réassort envoyés par tâche d'arrière-plan tous produits confondus afin de protéger la réputation d'envoi.",
+    "backInStockExpireDaysLabel": "Expirer les inscriptions après (jours)",
+    "backInStockExpireDaysDescription": "Expirer automatiquement les inscriptions non notifiées après ce nombre de jours (0 = jamais).",
+    "discountSelectionModeLabel": "Mode de sélection des remises",
+    "discountSelectionModePriority": "Ordre de priorité (par défaut)",
+    "discountSelectionModeBest": "Meilleure remise gagnante (économie maximale pour le client)",
+    "discountSelectionModeDescription": "Définit comment les remises non cumulables rivalisent au paiement. Ordre de priorité utilise le plus petit numéro ; Meilleure remise évalue les combinaisons valides et applique la plus avantageuse."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ajouter un e-mail personnalisé",

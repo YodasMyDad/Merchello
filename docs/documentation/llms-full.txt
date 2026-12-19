@@ -1269,6 +1269,7 @@ Or load **only the widgets you use**:
 | `<merchello-product-grid>` | `/App_Plugins/Merchello/js/storefront/product-grid.js` |
 | `<merchello-upsells>` | `/App_Plugins/Merchello/js/storefront/upsells.js` |
 | `<merchello-product-availability>` | `/App_Plugins/Merchello/js/storefront/product-availability.js` |
+| `<merchello-back-in-stock>` | `/App_Plugins/Merchello/js/storefront/back-in-stock.js` |
 | `<merchello-gift-card-balance>` | `/App_Plugins/Merchello/js/storefront/gift-card-balance.js` |
 | `<merchello-account-portal>` | `/App_Plugins/Merchello/js/storefront/account-portal.js` |
 | `<merchello-product-reviews>` | `/App_Plugins/Merchello/js/storefront/product-reviews.js` |
@@ -1478,6 +1479,28 @@ Live stock and shipping-region availability pill (`/api/merchello/storefront/pro
 
 ---
 
+## `<merchello-back-in-stock>`
+
+Out-of-stock "Notify Me" waitlist form backed by `/api/merchello/storefront/back-in-stock` (automatically checks product waitlist eligibility, hides when the variant is in stock or waitlists are disabled, includes a hidden anti-bot honeypot field, and displays localized confirmation/error states).
+
+```html
+<merchello-back-in-stock
+  product-id="00000000-0000-0000-0000-000000000000"
+  email="shopper@example.com">
+</merchello-back-in-stock>
+```
+
+| Attribute | Default | Description |
+|-----------|---------|-------------|
+| `product-id` | *(required)* | Merchello variant `Product.Id` GUID |
+| `email` | `""` | Optional prefilled email address (for example for a signed-in member) |
+| `api-base` | `"/api/merchello/storefront/back-in-stock"` | Storefront waitlist API root |
+
+**Events dispatched:** `merchello:waitlist-subscribed`.  
+**CSS Parts:** `container`, `heading`, `description`, `form`, `input`, `button`, `message`.
+
+---
+
 ## `<merchello-gift-card-balance>`
 
 Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merchello/checkout/gift-cards/check-balance`.
@@ -1502,7 +1525,7 @@ Anonymous, rate-limited gift card balance lookup card backed by `POST /api/merch
 
 ## `<merchello-account-portal>`
 
-Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` (CSRF-protected): paginated Orders with full financial breakdown, addresses, `application/pdf` invoice download, and 1-click Reorder; paginated self-service Returns with status timeline, return shipping instructions, and restocking fee visibility; Subscriptions (pause/resume/cancel/billing portal); WCAG-labeled Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password (with marketing double opt-in pending controls); Gift Cards; Digital Downloads; Saved Payment Methods (add via Light-DOM `<slot name="vault-mount">` for Stripe/Braintree or `<slot name="vault-custom-form">` for custom providers, set-default, remove); and header Sign Out with safe same-origin `returnUrl` preservation.
+Full Umbraco Member self-service portal backed by `/api/merchello/account/*` and `/api/merchello/storefront/payment-methods/*` (CSRF-protected): paginated Orders with full financial breakdown, addresses, `application/pdf` invoice download, and 1-click Reorder; paginated self-service Returns with status timeline, return shipping instructions, and restocking fee visibility; Subscriptions (pause/resume/cancel/skip/quantity/shipping address/payment method switch/billing portal); WCAG-labeled Address Book CRUD with Country &amp; Region dropdowns; Profile &amp; Change Password (with marketing double opt-in pending controls); Gift Cards &amp; Available Store Credit summary banner (grouped by currency with Store Credit / Gift Card badges); Digital Downloads; Saved Payment Methods (add via Light-DOM `<slot name="vault-mount">` for Stripe/Braintree or `<slot name="vault-custom-form">` for custom providers, set-default, remove); and header Sign Out with safe same-origin `returnUrl` preservation.
 
 ```html
 <merchello-account-portal
@@ -1570,7 +1593,7 @@ SOURCE: docs/documentation/widgets/razor-widgets.md
 
 # Customizable Razor Widgets
 
-`Umbraco.Community.Merchello` ships **12 Razor ViewComponents** and **4 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
+`Umbraco.Community.Merchello` ships **14 Razor ViewComponents** and **4 ergonomic TagHelpers** directly inside the package's Razor Class Library (RCL). Use them out of the box for instant server-side rendering, or copy any single `.cshtml` file into your web project to completely customize the HTML and CSS.
 
 ## Setup
 
@@ -1689,6 +1712,7 @@ Invoke any of the 8 interactive storefront ViewComponents via `@await Component.
 @await Component.InvokeAsync("MerchelloAddToCart", new { product = Model.SelectedVariant, showQuantity = true })
 @await Component.InvokeAsync("MerchelloUpsells", new { productId = Model.SelectedVariant.Id })
 @await Component.InvokeAsync("MerchelloProductAvailability", new { product = Model.SelectedVariant })
+@await Component.InvokeAsync("MerchelloBackInStock", new { product = Model.SelectedVariant })
 @await Component.InvokeAsync("MerchelloGiftCardBalance", new { heading = "Check Gift Card Balance" })
 @await Component.InvokeAsync("MerchelloAccountPortal", new { loginUrl = "/login" })
 @await Component.InvokeAsync("MerchelloProductReviews", new { productRootId = Model.ProductRoot.Id, sort = "MostHelpful" })
@@ -1731,6 +1755,7 @@ Every Merchello Razor widget resolves its `.cshtml` view in this exact priority 
 | `AccountPortal` | `MerchelloAccountPortalViewModel` |
 | `GiftCardBalance` | `MerchelloGiftCardBalanceViewModel` |
 | `ProductAvailability` | `MerchelloProductAvailabilityViewModel` |
+| `BackInStock` | `MerchelloBackInStockViewModel` |
 | `ProductReviews` | `MerchelloProductReviewsViewModel` |
 
 ### Starter Site Example
@@ -2362,7 +2387,15 @@ Every `ProductRoot` tracks its publishing state (`ProductRoot.Status`) and optio
 | **`Active`** *(default)* | `10` | Live on storefront while `IsCurrentlyPublished()` is `true` (`PublishAtUtc <= now` and `UnpublishAtUtc > now`) |
 | **`Archived`** | `20` | Removed from storefront and search index (also auto-set when `UnpublishAtUtc <= nowUtc`) |
 
-`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
+`ProductPublishingScheduleJob` polls every minute (`HostedServiceRuntimeGate`), transitioning scheduled products between `Draft` &rarr; `Active` and `Active` &rarr; `Archived`, detecting scheduled sale window transitions (`SaleStartUtc` / `SaleEndUtc`), invoking `IProductSearchService.IndexProductAsync` / `RemoveProductAsync`, refreshing affected Smart Collections, and invalidating `Constants.CacheTags.Catalog` and `Constants.CacheTags.Search`.
+
+### Scheduled Price Sales (`SaleStartUtc` / `SaleEndUtc`)
+
+Every product variant (`Product`) supports optional UTC sale window timestamps (`SaleStartUtc` and `SaleEndUtc`) alongside `OnSale` and `PreviousPrice` (the regular / compare-at price):
+
+- **Instant UTC boundary accuracy:** `ProductSalePricingExtensions.GetEffectiveSalePricing()` evaluates `OnSale`, `Price`, `PreviousPrice`, `SaleStartUtc`, and `SaleEndUtc` immediately at runtime across storefront pricing, checkout/baskets, price freezes, invoice editing, Razor/Lit widgets, upsells, and search—so a flash sale activates on the exact second `SaleStartUtc` arrives and automatically reverts to `PreviousPrice` when `SaleEndUtc` passes without waiting for a cron tick.
+- **Product Feeds (`sale_price_effective_date`):** Google, Meta, TikTok, and Pinterest feeds automatically emit ISO-8601 `sale_price_effective_date` ranges for active scheduled sales.
+- **Backoffice status indicator:** Editing a variant displays a live **Scheduled**, **Active (-X%)**, or **Ended** badge with one-click **Clear** controls.
 
 ## Product URLs & Storefront Querying
 
@@ -2783,6 +2816,14 @@ flowchart LR
 3. Select any card to **Reload**, **Adjust Balance**, **Suspend**, or **Cancel**—every mutation appends a `GiftCardTransaction`.
 4. Drop Merchello's self-hosted **`<merchello-gift-card-balance>`** widget (or `@await Component.InvokeAsync("MerchelloGiftCardBalance")`) onto any storefront page so shoppers can check balances anytime ([Web Components Reference](../widgets/web-components.md#merchello-gift-card-balance)).
 
+## 1-Click Store Credit at Checkout &amp; Account Portal
+
+Reloadable `GiftCardType.StoreCredit` cards issued directly to a customer (for example via Backoffice [Returns &amp; RMA](../orders/returns-and-rma.md) store-credit settlements or `IGiftCardService.CreateGiftCardAsync`) automatically power **1-Click Store Credit** with zero duplicate ledger tables:
+
+- **Account Portal Balance Summary:** `<merchello-account-portal>` displays an **Available Store Credit** summary banner (total active balance grouped by currency) alongside **Store Credit** and **Gift Card** badges in the customer's Gift Cards tab (`GET /api/merchello/account/gift-cards`).
+- **1-Click Checkout Application:** When a signed-in member has active, PIN-free `GiftCardType.StoreCredit` matching the active checkout currency, Checkout automatically displays a **Store Credit** card in the Order Summary with one-click **Apply Store Credit** (`POST /api/merchello/checkout/gift-cards/apply-store-credit`) and **Remove** (`DELETE /api/merchello/checkout/gift-cards/store-credit`) controls.
+- **Security &amp; FIFO Guarantees:** Both endpoints enforce CSRF validation (`StorefrontCsrfValidator`), authenticated member ownership, and currency matching; raw store credit codes are never exposed in responses; expiring credits are consumed first (FIFO by `ExpirationDate`); signing out or switching accounts automatically prunes account-bound store credit from the checkout session; and standard gift card guards (no buying gift cards with store credit, recurring payment method required for subscriptions) apply consistently.
+
 !!! warning "GDPR &amp; Zero-Secret Safety"
     When a customer requests GDPR Right-to-Erasure (`ICustomerPrivacyService.EraseCustomerAsync`), Merchello scrubs recipient names, emails, and personal messages from gift cards while preserving accounting ledger balances and transaction amounts.
 
@@ -2817,7 +2858,7 @@ await giftCardService.RefundToGiftCardAsync(new RefundToGiftCardParameters
 
 | Surface | Endpoints |
 | --- | --- |
-| **Storefront Checkout (`/api/merchello/checkout/gift-cards`)** | `GET ""`, `POST /check-balance`, `POST /apply`, `DELETE /{giftCardId:guid}` *(10 req/min/IP + 5-failure PIN lock)* |
+| **Storefront Checkout (`/api/merchello/checkout/gift-cards`)** | `GET ""`, `POST /check-balance`, `POST /apply`, `POST /apply-store-credit` *(authenticated 1-click FIFO store credit)*, `DELETE /store-credit`, `DELETE /{giftCardId:guid}` *(10 req/min/IP + 5-failure PIN lock)* |
 | **Customer Portal (`/api/merchello/account`)** | `GET /gift-cards` *(authenticated member's assigned cards)* |
 | **Backoffice (`/umbraco/api/v1/gift-cards`)** | `GET ""`, `GET /{id}`, `GET /by-code/{code}`, `POST ""`, `POST /bulk`, `POST /{id}/activate`, `POST /{id}/suspend`, `POST /{id}/cancel`, `POST /{id}/reload`, `POST /{id}/adjust`, `GET /{id}/transactions` |
 
@@ -4672,8 +4713,9 @@ Merchello supports code-based and automatic discounts across four categories —
 - **`AmountOffProducts`:** Line-by-line via `DiscountTargetRule` (`IsExclusion` supported) across [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs): `AllProducts`, `SpecificProducts` (`ProductId`/`ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, `Warehouses`.
 - **`AmountOffOrder`:** Fixed or percentage off running order subtotal.
 - **`BuyXGetY`:** Evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) via `DiscountBuyXGetYConfig`: `BuyXTriggerType` (`MinimumQuantity`/`MinimumPurchaseAmount`), buy/get `DiscountTargetType` rules, `DiscountValueType`, `BuyXGetYSelectionMethod` (`Cheapest`/`MostExpensive`), and `PerOrderUsageLimit`.
-- **`FreeShipping`:** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). On multi-group baskets, **every** `DiscountContext.SelectedShippingOptionIds` entry must be allowed (no partial match).
-- **Priority &amp; stacking:** Combinable discounts sort by `Priority` (lower runs first, default `1000`) against a running subtotal. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **`FreeShipping` (Full, Percentage, Fixed & Multi-Warehouse):** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`) with `DiscountValueType.Free` (`100%` off), `Percentage` (e.g. `50%` off shipping), or `FixedAmount` (e.g. `$10` off shipping). On multi-warehouse baskets, Merchello evaluates `AllowedShippingOptionIds` and `ExcludeRatesOverAmount` **per shipping group** so eligible warehouse shipments are discounted without all-or-nothing rejection.
+- **Caps, First-Order-Only &amp; Channel/Market Scoping:** Set `MaxDiscountAmount` to cap maximum savings on any category (proportionally scaled across product/BXGY lines), toggle `FirstOrderOnly = true` to restrict promotions to first-time buyers (enforced by both `CustomerId` and normalized guest email while ignoring cancelled/deleted orders and the active basket's unpaid invoice), and optionally scope discounts to `AllowedChannels` (`web`, `ucp`, `draft`, `api`, `pos`) and/or `AllowedMarketIds`.
+- **Priority vs. Best Discount Wins (`MerchelloStore.DiscountSelectionMode`):** Configure conflict resolution in **Merchello &rarr; Store Settings**: **`Priority`** *(default)* evaluates compatible discounts by ascending `Priority` (lower runs first, default `1000`); **`BestDiscountWins`** evaluates valid combinable subsets and automatically applies the combination that saves the shopper the most money. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 - **Store-scoped promo codes:** In multi-store setups, discounts are scoped per store so two stores can run identical promo codes (e.g. `WELCOME10`) with completely independent rules and values.
 
 ## Composable Rules, Coupon Pools, Tiers &amp; Fee Waivers
@@ -4703,8 +4745,9 @@ Configure stepped rewards on `Discount.Tiers` (`TieredConfigJson`) using `MinThr
 
 Enable `IsBulkCodePool = true` to generate thousands of unique, single-use promotional codes under one campaign (`DiscountsApiController`):
 
-- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, optional `batchName`)
+- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, `maxRedemptions`, `expiresAtUtc`, optional `batchName`)
 - `GET /umbraco/api/v1/discounts/{id}/bulk-codes?page=&pageSize=&batchName=&redeemedOnly=`
+- `GET /umbraco/api/v1/discounts/{id}/bulk-codes/export?batchName=&redeemedOnly=` *(keyset-streamed UTF-8 BOM CSV with spreadsheet formula neutralization — exports tens of thousands of codes with constant memory)*
 - `DELETE /umbraco/api/v1/discounts/{id}/bulk-codes/{codeId}`
 
 ### 4. Payment Method Fee Waivers &amp; Google Feed Promotions

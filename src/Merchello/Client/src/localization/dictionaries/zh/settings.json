@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "隐私政策",
     "refundPolicyHeadline": "退款政策",
     "shippingPolicyHeadline": "配送政策",
-    "termsPolicyHeadline": "条款与条件"
+    "termsPolicyHeadline": "条款与条件",
+    "backInStockHeadline": "到货通知候补名单",
+    "backInStockEnabledLabel": "启用到货通知候补名单",
+    "backInStockEnabledDescription": "允许顾客为缺货商品订阅到货邮件提醒，并在恢复库存时自动分批发送补货通知。",
+    "backInStockMinStockLabel": "触发通知的最低可用库存",
+    "backInStockMinStockDescription": "触发到货提醒邮件前所需的最低可售库存数量。",
+    "backInStockBatchSizeLabel": "每批通知数量",
+    "backInStockBatchSizeDescription": "每批补货通知中单个商品最多通知的候补顾客数（按订阅时间先后排序）。",
+    "backInStockMaxPerRunLabel": "单次运行最大通知数",
+    "backInStockMaxPerRunDescription": "单次后台任务中所有商品合计发送的补货邮件上限，以保护发件信誉。",
+    "backInStockExpireDaysLabel": "订阅过期天数",
+    "backInStockExpireDaysDescription": "超过该天数仍未通知的候补记录将自动过期（0 = 永不过期）。",
+    "discountSelectionModeLabel": "折扣选择模式",
+    "discountSelectionModePriority": "按优先级顺序（默认）",
+    "discountSelectionModeBest": "最优折扣胜出（为顾客节省最多）",
+    "discountSelectionModeDescription": "控制不可叠加的折扣在结账时的竞争规则。按优先级顺序优先应用数字最小的折扣；最优折扣胜出会评估有效组合并应用最省钱的方案。"
   },
   "merchelloEmail": {
     "addCustomEmail": "添加自定义邮件",

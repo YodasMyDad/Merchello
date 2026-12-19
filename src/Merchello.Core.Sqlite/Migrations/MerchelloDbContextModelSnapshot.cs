@@ -1071,6 +1071,95 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.ToTable("merchelloAuditTrailEntries", (string)null);
                 });
 
+            modelBuilder.Entity("Merchello.Core.BackInStock.Models.BackInStockSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Culture")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ExpiredAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("NotificationAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("NotifiedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProductRootId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UnsubscribeNonce")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UnsubscribedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("ProductRootId");
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("ProductId", "NormalizedEmail")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloBackInStockSubscriptions_Product_Email_Global")
+                        .HasFilter("[StoreId] IS NULL AND [Status] = 0");
+
+                    b.HasIndex("Status", "ProductId", "DateCreatedUtc")
+                        .HasDatabaseName("IX_merchelloBackInStockSubscriptions_Status_Product_Date");
+
+                    b.HasIndex("StoreId", "ProductId", "NormalizedEmail")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloBackInStockSubscriptions_Store_Product_Email")
+                        .HasFilter("[StoreId] IS NOT NULL AND [Status] = 0");
+
+                    b.ToTable("merchelloBackInStockSubscriptions", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Checkout.Models.AbandonedCheckout", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2056,6 +2145,14 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("AllowedChannelsJson")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AllowedMarketIdsJson")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("ApplyAfterTax")
                         .HasColumnType("INTEGER");
 
@@ -2104,6 +2201,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("FirstOrderOnly")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("FreeShippingConfigJson")
                         .HasColumnType("TEXT");
 
@@ -2111,6 +2213,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
+
+                    b.Property<decimal?>("MaxDiscountAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("Method")
                         .HasColumnType("INTEGER");
@@ -4444,6 +4550,12 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("RemoveFromFeed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTime?>("SaleEndUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("SaleStartUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("ShippingRestrictionMode")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -4512,6 +4624,9 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("Url");
 
                     b.HasIndex("AvailableForPurchase", "CanPurchase");
+
+                    b.HasIndex("OnSale", "SaleStartUtc", "SaleEndUtc")
+                        .HasDatabaseName("IX_merchelloProducts_OnSale_SaleWindow");
 
                     b.ToTable("merchelloProducts", (string)null);
                 });
@@ -5926,6 +6041,11 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("AllowedUserGroupKeysJson");
 
+                    b.Property<string>("BackInStock")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("BackInStockJson");
+
                     b.Property<string>("Checkout")
                         .IsRequired()
                         .HasColumnType("TEXT")
@@ -5943,6 +6063,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<Guid?>("DefaultWarehouseId")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("DiscountSelectionMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -7759,6 +7884,25 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired();
 
                     b.Navigation("TaxGroup");
+                });
+
+            modelBuilder.Entity("Merchello.Core.BackInStock.Models.BackInStockSubscription", b =>
+                {
+                    b.HasOne("Merchello.Core.Products.Models.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Merchello.Core.Products.Models.ProductRoot", "ProductRoot")
+                        .WithMany()
+                        .HasForeignKey("ProductRootId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("ProductRoot");
                 });
 
             modelBuilder.Entity("Merchello.Core.Checkout.Models.AbandonedCheckout", b =>

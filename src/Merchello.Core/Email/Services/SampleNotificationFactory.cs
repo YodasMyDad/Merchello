@@ -137,6 +137,19 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "Sample Product",
                 3,
                 5),
+            [typeof(BackInStockNotification)] = () => new BackInStockNotification(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                "Sample Hoodie",
+                "Large / Navy",
+                "HOOD-L-NVY",
+                "https://example.com/products/sample-hoodie",
+                "https://example.com/media/sample-hoodie.jpg",
+                "$49.99",
+                "customer@example.com",
+                "en-US",
+                "https://example.com/waitlist/unsubscribe?token=sample-token"),
 
             // Checkout notifications
             [typeof(CheckoutAbandonedNotification)] = () => new CheckoutAbandonedNotification(

@@ -45,4 +45,6 @@ public class MerchelloStoreRuntimeSettings
     public MerchelloStoreReviewsSettings Reviews { get; init; } = new();
 
     public MerchelloStoreReturnsSettings Returns { get; init; } = new();
+
+    public MerchelloStoreBackInStockSettings BackInStock { get; init; } = new();
 }

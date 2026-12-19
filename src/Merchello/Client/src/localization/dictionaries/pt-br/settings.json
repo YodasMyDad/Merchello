@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Política de privacidade",
     "refundPolicyHeadline": "Política de reembolso",
     "shippingPolicyHeadline": "Política de frete",
-    "termsPolicyHeadline": "Termos e condições"
+    "termsPolicyHeadline": "Termos e condições",
+    "backInStockHeadline": "Lista de espera de reposição",
+    "backInStockEnabledLabel": "Ativar lista de espera de reposição",
+    "backInStockEnabledDescription": "Permita que clientes cadastrem alertas por e-mail para produtos esgotados e envie avisos em lote automaticamente quando o estoque voltar.",
+    "backInStockMinStockLabel": "Estoque mínimo disponível para notificar",
+    "backInStockMinStockDescription": "Quantidade mínima de unidades disponíveis necessária antes de disparar e-mails de reposição.",
+    "backInStockBatchSizeLabel": "Tamanho do lote de notificações",
+    "backInStockBatchSizeDescription": "Máximo de clientes na fila a notificar por produto por lote (inscrições mais antigas primeiro).",
+    "backInStockMaxPerRunLabel": "Máx. de notificações por execução",
+    "backInStockMaxPerRunDescription": "Total de e-mails de reposição enviados por execução em segundo plano para proteger a reputação do remetente.",
+    "backInStockExpireDaysLabel": "Expirar inscrições após (dias)",
+    "backInStockExpireDaysDescription": "Expirar automaticamente inscrições não notificadas após esta quantidade de dias (0 = nunca expira).",
+    "discountSelectionModeLabel": "Modo de seleção de descontos",
+    "discountSelectionModePriority": "Ordem de prioridade (padrão)",
+    "discountSelectionModeBest": "Melhor desconto vence (maior economia para o cliente)",
+    "discountSelectionModeDescription": "Controla como descontos não cumulativos competem no checkout. Ordem de prioridade usa o menor número; Melhor desconto avalia combinações válidas e aplica a que gera maior economia."
   },
   "merchelloEmail": {
     "addCustomEmail": "Adicionar e-mail personalizado",

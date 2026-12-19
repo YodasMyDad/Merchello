@@ -53,6 +53,16 @@ public class Product
     public decimal? PreviousPrice { get; set; }
 
     /// <summary>
+    /// Optional UTC start timestamp for a scheduled price sale. When set and in the future, the product stays at regular (<see cref="PreviousPrice"/>) price until this instant.
+    /// </summary>
+    public DateTime? SaleStartUtc { get; set; }
+
+    /// <summary>
+    /// Optional UTC end timestamp for a scheduled price sale. When set and in the past, the sale ends automatically and reverts to <see cref="PreviousPrice"/>.
+    /// </summary>
+    public DateTime? SaleEndUtc { get; set; }
+
+    /// <summary>
     /// Whether the product is out of stock or not
     /// </summary>
     public bool AvailableForPurchase { get; set; } = true;

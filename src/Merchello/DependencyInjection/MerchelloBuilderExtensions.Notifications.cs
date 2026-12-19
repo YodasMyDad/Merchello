@@ -112,6 +112,8 @@ internal static partial class MerchelloBuilderExtensions
         // Inventory
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<StockReleasedNotification, BackorderPromotionHandler>();
+        builder.AddNotificationAsyncHandler<StockAdjustedNotification, Core.BackInStock.Handlers.BackInStockTriggerHandler>();
+        builder.AddNotificationAsyncHandler<StockReleasedNotification, Core.BackInStock.Handlers.BackInStockTriggerHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, BackorderPromotionHandler>();
         builder.AddNotificationAsyncHandler<StockAdjustedNotification, SmartCollectionSyncNotificationHandler>();
@@ -272,6 +274,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<InvoiceOverdueNotification, EmailNotificationHandler>();
         // Inventory
         builder.AddNotificationAsyncHandler<LowStockNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<BackInStockNotification, EmailNotificationHandler>();
         // Checkout
         builder.AddNotificationAsyncHandler<CheckoutAbandonedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CheckoutAbandonedFirstNotification, EmailNotificationHandler>();

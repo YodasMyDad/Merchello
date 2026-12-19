@@ -469,6 +469,8 @@ public class ProductCatalogOpsService(
                     clonedVariant.SupplierSku = srcVariant.SupplierSku;
                     clonedVariant.OnSale = srcVariant.OnSale;
                     clonedVariant.PreviousPrice = srcVariant.PreviousPrice;
+                    clonedVariant.SaleStartUtc = srcVariant.SaleStartUtc;
+                    clonedVariant.SaleEndUtc = srcVariant.SaleEndUtc;
                     clonedVariant.AvailableForPurchase = srcVariant.AvailableForPurchase;
                     clonedVariant.CanPurchase = srcVariant.CanPurchase;
                     clonedVariant.ExcludeRootProductImages = srcVariant.ExcludeRootProductImages;

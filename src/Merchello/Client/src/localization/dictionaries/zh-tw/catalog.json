@@ -707,7 +707,18 @@
     "inlineInvalidStock": "請輸入大於或等於 0 的整數。",
     "queueForRemoval": "加入移除清單",
     "tagDuplicateNotice": "已新增此標籤。",
-    "tagTruncatedNotice": "標籤長度上限為 100 個字元。"
+    "tagTruncatedNotice": "標籤長度上限為 100 個字元。",
+    "saleStatusScheduled": "已排程",
+    "saleStatusEnded": "已結束（已恢復原價）",
+    "saleStatusActivePercent": "進行中（-%0%）",
+    "saleStatusActive": "進行中",
+    "saleRegularPriceCharged": "在促銷時段之外，顧客目前看到的價格為 %0%。",
+    "saleStartUtc": "促銷開始日期與時間",
+    "saleStartUtcDescription": "促銷價生效的選填日期/時間（留空則立即生效）。",
+    "saleEndUtc": "促銷結束日期與時間",
+    "saleEndUtcDescription": "價格自動恢復為原價的選填日期/時間。",
+    "saleEndAfterStart": "促銷結束時間必須晚於開始時間",
+    "scheduledSalePreviousPriceRequired": "排程促銷需要設定高於促銷價的原價（先前價格）"
   },
   "merchelloCollections": {
     "addCollection": "新增商品系列",

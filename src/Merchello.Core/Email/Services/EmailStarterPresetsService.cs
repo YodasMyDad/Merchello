@@ -157,6 +157,13 @@ public class EmailStarterPresetsService(
             SubjectExpression: "Low Stock Alert: {{productName}} ({{currentStock}} left)",
             Description: "Alerts the store team when product stock falls below its threshold."),
         new(
+            Name: "Back in Stock Notification",
+            Topic: Constants.EmailTopics.InventoryBackInStock,
+            TemplatePath: "BackInStock.cshtml",
+            ToExpression: "{{customerEmail}}",
+            SubjectExpression: "Back in Stock: {{productName}} at {{store.name}}",
+            Description: "Notifies waitlisted shoppers when an out-of-stock product returns to stock."),
+        new(
             Name: "Abandoned Cart - First Reminder",
             Topic: Constants.EmailTopics.CheckoutAbandonedFirst,
             TemplatePath: "AbandonedCartFirst.cshtml",

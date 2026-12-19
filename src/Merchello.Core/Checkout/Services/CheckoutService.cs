@@ -251,7 +251,7 @@ public class CheckoutService(
             {
                 if (product != null)
                 {
-                    targetLineItem.Amount = product.Price;
+                    targetLineItem.Amount = product.GetEffectiveSalePricing().EffectivePrice;
                 }
                 await ApplyResolvedUnitPriceAsync(
                     basket,
@@ -1064,7 +1064,7 @@ public class CheckoutService(
                     {
                         if (addedProduct != null)
                         {
-                            targetLineItem.Amount = addedProduct.Price;
+                            targetLineItem.Amount = addedProduct.GetEffectiveSalePricing().EffectivePrice;
                         }
                         await ApplyResolvedUnitPriceAsync(
                             basket,
@@ -5287,7 +5287,8 @@ public class CheckoutService(
             : (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
                 ? basket.ShippingAddress.CountryCode
                 : effectiveSettings.DefaultShippingCountry);
-        var baseStorePrice = product?.Price ?? lineItem.Amount;
+        var effectiveSale = product?.GetEffectiveSalePricing();
+        var baseStorePrice = effectiveSale?.EffectivePrice ?? lineItem.Amount;
         var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
         var (segmentIds, memberGroupKeys, memberGroupNames) = await ResolvePricingAudienceAsync(basket.CustomerId, ct);
         var effectiveMarketId = forceCountryResolution && !string.IsNullOrWhiteSpace(resolvedCountry)
@@ -5298,7 +5299,7 @@ public class CheckoutService(
             lineItem.ProductId.Value,
             lineItem.Sku ?? product?.Sku,
             baseStorePrice,
-            product?.PreviousPrice,
+            effectiveSale?.CompareAtPrice,
             storeCurrency,
             targetCurrency,
             Math.Max(1, lineItem.Quantity),
@@ -5333,12 +5334,13 @@ public class CheckoutService(
                 foreach (var other in otherProductItems)
                 {
                     otherProducts.TryGetValue(other.ProductId!.Value, out var otherProduct);
+                    var otherSale = otherProduct?.GetEffectiveSalePricing();
                     var otherProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(other.CustomPropertiesJson);
                     var otherResolved = await ResolveUnitPriceCoreAsync(
                         other.ProductId.Value,
                         other.Sku ?? otherProduct?.Sku,
-                        otherProduct?.Price ?? other.Amount,
-                        otherProduct?.PreviousPrice,
+                        otherSale?.EffectivePrice ?? other.Amount,
+                        otherSale?.CompareAtPrice,
                         storeCurrency,
                         targetCurrency,
                         Math.Max(1, other.Quantity),
@@ -6018,7 +6020,7 @@ public class CheckoutService(
             var prevAmount = li.Amount;
             var prevOverride = li.PresentmentUnitPriceOverride;
             var prevPriceListId = li.PriceListId;
-            li.Amount = product.Price;
+            li.Amount = product.GetEffectiveSalePricing().EffectivePrice;
             var resolved = await ApplyResolvedUnitPriceAsync(
                 basket,
                 li,

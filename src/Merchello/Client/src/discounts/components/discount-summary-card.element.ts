@@ -60,7 +60,34 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     if (!this.discount) return "";
 
     if (this.discount.category === DiscountCategory.FreeShipping) {
-      return localizeTerm(this, "merchelloDiscounts_categoryFreeShipping", "Free shipping");
+      let label: string;
+      if (this.discount.valueType === DiscountValueType.Percentage) {
+        label = localizeTerm(
+          this,
+          "merchelloDiscounts_summaryShippingPercentOff",
+          "%0% off shipping",
+          `${formatNumber(this.discount.value ?? 0, 2)}%`,
+        );
+      } else if (this.discount.valueType === DiscountValueType.FixedAmount) {
+        label = localizeTerm(
+          this,
+          "merchelloDiscounts_summaryShippingFixedOff",
+          "%0% off shipping",
+          formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol),
+        );
+      } else {
+        label = localizeTerm(this, "merchelloDiscounts_categoryFreeShipping", "Free shipping");
+      }
+      if (this.discount.maxDiscountAmount && this.discount.maxDiscountAmount > 0) {
+        return localizeTerm(
+          this,
+          "merchelloDiscounts_summaryValueWithCap",
+          "%0% (max %1%)",
+          label,
+          formatCurrency(this.discount.maxDiscountAmount, this._currencyCode, this._currencySymbol),
+        );
+      }
+      return label;
     }
 
     if (this.discount.category === DiscountCategory.BuyXGetY && this.discount.buyXGetYConfig) {
@@ -105,21 +132,39 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
     }
 
     if (this.discount.valueType === DiscountValueType.Percentage) {
-      return localizeTerm(
+      const base = localizeTerm(
         this,
         "merchelloDiscounts_summaryAmountOff",
         "%0% off",
         `${formatNumber(this.discount.value ?? 0, 2)}%`,
       );
+      return this.discount.maxDiscountAmount && this.discount.maxDiscountAmount > 0
+        ? localizeTerm(
+            this,
+            "merchelloDiscounts_summaryValueWithCap",
+            "%0% (max %1%)",
+            base,
+            formatCurrency(this.discount.maxDiscountAmount, this._currencyCode, this._currencySymbol),
+          )
+        : base;
     }
 
     if (this.discount.valueType === DiscountValueType.FixedAmount) {
-      return localizeTerm(
+      const base = localizeTerm(
         this,
         "merchelloDiscounts_summaryAmountOff",
         "%0% off",
         formatCurrency(this.discount.value ?? 0, this._currencyCode, this._currencySymbol),
       );
+      return this.discount.maxDiscountAmount && this.discount.maxDiscountAmount > 0
+        ? localizeTerm(
+            this,
+            "merchelloDiscounts_summaryValueWithCap",
+            "%0% (max %1%)",
+            base,
+            formatCurrency(this.discount.maxDiscountAmount, this._currencyCode, this._currencySymbol),
+          )
+        : base;
     }
 
     return this.discount.formattedValue;
@@ -250,6 +295,35 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
 
           ${this.discount.endsAt
             ? this._renderSummaryItem(localizeTerm(this, "merchelloDiscounts_ends", "Ends"), this._formatDate(this.discount.endsAt), "icon-calendar")
+            : nothing}
+
+          ${this.discount.firstOrderOnly
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_firstOrderOnlySummaryLabel", "Eligibility"),
+                localizeTerm(this, "merchelloDiscounts_firstOrderOnlyLabel", "First-order customers only"),
+                "icon-user",
+              )
+            : nothing}
+
+          ${this.discount.allowedChannels?.length
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_allowedChannelsLabel", "Allowed Sales Channels"),
+                this.discount.allowedChannels.join(", "),
+                "icon-globe",
+              )
+            : nothing}
+
+          ${this.discount.allowedMarketIds?.length
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_allowedMarketsLabel", "Allowed Markets"),
+                localizeTerm(
+                  this,
+                  "merchelloDiscounts_marketsCountSummary",
+                  "%0% market(s)",
+                  this.discount.allowedMarketIds.length,
+                ),
+                "icon-map",
+              )
             : nothing}
         </div>
 

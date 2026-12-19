@@ -87,10 +87,26 @@ export interface AppliedGiftCardDto {
   giftCardId: string;
   maskedCode: string;
   currencyCode: string;
+  cardType?: "Standard" | "StoreCredit" | string;
+  isStoreCredit?: boolean;
   appliedAmount: number;
   formattedAppliedAmount: string;
   availableBalance: number;
   formattedAvailableBalance: string;
+}
+
+export interface AvailableStoreCreditDto {
+  totalBalance: number;
+  formattedTotalBalance: string;
+  currencyCode: string;
+  cardCount: number;
+  appliedAmount: number;
+  formattedAppliedAmount: string;
+  remainingAvailableBalance: number;
+  formattedRemainingAvailableBalance: string;
+  isApplied: boolean;
+  canApply: boolean;
+  unavailableReason?: string | null;
 }
 
 export interface GiftCardCheckoutResultDto {
@@ -102,6 +118,7 @@ export interface GiftCardCheckoutResultDto {
   remainingBalanceDue: number;
   formattedRemainingBalanceDue: string;
   isFullyCoveredByGiftCards: boolean;
+  availableStoreCredit?: AvailableStoreCreditDto | null;
 }
 
 export interface SavedCustomerAddressDto {
@@ -573,6 +590,7 @@ export interface CheckoutStateDto {
   remainingBalanceDue?: number;
   formattedRemainingBalanceDue?: string;
   isFullyCoveredByGiftCards?: boolean;
+  availableStoreCredit?: AvailableStoreCreditDto | null;
   customerNote?: string | null;
   deliveryInstructions?: string | null;
   isGift?: boolean;
@@ -731,6 +749,10 @@ export interface CheckoutEngineState {
   remainingBalanceDue: number;
   formattedRemainingBalanceDue: string;
   isFullyCoveredByGiftCards: boolean;
+  availableStoreCredit: AvailableStoreCreditDto | null;
+  isApplyingStoreCredit: boolean;
+  storeCreditError: string;
+  storeCreditSuccess: string;
 
   // Saved Customer Addresses
   savedAddresses: SavedCustomerAddressDto[];

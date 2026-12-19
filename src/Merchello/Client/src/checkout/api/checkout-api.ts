@@ -361,6 +361,7 @@ async function fetchJson<T>(url: string, options: RequestInit = {}, timeoutMs = 
       ...options,
       headers: {
         "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
         ...options.headers,
       },
     },
@@ -918,6 +919,24 @@ export class CheckoutApiClient {
         signal,
       },
     );
+  }
+
+  public async applyStoreCredit(
+    amount?: number | null,
+    signal?: AbortSignal,
+  ): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/apply-store-credit`, {
+      method: "POST",
+      body: JSON.stringify(amount != null ? { amount } : {}),
+      signal,
+    });
+  }
+
+  public async removeStoreCredit(signal?: AbortSignal): Promise<GiftCardCheckoutResultDto> {
+    return fetchJson<GiftCardCheckoutResultDto>(`${CHECKOUT_BASE_URL}/gift-cards/store-credit`, {
+      method: "DELETE",
+      signal,
+    });
   }
 
   public async getSavedAddresses(signal?: AbortSignal): Promise<SavedCustomerAddressDto[]> {

@@ -3,6 +3,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -618,6 +619,8 @@ public class SmartCollectionService(
                         p.Price,
                         p.PreviousPrice,
                         p.OnSale,
+                        p.SaleStartUtc,
+                        p.SaleEndUtc,
                         p.AvailableForPurchase,
                         p.CanPurchase,
                         p.DateCreated,
@@ -701,14 +704,16 @@ public class SmartCollectionService(
                             allowedWarehouseIds,
                             explodedBundleInStockWarehouses);
 
+                        var effectiveSale = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc, DateTime.UtcNow);
                         return new SmartCollectionVariantSnapshot
                         {
                             VariantId = v.Id,
                             Sku = v.Sku,
                             IsDefault = v.Default,
-                            Price = v.Price,
-                            PreviousPrice = v.PreviousPrice,
-                            OnSale = v.OnSale,
+                            Price = effectiveSale.EffectivePrice,
+                            PreviousPrice = effectiveSale.CompareAtPrice,
+                            OnSale = effectiveSale.IsOnSale,
                             AvailableForPurchase = v.AvailableForPurchase,
                             CanPurchase = v.CanPurchase,
                             DateCreated = v.DateCreated,

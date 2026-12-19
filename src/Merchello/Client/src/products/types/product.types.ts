@@ -279,6 +279,9 @@ export interface ProductVariantDto {
   costOfGoods: number;
   onSale: boolean;
   previousPrice: number | null;
+  saleStartUtc?: string | null;
+  saleEndUtc?: string | null;
+  saleStatus?: "None" | "Scheduled" | "Active" | "Ended";
   availableForPurchase: boolean;
   canPurchase: boolean;
   images: string[];
@@ -506,6 +509,10 @@ export interface UpdateVariantDto {
   onSale?: boolean;
   previousPrice?: number;
   clearPreviousPrice?: boolean;
+  saleStartUtc?: string | null;
+  clearSaleStartUtc?: boolean;
+  saleEndUtc?: string | null;
+  clearSaleEndUtc?: boolean;
   availableForPurchase?: boolean;
   canPurchase?: boolean;
   images?: string[];

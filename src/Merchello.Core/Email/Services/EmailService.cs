@@ -2226,6 +2226,7 @@ public class EmailService(
     {
         CheckoutAbandonedNotificationBase abandoned => abandoned.UnsubscribeLink,
         ReviewInvitationEmailNotification reviewInvitation => reviewInvitation.UnsubscribeUrl,
+        Notifications.Inventory.BackInStockNotification backInStock => backInStock.UnsubscribeUrl,
         _ => null
     };
 

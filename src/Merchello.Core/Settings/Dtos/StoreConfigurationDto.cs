@@ -23,4 +23,6 @@ public class StoreConfigurationDto
     public StoreConfigurationReviewsDto Reviews { get; set; } = new();
 
     public StoreConfigurationReturnsDto Returns { get; set; } = new();
+
+    public StoreConfigurationBackInStockDto BackInStock { get; set; } = new();
 }

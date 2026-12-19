@@ -1542,6 +1542,15 @@ public class CustomerService(
                     }
                 }
 
+                var backInStockSubscriptions = await db.BackInStockSubscriptions
+                    .Where(b => b.CustomerId == customerId ||
+                                (!string.IsNullOrEmpty(normalizedEmail) && b.NormalizedEmail == normalizedEmail))
+                    .ToListAsync(ct);
+                if (backInStockSubscriptions.Count > 0)
+                {
+                    db.BackInStockSubscriptions.RemoveRange(backInStockSubscriptions);
+                }
+
                 // Scrub AuditTrailEntries for this customer so no PII persists after hard-delete
                 var auditEntries = await db.AuditTrailEntries
                     .Where(e =>

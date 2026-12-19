@@ -1,5 +1,6 @@
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.DigitalProducts.Models;
@@ -210,6 +211,9 @@ public class MerchelloDbContext : DbContext
     // SEO: Product URL Change History & Redirects DbSets
     public DbSet<UrlRedirect> UrlRedirects => Set<UrlRedirect>();
     public DbSet<ProductUrlHistory> ProductUrlHistories => Set<ProductUrlHistory>();
+
+    // Back-in-Stock Waitlist DbSet
+    public DbSet<BackInStockSubscription> BackInStockSubscriptions => Set<BackInStockSubscription>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

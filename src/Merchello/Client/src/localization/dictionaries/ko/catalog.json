@@ -707,7 +707,18 @@
     "inlineInvalidStock": "0 이상의 정수를 입력하세요.",
     "queueForRemoval": "제거 목록에 추가",
     "tagDuplicateNotice": "이미 추가된 태그입니다.",
-    "tagTruncatedNotice": "태그는 최대 100자까지 입력할 수 있습니다."
+    "tagTruncatedNotice": "태그는 최대 100자까지 입력할 수 있습니다.",
+    "saleStatusScheduled": "예약됨",
+    "saleStatusEnded": "종료됨 (정상가로 복귀)",
+    "saleStatusActivePercent": "진행 중 (-%0%)",
+    "saleStatusActive": "진행 중",
+    "saleRegularPriceCharged": "할인 기간 외에는 현재 고객에게 %0%가 표시됩니다.",
+    "saleStartUtc": "할인 시작 일시",
+    "saleStartUtcDescription": "할인가가 적용될 선택적 날짜/시간 (비워 두면 즉시 시작).",
+    "saleEndUtc": "할인 종료 일시",
+    "saleEndUtcDescription": "할인가가 이전 가격으로 자동 복귀되는 선택적 날짜/시간.",
+    "saleEndAfterStart": "할인 종료 일시는 시작 일시 이후여야 합니다",
+    "scheduledSalePreviousPriceRequired": "예약 할인에는 할인가보다 높은 이전(정상) 가격이 필요합니다"
   },
   "merchelloCollections": {
     "addCollection": "컬렉션 추가",

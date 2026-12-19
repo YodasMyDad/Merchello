@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Merchello.Core.Data;
 using Merchello.Core.Localization.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -976,8 +977,9 @@ public partial class LuceneSearchProvider(
         Dictionary<Guid, int>? collectionSortOrders)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
-        var minPrice = root.Products.Min(p => p.Price);
-        var maxPrice = root.Products.Max(p => p.Price);
+        var nowUtc = DateTime.UtcNow;
+        var minPrice = root.Products.Min(p => p.GetEffectiveSalePricing(nowUtc).EffectivePrice);
+        var maxPrice = root.Products.Max(p => p.GetEffectiveSalePricing(nowUtc).EffectivePrice);
         var dateCreated = root.Products.Min(p => p.DateCreated);
 
         SearchBundleAvailabilityHelper.CollectRootAvailability(

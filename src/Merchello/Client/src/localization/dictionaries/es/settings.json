@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Política de privacidad",
     "refundPolicyHeadline": "Política de reembolso",
     "shippingPolicyHeadline": "Política de envío",
-    "termsPolicyHeadline": "Términos y condiciones"
+    "termsPolicyHeadline": "Términos y condiciones",
+    "backInStockHeadline": "Lista de espera de reposición",
+    "backInStockEnabledLabel": "Activar lista de espera de reposición",
+    "backInStockEnabledDescription": "Permite a los clientes apuntarse para recibir avisos por correo de productos agotados y envía automáticamente correos por lotes al reponer stock.",
+    "backInStockMinStockLabel": "Stock disponible mínimo para avisar",
+    "backInStockMinStockDescription": "Unidades vendibles mínimas necesarias antes de enviar correos de reposición.",
+    "backInStockBatchSizeLabel": "Tamaño de lote de avisos",
+    "backInStockBatchSizeDescription": "Máximo de clientes en espera avisados por producto y lote (los más antiguos primero).",
+    "backInStockMaxPerRunLabel": "Máx. de avisos por ejecución",
+    "backInStockMaxPerRunDescription": "Total de correos de reposición enviados por ejecución en segundo plano entre todos los productos para proteger la reputación del remitente.",
+    "backInStockExpireDaysLabel": "Caducar suscripciones tras (días)",
+    "backInStockExpireDaysDescription": "Caducar automáticamente las suscripciones sin notificar tras estos días (0 = nunca caducan).",
+    "discountSelectionModeLabel": "Modo de selección de descuentos",
+    "discountSelectionModePriority": "Orden de prioridad (predeterminado)",
+    "discountSelectionModeBest": "Gana el mejor descuento (mayor ahorro para el cliente)",
+    "discountSelectionModeDescription": "Controla cómo compiten los descuentos no combinables al pagar. Orden de prioridad aplica el número más bajo primero; Mejor descuento evalúa combinaciones válidas y aplica la de mayor ahorro."
   },
   "merchelloEmail": {
     "addCustomEmail": "Añadir correo personalizado",

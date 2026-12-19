@@ -1,3 +1,4 @@
+using Merchello.Core.Discounts.Models;
 using Merchello.Core.Settings.Models;
 
 namespace Merchello.Core.Settings.Dtos;
@@ -9,6 +10,8 @@ public class StoreConfigurationStorePanelDto
     public string? InvoiceNumberTemplate { get; set; }
 
     public OrderRoundingMode OrderRoundingMode { get; set; } = OrderRoundingMode.Default;
+
+    public DiscountSelectionMode DiscountSelectionMode { get; set; } = DiscountSelectionMode.Priority;
 
     public TaxCalculationSource TaxCalculationSource { get; set; } = TaxCalculationSource.Destination;
 

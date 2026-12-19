@@ -438,6 +438,11 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<Core.Reviews.Services.Interfaces.IReviewService, Core.Reviews.Services.ReviewService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Reviews.Services.ReviewsDsarExportContributor>();
 
+        // Back-in-Stock Waitlist
+        builder.Services.AddSingleton<Core.BackInStock.Factories.BackInStockSubscriptionFactory>();
+        builder.Services.AddSingleton<Core.BackInStock.Services.Interfaces.IBackInStockNotificationTrigger, Core.BackInStock.Services.BackInStockNotificationTrigger>();
+        builder.Services.AddScoped<Core.BackInStock.Services.Interfaces.IBackInStockService, Core.BackInStock.Services.BackInStockService>();
+
         // Warehouses & Suppliers
         builder.Services.AddScoped<IWarehouseService, WarehouseService>();
         builder.Services.AddScoped<ISupplierService, SupplierService>();

@@ -653,6 +653,15 @@ public class CustomerMergeService(
                 invitation.CustomerId = target.Id;
             }
 
+            var backInStockSubscriptions = await db.BackInStockSubscriptions
+                .Where(b => b.CustomerId == source.Id ||
+                            (b.CustomerId == null && b.NormalizedEmail == normalizedSourceEmail))
+                .ToListAsync(ct);
+            foreach (var bis in backInStockSubscriptions)
+            {
+                bis.CustomerId = target.Id;
+            }
+
             var sourceAuditEntries = await db.AuditTrailEntries
                 .Where(e => (e.EntityType == "Customer" && e.EntityId == source.Id) ||
                             (e.ParentEntityType == "Customer" && e.ParentEntityId == source.Id))

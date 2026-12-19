@@ -1,5 +1,6 @@
 using Merchello.Core.Localization.Dtos;
 using Merchello.Core.Localization.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Umbraco.Cms.Core.Models;
 using Umbraco.Cms.Core.Models.PublishedContent;
@@ -104,9 +105,9 @@ public class MerchelloProductViewModel : IContentModel
     public IEnumerable<IPublishedProperty> Properties => Content.Properties;
 
     // Pricing (from SelectedVariant)
-    public decimal Price => SelectedVariant.Price;
-    public decimal? PreviousPrice => SelectedVariant.PreviousPrice;
-    public bool OnSale => SelectedVariant.OnSale;
+    public decimal Price => SelectedVariant.GetEffectiveSalePricing().EffectivePrice;
+    public decimal? PreviousPrice => SelectedVariant.GetEffectiveSalePricing().CompareAtPrice;
+    public bool OnSale => SelectedVariant.GetEffectiveSalePricing().IsOnSale;
 
     // Stock (from SelectedVariant)
     public int TotalStock => SelectedVariant.ProductWarehouses.Sum(pw => pw.Stock);

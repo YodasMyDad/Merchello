@@ -570,7 +570,7 @@ public class DiscountEngineTests
     {
         // Arrange: Free shipping with no config
         var context = CreateBasicContext(shippingTotal: 15m);
-        var discount = CreateDiscount(category: DiscountCategory.FreeShipping);
+        var discount = CreateDiscount(category: DiscountCategory.FreeShipping, valueType: DiscountValueType.Free, value: 0m);
 
         // Act
         var result = await _engine.CalculateAsync(discount, context);
@@ -586,7 +586,7 @@ public class DiscountEngineTests
     {
         // Arrange
         var context = CreateBasicContext(shippingTotal: 0m);
-        var discount = CreateDiscount(category: DiscountCategory.FreeShipping);
+        var discount = CreateDiscount(category: DiscountCategory.FreeShipping, valueType: DiscountValueType.Free, value: 0m);
 
         // Act
         var result = await _engine.CalculateAsync(discount, context);
@@ -605,7 +605,7 @@ public class DiscountEngineTests
         var context = CreateBasicContext(shippingTotal: 15m);
         context.SelectedShippingOptionIds = [selectedAllowed, selectedDisallowed];
         context.SelectedShippingOptionId = selectedAllowed;
-        var discount = CreateDiscount(category: DiscountCategory.FreeShipping);
+        var discount = CreateDiscount(category: DiscountCategory.FreeShipping, valueType: DiscountValueType.Free, value: 0m);
         discount.SetFreeShippingConfig(new DiscountFreeShippingConfig
         {
             AllowedShippingOptionIds = System.Text.Json.JsonSerializer.Serialize((Guid[])[selectedAllowed])
@@ -626,7 +626,7 @@ public class DiscountEngineTests
         var context = CreateBasicContext(shippingTotal: 18m);
         context.SelectedShippingOptionIds = [selectedOptionOne, selectedOptionTwo];
         context.SelectedShippingOptionId = selectedOptionOne;
-        var discount = CreateDiscount(category: DiscountCategory.FreeShipping);
+        var discount = CreateDiscount(category: DiscountCategory.FreeShipping, valueType: DiscountValueType.Free, value: 0m);
         discount.SetFreeShippingConfig(new DiscountFreeShippingConfig
         {
             AllowedShippingOptionIds = System.Text.Json.JsonSerializer.Serialize((Guid[])[selectedOptionOne, selectedOptionTwo])

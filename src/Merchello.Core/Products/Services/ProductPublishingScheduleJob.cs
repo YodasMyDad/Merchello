@@ -4,7 +4,9 @@ using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
+using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Search.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -35,6 +37,7 @@ public class ProductPublishingScheduleJob(
     private static readonly TimeSpan InitialDelay = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
     private readonly ConcurrentDictionary<Guid, DateTime> _indexedScheduledActiveRoots = new();
+    private readonly ConcurrentDictionary<Guid, ProductSaleScheduleStatus> _observedSaleStatuses = new();
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         HostedServiceRuntimeGate.RunIsolatedAsync(ExecuteCoreAsync, stoppingToken);
@@ -118,12 +121,13 @@ public class ProductPublishingScheduleJob(
 
         var nowUtc = DateTime.UtcNow;
 
-        var (publishedRoots, archivedRoots, newlyDueActiveRoots, activeStores, assignmentsByProduct) =
+        var (publishedRoots, archivedRoots, newlyDueActiveRoots, saleTransitionedRootIds, activeStores, assignmentsByProduct) =
             await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 List<ProductRoot> published = [];
                 List<ProductRoot> archived = [];
                 List<(Guid Id, DateTime PublishAtUtc)> dueActive = [];
+                HashSet<Guid> saleTransitionedRoots = [];
                 List<MerchelloStore> stores = [];
                 Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
 
@@ -187,6 +191,60 @@ public class ProductPublishingScheduleJob(
                             }
                         }
 
+                        // Detect scheduled price sales crossing SaleStartUtc or SaleEndUtc so Search, Smart Collections & Caches stay fresh
+                        var scheduledSaleVariants = await db.Products
+                            .AsNoTracking()
+                            .Where(p => p.OnSale && (p.SaleStartUtc != null || p.SaleEndUtc != null))
+                            .Select(p => new
+                            {
+                                p.Id,
+                                p.ProductRootId,
+                                p.Price,
+                                p.OnSale,
+                                p.PreviousPrice,
+                                p.SaleStartUtc,
+                                p.SaleEndUtc
+                            })
+                            .ToListAsync(ct);
+
+                        var activeScheduledVariantIds = new HashSet<Guid>(scheduledSaleVariants.Count);
+                        var recentBoundaryCutoff = nowUtc.AddMinutes(-5);
+                        foreach (var sv in scheduledSaleVariants)
+                        {
+                            activeScheduledVariantIds.Add(sv.Id);
+                            var currentStatus = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                                sv.Price, sv.OnSale, sv.PreviousPrice, sv.SaleStartUtc, sv.SaleEndUtc, nowUtc).Status;
+
+                            if (_observedSaleStatuses.TryGetValue(sv.Id, out var previousStatus))
+                            {
+                                if (previousStatus != currentStatus)
+                                {
+                                    saleTransitionedRoots.Add(sv.ProductRootId);
+                                }
+                            }
+                            else
+                            {
+                                var crossedRecently =
+                                    (sv.SaleStartUtc.HasValue && sv.SaleStartUtc.Value <= nowUtc && sv.SaleStartUtc.Value >= recentBoundaryCutoff) ||
+                                    (sv.SaleEndUtc.HasValue && sv.SaleEndUtc.Value <= nowUtc && sv.SaleEndUtc.Value >= recentBoundaryCutoff);
+                                if (crossedRecently)
+                                {
+                                    saleTransitionedRoots.Add(sv.ProductRootId);
+                                }
+                            }
+
+                            _observedSaleStatuses[sv.Id] = currentStatus;
+                        }
+
+                        // Prune removed/unscheduled variants from observation dictionary
+                        foreach (var trackedId in _observedSaleStatuses.Keys)
+                        {
+                            if (!activeScheduledVariantIds.Contains(trackedId))
+                            {
+                                _observedSaleStatuses.TryRemove(trackedId, out _);
+                            }
+                        }
+
                         var transitionedIds = published.Concat(archived).Select(p => p.Id).Distinct().ToList();
                         if (transitionedIds.Count > 0)
                         {
@@ -223,7 +281,7 @@ public class ProductPublishingScheduleJob(
                     efScope.Complete();
                 }
 
-                return (published, archived, dueActive, stores, storeIdsByProduct);
+                return (published, archived, dueActive, saleTransitionedRoots.ToList(), stores, storeIdsByProduct);
             }, logger, "product publishing schedule check", ct);
 
         var changedCount = publishedRoots.Count + archivedRoots.Count;
@@ -349,7 +407,39 @@ public class ProductPublishingScheduleJob(
             }
         }
 
-        if (changedCount > 0 || newlyDueActiveRoots.Count > 0)
+        // Reindex & sync smart collections for products whose scheduled sale window just started or ended
+        if (saleTransitionedRootIds.Count > 0)
+        {
+            if (searchService != null)
+            {
+                foreach (var productRootId in saleTransitionedRootIds)
+                {
+                    try
+                    {
+                        await searchService.IndexProductAsync(productRootId, ct);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to reindex product {ProductRootId} after scheduled sale transition", productRootId);
+                    }
+                }
+            }
+
+            var smartCollectionService = scope.ServiceProvider.GetService<ISmartCollectionService>();
+            if (smartCollectionService != null)
+            {
+                try
+                {
+                    await smartCollectionService.RefreshAutomatedCollectionsForProductsAsync(saleTransitionedRootIds, ct);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to sync smart collections after scheduled sale transitions");
+                }
+            }
+        }
+
+        if (changedCount > 0 || newlyDueActiveRoots.Count > 0 || saleTransitionedRootIds.Count > 0)
         {
             if (cacheService != null)
             {

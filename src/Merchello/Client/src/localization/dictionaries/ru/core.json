@@ -360,7 +360,9 @@
     "discardChanges": "Отменить изменения",
     "dismiss": "Закрыть",
     "other": "Другое",
-    "unsavedChangesHeadline": "Несохранённые изменения"
+    "unsavedChangesHeadline": "Несохранённые изменения",
+    "clearFilter": "Сбросить фильтр",
+    "product": "Товар"
   },
   "merchelloStatus": {
     "paid": "Оплачен",

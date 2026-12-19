@@ -52,6 +52,18 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     return fallback;
   }
 
+  private _getNullableNumberFromPropertyValue(value: unknown): number | null {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
   private _getDatasetValue(): UmbPropertyValueData[] {
     const values: UmbPropertyValueData[] = [
       { alias: "sku", value: this.formData.sku ?? "" },
@@ -61,7 +73,7 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
       { alias: "price", value: this.formData.price ?? 0 },
       { alias: "costOfGoods", value: this.formData.costOfGoods ?? 0 },
       { alias: "onSale", value: this.formData.onSale ?? false },
-      { alias: "previousPrice", value: this.formData.previousPrice ?? 0 },
+      { alias: "previousPrice", value: this.formData.previousPrice ?? "" },
       { alias: "availableForPurchase", value: this.formData.availableForPurchase ?? true },
       { alias: "canPurchase", value: this.formData.canPurchase ?? true },
       { alias: "isPreOrder", value: this.formData.isPreOrder ?? false },
@@ -95,10 +107,93 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
     };
 
     if (hasPreviousPrice) {
-      updated.previousPrice = this._getNumberFromPropertyValue(values.previousPrice, 0);
+      updated.previousPrice = this._getNullableNumberFromPropertyValue(values.previousPrice);
     }
 
     this._dispatchVariantChange(updated);
+  }
+
+  private _formatDateTimeLocal(isoString: string | null | undefined): string {
+    if (!isoString) return "";
+    const normalized = /Z$|[+-]\d{2}:\d{2}$/i.test(isoString.trim()) ? isoString.trim() : `${isoString.trim()}Z`;
+    const date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) return "";
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  }
+
+  private _handleSaleDateChange(field: "saleStartUtc" | "saleEndUtc", e: Event): void {
+    const raw = (e.target as HTMLInputElement).value.trim();
+    if (!raw) {
+      this._dispatchVariantChange({
+        ...this.formData,
+        [field]: null,
+      });
+      return;
+    }
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      this._dispatchVariantChange({
+        ...this.formData,
+        [field]: parsed.toISOString(),
+      });
+    }
+  }
+
+  private _clearSaleDate(field: "saleStartUtc" | "saleEndUtc"): void {
+    this._dispatchVariantChange({
+      ...this.formData,
+      [field]: null,
+    });
+  }
+
+  private _computeSalePreviewStatus(): "None" | "Scheduled" | "Active" | "Ended" {
+    if (!this.formData.onSale) return "None";
+    const now = Date.now();
+    const startMs = this.formData.saleStartUtc ? Date.parse(this.formData.saleStartUtc) : Number.NaN;
+    const endMs = this.formData.saleEndUtc ? Date.parse(this.formData.saleEndUtc) : Number.NaN;
+    if (Number.isFinite(startMs) && startMs > now) return "Scheduled";
+    if (Number.isFinite(endMs) && endMs < now) return "Ended";
+    return "Active";
+  }
+
+  private _renderSaleStatusSummary(): unknown {
+    if (!this.formData.onSale) return nothing;
+    const status = this._computeSalePreviewStatus();
+    const price = this.formData.price ?? 0;
+    const prev = this.formData.previousPrice ?? null;
+    const pct = prev !== null && prev > price && prev > 0 ? Math.round(((prev - price) / prev) * 100) : null;
+    const tagColor = status === "Active" ? "positive" : status === "Scheduled" ? "warning" : "default";
+    const label =
+      status === "Scheduled"
+        ? localizeTerm(this, "merchelloProducts_saleStatusScheduled", "Scheduled")
+        : status === "Ended"
+          ? localizeTerm(this, "merchelloProducts_saleStatusEnded", "Ended (reverted to regular price)")
+          : pct !== null
+            ? localizeTerm(this, "merchelloProducts_saleStatusActivePercent", "Active (-%0%)", `${pct}%`)
+            : localizeTerm(this, "merchelloProducts_saleStatusActive", "Active");
+
+    return html`
+      <div class="sale-status-row">
+        <uui-tag color=${tagColor} look="secondary">${label}</uui-tag>
+        ${status !== "Active" && prev !== null && prev > 0
+          ? html`
+              <span class="sale-status-hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_saleRegularPriceCharged",
+                  "Shoppers currently see %0% outside the sale window.",
+                  formatCurrency(prev),
+                )}
+              </span>
+            `
+          : nothing}
+      </div>
+    `;
   }
 
   private _formatReleaseDateForInput(): string {
@@ -266,17 +361,77 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
           ${(this.formData.onSale ?? false)
             ? html`
+                ${this._renderSaleStatusSummary()}
+
                 <umb-property
                   alias="previousPrice"
                   label=${localizeTerm(this, "merchelloProducts_previousPriceWas", "Previous Price (Was)")}
                   description=${localizeTerm(
                     this,
                     "merchelloProducts_previousPriceDescription",
-                    "Original price to show discount",
+                    "Original regular price to show discount and charge outside any scheduled sale window",
                   )}
                   property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
                   .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}>
                 </umb-property>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloProducts_saleStartUtc", "Sale Start Date & Time")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_saleStartUtcDescription",
+                    "Optional date/time when the sale price becomes active (leave blank to start immediately).",
+                  )}>
+                  <div slot="editor" class="release-date-row">
+                    <input
+                      type="datetime-local"
+                      class="datetime-input"
+                      aria-label=${localizeTerm(this, "merchelloProducts_saleStartUtc", "Sale Start Date & Time")}
+                      .value=${this._formatDateTimeLocal(this.formData.saleStartUtc)}
+                      @change=${(e: Event) => this._handleSaleDateChange("saleStartUtc", e)}
+                    />
+                    ${this.formData.saleStartUtc
+                      ? html`
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                            @click=${() => this._clearSaleDate("saleStartUtc")}>
+                            ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </div>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloProducts_saleEndUtc", "Sale End Date & Time")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloProducts_saleEndUtcDescription",
+                    "Optional date/time when the sale price automatically reverts to Previous Price.",
+                  )}>
+                  <div slot="editor" class="release-date-row">
+                    <input
+                      type="datetime-local"
+                      class="datetime-input"
+                      aria-label=${localizeTerm(this, "merchelloProducts_saleEndUtc", "Sale End Date & Time")}
+                      .value=${this._formatDateTimeLocal(this.formData.saleEndUtc)}
+                      @change=${(e: Event) => this._handleSaleDateChange("saleEndUtc", e)}
+                    />
+                    ${this.formData.saleEndUtc
+                      ? html`
+                          <uui-button
+                            look="secondary"
+                            compact
+                            label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                            @click=${() => this._clearSaleDate("saleEndUtc")}>
+                            ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </div>
+                </umb-property-layout>
               `
             : nothing}
         </uui-box>
@@ -400,6 +555,29 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
 
     .release-date-row uui-input {
       max-width: 220px;
+    }
+
+    .datetime-input {
+      padding: 6px 10px;
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font-family: inherit;
+      font-size: var(--uui-type-default-size);
+    }
+
+    .sale-status-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+      margin-bottom: var(--uui-size-space-3);
+    }
+
+    .sale-status-hint {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
     }
   `;
 }

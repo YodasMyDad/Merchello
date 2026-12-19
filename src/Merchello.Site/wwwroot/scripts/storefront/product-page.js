@@ -126,8 +126,19 @@ export function registerProductPage(Alpine) {
             addToCart: config.localizedStrings?.addToCart || "Add to Basket",
             inStock: config.localizedStrings?.inStock || "In Stock",
             outOfStock: config.localizedStrings?.outOfStock || "Out of Stock",
-            doesNotShipToCountry: config.localizedStrings?.doesNotShipToCountry || "Not available in your location"
+            doesNotShipToCountry: config.localizedStrings?.doesNotShipToCountry || "Not available in your location",
+            backInStockInvalidEmail: config.localizedStrings?.backInStockInvalidEmail || "Please enter a valid email address.",
+            backInStockSuccess: config.localizedStrings?.backInStockSuccess || "You're on the list! We'll email you as soon as this item is back in stock.",
+            backInStockAlreadySubscribed: config.localizedStrings?.backInStockAlreadySubscribed || "You're already on the waitlist — we'll email you as soon as this item is back in stock.",
+            backInStockError: config.localizedStrings?.backInStockError || "Unable to subscribe right now. Please try again."
         },
+        backInStockEnabled: config.backInStockEnabled !== false,
+        culture: config.culture || "",
+        backInStockEmail: config.signedInEmail || "",
+        backInStockTrap: "",
+        backInStockSubmitting: false,
+        backInStockSuccess: "",
+        backInStockError: "",
         statusAnnouncement: "",
 
         mainSwiper: null,
@@ -995,8 +1006,69 @@ export function registerProductPage(Alpine) {
                 });
 
                 if (variantChanged) {
+                    this.backInStockSuccess = "";
+                    this.backInStockError = "";
                     void this.loadProductUpsells();
                 }
+            }
+        },
+
+        async subscribeBackInStock() {
+            if (this.backInStockSubmitting || !this.selectedVariantId) return;
+            const email = (this.backInStockEmail || "").trim();
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                this.backInStockError = this.localizedStrings.backInStockInvalidEmail;
+                this.backInStockSuccess = "";
+                return;
+            }
+
+            this.backInStockSubmitting = true;
+            this.backInStockError = "";
+            this.backInStockSuccess = "";
+
+            try {
+                const headers = {
+                    "Content-Type": "application/json",
+                    "X-Requested-With": "fetch"
+                };
+                const storeKey = window.merchelloStore?.storeKey?.trim()
+                    || document.querySelector('meta[name="merchello-store"]')?.content?.trim();
+                if (storeKey) {
+                    headers["X-Merchello-Store"] = storeKey;
+                }
+
+                const res = await fetch("/api/merchello/storefront/back-in-stock/subscribe", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers,
+                    body: JSON.stringify({
+                        productId: this.selectedVariantId,
+                        email,
+                        culture: this.culture || null,
+                        website: this.backInStockTrap || null
+                    })
+                });
+
+                let data = null;
+                try {
+                    data = await res.json();
+                } catch {
+                    data = null;
+                }
+
+                if (!res.ok || !data?.success) {
+                    this.backInStockError = data?.message || this.localizedStrings.backInStockError;
+                    return;
+                }
+
+                this.backInStockSuccess = data.alreadySubscribed
+                    ? this.localizedStrings.backInStockAlreadySubscribed
+                    : this.localizedStrings.backInStockSuccess;
+                this.statusAnnouncement = this.backInStockSuccess;
+            } catch {
+                this.backInStockError = this.localizedStrings.backInStockError;
+            } finally {
+                this.backInStockSubmitting = false;
             }
         },
 

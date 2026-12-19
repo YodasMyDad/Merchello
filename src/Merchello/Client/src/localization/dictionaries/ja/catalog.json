@@ -707,7 +707,18 @@
     "inlineInvalidStock": "0以上の整数を入力してください。",
     "queueForRemoval": "削除対象に追加",
     "tagDuplicateNotice": "そのタグは既に追加されています。",
-    "tagTruncatedNotice": "タグは100文字以内にしてください。"
+    "tagTruncatedNotice": "タグは100文字以内にしてください。",
+    "saleStatusScheduled": "予約済み",
+    "saleStatusEnded": "終了（通常価格に復帰）",
+    "saleStatusActivePercent": "実施中（-%0%）",
+    "saleStatusActive": "実施中",
+    "saleRegularPriceCharged": "セール期間外のため、現在購入者には %0% が表示されます。",
+    "saleStartUtc": "セール開始日時",
+    "saleStartUtcDescription": "セール価格が有効になる日時（空欄の場合は即時開始）。",
+    "saleEndUtc": "セール終了日時",
+    "saleEndUtcDescription": "通常価格へ自動的に戻る日時（任意）。",
+    "saleEndAfterStart": "セール終了日時は開始日時より後である必要があります",
+    "scheduledSalePreviousPriceRequired": "予約セールではセール価格より高い通常（以前）価格が必要です"
   },
   "merchelloCollections": {
     "addCollection": "コレクションを追加",

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Voer een geheel getal in (0 of hoger).",
     "queueForRemoval": "Markeren voor verwijdering",
     "tagDuplicateNotice": "Tag is al toegevoegd.",
-    "tagTruncatedNotice": "Tags zijn beperkt tot 100 tekens."
+    "tagTruncatedNotice": "Tags zijn beperkt tot 100 tekens.",
+    "saleStatusScheduled": "Gepland",
+    "saleStatusEnded": "Beëindigd (terug naar normale prijs)",
+    "saleStatusActivePercent": "Actief (-%0%)",
+    "saleStatusActive": "Actief",
+    "saleRegularPriceCharged": "Klanten zien buiten de actieperiode momenteel %0%.",
+    "saleStartUtc": "Startdatum en -tijd aanbieding",
+    "saleStartUtcDescription": "Optionele datum/tijd waarop de actieprijs ingaat (laat leeg om direct te starten).",
+    "saleEndUtc": "Einddatum en -tijd aanbieding",
+    "saleEndUtcDescription": "Optionele datum/tijd waarop de prijs automatisch terugkeert naar de vorige prijs.",
+    "saleEndAfterStart": "De einddatum moet na de startdatum liggen",
+    "scheduledSalePreviousPriceRequired": "Geplande aanbiedingen vereisen een vorige (normale) prijs hoger dan de actieprijs"
   },
   "merchelloCollections": {
     "addCollection": "Collectie toevoegen",

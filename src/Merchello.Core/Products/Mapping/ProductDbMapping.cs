@@ -24,6 +24,18 @@ public class ProductDbMapping : IEntityTypeConfiguration<Product>
         builder.Property(x => x.CostOfGoods).IsRequired().HasPrecision(18, 4);
         builder.Property(x => x.Price).IsRequired().HasPrecision(18, 4);
         builder.Property(x => x.PreviousPrice).HasPrecision(18, 4);
+        builder.Property(x => x.SaleStartUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+        builder.Property(x => x.SaleEndUtc)
+            .IsRequired(false)
+            .HasConversion(
+                v => v,
+                v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : null);
+        builder.HasIndex(x => new { x.OnSale, x.SaleStartUtc, x.SaleEndUtc })
+            .HasDatabaseName("IX_merchelloProducts_OnSale_SaleWindow");
 
         builder.Property(x => x.AvailableForPurchase).IsRequired();
         builder.Property(x => x.CanPurchase).IsRequired();

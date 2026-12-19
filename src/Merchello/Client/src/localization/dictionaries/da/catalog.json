@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Indtast et heltal (0 eller højere).",
     "queueForRemoval": "Tilføj til fjernelse",
     "tagDuplicateNotice": "Tagget er allerede tilføjet.",
-    "tagTruncatedNotice": "Tags må højst være på 100 tegn."
+    "tagTruncatedNotice": "Tags må højst være på 100 tegn.",
+    "saleStatusScheduled": "Planlagt",
+    "saleStatusEnded": "Afsluttet (tilbage til normalpris)",
+    "saleStatusActivePercent": "Aktiv (-%0%)",
+    "saleStatusActive": "Aktiv",
+    "saleRegularPriceCharged": "Kunder ser i øjeblikket %0% uden for tilbudsperioden.",
+    "saleStartUtc": "Startdato og -tid for tilbud",
+    "saleStartUtcDescription": "Valgfri dato/tid for hvornår tilbudsprisen aktiveres (lad stå tom for at starte med det samme).",
+    "saleEndUtc": "Slutdato og -tid for tilbud",
+    "saleEndUtcDescription": "Valgfri dato/tid for hvornår prisen automatisk vender tilbage til tidligere pris.",
+    "saleEndAfterStart": "Tilbuddets slutdato skal være efter startdatoen",
+    "scheduledSalePreviousPriceRequired": "Planlagte tilbud kræver en tidligere (normal) pris, der er højere end tilbudsprisen"
   },
   "merchelloCollections": {
     "addCollection": "Tilføj kollektion",

@@ -10,4 +10,5 @@ public class GiftCardCheckoutResultDto
     public decimal RemainingBalanceDue { get; set; }
     public string FormattedRemainingBalanceDue { get; set; } = string.Empty;
     public bool IsFullyCoveredByGiftCards { get; set; }
+    public AvailableStoreCreditDto? AvailableStoreCredit { get; set; }
 }

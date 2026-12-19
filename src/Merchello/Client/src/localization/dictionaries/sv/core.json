@@ -360,7 +360,9 @@
     "discardChanges": "Ignorera ändringar",
     "dismiss": "Stäng",
     "other": "Övrigt",
-    "unsavedChangesHeadline": "Osparade ändringar"
+    "unsavedChangesHeadline": "Osparade ändringar",
+    "clearFilter": "Rensa filter",
+    "product": "Produkt"
   },
   "merchelloStatus": {
     "paid": "Betald",

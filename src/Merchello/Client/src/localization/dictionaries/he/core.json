@@ -360,7 +360,9 @@
     "discardChanges": "בטל שינויים",
     "dismiss": "סגור",
     "other": "אחר",
-    "unsavedChangesHeadline": "שינויים שלא נשמרו"
+    "unsavedChangesHeadline": "שינויים שלא נשמרו",
+    "clearFilter": "נקה מסנן",
+    "product": "מוצר"
   },
   "merchelloStatus": {
     "paid": "שולם",

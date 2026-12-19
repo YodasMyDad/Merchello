@@ -21,6 +21,7 @@
 @inject Merchello.Core.Products.Services.Interfaces.IProductBundleService ProductBundleService
 @inject Merchello.Core.Subscriptions.Services.Interfaces.ISellingPlanService SellingPlanService
 @inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
+@inject Umbraco.Cms.Core.Security.IMemberManager MemberManager
 @inherits UmbracoViewPage<MerchelloProductViewModel>
 @{
     Layout = "~/Views/Website.cshtml";
@@ -29,7 +30,11 @@
     var productRoot = viewModel.ProductRoot ?? throw new System.InvalidOperationException("ProductRoot is required.");
     var productName = viewModel.LocalizedRootName;
     var productRootDescription = viewModel.LocalizedDescription;
-    var settings = (await StoreSettingsService.GetRuntimeSettingsAsync(Context.RequestAborted)).Merchello;
+    var runtimeSettings = await StoreSettingsService.GetRuntimeSettingsAsync(Context.RequestAborted);
+    var settings = runtimeSettings.Merchello;
+    var backInStockEnabled = runtimeSettings.BackInStock.Enabled;
+    var signedInMember = await MemberManager.GetCurrentMemberAsync();
+    var signedInEmail = signedInMember?.Email ?? "";
     var description = viewModel.Content.Value<IHtmlEncodedString>("productDescription");
     var usps = viewModel.Content.Value<IEnumerable<string>>("usPs")?
         .Where(u => !string.IsNullOrWhiteSpace(u))
@@ -236,6 +241,9 @@
         selectedVariantId = viewModel.SelectedVariant.Id.ToString(),
         selectedOptions = selectedOptions,
         productUrl = viewModel.ProductUrl,
+        culture = viewModel.Culture ?? CultureInfo.CurrentUICulture.Name,
+        backInStockEnabled = backInStockEnabled,
+        signedInEmail = signedInEmail,
         currencyCode = selectedDisplayPrice.CurrencyCode,
         currencySymbol = selectedDisplayPrice.CurrencySymbol,
         decimalPlaces = selectedDisplayPrice.DecimalPlaces,
@@ -277,19 +285,24 @@
             addToCart = localizedStrings.GetValueOrDefault("widget.addToCart", "Add to Basket"),
             inStock = localizedStrings.GetValueOrDefault("widget.inStock", "In Stock"),
             outOfStock = localizedStrings.GetValueOrDefault("widget.outOfStock", "Out of Stock"),
-            doesNotShipToCountry = localizedStrings.GetValueOrDefault("widget.doesNotShipToCountry", "Does not ship to your selected country")
+            doesNotShipToCountry = localizedStrings.GetValueOrDefault("widget.doesNotShipToCountry", "Does not ship to your selected country"),
+            backInStockInvalidEmail = localizedStrings.GetValueOrDefault("widget.backInStockInvalidEmail", "Please enter a valid email address."),
+            backInStockSuccess = localizedStrings.GetValueOrDefault("widget.backInStockSuccess", "You're on the list! We'll email you as soon as this item is back in stock."),
+            backInStockAlreadySubscribed = localizedStrings.GetValueOrDefault("widget.backInStockAlreadySubscribed", "You're already on the waitlist — we'll email you as soon as this item is back in stock."),
+            backInStockError = localizedStrings.GetValueOrDefault("widget.backInStockError", "Unable to subscribe right now. Please try again.")
         },
         variants = viewModel.AllVariants.Select(v =>
         {
             var avail = variantAvailability.GetValueOrDefault(v.Id);
+            var variantSale = v.GetEffectiveSalePricing();
             var variantPrice = variantDisplayPrices[v.Id];
             var variantDisplayPrice = variantPrice.Amount;
             var variantTaxRate = variantPrice.TaxRate > 0 ? variantPrice.TaxRate : effectiveTaxRate;
             var variantDisplayPreviousPrice = variantPrice.CompareAtAmount
-                ?? (v.OnSale && v.PreviousPrice.HasValue
-                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(v.PreviousPrice.Value, displayContext, variantTaxRate, CurrencyService)
+                ?? (variantSale.IsOnSale && variantSale.CompareAtPrice.HasValue
+                    ? DisplayPriceExtensions.GetDisplayPriceAdjustment(variantSale.CompareAtPrice.Value, displayContext, variantTaxRate, CurrencyService)
                     : (decimal?)null);
-            var variantIsOnSale = v.OnSale || (variantDisplayPreviousPrice.HasValue && variantDisplayPreviousPrice.Value > variantDisplayPrice);
+            var variantIsOnSale = variantSale.IsOnSale || (variantDisplayPreviousPrice.HasValue && variantDisplayPreviousPrice.Value > variantDisplayPrice);
             var tiers = (variantPriceTiers.GetValueOrDefault(v.Id) ?? [])
                 .Select(t => new
                 {
@@ -346,8 +359,8 @@
             {
                 id = v.Id.ToString(),
                 name = v.Name,
-                price = v.Price,
-                previousPrice = v.PreviousPrice,
+                price = variantSale.EffectivePrice,
+                previousPrice = variantSale.CompareAtPrice,
                 displayPrice = variantDisplayPrice,
                 displayPreviousPrice = variantDisplayPreviousPrice,
                 formattedDisplayPrice = $"{variantPrice.CurrencySymbol}{variantDisplayPrice.ToString($"N{variantPrice.DecimalPlaces}")}",
@@ -684,7 +697,9 @@
                 ["SelectedBundleComponents"] = selectedBundleComponents,
                 ["IncTaxRateTemplate"] = incTaxRateTemplate,
                 ["LocalizedStrings"] = localizedStrings,
-                ["Usps"] = usps
+                ["Usps"] = usps,
+                ["BackInStockEnabled"] = backInStockEnabled,
+                ["SignedInEmail"] = signedInEmail
             })
     </div>
 

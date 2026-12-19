@@ -31,8 +31,9 @@ Merchello supports code-based and automatic discounts across four categories —
 - **`AmountOffProducts`:** Line-by-line via `DiscountTargetRule` (`IsExclusion` supported) across [`DiscountTargetType`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Models/DiscountTargetType.cs): `AllProducts`, `SpecificProducts` (`ProductId`/`ProductRootId`), `Collections`, `ProductFilters`, `ProductTypes`, `Suppliers`, `Warehouses`.
 - **`AmountOffOrder`:** Fixed or percentage off running order subtotal.
 - **`BuyXGetY`:** Evaluated by [`IBuyXGetYCalculator`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/Discounts/Services/Interfaces/IBuyXGetYCalculator.cs) via `DiscountBuyXGetYConfig`: `BuyXTriggerType` (`MinimumQuantity`/`MinimumPurchaseAmount`), buy/get `DiscountTargetType` rules, `DiscountValueType`, `BuyXGetYSelectionMethod` (`Cheapest`/`MostExpensive`), and `PerOrderUsageLimit`.
-- **`FreeShipping`:** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`). On multi-group baskets, **every** `DiscountContext.SelectedShippingOptionIds` entry must be allowed (no partial match).
-- **Priority &amp; stacking:** Combinable discounts sort by `Priority` (lower runs first, default `1000`) against a running subtotal. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
+- **`FreeShipping` (Full, Percentage, Fixed & Multi-Warehouse):** Uses `DiscountFreeShippingConfig` (`FreeShippingCountryScope`: `AllCountries`/`SelectedCountries`/`ExcludedCountries`; optional `ExcludeRatesOverAmount`/`ExcludeRatesOverValue`; optional `AllowedShippingOptionIds`) with `DiscountValueType.Free` (`100%` off), `Percentage` (e.g. `50%` off shipping), or `FixedAmount` (e.g. `$10` off shipping). On multi-warehouse baskets, Merchello evaluates `AllowedShippingOptionIds` and `ExcludeRatesOverAmount` **per shipping group** so eligible warehouse shipments are discounted without all-or-nothing rejection.
+- **Caps, First-Order-Only &amp; Channel/Market Scoping:** Set `MaxDiscountAmount` to cap maximum savings on any category (proportionally scaled across product/BXGY lines), toggle `FirstOrderOnly = true` to restrict promotions to first-time buyers (enforced by both `CustomerId` and normalized guest email while ignoring cancelled/deleted orders and the active basket's unpaid invoice), and optionally scope discounts to `AllowedChannels` (`web`, `ucp`, `draft`, `api`, `pos`) and/or `AllowedMarketIds`.
+- **Priority vs. Best Discount Wins (`MerchelloStore.DiscountSelectionMode`):** Configure conflict resolution in **Merchello &rarr; Store Settings**: **`Priority`** *(default)* evaluates compatible discounts by ascending `Priority` (lower runs first, default `1000`); **`BestDiscountWins`** evaluates valid combinable subsets and automatically applies the combination that saves the shopper the most money. Two discounts stack only when **both** permit combining with each other's category (`CanCombineWithProductDiscounts`, `CanCombineWithOrderDiscounts`, `CanCombineWithShippingDiscounts`).
 - **Store-scoped promo codes:** In multi-store setups, discounts are scoped per store so two stores can run identical promo codes (e.g. `WELCOME10`) with completely independent rules and values.
 
 ## Composable Rules, Coupon Pools, Tiers &amp; Fee Waivers
@@ -62,8 +63,9 @@ Configure stepped rewards on `Discount.Tiers` (`TieredConfigJson`) using `MinThr
 
 Enable `IsBulkCodePool = true` to generate thousands of unique, single-use promotional codes under one campaign (`DiscountsApiController`):
 
-- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, optional `batchName`)
+- `POST /umbraco/api/v1/discounts/{id}/bulk-codes` (`GenerateBulkCouponCodesDto` — prefix, count, length, `maxRedemptions`, `expiresAtUtc`, optional `batchName`)
 - `GET /umbraco/api/v1/discounts/{id}/bulk-codes?page=&pageSize=&batchName=&redeemedOnly=`
+- `GET /umbraco/api/v1/discounts/{id}/bulk-codes/export?batchName=&redeemedOnly=` *(keyset-streamed UTF-8 BOM CSV with spreadsheet formula neutralization — exports tens of thousands of codes with constant memory)*
 - `DELETE /umbraco/api/v1/discounts/{id}/bulk-codes/{codeId}`
 
 ### 4. Payment Method Fee Waivers &amp; Google Feed Promotions

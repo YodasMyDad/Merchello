@@ -54,4 +54,15 @@ public interface IGiftCardService
     /// </summary>
     Task<bool> HasActiveGiftCardsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(false);
+
+    /// <summary>
+    /// Returns active, redeemable, PIN-free <see cref="GiftCardType.StoreCredit"/> cards owned directly by
+    /// <paramref name="customerId"/> matching <paramref name="currencyCode"/> within the active store,
+    /// ordered FIFO by earliest expiration date so expiring credit is consumed first.
+    /// </summary>
+    Task<List<GiftCard>> GetAvailableStoreCreditForCustomerAsync(
+        Guid customerId,
+        string currencyCode,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<List<GiftCard>>([]);
 }

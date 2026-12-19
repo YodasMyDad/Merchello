@@ -90,11 +90,17 @@ public class PriceFreezerService(
                     await db.Products
                         .AsNoTracking()
                         .Where(p => productIds.Contains(p.Id))
-                        .Select(p => new { p.Id, p.Price, p.PreviousPrice })
+                        .Select(p => new { p.Id, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
                         .ToListAsync(cancellationToken));
                 scope.Complete();
 
-                livePrices = rows.ToDictionary(p => p.Id, p => (p.Price, p.PreviousPrice));
+                var nowUtc = DateTime.UtcNow;
+                livePrices = rows.ToDictionary(p => p.Id, p =>
+                {
+                    var sale = Products.Extensions.ProductSalePricingExtensions.GetEffectiveSalePricing(
+                        p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, nowUtc);
+                    return (sale.EffectivePrice, sale.CompareAtPrice);
+                });
             }
         }
 

@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Политика конфиденциальности",
     "refundPolicyHeadline": "Политика возврата средств",
     "shippingPolicyHeadline": "Политика доставки",
-    "termsPolicyHeadline": "Условия и положения"
+    "termsPolicyHeadline": "Условия и положения",
+    "backInStockHeadline": "Лист ожидания поступления товара",
+    "backInStockEnabledLabel": "Включить лист ожидания поступления",
+    "backInStockEnabledDescription": "Разрешите покупателям подписываться на уведомления о поступлении отсутствующих товаров и автоматически отправляйте письма партиями при пополнении остатков.",
+    "backInStockMinStockLabel": "Мин. доступный остаток для уведомления",
+    "backInStockMinStockDescription": "Минимальное количество доступных к продаже единиц для запуска рассылки уведомлений.",
+    "backInStockBatchSizeLabel": "Размер партии уведомлений",
+    "backInStockBatchSizeDescription": "Максимум ожидающих покупателей, уведомляемых по одному товару за партию (сначала самые ранние заявки).",
+    "backInStockMaxPerRunLabel": "Макс. уведомлений за запуск",
+    "backInStockMaxPerRunDescription": "Общее число писем о поступлении за один фоновый цикл по всем товарам для защиты репутации отправителя.",
+    "backInStockExpireDaysLabel": "Срок действия подписок (дней)",
+    "backInStockExpireDaysDescription": "Автоматически переводить неуведомлённые заявки в статус истёкших через указанное число дней (0 = бессрочно).",
+    "discountSelectionModeLabel": "Режим выбора скидок",
+    "discountSelectionModePriority": "По приоритету (по умолчанию)",
+    "discountSelectionModeBest": "Лучшая скидка побеждает (максимальная выгода для покупателя)",
+    "discountSelectionModeDescription": "Определяет, как конкурируют несовместимые скидки при оформлении. По приоритету выбирается меньший номер приоритета; Лучшая скидка оценивает допустимые комбинации и применяет самую выгодную."
   },
   "merchelloEmail": {
     "addCustomEmail": "Добавить своё письмо",

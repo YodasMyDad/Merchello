@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "隱私權政策",
     "refundPolicyHeadline": "退款政策",
     "shippingPolicyHeadline": "運送政策",
-    "termsPolicyHeadline": "服務條款"
+    "termsPolicyHeadline": "服務條款",
+    "backInStockHeadline": "補貨通知候補名單",
+    "backInStockEnabledLabel": "啟用補貨通知候補名單",
+    "backInStockEnabledDescription": "允許顧客為缺貨商品訂閱補貨電子郵件提醒，並在恢復庫存時自動分批發送通知。",
+    "backInStockMinStockLabel": "觸發通知的最低可用庫存",
+    "backInStockMinStockDescription": "觸發補貨通知郵件前所需的最低可售庫存數量。",
+    "backInStockBatchSizeLabel": "每批通知數量",
+    "backInStockBatchSizeDescription": "每批補貨通知中單一商品最多通知的候補顧客數（依訂閱先後順序）。",
+    "backInStockMaxPerRunLabel": "單次執行最大通知數",
+    "backInStockMaxPerRunDescription": "單次背景執行中所有商品合計發送的補貨郵件上限，以保護寄件信譽。",
+    "backInStockExpireDaysLabel": "訂閱過期天數",
+    "backInStockExpireDaysDescription": "超過此天數仍未通知的候補記錄將自動過期（0 = 永不過期）。",
+    "discountSelectionModeLabel": "折扣選擇模式",
+    "discountSelectionModePriority": "依優先順序（預設）",
+    "discountSelectionModeBest": "最優折扣勝出（為顧客省下最多）",
+    "discountSelectionModeDescription": "控制不可合併的折扣在結帳時的競爭規則。依優先順序會優先套用數字最小的折扣；最優折扣勝出會評估有效組合並套用最划算的方案。"
   },
   "merchelloEmail": {
     "addCustomEmail": "新增自訂電子郵件",

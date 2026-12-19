@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Zásady ochrany osobních údajů",
     "refundPolicyHeadline": "Zásady vrácení peněz",
     "shippingPolicyHeadline": "Podmínky dopravy",
-    "termsPolicyHeadline": "Obchodní podmínky"
+    "termsPolicyHeadline": "Obchodní podmínky",
+    "backInStockHeadline": "Hlídací pes dostupnosti",
+    "backInStockEnabledLabel": "Povolit hlídacího psa dostupnosti",
+    "backInStockEnabledDescription": "Umožněte zákazníkům přihlásit se k e-mailovým upozorněním u vyprodaného zboží a automaticky odesílejte dávková upozornění po naskladnění.",
+    "backInStockMinStockLabel": "Minimální dostupný stav pro upozornění",
+    "backInStockMinStockDescription": "Minimální počet prodejných kusů potřebný ke spuštění e-mailů o naskladnění.",
+    "backInStockBatchSizeLabel": "Velikost dávky upozornění",
+    "backInStockBatchSizeDescription": "Maximální počet čekajících zákazníků upozorněných na jeden produkt v jedné dávce (nejstarší přihlášení jako první).",
+    "backInStockMaxPerRunLabel": "Max. upozornění za běh",
+    "backInStockMaxPerRunDescription": "Celkový počet e-mailů o naskladnění odeslaných při jednom běhu na pozadí napříč všemi produkty.",
+    "backInStockExpireDaysLabel": "Vypršení přihlášení po (dnech)",
+    "backInStockExpireDaysDescription": "Automaticky ukončit neupozorněné záznamy na čekací listině po tomto počtu dní (0 = nikdy nevyprší).",
+    "discountSelectionModeLabel": "Režim výběru slev",
+    "discountSelectionModePriority": "Pořadí priority (výchozí)",
+    "discountSelectionModeBest": "Vyhrává nejlepší sleva (nejvyšší úspora pro zákazníka)",
+    "discountSelectionModeDescription": "Řídí soutěž nekombinovatelných slev v pokladně. Pořadí priority bere nejnižší číslo priority; Nejlepší sleva vyhodnotí platné kombinace a použije tu nejvýhodnější."
   },
   "merchelloEmail": {
     "addCustomEmail": "Přidat vlastní e-mail",

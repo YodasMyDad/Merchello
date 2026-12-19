@@ -45,6 +45,13 @@
     var preOrderCtaLabel = T("widget.preOrderCta", "Pre-Order");
     var backorderCtaLabel = T("widget.backorderCta", "Backorder");
     var addToCartCtaLabel = T("widget.addToCart", "Add to Basket");
+    var backInStockEnabled = (bool)(ViewData["BackInStockEnabled"] ?? true);
+    var signedInEmail = (string)(ViewData["SignedInEmail"] ?? "");
+    var backInStockHeading = T("widget.backInStockHeading", "Notify me when back in stock");
+    var backInStockDescription = T("widget.backInStockDescription", "Enter your email and we'll send a one-time alert as soon as this item is restocked.");
+    var backInStockEmailPlaceholder = T("widget.backInStockEmailPlaceholder", "you@example.com");
+    var backInStockCta = T("widget.backInStockCta", "Notify Me");
+    var backInStockSubmitting = T("widget.backInStockSubmitting", "Saving...");
     var productSellingPlans = ViewData["ProductSellingPlans"] as Merchello.Core.Subscriptions.Dtos.ProductSellingPlansDto;
     var activeSellingPlanGroups = productSellingPlans?.AssignedGroups
         .Where(g => g.IsActive && g.SellingPlans.Count > 0)
@@ -543,6 +550,55 @@
                 </div>
             </div>
         </div>
+
+        @if (backInStockEnabled)
+        {
+            <section class="product-back-in-stock card bg-light border mt-3 p-3"
+                     aria-label="@backInStockHeading"
+                     data-testid="pdp-back-in-stock-form"
+                     x-show="backInStockEnabled && !inStock && canShipToLocation"
+                     @(!ssrInStock && ssrCanShipToLocation ? "" : "x-cloak")>
+                <h2 class="h6 fw-semibold mb-1">@backInStockHeading</h2>
+                <p class="small text-muted mb-2">@backInStockDescription</p>
+
+                <template x-if="backInStockSuccess">
+                    <div class="alert alert-success py-2 px-3 small mb-0" role="status" x-text="backInStockSuccess"></div>
+                </template>
+
+                <form x-show="!backInStockSuccess" @@submit.prevent="subscribeBackInStock()" novalidate>
+                    <input type="text"
+                           name="website"
+                           tabindex="-1"
+                           autocomplete="off"
+                           aria-hidden="true"
+                           class="visually-hidden"
+                           x-model="backInStockTrap" />
+                    <div class="input-group">
+                        <label class="visually-hidden" for="backInStockEmail">@T("widget.backInStockEmailLabel", "Email address")</label>
+                        <input id="backInStockEmail"
+                               type="email"
+                               class="form-control"
+                               autocomplete="email"
+                               required
+                               placeholder="@backInStockEmailPlaceholder"
+                               value="@signedInEmail"
+                               x-model="backInStockEmail"
+                               :disabled="backInStockSubmitting" />
+                        <button type="submit"
+                                class="btn btn-dark"
+                                :disabled="backInStockSubmitting">
+                            <span x-show="!backInStockSubmitting">@backInStockCta</span>
+                            <span x-show="backInStockSubmitting" x-cloak>@backInStockSubmitting</span>
+                        </button>
+                    </div>
+                    <div class="text-danger small mt-2"
+                         role="alert"
+                         x-show="backInStockError"
+                         x-text="backInStockError"
+                         x-cloak></div>
+                </form>
+            </section>
+        }
 
         @if (Model.ProductRoot.IsDigitalProduct)
         {

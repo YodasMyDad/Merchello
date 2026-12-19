@@ -30,5 +30,9 @@ public class DiscountListItemDto
     public bool CanCombineWithOrderDiscounts { get; set; }
     public bool CanCombineWithShippingDiscounts { get; set; }
     public bool ApplyAfterTax { get; set; }
+    public decimal? MaxDiscountAmount { get; set; }
+    public bool FirstOrderOnly { get; set; }
+    public List<string> AllowedChannels { get; set; } = [];
+    public List<Guid> AllowedMarketIds { get; set; } = [];
     public DateTime DateCreated { get; set; }
 }

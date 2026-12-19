@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Privatlivspolitik",
     "refundPolicyHeadline": "Refusionspolitik",
     "shippingPolicyHeadline": "Forsendelsespolitik",
-    "termsPolicyHeadline": "Vilkår og betingelser"
+    "termsPolicyHeadline": "Vilkår og betingelser",
+    "backInStockHeadline": "Venteliste til lagerstatus",
+    "backInStockEnabledLabel": "Aktivér venteliste til lagerstatus",
+    "backInStockEnabledDescription": "Lad kunder tilmelde sig e-mailbeskeder for udsolgte varer og udsend automatisk beskeder i batches, når varen er tilbage på lager.",
+    "backInStockMinStockLabel": "Minimum tilgængeligt lager for besked",
+    "backInStockMinStockDescription": "Minimum antal salgbare enheder påkrævet før lagerbeskeder udløses.",
+    "backInStockBatchSizeLabel": "Batchstørrelse for beskeder",
+    "backInStockBatchSizeDescription": "Maksimalt antal ventende kunder, der får besked pr. produkt pr. batch (ældste tilmeldinger først).",
+    "backInStockMaxPerRunLabel": "Maks. beskeder pr. kørsel",
+    "backInStockMaxPerRunDescription": "Samlet antal lager-e-mails sendt pr. baggrundskørsel på tværs af alle produkter for at beskytte afsenderomdømmet.",
+    "backInStockExpireDaysLabel": "Udløb af tilmeldinger efter (dage)",
+    "backInStockExpireDaysDescription": "Lad ubesvarede ventelistetilmeldinger udløbe automatisk efter dette antal dage (0 = udløber aldrig).",
+    "discountSelectionModeLabel": "Valgtilstand for rabatter",
+    "discountSelectionModePriority": "Prioritetsrækkefølge (standard)",
+    "discountSelectionModeBest": "Bedste rabat vinder (højeste besparelse for kunden)",
+    "discountSelectionModeDescription": "Styrer hvordan ikke-kombinerbare rabatter konkurrerer ved betaling. Prioritetsrækkefølge vælger laveste prioritetstal; Bedste rabat evaluerer gyldige kombinationer og vælger den største besparelse."
   },
   "merchelloEmail": {
     "addCustomEmail": "Tilføj brugerdefineret e-mail",

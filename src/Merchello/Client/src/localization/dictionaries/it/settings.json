@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Informativa sulla privacy",
     "refundPolicyHeadline": "Politica di rimborso",
     "shippingPolicyHeadline": "Politica di spedizione",
-    "termsPolicyHeadline": "Termini e condizioni"
+    "termsPolicyHeadline": "Termini e condizioni",
+    "backInStockHeadline": "Lista d'attesa ritorno disponibile",
+    "backInStockEnabledLabel": "Abilita lista d'attesa ritorno disponibile",
+    "backInStockEnabledDescription": "Consenti ai clienti di iscriversi agli avvisi e-mail per articoli esauriti e invia automaticamente avvisi a lotti al riassortimento.",
+    "backInStockMinStockLabel": "Giacenza minima disponibile per avvisare",
+    "backInStockMinStockDescription": "Unità vendibili minime richieste prima di inviare le e-mail di riassortimento.",
+    "backInStockBatchSizeLabel": "Dimensione lotto notifiche",
+    "backInStockBatchSizeDescription": "Numero massimo di iscritti da avvisare per prodotto e per lotto (prima le iscrizioni più vecchie).",
+    "backInStockMaxPerRunLabel": "Max notifiche per esecuzione",
+    "backInStockMaxPerRunDescription": "Totale delle e-mail di riassortimento inviate per ciclo in background su tutti i prodotti per tutelare la reputazione del mittente.",
+    "backInStockExpireDaysLabel": "Scadenza iscrizioni dopo (giorni)",
+    "backInStockExpireDaysDescription": "Fai scadere automaticamente le iscrizioni non notificate dopo questi giorni (0 = nessuna scadenza).",
+    "discountSelectionModeLabel": "Modalità selezione sconti",
+    "discountSelectionModePriority": "Ordine di priorità (predefinito)",
+    "discountSelectionModeBest": "Vince lo sconto migliore (massimo risparmio per il cliente)",
+    "discountSelectionModeDescription": "Controlla come competono gli sconti non cumulabili al checkout. Ordine di priorità usa il numero di priorità più basso; Sconto migliore valuta le combinazioni valide e applica quella più conveniente."
   },
   "merchelloEmail": {
     "addCustomEmail": "Aggiungi email personalizzata",

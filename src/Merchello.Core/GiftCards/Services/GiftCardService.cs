@@ -1284,6 +1284,7 @@ public class GiftCardService(
             CurrentBalance = card.CurrentBalance,
             CurrencyCode = card.CurrencyCode,
             Status = card.Status,
+            CardType = card.CardType,
             ExpirationDate = card.ExpirationDate
         };
     }
@@ -1333,11 +1334,47 @@ public class GiftCardService(
             await ApplyStoreFilter(db.GiftCards.AsNoTracking())
                 .Where(g =>
                     g.IssuedToCustomerId == customerId ||
-                    (normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
+                    (g.IssuedToCustomerId == null && normalizedEmail != null && g.RecipientEmail != null && g.RecipientEmail.ToLower() == normalizedEmail))
                 .OrderByDescending(g => g.DateCreated)
                 .ToListAsync(cancellationToken));
         scope.Complete();
         return cards;
+    }
+
+    public async Task<List<GiftCard>> GetAvailableStoreCreditForCustomerAsync(
+        Guid customerId,
+        string currencyCode,
+        CancellationToken cancellationToken = default)
+    {
+        if (customerId == Guid.Empty || string.IsNullOrWhiteSpace(currencyCode))
+        {
+            return [];
+        }
+
+        var normalizedCurrency = currencyCode.Trim().ToUpperInvariant();
+        var nowUtc = DateTime.UtcNow;
+
+        using var scope = efCoreScopeProvider.CreateScope();
+        var candidates = await scope.ExecuteWithContextAsync(async db =>
+            await ApplyStoreFilter(db.GiftCards.AsNoTracking())
+                .Where(g =>
+                    g.IssuedToCustomerId == customerId &&
+                    g.CardType == GiftCardType.StoreCredit &&
+                    g.Status == GiftCardStatus.Active &&
+                    g.CurrencyCode == normalizedCurrency)
+                .ToListAsync(cancellationToken));
+        scope.Complete();
+
+        // Filter CurrentBalance > 0 and PIN-free status in memory (SQLite-safe: avoids ef_compare decimal filter)
+        return candidates
+            .Where(g =>
+                IsRedeemable(g, nowUtc) &&
+                string.IsNullOrWhiteSpace(g.PinHash) &&
+                string.IsNullOrWhiteSpace(g.Pin))
+            .OrderBy(g => g.ExpirationDate ?? DateTime.MaxValue)
+            .ThenBy(g => g.DateCreated)
+            .ThenBy(g => g.Id)
+            .ToList();
     }
 
     public async Task<PaginatedList<GiftCard>> QueryGiftCardsAsync(

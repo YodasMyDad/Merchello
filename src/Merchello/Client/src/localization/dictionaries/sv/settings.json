@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Integritetspolicy",
     "refundPolicyHeadline": "Återbetalningspolicy",
     "shippingPolicyHeadline": "Leveranspolicy",
-    "termsPolicyHeadline": "Allmänna villkor"
+    "termsPolicyHeadline": "Allmänna villkor",
+    "backInStockHeadline": "Väntelista för åter i lager",
+    "backInStockEnabledLabel": "Aktivera väntelista för åter i lager",
+    "backInStockEnabledDescription": "Låt kunder bevaka slutsålda produkter via e-post och skicka automatiskt ut meddelanden i omgångar när lagret fylls på.",
+    "backInStockMinStockLabel": "Minsta tillgängliga lagersaldo för avisering",
+    "backInStockMinStockDescription": "Minsta antal säljbara enheter som krävs innan lageraviseringar skickas.",
+    "backInStockBatchSizeLabel": "Batchstorlek för aviseringar",
+    "backInStockBatchSizeDescription": "Högsta antal väntande kunder som aviseras per produkt och omgång (äldsta anmälningar först).",
+    "backInStockMaxPerRunLabel": "Max aviseringar per körning",
+    "backInStockMaxPerRunDescription": "Totalt antal lagermejl som skickas per bakgrundskörning över alla produkter för att skydda avsändarryktet.",
+    "backInStockExpireDaysLabel": "Låt prenumerationer löpa ut efter (dagar)",
+    "backInStockExpireDaysDescription": "Låt oaviserade väntelisteposter löpa ut automatiskt efter detta antal dagar (0 = löper aldrig ut).",
+    "discountSelectionModeLabel": "Läge för rabattval",
+    "discountSelectionModePriority": "Prioritetsordning (standard)",
+    "discountSelectionModeBest": "Bästa rabatt vinner (högsta besparing för kunden)",
+    "discountSelectionModeDescription": "Styr hur icke-kombinerbara rabatter konkurrerar i kassan. Prioritetsordning väljer lägsta prioritetstal; Bästa rabatt utvärderar giltiga kombinationer och tillämpar största besparingen."
   },
   "merchelloEmail": {
     "addCustomEmail": "Lägg till anpassat e-postmeddelande",

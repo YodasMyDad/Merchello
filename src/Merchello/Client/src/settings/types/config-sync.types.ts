@@ -16,6 +16,7 @@ export interface StoreConfigSettingsSnapshotDto {
   orderRoundingMode: string;
   taxCalculationSource: string;
   measurementSystem: string;
+  discountSelectionMode?: string;
   headlessCatalogRequireApiKey: boolean;
 }
 

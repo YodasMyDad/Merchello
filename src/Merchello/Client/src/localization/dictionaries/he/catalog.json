@@ -707,7 +707,18 @@
     "inlineInvalidStock": "הזן מספר שלם (0 ומעלה).",
     "queueForRemoval": "סמן להסרה",
     "tagDuplicateNotice": "התגית כבר נוספה.",
-    "tagTruncatedNotice": "תגיות מוגבלות ל-100 תווים."
+    "tagTruncatedNotice": "תגיות מוגבלות ל-100 תווים.",
+    "saleStatusScheduled": "מתוזמן",
+    "saleStatusEnded": "הסתיים (חזר למחיר הרגיל)",
+    "saleStatusActivePercent": "פעיל (-%0%)",
+    "saleStatusActive": "פעיל",
+    "saleRegularPriceCharged": "קונים רואים כעת %0% מחוץ לחלון המבצע.",
+    "saleStartUtc": "תאריך ושעת תחילת המבצע",
+    "saleStartUtcDescription": "תאריך/שעה אופציונליים להפעלת מחיר המבצע (השאר ריק להתחלה מיידית).",
+    "saleEndUtc": "תאריך ושעת סיום המבצע",
+    "saleEndUtcDescription": "תאריך/שעה אופציונליים שבהם המחיר חוזר אוטומטית למחיר הקודם.",
+    "saleEndAfterStart": "תאריך סיום המבצע חייב להיות אחרי תאריך ההתחלה",
+    "scheduledSalePreviousPriceRequired": "מבצעים מתוזמנים דורשים מחיר קודם (רגיל) גבוה ממחיר המבצע"
   },
   "merchelloCollections": {
     "addCollection": "הוסף אוסף",

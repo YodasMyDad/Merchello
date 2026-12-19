@@ -5,6 +5,7 @@ using Merchello.Core.Data;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -416,9 +417,20 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (filterConfig.OnlyOnSale)
             {
+                var saleNowUtc = DateTime.UtcNow;
                 query = isSqlite
-                    ? query.Where(p => p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice > (double)p.Price)
-                    : query.Where(p => p.OnSale && p.PreviousPrice != null && p.PreviousPrice > p.Price);
+                    ? query.Where(p =>
+                        p.OnSale &&
+                        p.PreviousPrice != null &&
+                        (double)p.PreviousPrice > (double)p.Price &&
+                        (p.SaleStartUtc == null || p.SaleStartUtc <= saleNowUtc) &&
+                        (p.SaleEndUtc == null || p.SaleEndUtc >= saleNowUtc))
+                    : query.Where(p =>
+                        p.OnSale &&
+                        p.PreviousPrice != null &&
+                        p.PreviousPrice > p.Price &&
+                        (p.SaleStartUtc == null || p.SaleStartUtc <= saleNowUtc) &&
+                        (p.SaleEndUtc == null || p.SaleEndUtc >= saleNowUtc));
             }
 
             if (filterConfig.MinPrice.HasValue)
@@ -581,28 +593,41 @@ internal sealed class ProductFeedCatalogPipeline(
 
         var productTaxRate = await ResolveProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
         var homeProductTaxRate = await ResolveHomeProductTaxRateAsync(run, root.TaxGroupId, cancellationToken);
+        var nowUtc = DateTime.UtcNow;
+        var effectiveSale = product.GetEffectiveSalePricing(nowUtc);
         var (currentFormatted, currentConverted) = FormatCatalogPrice(
             run,
-            product.Price,
+            effectiveSale.EffectivePrice,
             homeProductTaxRate,
             productTaxRate);
-        var hasValidSale = options.IncludeSalePrice && ProductFeedValueHelpers.HasValidSale(product);
+        var hasValidSale = options.IncludeSalePrice &&
+            effectiveSale.IsOnSale &&
+            effectiveSale.CompareAtPrice.HasValue &&
+            effectiveSale.CompareAtPrice.Value > effectiveSale.EffectivePrice;
         string regularPriceFormatted;
         decimal regularPriceConverted;
         string? salePriceFormatted = null;
         decimal? salePriceConverted = null;
+        string? salePriceEffectiveDate = null;
 
         if (hasValidSale)
         {
             var (prevFormatted, prevConverted) = FormatCatalogPrice(
                 run,
-                product.PreviousPrice!.Value,
+                effectiveSale.CompareAtPrice!.Value,
                 homeProductTaxRate,
                 productTaxRate);
             regularPriceFormatted = prevFormatted;
             regularPriceConverted = prevConverted;
             salePriceFormatted = currentFormatted;
             salePriceConverted = currentConverted;
+            salePriceEffectiveDate = ProductSalePricingExtensions.FormatSalePriceEffectiveDate(
+                product.OnSale,
+                product.Price,
+                product.PreviousPrice,
+                product.SaleStartUtc,
+                product.SaleEndUtc,
+                nowUtc);
         }
         else
         {
@@ -616,9 +641,9 @@ internal sealed class ProductFeedCatalogPipeline(
         if (run.Channel == Constants.ProductFeedChannels.GoogleShopping &&
             run.AutoDiscountConfig.IsEnabled &&
             product.CostOfGoods > 0m &&
-            product.Price > 0m)
+            effectiveSale.EffectivePrice > 0m)
         {
-            var netUnitPrice = NormalizeCatalogAmountToNet(product.Price, run.PricesIncludeTax, homeProductTaxRate);
+            var netUnitPrice = NormalizeCatalogAmountToNet(effectiveSale.EffectivePrice, run.PricesIncludeTax, homeProductTaxRate);
             var cogsRatio = netUnitPrice > 0m ? product.CostOfGoods / netUnitPrice : 0m;
             if (cogsRatio >= 0.05m && cogsRatio <= 0.95m)
             {
@@ -768,6 +793,7 @@ internal sealed class ProductFeedCatalogPipeline(
             HasValidSale = hasValidSale,
             SalePriceFormatted = salePriceFormatted,
             SalePriceConverted = salePriceConverted,
+            SalePriceEffectiveDate = salePriceEffectiveDate,
             CostOfGoodsFormatted = cogsFormatted,
             AutoPricingMinPriceFormatted = autoPricingMinPriceFormatted,
             Color = color,

@@ -1,6 +1,8 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.GiftCards.Dtos;
+using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
 using Merchello.Core.Payments.Helpers;
@@ -9,6 +11,8 @@ using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Storefront.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Merchello.Services;
@@ -41,6 +45,188 @@ internal static class CheckoutGiftCardHelper
                 : (g.AvailableBalance > 0m ? g.AvailableBalance : g.AppliedAmount);
             return Math.Max(0m, cap);
         });
+
+    /// <summary>
+    /// Strips any account-applied store credit cards bound to a different customer (or after sign-out).
+    /// </summary>
+    internal static (List<AppliedGiftCardSessionItem> Pruned, bool Changed) PruneForeignAccountStoreCredit(
+        IReadOnlyList<AppliedGiftCardSessionItem> applied,
+        Guid? currentCustomerId)
+    {
+        if (applied.Count == 0)
+        {
+            return ([], false);
+        }
+
+        var filtered = applied
+            .Where(g => !g.OwnerCustomerId.HasValue || (currentCustomerId.HasValue && g.OwnerCustomerId.Value == currentCustomerId.Value))
+            .ToList();
+
+        return (filtered, filtered.Count != applied.Count);
+    }
+
+    /// <summary>
+    /// Builds the 1-click Store Credit summary DTO for an authenticated member in the active checkout currency.
+    /// Returns null when the customer has no eligible store credit balance in the active currency.
+    /// </summary>
+    internal static AvailableStoreCreditDto? BuildAvailableStoreCreditSummary(
+        List<GiftCard> storeCreditCards,
+        List<AppliedGiftCardDto> appliedCards,
+        Basket basket,
+        decimal displayTotal,
+        StorefrontDisplayContext displayCtx,
+        ICurrencyService currencyService,
+        bool hasSubscriptionProducts)
+    {
+        if (storeCreditCards.Count == 0)
+        {
+            return null;
+        }
+
+        var currency = displayCtx.CurrencyCode;
+        var totalBalance = currencyService.Round(
+            storeCreditCards.Sum(c => Math.Max(0m, c.CurrentBalance)),
+            currency);
+        if (totalBalance <= 0m)
+        {
+            return null;
+        }
+
+        var storeCreditCardIds = storeCreditCards.Select(c => c.Id).ToHashSet();
+        var appliedStoreCreditAmount = currencyService.Round(
+            appliedCards
+                .Where(a => storeCreditCardIds.Contains(a.GiftCardId) || a.CardType == GiftCardType.StoreCredit)
+                .Sum(a => Math.Max(0m, a.AppliedAmount)),
+            currency);
+
+        var appliedIds = appliedCards.Select(a => a.GiftCardId).ToHashSet();
+        var isApplied = storeCreditCards.Any(c => appliedIds.Contains(c.Id));
+        var remainingAvailable = Math.Max(0m, currencyService.Round(totalBalance - appliedStoreCreditAmount, currency));
+
+        var otherApplied = currencyService.Round(
+            appliedCards
+                .Where(a => !storeCreditCardIds.Contains(a.GiftCardId))
+                .Sum(a => Math.Max(0m, a.AppliedAmount)),
+            currency);
+        var remainingBeforeStoreCredit = Math.Max(0m, currencyService.Round(displayTotal - otherApplied, currency));
+
+        var hasGiftCardPurchase = basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard);
+        var canApply = !hasGiftCardPurchase &&
+                       remainingBeforeStoreCredit > 0m &&
+                       remainingAvailable > 0m &&
+                       !isApplied;
+        string? unavailableReason = null;
+
+        if (hasGiftCardPurchase)
+        {
+            canApply = false;
+            unavailableReason = "Store credit cannot be used to purchase gift cards.";
+        }
+        else if (hasSubscriptionProducts && !isApplied && totalBalance >= remainingBeforeStoreCredit && remainingBeforeStoreCredit > 0m)
+        {
+            // Subscription checkouts require a payment method on file for recurring billing and cannot complete at $0 via gift card/store credit.
+            canApply = false;
+            unavailableReason = "Subscription orders require a payment method on file and cannot be fully covered by store credit.";
+        }
+
+        return new AvailableStoreCreditDto
+        {
+            TotalBalance = totalBalance,
+            FormattedTotalBalance = currencyService.FormatWithSymbol(totalBalance, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+            CurrencyCode = currency,
+            CardCount = storeCreditCards.Count,
+            AppliedAmount = appliedStoreCreditAmount,
+            FormattedAppliedAmount = currencyService.FormatWithSymbol(appliedStoreCreditAmount, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+            RemainingAvailableBalance = remainingAvailable,
+            FormattedRemainingAvailableBalance = currencyService.FormatWithSymbol(remainingAvailable, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
+            IsApplied = isApplied,
+            CanApply = canApply,
+            UnavailableReason = unavailableReason
+        };
+    }
+
+    /// <summary>
+    /// Allocates available customer Store Credit cards (FIFO by expiry) onto the session's applied gift cards list,
+    /// preserving any existing non-store-credit gift cards in the same currency.
+    /// </summary>
+    internal static (bool Success, List<AppliedGiftCardSessionItem> AppliedCards, string? ErrorMessage) AllocateStoreCreditToSession(
+        IReadOnlyList<AppliedGiftCardSessionItem> currentSessionCards,
+        IReadOnlyList<GiftCard> storeCreditCards,
+        Guid customerId,
+        decimal displayTotal,
+        string presentmentCurrency,
+        decimal? requestedAmount,
+        bool hasSubscriptions,
+        IGiftCardService giftCardService,
+        ICurrencyService currencyService)
+    {
+        var (ownerPruned, _) = PruneForeignAccountStoreCredit(currentSessionCards, customerId);
+        var storeCreditIds = storeCreditCards.Select(c => c.Id).ToHashSet();
+
+        // Preserve any non-store-credit gift cards already applied in this currency
+        var appliedList = ownerPruned
+            .Where(g => !storeCreditIds.Contains(g.GiftCardId) &&
+                        string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var alreadyApplied = SumEffectiveCap(appliedList);
+        var remainingDue = Math.Max(0m, currencyService.Round(displayTotal - alreadyApplied, presentmentCurrency));
+        if (remainingDue <= 0m)
+        {
+            return (false, appliedList, "Your order total is already fully covered.");
+        }
+
+        var explicitBudget = requestedAmount is > 0m
+            ? currencyService.Round(requestedAmount.Value, presentmentCurrency)
+            : (decimal?)null;
+
+        var totalCreditAvailable = currencyService.Round(
+            storeCreditCards.Sum(c => Math.Max(0m, c.CurrentBalance)),
+            presentmentCurrency);
+        var targetToApply = explicitBudget.HasValue
+            ? Math.Min(explicitBudget.Value, Math.Min(totalCreditAvailable, remainingDue))
+            : Math.Min(totalCreditAvailable, remainingDue);
+
+        if (hasSubscriptions && targetToApply >= remainingDue)
+        {
+            return (false, appliedList, "Subscription orders require a payment method on file and cannot be fully covered by store credit.");
+        }
+
+        var remainingBudget = explicitBudget.HasValue ? targetToApply : remainingDue;
+        var useExplicitCaps = explicitBudget.HasValue;
+
+        foreach (var card in storeCreditCards)
+        {
+            if (remainingBudget <= 0m)
+            {
+                break;
+            }
+
+            var cardApply = currencyService.Round(Math.Min(card.CurrentBalance, remainingBudget), presentmentCurrency);
+            if (cardApply <= 0m)
+            {
+                continue;
+            }
+
+            appliedList.Add(new AppliedGiftCardSessionItem
+            {
+                GiftCardId = card.Id,
+                Code = card.Code.Trim().ToUpperInvariant(),
+                Pin = null,
+                MaskedCode = giftCardService.MaskCode(card.Code),
+                CurrencyCode = card.CurrencyCode,
+                CardType = GiftCardType.StoreCredit,
+                AppliedAmount = cardApply,
+                AvailableBalance = card.CurrentBalance,
+                MaxApplyAmount = useExplicitCaps ? cardApply : null,
+                OwnerCustomerId = customerId
+            });
+
+            remainingBudget = Math.Max(0m, currencyService.Round(remainingBudget - cardApply, presentmentCurrency));
+        }
+
+        return (true, appliedList, null);
+    }
 
     internal static async Task<decimal> EstimateVerifiedCoverageAsync(
         IGiftCardService giftCardService,
@@ -226,7 +412,9 @@ internal static class CheckoutGiftCardHelper
                         InvoiceId = invoice.Id,
                         ProviderAlias = Constants.PaymentProviders.Aliases.GiftCard,
                         MethodAlias = Constants.PaymentProviders.Aliases.GiftCard,
-                        MethodDisplayName = $"Gift Card ({gc.MaskedCode})",
+                        MethodDisplayName = gc.CardType == GiftCardType.StoreCredit
+                            ? $"Store Credit ({gc.MaskedCode})"
+                            : $"Gift Card ({gc.MaskedCode})",
                         TransactionId = $"gc:{redemption.GiftCard.Id:N}:{redemption.Transaction.Id:N}",
                         IdempotencyKey = PaymentIdempotencyKeyHelper.Normalize(txRef),
                         Amount = redemption.AmountRedeemed,

@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Politica de confidențialitate",
     "refundPolicyHeadline": "Politica de rambursare",
     "shippingPolicyHeadline": "Politica de livrare",
-    "termsPolicyHeadline": "Termeni și condiții"
+    "termsPolicyHeadline": "Termeni și condiții",
+    "backInStockHeadline": "Listă de așteptare revenire în stoc",
+    "backInStockEnabledLabel": "Activează lista de așteptare revenire în stoc",
+    "backInStockEnabledDescription": "Permite clienților să se aboneze la alerte prin e-mail pentru produsele epuizate și trimite automat notificări în loturi la reaprovizionare.",
+    "backInStockMinStockLabel": "Stoc minim disponibil pentru notificare",
+    "backInStockMinStockDescription": "Numărul minim de unități disponibile necesar înainte de trimiterea e-mailurilor de reaprovizionare.",
+    "backInStockBatchSizeLabel": "Dimensiunea lotului de notificări",
+    "backInStockBatchSizeDescription": "Numărul maxim de clienți notificați per produs per lot (cei mai vechi abonați primii).",
+    "backInStockMaxPerRunLabel": "Max. notificări per rulare",
+    "backInStockMaxPerRunDescription": "Numărul total de e-mailuri de reaprovizionare trimise per rulare în fundal pentru toate produsele, pentru a proteja reputația expeditorului.",
+    "backInStockExpireDaysLabel": "Expirare abonamente după (zile)",
+    "backInStockExpireDaysDescription": "Expiră automat înscrierile nenotificate după acest număr de zile (0 = nu expiră niciodată).",
+    "discountSelectionModeLabel": "Mod de selecție a reducerilor",
+    "discountSelectionModePriority": "Ordinea priorității (implicit)",
+    "discountSelectionModeBest": "Cea mai bună reducere câștigă (economie maximă pentru client)",
+    "discountSelectionModeDescription": "Controlează modul în care concură reducerile necumulabile la finalizare. Ordinea priorității folosește cel mai mic număr; Cea mai bună reducere evaluează combinațiile valide și o aplică pe cea mai avantajoasă."
   },
   "merchelloEmail": {
     "addCustomEmail": "Adaugă e-mail personalizat",

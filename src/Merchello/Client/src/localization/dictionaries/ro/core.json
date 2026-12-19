@@ -360,7 +360,9 @@
     "discardChanges": "Renunță la modificări",
     "dismiss": "Închide",
     "other": "Altele",
-    "unsavedChangesHeadline": "Modificări nesalvate"
+    "unsavedChangesHeadline": "Modificări nesalvate",
+    "clearFilter": "Șterge filtrul",
+    "product": "Produs"
   },
   "merchelloStatus": {
     "paid": "Plătit",

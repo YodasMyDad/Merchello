@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Introduceți un număr întreg (0 sau mai mare).",
     "queueForRemoval": "Marchează pentru eliminare",
     "tagDuplicateNotice": "Eticheta este deja adăugată.",
-    "tagTruncatedNotice": "Etichetele sunt limitate la 100 de caractere."
+    "tagTruncatedNotice": "Etichetele sunt limitate la 100 de caractere.",
+    "saleStatusScheduled": "Programată",
+    "saleStatusEnded": "Încheiată (revenită la prețul normal)",
+    "saleStatusActivePercent": "Activă (-%0%)",
+    "saleStatusActive": "Activă",
+    "saleRegularPriceCharged": "Cumpărătorii văd în prezent %0% în afara intervalului promoțional.",
+    "saleStartUtc": "Data și ora de început a promoției",
+    "saleStartUtcDescription": "Dată/oră opțională când prețul promoțional devine activ (lasă gol pentru start imediat).",
+    "saleEndUtc": "Data și ora de sfârșit a promoției",
+    "saleEndUtcDescription": "Dată/oră opțională când prețul revine automat la prețul anterior.",
+    "saleEndAfterStart": "Data de sfârșit trebuie să fie după data de început",
+    "scheduledSalePreviousPriceRequired": "Promoțiile programate necesită un preț anterior (normal) mai mare decât prețul promoțional"
   },
   "merchelloCollections": {
     "addCollection": "Adaugă colecție",

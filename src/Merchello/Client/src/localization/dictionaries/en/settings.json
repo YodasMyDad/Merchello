@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Privacy Policy",
     "refundPolicyHeadline": "Refund Policy",
     "shippingPolicyHeadline": "Shipping Policy",
-    "termsPolicyHeadline": "Terms & Conditions"
+    "termsPolicyHeadline": "Terms & Conditions",
+    "backInStockHeadline": "Back-in-Stock Waitlist",
+    "backInStockEnabledLabel": "Enable Back-in-Stock Waitlist",
+    "backInStockEnabledDescription": "Allow shoppers to sign up for email alerts on out-of-stock products and automatically send batched restock emails when stock returns.",
+    "backInStockMinStockLabel": "Minimum Available Stock to Notify",
+    "backInStockMinStockDescription": "Minimum sellable units required before restock alert emails are triggered.",
+    "backInStockBatchSizeLabel": "Notification Batch Size",
+    "backInStockBatchSizeDescription": "Maximum waitlisted shoppers to notify per product per restock batch (oldest sign-ups first).",
+    "backInStockMaxPerRunLabel": "Max Notifications Per Run",
+    "backInStockMaxPerRunDescription": "Total restock emails sent per background run across all products to protect sender reputation.",
+    "backInStockExpireDaysLabel": "Expire Subscriptions After (Days)",
+    "backInStockExpireDaysDescription": "Automatically expire unnotified waitlist entries after this many days (0 = never expire).",
+    "discountSelectionModeLabel": "Discount Selection Mode",
+    "discountSelectionModePriority": "Priority Order (default)",
+    "discountSelectionModeBest": "Best Discount Wins (highest savings for shopper)",
+    "discountSelectionModeDescription": "Controls how non-combinable discounts compete at checkout. Priority Order uses lowest priority number first; Best Discount Wins evaluates valid combinations and applies whichever saves the shopper the most."
   },
   "merchelloEmail": {
     "addCustomEmail": "Add Custom Email",

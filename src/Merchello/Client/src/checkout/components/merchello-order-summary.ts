@@ -121,6 +121,72 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             <!-- Inline Upsells -->
             ${s.upsells.inline.length > 0 ? this._renderInlineUpsells(s.upsells.inline) : nothing}
 
+            <!-- 1-Click Account Store Credit -->
+            ${s.availableStoreCredit && s.availableStoreCredit.totalBalance > 0
+              ? html`
+                  <div
+                    class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2"
+                    data-testid="checkout-store-credit-box"
+                  >
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                          ${this.engine.t("checkout.storeCredit", "Store credit")}
+                        </div>
+                        <div class="text-sm font-medium text-emerald-950">
+                          ${s.availableStoreCredit.isApplied
+                            ? this.engine.t(
+                                "checkout.storeCreditAppliedSummary",
+                                "{0} applied from {1} available",
+                                s.availableStoreCredit.formattedAppliedAmount,
+                                s.availableStoreCredit.formattedTotalBalance,
+                              )
+                            : this.engine.t(
+                                "checkout.storeCreditAvailableBalance",
+                                "{0} available on your account",
+                                s.availableStoreCredit.formattedTotalBalance,
+                              )}
+                        </div>
+                      </div>
+                      ${s.availableStoreCredit.isApplied
+                        ? html`
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.removeStoreCredit()}
+                              ?disabled=${s.isApplyingStoreCredit}
+                              class="flex-shrink-0 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              ${s.isApplyingStoreCredit
+                                ? this.engine.t("checkout.removing", "Removing...")
+                                : this.engine.t("checkout.removeStoreCredit", "Remove")}
+                            </button>
+                          `
+                        : html`
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.applyStoreCredit()}
+                              ?disabled=${s.isApplyingStoreCredit || !s.availableStoreCredit.canApply}
+                              class="flex-shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              ${s.isApplyingStoreCredit
+                                ? this.engine.t("checkout.applying", "Applying...")
+                                : this.engine.t("checkout.applyStoreCredit", "Apply Store Credit")}
+                            </button>
+                          `}
+                    </div>
+                    ${!s.availableStoreCredit.canApply && s.availableStoreCredit.unavailableReason
+                      ? html`<p class="text-xs text-amber-800">${s.availableStoreCredit.unavailableReason}</p>`
+                      : nothing}
+                    ${s.storeCreditError
+                      ? html`<p role="alert" class="checkout-error">${s.storeCreditError}</p>`
+                      : nothing}
+                    ${s.storeCreditSuccess
+                      ? html`<p role="status" class="text-xs checkout-text-success">${s.storeCreditSuccess}</p>`
+                      : nothing}
+                  </div>
+                `
+              : nothing}
+
             <!-- Unified Discount Code / Gift Card Input -->
             ${s.hasActiveCodeDiscounts || s.showGiftCardInput
               ? (() => {
@@ -285,23 +351,32 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                       `,
                     )}
                     ${s.appliedGiftCards.map(
-                      (gc) => html`
-                        <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
-                          <span>${this.engine.t("checkout.giftCardMaskedLabel", "Gift Card {0}", gc.maskedCode)}</span>
-                          <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
-                          <button
-                            type="button"
-                            @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
-                            ?disabled=${s.removingGiftCardId === gc.giftCardId}
-                            aria-label=${this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
-                            class="-my-1.5 -me-2 p-1.5 rounded-md text-emerald-700 hover:text-emerald-950 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                          >
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-                            </svg>
-                          </button>
-                        </span>
-                      `,
+                      (gc) => {
+                        const isCredit = Boolean(gc.isStoreCredit || gc.cardType === "StoreCredit");
+                        return html`
+                          <span class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-medium text-emerald-900">
+                            <span>
+                              ${isCredit
+                                ? this.engine.t("checkout.storeCreditMaskedLabel", "Store Credit {0}", gc.maskedCode)
+                                : this.engine.t("checkout.giftCardMaskedLabel", "Gift Card {0}", gc.maskedCode)}
+                            </span>
+                            <span class="font-semibold">-${gc.formattedAppliedAmount}</span>
+                            <button
+                              type="button"
+                              @click=${() => void this.engine.removeGiftCard(gc.giftCardId)}
+                              ?disabled=${s.removingGiftCardId === gc.giftCardId}
+                              aria-label=${isCredit
+                                ? this.engine.t("checkout.removeStoreCreditAria", "Remove store credit {0}", gc.maskedCode)
+                                : this.engine.t("checkout.removeGiftCardAria", "Remove gift card {0}", gc.maskedCode)}
+                              class="-my-1.5 -me-2 p-1.5 rounded-md text-emerald-700 hover:text-emerald-950 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                              </svg>
+                            </button>
+                          </span>
+                        `;
+                      },
                     )}
                   </div>
                 `
@@ -372,12 +447,22 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 : nothing}
 
               ${s.appliedGiftCards.length > 0 && s.giftCardTotal > 0
-                ? html`
-                    <div class="flex justify-between">
-                      <span class="text-gray-600">${this.engine.t("checkout.giftCards", "Gift cards")}</span>
-                      <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals, locale)}</span>
-                    </div>
-                  `
+                ? (() => {
+                    const hasCredit = s.appliedGiftCards.some((g) => Boolean(g.isStoreCredit || g.cardType === "StoreCredit"));
+                    const hasStandard = s.appliedGiftCards.some((g) => !(g.isStoreCredit || g.cardType === "StoreCredit"));
+                    const creditLineLabel =
+                      hasCredit && hasStandard
+                        ? this.engine.t("checkout.giftCardsAndStoreCredit", "Gift cards & store credit")
+                        : hasCredit
+                          ? this.engine.t("checkout.storeCredit", "Store credit")
+                          : this.engine.t("checkout.giftCards", "Gift cards");
+                    return html`
+                      <div class="flex justify-between">
+                        <span class="text-gray-600">${creditLineLabel}</span>
+                        <span class="font-medium text-emerald-700">-${s.formattedGiftCardTotal || formatCurrency(s.giftCardTotal, symbol, decimals, locale)}</span>
+                      </div>
+                    `;
+                  })()
                 : nothing}
 
               <div class="flex justify-between items-baseline pt-4 border-t border-gray-200">

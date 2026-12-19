@@ -360,7 +360,9 @@
     "discardChanges": "放弃更改",
     "dismiss": "关闭",
     "other": "其他",
-    "unsavedChangesHeadline": "有未保存的更改"
+    "unsavedChangesHeadline": "有未保存的更改",
+    "clearFilter": "清除筛选",
+    "product": "商品"
   },
   "merchelloStatus": {
     "paid": "已付款",

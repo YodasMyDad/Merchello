@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Merchello.Core.Data;
 using Merchello.Core.Localization.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -277,8 +278,9 @@ public class DatabaseSearchProvider(
             }
 
             translationsByRoot.TryGetValue(root.Id, out var translation);
-            var minPrice = root.Products.Min(p => p.Price);
-            var maxPrice = root.Products.Max(p => p.Price);
+            var saleNowUtc = DateTime.UtcNow;
+            var minPrice = root.Products.Min(p => p.GetEffectiveSalePricing(saleNowUtc).EffectivePrice);
+            var maxPrice = root.Products.Max(p => p.GetEffectiveSalePricing(saleNowUtc).EffectivePrice);
             var inStock = SearchBundleAvailabilityHelper.IsRootInStock(
                 root,
                 allowedWarehouseIds,
@@ -748,10 +750,15 @@ public class DatabaseSearchProvider(
                     p.Name,
                     p.Default,
                     p.Price,
+                    p.OnSale,
+                    p.PreviousPrice,
+                    p.SaleStartUtc,
+                    p.SaleEndUtc,
                     p.DateCreated
                 })
                 .ToListAsync(ct);
 
+            var nowUtc = DateTime.UtcNow;
             var variantsByRoot = new Dictionary<Guid, List<(string? Sku, string? Name, bool IsDefault, decimal Price, DateTime DateCreated)>>(rootStubs.Count);
             foreach (var v in varStubs)
             {
@@ -761,7 +768,9 @@ public class DatabaseSearchProvider(
                     variantsByRoot[v.ProductRootId] = list;
                 }
 
-                list.Add((v.Sku, v.Name, v.Default, v.Price, v.DateCreated));
+                var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                    v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc, nowUtc).EffectivePrice;
+                list.Add((v.Sku, v.Name, v.Default, effectivePrice, v.DateCreated));
             }
 
             var collectionsByRoot = new Dictionary<Guid, List<string>>();

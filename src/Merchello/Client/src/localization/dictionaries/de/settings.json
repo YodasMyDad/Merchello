@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Datenschutzerklärung",
     "refundPolicyHeadline": "Widerrufs- & Erstattungsrichtlinie",
     "shippingPolicyHeadline": "Versandbedingungen",
-    "termsPolicyHeadline": "Allgemeine Geschäftsbedingungen"
+    "termsPolicyHeadline": "Allgemeine Geschäftsbedingungen",
+    "backInStockHeadline": "Wieder-auf-Lager-Warteliste",
+    "backInStockEnabledLabel": "Wieder-auf-Lager-Warteliste aktivieren",
+    "backInStockEnabledDescription": "Ermöglicht Käufern E-Mail-Benachrichtigungen für vergriffene Produkte und versendet automatisch gebündelte Verfügbarkeitsmeldungen nach Nachschub.",
+    "backInStockMinStockLabel": "Mindestbestand für Benachrichtigung",
+    "backInStockMinStockDescription": "Erforderliche Mindestmenge verkaufbarer Einheiten, bevor Verfügbarkeits-E-Mails ausgelöst werden.",
+    "backInStockBatchSizeLabel": "Stapelgröße für Benachrichtigungen",
+    "backInStockBatchSizeDescription": "Maximale Anzahl wartender Käufer pro Produkt und Durchgang (älteste Anmeldungen zuerst).",
+    "backInStockMaxPerRunLabel": "Max. Benachrichtigungen pro Durchlauf",
+    "backInStockMaxPerRunDescription": "Gesamtzahl der pro Hintergrundlauf über alle Produkte versendeten E-Mails zum Schutz der Absenderreputation.",
+    "backInStockExpireDaysLabel": "Anmeldungen ablaufen lassen nach (Tagen)",
+    "backInStockExpireDaysDescription": "Nicht benachrichtigte Wartelisteneinträge nach dieser Anzahl von Tagen automatisch ablaufen lassen (0 = kein Ablauf).",
+    "discountSelectionModeLabel": "Rabatt-Auswahlmodus",
+    "discountSelectionModePriority": "Prioritätsreihenfolge (Standard)",
+    "discountSelectionModeBest": "Bester Rabatt gewinnt (höchste Ersparnis für Kunden)",
+    "discountSelectionModeDescription": "Steuert, wie nicht kombinierbare Rabatte an der Kasse konkurrieren. Prioritätsreihenfolge nutzt die kleinste Prioritätszahl; Bester Rabatt prüft gültige Kombinationen und wählt die höchste Ersparnis."
   },
   "merchelloEmail": {
     "addCustomEmail": "Benutzerdefinierte E-Mail hinzufügen",

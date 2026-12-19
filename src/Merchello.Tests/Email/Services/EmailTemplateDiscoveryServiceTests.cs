@@ -134,11 +134,11 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         var configService = _fixture.GetService<IEmailConfigurationService>();
 
         var firstRun = await presetsService.CreateStarterConfigurationsAsync();
-        firstRun.CreatedCount.ShouldBe(38);
+        firstRun.CreatedCount.ShouldBe(39);
         firstRun.SkippedExistingCount.ShouldBe(0);
 
         var allConfigs = (await configService.QueryAsync(new EmailConfigurationQueryParameters { Page = 1, PageSize = 100 })).Items.ToList();
-        allConfigs.Count.ShouldBe(38);
+        allConfigs.Count.ShouldBe(39);
         allConfigs.All(c => !c.Enabled).ShouldBeTrue();
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.PaymentFailed && c.TemplatePath == "PaymentFailed.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.CheckoutAbandonedFirst && c.TemplatePath == "AbandonedCartFirst.cshtml");
@@ -159,11 +159,12 @@ public class EmailTemplateDiscoveryServiceTests : IClassFixture<ServiceTestFixtu
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.SubscriptionEnded && c.TemplatePath == "SubscriptionEnded.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentReadyForPickup && c.TemplatePath == "ShipmentReadyForPickup.cshtml");
         allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.ShipmentPickedUp && c.TemplatePath == "ShipmentPickedUp.cshtml");
+        allConfigs.ShouldContain(c => c.Topic == Constants.EmailTopics.InventoryBackInStock && c.TemplatePath == "BackInStock.cshtml");
 
-        // Second run must skip all 38 existing topics cleanly
+        // Second run must skip all 39 existing topics cleanly
         var secondRun = await presetsService.CreateStarterConfigurationsAsync();
         secondRun.CreatedCount.ShouldBe(0);
-        secondRun.SkippedExistingCount.ShouldBe(38);
+        secondRun.SkippedExistingCount.ShouldBe(39);
     }
 
     [Fact]

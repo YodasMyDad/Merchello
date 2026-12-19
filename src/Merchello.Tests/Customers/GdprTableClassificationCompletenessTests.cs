@@ -82,7 +82,8 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.DataSyncRunRecords),
         nameof(MerchelloDbContext.McpActionProposals),
         nameof(MerchelloDbContext.ProductReviews),
-        nameof(MerchelloDbContext.ReviewInvitations)
+        nameof(MerchelloDbContext.ReviewInvitations),
+        nameof(MerchelloDbContext.BackInStockSubscriptions)
     };
 
     /// <summary>
@@ -282,6 +283,7 @@ public class GdprTableClassificationCompletenessTests
     {
         ["AbandonedCheckouts"] = "Culture CurrencyCode CurrencySymbol CustomerName Email ExtendedData RecoveryToken",
         ["AuditTrailEntries"] = "ActionDescription ChangesJson EntityReference EntityType ExtendedData FieldName IpAddress NewValue OldValue ParentEntityType Source UserAgent UserEmail UserName",
+        ["BackInStockSubscriptions"] = "Culture Email LastError NormalizedEmail UnsubscribeNonce",
         ["Baskets"] = "BillingAddress ClickId ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson CustomerNote DeliveryInstructions GiftMessage LandingPage LineItems ProtectedExtendedDataJson ReferringSite ShippingAddress TaxEstimationReason UtmCampaign UtmContent UtmMedium UtmSource UtmTerm",
         ["CustomerAddresses"] = "AddressOne AddressTwo Company Country CountryCode CountyState CountyStateCode Label Name Phone PostalCode TownCity",
         ["CustomerSegmentMembers"] = "Notes",
@@ -291,7 +293,7 @@ public class GdprTableClassificationCompletenessTests
         ["DataSyncRuns"] = "ErrorMessage ErrorReportFilePath InputFileName InputFilePath OptionsJson OutputFileName OutputFilePath RedirectMapFilePath RequestedByUserId RequestedByUserName SourceAdapterAlias StageMessage SummaryJson",
         ["DataSyncSessions"] = "ArtifactFilePath CellOverridesJson ColumnMappingsJson DetectedDelimiter DetectedEncoding DryRunPreviewJson FileHealthJson HeadersJson LastValidationJson OptionsJson OriginalFileName RequestedByUserId RequestedByUserName SourceAdapterAlias TransformsJson",
         ["DiscountCouponCodes"] = "BatchName Code",
-        ["Discounts"] = "BuyXGetYConfigJson Code CurrencyValuesJson Description EligibilityRulesJson FeedPromotionName FreeShippingConfigJson Name RuleTreeJson TargetRulesJson TieredConfigJson Timezone",
+        ["Discounts"] = "AllowedChannelsJson AllowedMarketIdsJson BuyXGetYConfigJson Code CurrencyValuesJson Description EligibilityRulesJson FeedPromotionName FreeShippingConfigJson Name RuleTreeJson TargetRulesJson TieredConfigJson Timezone",
         ["DownloadLinks"] = "FileName MediaId Token",
         ["DraftOrderLineItems"] = "ExtendedData Name Sku",
         ["DraftOrders"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CreatedBy CurrencyCode CurrencySymbol CustomerEmail DiscountDescription DraftNumber ExtendedData Notes PaymentLinkLandingUrl PaymentLinkToken PaymentLinkUrl PurchaseOrder ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity ShippingName StoreCurrencyCode",

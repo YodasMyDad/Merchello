@@ -190,6 +190,19 @@ public class CheckoutStateService(
             && !hasSubscriptionProducts;
         var currentMember = isGuestOnly ? null : await memberManager.GetCurrentMemberAsync();
         var isLoggedIn = currentMember != null;
+        var signedInCustomer = currentMember != null && customerService != null
+            ? await customerService.GetByMemberKeyAsync(currentMember.Key, ct)
+            : null;
+        var validSignedInCustomer = signedInCustomer is { IsAnonymized: false } ? signedInCustomer : null;
+
+        // Security hygiene: prune any account-applied store credit from session if user signed out or switched accounts
+        var (prunedSessionGiftCards, sessionGiftCardsPruned) =
+            CheckoutGiftCardHelper.PruneForeignAccountStoreCredit(session.AppliedGiftCards, validSignedInCustomer?.Id);
+        if (sessionGiftCardsPruned)
+        {
+            session.AppliedGiftCards = prunedSessionGiftCards;
+            await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, prunedSessionGiftCards, ct);
+        }
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
@@ -304,15 +317,6 @@ public class CheckoutStateService(
             ? await BuildCheckoutUpsellsAsync(basket, displayContext, resolvedCountryCode, resolvedRegionCode, ct)
             : new CheckoutUpsellsDto();
 
-        var stateVersion = ComputeStateVersion(
-            basket,
-            session,
-            displayContext,
-            resolvedCountryCode,
-            resolvedRegionCode,
-            resolvedPostalCode,
-            isLoggedIn);
-
         // Gift card session items store AppliedAmount and AvailableBalance in presentment currency (matching CurrencyCode).
         // Filter to the active display currency, clamp in presentment currency against basketDto.DisplayTotal,
         // and never multiply already-presentment gift card amounts by displayContext.ExchangeRate.
@@ -340,6 +344,7 @@ public class CheckoutStateService(
                 GiftCardId = gc.GiftCardId,
                 MaskedCode = gc.MaskedCode,
                 CurrencyCode = gc.CurrencyCode,
+                CardType = gc.CardType,
                 AppliedAmount = effectiveApply,
                 FormattedAppliedAmount = currencyService.FormatWithSymbol(effectiveApply, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
                 AvailableBalance = displayAvailable,
@@ -350,16 +355,39 @@ public class CheckoutStateService(
         var displayRemainingDue = Math.Max(0m, currencyService.Round(basketDto.DisplayTotal - displayGiftCardTotal, presentmentCurrency));
         var isFullyCoveredByGiftCards = appliedGiftCards.Count > 0 && displayRemainingDue <= 0m;
 
+        AvailableStoreCreditDto? availableStoreCredit = null;
+        if (!isGuestOnly && validSignedInCustomer != null && giftCardService != null)
+        {
+            var storeCreditCards = await giftCardService.GetAvailableStoreCreditForCustomerAsync(
+                validSignedInCustomer.Id,
+                presentmentCurrency,
+                ct);
+            availableStoreCredit = CheckoutGiftCardHelper.BuildAvailableStoreCreditSummary(
+                storeCreditCards,
+                appliedGiftCards,
+                basket,
+                basketDto.DisplayTotal,
+                displayContext,
+                currencyService,
+                hasSubscriptionProducts);
+        }
+
+        var stateVersion = ComputeStateVersion(
+            basket,
+            session,
+            displayContext,
+            resolvedCountryCode,
+            resolvedRegionCode,
+            resolvedPostalCode,
+            isLoggedIn,
+            availableStoreCredit?.TotalBalance ?? 0m);
+
         var resolvedAcceptsMarketing = session.AcceptsMarketing;
         if (!session.HasExplicitMarketingPreference.HasValue && !session.AcceptsMarketing)
         {
-            if (currentMember != null && customerService != null)
+            if (validSignedInCustomer != null)
             {
-                var signedInCustomer = await customerService.GetByMemberKeyAsync(currentMember.Key, ct);
-                if (signedInCustomer is { IsAnonymized: false })
-                {
-                    resolvedAcceptsMarketing = signedInCustomer.AcceptsMarketing;
-                }
+                resolvedAcceptsMarketing = validSignedInCustomer.AcceptsMarketing;
             }
             else if (effectiveCheckoutSettings.ShowMarketingOptIn && effectiveCheckoutSettings.DefaultMarketingOptIn)
             {
@@ -425,6 +453,7 @@ public class CheckoutStateService(
             RemainingBalanceDue = displayRemainingDue,
             FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemainingDue, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
             IsFullyCoveredByGiftCards = isFullyCoveredByGiftCards,
+            AvailableStoreCredit = availableStoreCredit,
             CustomerNote = resolvedCustomerNote,
             DeliveryInstructions = resolvedDeliveryInstructions,
             IsGift = resolvedIsGift,
@@ -837,7 +866,8 @@ public class CheckoutStateService(
         string countryCode,
         string? regionCode,
         string? postalCode,
-        bool isLoggedIn)
+        bool isLoggedIn,
+        decimal availableStoreCreditBalance = 0m)
     {
         var sb = new StringBuilder(256);
         sb.Append(basket.Id.ToString("N")).Append('|')
@@ -886,7 +916,8 @@ public class CheckoutStateService(
             .Append((session.IsGift || basket.IsGift) ? '1' : '0').Append('|')
             .Append(session.GiftMessage ?? basket.GiftMessage ?? string.Empty).Append('|')
             .Append(session.FulfillmentMode ?? "ship").Append('|')
-            .Append(session.SelectedPickupWarehouseId?.ToString("N") ?? string.Empty);
+            .Append(session.SelectedPickupWarehouseId?.ToString("N") ?? string.Empty).Append('|')
+            .Append(availableStoreCreditBalance.ToString(CultureInfo.InvariantCulture));
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexString(hash)[..16].ToLowerInvariant();

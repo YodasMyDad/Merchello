@@ -212,6 +212,10 @@ public class GoogleProductFeedGenerator(
                 if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
                 {
                     await WriteGoogleElementAsync(writer, "sale_price", item.SalePriceFormatted);
+                    if (!string.IsNullOrWhiteSpace(item.SalePriceEffectiveDate))
+                    {
+                        await WriteGoogleElementAsync(writer, "sale_price_effective_date", item.SalePriceEffectiveDate);
+                    }
                 }
 
                 var cogs = ConsumeOverride("cost_of_goods_sold", item.CostOfGoodsFormatted);

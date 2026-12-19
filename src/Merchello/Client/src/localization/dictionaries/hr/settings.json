@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Pravila privatnosti",
     "refundPolicyHeadline": "Pravila povrata novca",
     "shippingPolicyHeadline": "Pravila dostave",
-    "termsPolicyHeadline": "Uvjeti poslovanja"
+    "termsPolicyHeadline": "Uvjeti poslovanja",
+    "backInStockHeadline": "Lista čekanja za povratak na zalihu",
+    "backInStockEnabledLabel": "Omogući listu čekanja za povratak na zalihu",
+    "backInStockEnabledDescription": "Omogućite kupcima prijavu za e-mail obavijesti na rasprodanim proizvodima i automatski šaljite skupne obavijesti po dopuni zaliha.",
+    "backInStockMinStockLabel": "Minimalna dostupna zaliha za obavijest",
+    "backInStockMinStockDescription": "Minimalan broj raspoloživih jedinica potreban prije slanja obavijesti o ponovnoj dostupnosti.",
+    "backInStockBatchSizeLabel": "Veličina serije obavijesti",
+    "backInStockBatchSizeDescription": "Najveći broj kupaca na listi čekanja koje treba obavijestiti po proizvodu u jednoj seriji (najstarije prijave prve).",
+    "backInStockMaxPerRunLabel": "Maks. obavijesti po pokretanju",
+    "backInStockMaxPerRunDescription": "Ukupan broj e-poruka o povratku na zalihu poslanih po pozadinskom pokretanju radi očuvanja ugleda pošiljatelja.",
+    "backInStockExpireDaysLabel": "Istek prijava nakon (dana)",
+    "backInStockExpireDaysDescription": "Automatski označi neobaviještene prijave isteklima nakon ovog broja dana (0 = nikad ne ističu).",
+    "discountSelectionModeLabel": "Način odabira popusta",
+    "discountSelectionModePriority": "Redoslijed prioriteta (zadano)",
+    "discountSelectionModeBest": "Najbolji popust pobjeđuje (najveća ušteda za kupca)",
+    "discountSelectionModeDescription": "Određuje kako se popusti koji se ne mogu kombinirati natječu na blagajni. Redoslijed prioriteta koristi najmanji broj prioriteta; Najbolji popust procjenjuje valjane kombinacije i primjenjuje najveću uštedu."
   },
   "merchelloEmail": {
     "addCustomEmail": "Dodaj prilagođenu e-poštu",

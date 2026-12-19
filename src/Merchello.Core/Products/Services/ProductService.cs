@@ -3115,6 +3115,41 @@ public class ProductService(
                     {
                         variant.PreviousPrice = request.PreviousPrice.Value;
                     }
+                    if (request.ClearSaleStartUtc)
+                    {
+                        variant.SaleStartUtc = null;
+                    }
+                    else if (request.SaleStartUtc.HasValue)
+                    {
+                        variant.SaleStartUtc = request.SaleStartUtc.Value.Kind == DateTimeKind.Local
+                            ? request.SaleStartUtc.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(request.SaleStartUtc.Value, DateTimeKind.Utc);
+                    }
+                    if (request.ClearSaleEndUtc)
+                    {
+                        variant.SaleEndUtc = null;
+                    }
+                    else if (request.SaleEndUtc.HasValue)
+                    {
+                        variant.SaleEndUtc = request.SaleEndUtc.Value.Kind == DateTimeKind.Local
+                            ? request.SaleEndUtc.Value.ToUniversalTime()
+                            : DateTime.SpecifyKind(request.SaleEndUtc.Value, DateTimeKind.Utc);
+                    }
+
+                    if (variant.SaleStartUtc.HasValue && variant.SaleEndUtc.HasValue &&
+                        variant.SaleEndUtc.Value <= variant.SaleStartUtc.Value)
+                    {
+                        result.AddErrorMessage("Sale end date must be after sale start date.");
+                        return false;
+                    }
+
+                    if (variant.OnSale &&
+                        (variant.SaleStartUtc.HasValue || variant.SaleEndUtc.HasValue) &&
+                        (!variant.PreviousPrice.HasValue || variant.PreviousPrice.Value <= variant.Price))
+                    {
+                        result.AddErrorMessage("Scheduled sales require a regular (previous) price higher than the sale price.");
+                        return false;
+                    }
                     if (request.AvailableForPurchase.HasValue) variant.AvailableForPurchase = request.AvailableForPurchase.Value;
                     if (request.CanPurchase.HasValue) variant.CanPurchase = request.CanPurchase.Value;
                     if (request.IsPreOrder.HasValue) variant.IsPreOrder = request.IsPreOrder.Value;
@@ -4572,6 +4607,9 @@ public class ProductService(
             CostOfGoods = product.CostOfGoods,
             OnSale = product.OnSale,
             PreviousPrice = product.PreviousPrice,
+            SaleStartUtc = product.SaleStartUtc,
+            SaleEndUtc = product.SaleEndUtc,
+            SaleStatus = product.GetEffectiveSalePricing().Status,
             AvailableForPurchase = product.AvailableForPurchase,
             CanPurchase = product.CanPurchase,
             Images = (product.Images ?? []).Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty).ToList(),

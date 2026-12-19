@@ -360,7 +360,9 @@
     "discardChanges": "Discard changes",
     "dismiss": "Dismiss",
     "other": "Other",
-    "unsavedChangesHeadline": "Unsaved changes"
+    "unsavedChangesHeadline": "Unsaved changes",
+    "clearFilter": "Clear filter",
+    "product": "Product"
   },
   "merchelloStatus": {
     "paid": "Paid",

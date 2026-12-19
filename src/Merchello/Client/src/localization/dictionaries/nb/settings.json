@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Personvernerklæring",
     "refundPolicyHeadline": "Retur- og refusjonsvilkår",
     "shippingPolicyHeadline": "Fraktvilkår",
-    "termsPolicyHeadline": "Vilkår og betingelser"
+    "termsPolicyHeadline": "Vilkår og betingelser",
+    "backInStockHeadline": "Venteliste for lagerstatus",
+    "backInStockEnabledLabel": "Aktiver venteliste for lagerstatus",
+    "backInStockEnabledDescription": "La kunder melde seg på e-postvarsler for utsolgte produkter og send automatisk varsler i puljer når varen er tilbake på lager.",
+    "backInStockMinStockLabel": "Minimum tilgjengelig beholdning for varsling",
+    "backInStockMinStockDescription": "Minimum antall salgbare enheter som kreves før lagervarsler utløses.",
+    "backInStockBatchSizeLabel": "Puljestørrelse for varsler",
+    "backInStockBatchSizeDescription": "Maksimalt antall ventende kunder som varsles per produkt per pulje (eldste påmeldinger først).",
+    "backInStockMaxPerRunLabel": "Maks. varsler per kjøring",
+    "backInStockMaxPerRunDescription": "Totalt antall lager-e-poster sendt per bakgrunnskjøring på tvers av alle produkter for å beskytte avsenderomdømmet.",
+    "backInStockExpireDaysLabel": "Utløp av påmeldinger etter (dager)",
+    "backInStockExpireDaysDescription": "Utløp uvarslede ventelistepåmeldinger automatisk etter dette antall dager (0 = utløper aldri).",
+    "discountSelectionModeLabel": "Rabattvalgmodus",
+    "discountSelectionModePriority": "Prioritetsrekkefølge (standard)",
+    "discountSelectionModeBest": "Beste rabatt vinner (høyeste besparelse for kunden)",
+    "discountSelectionModeDescription": "Styrer hvordan ikke-kombinerbare rabatter konkurrerer i kassen. Prioritetsrekkefølge bruker laveste prioritetstall først; Beste rabatt evaluerer gyldige kombinasjoner og velger den største besparelsen."
   },
   "merchelloEmail": {
     "addCustomEmail": "Legg til egendefinert e-post",

@@ -68,6 +68,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<ShipmentSavedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
       INotificationAsyncHandler<LowStockNotification>,
+      INotificationAsyncHandler<BackInStockNotification>,
       INotificationAsyncHandler<CheckoutAbandonedNotification>,
       INotificationAsyncHandler<CheckoutAbandonedFirstNotification>,
       INotificationAsyncHandler<CheckoutAbandonedReminderNotification>,
@@ -361,6 +362,15 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(LowStockNotification notification, CancellationToken ct)
         => ProcessEmailsAmbientAsync(Constants.EmailTopics.InventoryLowStock, notification, notification.ProductId, "Product", ct);
+
+    public Task HandleAsync(BackInStockNotification notification, CancellationToken ct)
+        => ProcessEmailsForStoreAsync(
+            Constants.EmailTopics.InventoryBackInStock,
+            notification,
+            notification.SubscriptionId,
+            "BackInStockSubscription",
+            notification.StoreId,
+            ct);
 
     #endregion
 

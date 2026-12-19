@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "Polisi Preifatrwydd",
     "refundPolicyHeadline": "Polisi Ad-dalu",
     "shippingPolicyHeadline": "Polisi Cludo",
-    "termsPolicyHeadline": "Telerau ac Amodau"
+    "termsPolicyHeadline": "Telerau ac Amodau",
+    "backInStockHeadline": "Rhestr Aros Yn Ôl mewn Stoc",
+    "backInStockEnabledLabel": "Galluogi Rhestr Aros Yn Ôl mewn Stoc",
+    "backInStockEnabledDescription": "Caniatáu i siopwyr gofrestru am rybuddion e-bost ar gynhyrchion allan o stoc ac anfon e-byst ailstocio mewn sypiau yn awtomatig.",
+    "backInStockMinStockLabel": "Isafswm Stoc ar Gael i Hysbysu",
+    "backInStockMinStockDescription": "Isafswm yr unedau gwerthadwy sydd eu hangen cyn sbarduno e-byst ailstocio.",
+    "backInStockBatchSizeLabel": "Maint Swp Hysbysiadau",
+    "backInStockBatchSizeDescription": "Uchafswm y siopwyr ar y rhestr aros i'w hysbysu fesul cynnyrch fesul swp (cofrestriadau hynaf yn gyntaf).",
+    "backInStockMaxPerRunLabel": "Uchafswm Hysbysiadau fesul Rhediad",
+    "backInStockMaxPerRunDescription": "Cyfanswm yr e-byst ailstocio a anfonir fesul rhediad cefndir ar draws pob cynnyrch i ddiogelu enw da'r anfonwr.",
+    "backInStockExpireDaysLabel": "Dod â Thanysgrifiadau i Ben Ar Ôl (Diwrnodau)",
+    "backInStockExpireDaysDescription": "Dod â chofnodion heb eu hysbysu i ben yn awtomatig ar ôl y nifer hwn o ddiwrnodau (0 = byth yn dod i ben).",
+    "discountSelectionModeLabel": "Modd Dewis Gostyngiadau",
+    "discountSelectionModePriority": "Trefn Blaenoriaeth (rhagosodedig)",
+    "discountSelectionModeBest": "Y Gostyngiad Gorau'n Ennill (arbediad uchaf i'r siopwr)",
+    "discountSelectionModeDescription": "Yn rheoli sut mae gostyngiadau na ellir eu cyfuno yn cystadlu wrth dalu. Mae Trefn Blaenoriaeth yn defnyddio'r rhif blaenoriaeth isaf; mae'r Gostyngiad Gorau yn dewis y cyfuniad mwyaf buddiol."
   },
   "merchelloEmail": {
     "addCustomEmail": "Ychwanegu E-bost Cyfaddas",

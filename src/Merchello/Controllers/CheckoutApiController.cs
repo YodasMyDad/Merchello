@@ -1233,6 +1233,7 @@ public class CheckoutApiController(
             Pin = pin,
             MaskedCode = check.MaskedCode ?? giftCardService.MaskCode(code),
             CurrencyCode = check.CurrencyCode ?? presentmentCurrency,
+            CardType = check.CardType,
             AppliedAmount = appliedAmount,
             AvailableBalance = check.CurrentBalance,
             MaxApplyAmount = null
@@ -1263,6 +1264,7 @@ public class CheckoutApiController(
                 GiftCardId = item.GiftCardId,
                 MaskedCode = item.MaskedCode,
                 CurrencyCode = item.CurrencyCode,
+                CardType = item.CardType,
                 AppliedAmount = effective,
                 FormattedAppliedAmount = currencyService.FormatWithSymbol(effective, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
                 AvailableBalance = dispAvail,
@@ -2277,6 +2279,15 @@ public class CheckoutApiController(
         }
 
         await checkoutMemberService.SignOutAsync(ct);
+        if (currentBasket != null)
+        {
+            var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, ct);
+            var (prunedCards, prunedChanged) = CheckoutGiftCardHelper.PruneForeignAccountStoreCredit(session.AppliedGiftCards, currentCustomerId: null);
+            if (prunedChanged)
+            {
+                await checkoutSessionService.SaveAppliedGiftCardsAsync(currentBasket.Id, prunedCards, ct);
+            }
+        }
         Response.Cookies.Delete(
             ConfirmationTokenCookieName,
             StorefrontCookieHelper.BuildDeleteOptions(

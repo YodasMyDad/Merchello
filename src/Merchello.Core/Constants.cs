@@ -591,6 +591,7 @@ public static class Constants
 
         // Inventory
         public const string InventoryLowStock = "inventory.low_stock";
+        public const string InventoryBackInStock = "inventory.back_in_stock";
 
         // Checkout
         public const string CheckoutAbandoned = "checkout.abandoned";

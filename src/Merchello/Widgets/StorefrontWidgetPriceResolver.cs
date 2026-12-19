@@ -94,11 +94,12 @@ public static class StorefrontWidgetPriceResolver
             return await product.GetDisplayPriceAsync(displayContext, taxService, currencyService, ct);
         }
 
+        var effectiveSale = product.GetEffectiveSalePricing();
         var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
         {
             ProductId = product.Id,
-            BasePriceInStoreCurrency = product.Price,
-            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            BasePriceInStoreCurrency = effectiveSale.EffectivePrice,
+            CompareAtPriceInStoreCurrency = effectiveSale.CompareAtPrice,
             StoreCurrencyCode = displayContext.StoreCurrencyCode,
             TargetCurrencyCode = displayContext.CurrencyCode,
             Quantity = 1,
@@ -163,20 +164,25 @@ public static class StorefrontWidgetPriceResolver
             return results;
         }
 
+        var nowUtc = DateTime.UtcNow;
         var requests = distinctProducts
-            .Select(product => new PriceResolutionRequest
+            .Select(product =>
             {
-                ProductId = product.Id,
-                BasePriceInStoreCurrency = product.Price,
-                CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
-                StoreCurrencyCode = displayContext.StoreCurrencyCode,
-                TargetCurrencyCode = displayContext.CurrencyCode,
-                Quantity = 1,
-                CountryCode = displayContext.TaxCountryCode,
-                CustomerSegmentIds = memberContext?.CustomerSegmentIds,
-                MemberGroupKeys = memberContext?.MemberGroupKeys,
-                MemberGroupNames = memberContext?.MemberGroupNames,
-                StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
+                var sale = product.GetEffectiveSalePricing(nowUtc);
+                return new PriceResolutionRequest
+                {
+                    ProductId = product.Id,
+                    BasePriceInStoreCurrency = sale.EffectivePrice,
+                    CompareAtPriceInStoreCurrency = sale.CompareAtPrice,
+                    StoreCurrencyCode = displayContext.StoreCurrencyCode,
+                    TargetCurrencyCode = displayContext.CurrencyCode,
+                    Quantity = 1,
+                    CountryCode = displayContext.TaxCountryCode,
+                    CustomerSegmentIds = memberContext?.CustomerSegmentIds,
+                    MemberGroupKeys = memberContext?.MemberGroupKeys,
+                    MemberGroupNames = memberContext?.MemberGroupNames,
+                    StorePricesIncludeTax = displayContext.CatalogPricesIncludeTax
+                };
             })
             .ToList();
 
@@ -354,11 +360,12 @@ public static class StorefrontWidgetPriceResolver
             return [];
         }
 
+        var effectiveSale = product.GetEffectiveSalePricing();
         var resolvedTiers = await priceResolutionService.ResolvePriceTiersAsync(new PriceResolutionRequest
         {
             ProductId = product.Id,
-            BasePriceInStoreCurrency = product.Price,
-            CompareAtPriceInStoreCurrency = product.OnSale ? product.PreviousPrice : null,
+            BasePriceInStoreCurrency = effectiveSale.EffectivePrice,
+            CompareAtPriceInStoreCurrency = effectiveSale.CompareAtPrice,
             StoreCurrencyCode = displayContext.StoreCurrencyCode,
             TargetCurrencyCode = displayContext.CurrencyCode,
             Quantity = 1,

@@ -158,6 +158,16 @@ public static class EmailStarterCopyProvider
                 FooterCopyExpression = "This confirmation link expires in 7 days. Questions? Contact {{store.email}}.",
                 IncludeOrderSummary = false
             },
+            Constants.EmailTopics.InventoryBackInStock => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "{{productName}} Is Back in Stock!",
+                BodyContent = "<p>Good news — <strong>{{productName}}</strong> ({{formattedPrice}}) is back in stock at <strong>{{store.name}}</strong>.</p><p>Stock can sell quickly, so grab yours before it sells out again.</p>",
+                CtaLabelExpression = "Shop Now",
+                CtaUrlExpression = "{{productUrl}}",
+                FooterCopyExpression = "You received this alert because you asked to be notified when this item returned to stock.",
+                IncludeOrderSummary = false
+            },
             Constants.EmailTopics.CheckoutAbandonedFirst
                 or Constants.EmailTopics.CheckoutAbandonedReminder
                 or Constants.EmailTopics.CheckoutAbandonedFinal

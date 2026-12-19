@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Ange ett heltal (0 eller högre).",
     "queueForRemoval": "Köa för borttagning",
     "tagDuplicateNotice": "Taggen är redan tillagd.",
-    "tagTruncatedNotice": "Taggar är begränsade till 100 tecken."
+    "tagTruncatedNotice": "Taggar är begränsade till 100 tecken.",
+    "saleStatusScheduled": "Schemalagd",
+    "saleStatusEnded": "Avslutad (återgått till ordinarie pris)",
+    "saleStatusActivePercent": "Aktiv (-%0%)",
+    "saleStatusActive": "Aktiv",
+    "saleRegularPriceCharged": "Kunder ser för närvarande %0% utanför rean.",
+    "saleStartUtc": "Startdatum och tid för rea",
+    "saleStartUtcDescription": "Valfritt datum/tid då reapriset aktiveras (lämna tomt för att börja direkt).",
+    "saleEndUtc": "Slutdatum och tid för rea",
+    "saleEndUtcDescription": "Valfritt datum/tid då priset automatiskt återgår till tidigare pris.",
+    "saleEndAfterStart": "Reans slutdatum måste vara efter startdatumet",
+    "scheduledSalePreviousPriceRequired": "Schemalagda reor kräver ett tidigare (ordinarie) pris som är högre än reapriset"
   },
   "merchelloCollections": {
     "addCollection": "Lägg till samling",

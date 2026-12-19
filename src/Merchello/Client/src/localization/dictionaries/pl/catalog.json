@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Wprowadź liczbę całkowitą (0 lub większą).",
     "queueForRemoval": "Dodaj do usunięcia",
     "tagDuplicateNotice": "Tag został już dodany.",
-    "tagTruncatedNotice": "Tagi mogą mieć maksymalnie 100 znaków."
+    "tagTruncatedNotice": "Tagi mogą mieć maksymalnie 100 znaków.",
+    "saleStatusScheduled": "Zaplanowana",
+    "saleStatusEnded": "Zakończona (przywrócono regularną cenę)",
+    "saleStatusActivePercent": "Aktywna (-%0%)",
+    "saleStatusActive": "Aktywna",
+    "saleRegularPriceCharged": "Poza okresem promocji klienci widzą obecnie %0%.",
+    "saleStartUtc": "Data i godzina rozpoczęcia promocji",
+    "saleStartUtcDescription": "Opcjonalna data/godzina aktywacji ceny promocyjnej (zostaw puste, aby rozpocząć od razu).",
+    "saleEndUtc": "Data i godzina zakończenia promocji",
+    "saleEndUtcDescription": "Opcjonalna data/godzina automatycznego powrotu do poprzedniej ceny.",
+    "saleEndAfterStart": "Data zakończenia promocji musi być późniejsza niż data rozpoczęcia",
+    "scheduledSalePreviousPriceRequired": "Zaplanowane promocje wymagają poprzedniej (regularnej) ceny wyższej niż cena promocyjna"
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekcję",

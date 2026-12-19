@@ -360,7 +360,9 @@
     "discardChanges": "Hủy thay đổi",
     "dismiss": "Đóng",
     "other": "Khác",
-    "unsavedChangesHeadline": "Thay đổi chưa lưu"
+    "unsavedChangesHeadline": "Thay đổi chưa lưu",
+    "clearFilter": "Xóa bộ lọc",
+    "product": "Sản phẩm"
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",

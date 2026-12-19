@@ -31,6 +31,7 @@ import {
 } from "@discounts/types/discount.types.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import type { MarketDto } from "@markets/types/market.types.js";
 import type { ShippingOptionDto } from "@shipping/types/shipping.types.js";
 import { getCurrencyStep } from "@shared/utils/formatting.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings, isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
@@ -76,6 +77,8 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   @state() private _currencySymbol = getCurrencySymbol();
   @state() private _countries: CountryDto[] = [];
   @state() private _shippingOptions: ShippingOptionDto[] = [];
+  @state() private _markets: MarketDto[] = [];
+  @state() private _discountSelectionMode: "Priority" | "BestDiscountWins" = "Priority";
   @state() private _selectedCountryToAdd = "";
 
   // Router state for URL-based tab navigation
@@ -164,7 +167,12 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       this._currencyCode = settings.currencyCode;
       this._currencySymbol = settings.currencySymbol;
       this._discountCodeLength = settings.discountCodeLength;
+      this._discountSelectionMode =
+        settings.discountSelectionMode === "BestDiscountWins" || settings.discountSelectionMode === 10
+          ? "BestDiscountWins"
+          : "Priority";
     });
+    void this._loadMarkets();
   }
 
   override disconnectedCallback(): void {
@@ -234,6 +242,16 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     this._discountCodeLength = settings.discountCodeLength;
     this._currencyCode = settings.currencyCode;
     this._currencySymbol = settings.currencySymbol;
+    this._discountSelectionMode =
+      settings.discountSelectionMode === "BestDiscountWins" || settings.discountSelectionMode === 10
+        ? "BestDiscountWins"
+        : "Priority";
+  }
+
+  private async _loadMarkets(): Promise<void> {
+    const { data } = await MerchelloApi.getMarkets(true);
+    if (!this.isConnected || !data) return;
+    this._markets = data;
   }
 
   private async _loadFreeShippingLookups(): Promise<void> {
@@ -661,6 +679,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     }
 
     if (this._discount?.category === DiscountCategory.FreeShipping) {
+      if (this._discount.valueType !== DiscountValueType.Free) {
+        if (!Number.isFinite(this._discount.value) || this._discount.value <= 0) {
+          this._validationErrors.set("value", localizeTerm(this, "merchelloDiscounts_validationValuePositive", "Value must be greater than 0"));
+        } else if (this._discount.valueType === DiscountValueType.Percentage && this._discount.value > 100) {
+          this._validationErrors.set("value", localizeTerm(this, "merchelloDiscounts_validationPercentageMax", "Percentage cannot exceed 100%"));
+        }
+      }
       const cfg = this._getFreeShippingConfig();
       if (
         cfg.countryScope !== FreeShippingCountryScope.AllCountries &&
@@ -673,6 +698,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       ) {
         this._validationErrors.set("freeShippingConfig", localizeTerm(this, "merchelloDiscounts_validationMaxShippingRate", "Enter a valid maximum shipping rate amount"));
       }
+    }
+
+    if (
+      this._discount?.maxDiscountAmount !== null &&
+      this._discount?.maxDiscountAmount !== undefined &&
+      (!Number.isFinite(this._discount.maxDiscountAmount) || this._discount.maxDiscountAmount <= 0)
+    ) {
+      this._validationErrors.set("maxDiscountAmount", localizeTerm(this, "merchelloDiscounts_validationMaxDiscountPositive", "Maximum discount cap must be greater than 0"));
     }
 
     if (
@@ -699,6 +732,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         this._validationErrors.has("name") ||
         this._validationErrors.has("code") ||
         this._validationErrors.has("value") ||
+        this._validationErrors.has("maxDiscountAmount") ||
         this._validationErrors.has("buyXGetYConfig") ||
         this._validationErrors.has("freeShippingConfig")
       ) {
@@ -761,19 +795,23 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     const buyXGetYConfig = this._buildBuyXGetYPayload();
     const freeShippingConfig = this._buildFreeShippingPayload();
     const effectiveValueType =
-      this._discount.category === DiscountCategory.FreeShipping
-        ? DiscountValueType.Free
-        : this._discount.category === DiscountCategory.BuyXGetY
-          ? (buyXGetYConfig?.getValueType ?? DiscountValueType.Free)
-          : this._discount.valueType;
+      this._discount.category === DiscountCategory.BuyXGetY
+        ? (buyXGetYConfig?.getValueType ?? DiscountValueType.Free)
+        : this._discount.valueType;
     const effectiveValue =
-      this._discount.category === DiscountCategory.FreeShipping
-        ? 0
-        : this._discount.category === DiscountCategory.BuyXGetY
-          ? (buyXGetYConfig?.getValue ?? 0)
-          : this._discount.valueType === DiscountValueType.Free
-            ? 0
-            : this._discount.value;
+      this._discount.category === DiscountCategory.BuyXGetY
+        ? (buyXGetYConfig?.getValue ?? 0)
+        : effectiveValueType === DiscountValueType.Free
+          ? 0
+          : this._discount.value;
+    const normalizedChannels = this._discount.allowedChannels?.length ? this._discount.allowedChannels : null;
+    const normalizedMarketIds = this._discount.allowedMarketIds?.length ? this._discount.allowedMarketIds : null;
+    const normalizedMaxCap =
+      this._discount.maxDiscountAmount !== null &&
+      this._discount.maxDiscountAmount !== undefined &&
+      this._discount.maxDiscountAmount > 0
+        ? this._discount.maxDiscountAmount
+        : null;
 
     if (this._isNew) {
       const createDto: CreateDiscountDto = {
@@ -815,6 +853,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         tiers: this._discount.tiers ?? null,
         isBulkCodePool: Boolean(this._discount.isBulkCodePool),
         rewardType: this._discount.rewardType,
+        maxDiscountAmount: normalizedMaxCap,
+        firstOrderOnly: Boolean(this._discount.firstOrderOnly),
+        allowedChannels: normalizedChannels,
+        allowedMarketIds: normalizedMarketIds,
       };
 
       const { data, error } = await MerchelloApi.createDiscount(createDto);
@@ -891,6 +933,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         clearTiers: !this._discount.tiers || this._discount.tiers.length === 0,
         isBulkCodePool: Boolean(this._discount.isBulkCodePool),
         rewardType: this._discount.rewardType,
+        maxDiscountAmount: normalizedMaxCap,
+        clearMaxDiscountAmount: normalizedMaxCap === null,
+        firstOrderOnly: Boolean(this._discount.firstOrderOnly),
+        allowedChannels: normalizedChannels,
+        clearAllowedChannels: normalizedChannels === null,
+        allowedMarketIds: normalizedMarketIds,
+        clearAllowedMarketIds: normalizedMarketIds === null,
       };
 
       const { data, error } = await MerchelloApi.updateDiscount(this._discount.id, updateDto);
@@ -1307,8 +1356,46 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                 })}
             ></uui-select>
           </umb-property-layout>
+          ${this._renderMaxDiscountCapField()}
         </div>
       </uui-box>
+    `;
+  }
+
+  private _renderMaxDiscountCapField(): unknown {
+    return html`
+      <umb-property-layout
+        label=${localizeTerm(this, "merchelloDiscounts_maxDiscountAmountLabel", "Maximum Discount Cap (%0%)", this._currencyCode)}
+        description=${localizeTerm(
+          this,
+          "merchelloDiscounts_maxDiscountAmountDescription",
+          "Optional maximum amount this discount can deduct from a single order. Leave empty for no cap.",
+        )}
+        ?invalid=${this._validationErrors.has("maxDiscountAmount")}>
+        <div slot="editor">
+          <uui-input
+            label=${localizeTerm(this, "merchelloDiscounts_maxDiscountAmount", "Maximum discount cap")}
+            type="number"
+            min="0.01"
+            step=${getCurrencyStep(this._currencyCode)}
+            .value=${this._discount?.maxDiscountAmount !== null && this._discount?.maxDiscountAmount !== undefined
+              ? String(this._discount.maxDiscountAmount)
+              : ""}
+            placeholder=${localizeTerm(this, "merchelloCommon_unlimited", "Unlimited")}
+            ?invalid=${this._validationErrors.has("maxDiscountAmount")}
+            @input=${(e: Event) => {
+              const raw = (e.target as HTMLInputElement).value.trim();
+              const parsed = raw === "" ? null : Number(raw);
+              this._handleInputChange("maxDiscountAmount", parsed !== null && Number.isFinite(parsed) ? parsed : null);
+            }}
+          >
+            <span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>
+          </uui-input>
+          ${this._validationErrors.has("maxDiscountAmount")
+            ? html`<div class="error-message" role="alert">${this._validationErrors.get("maxDiscountAmount")}</div>`
+            : nothing}
+        </div>
+      </umb-property-layout>
     `;
   }
 
@@ -1324,6 +1411,75 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
           ? html`<div class="error-message" role="alert">${this._validationErrors.get("freeShippingConfig")}</div>`
           : nothing}
         <div class="form-grid">
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloDiscounts_shippingDiscountType", "Shipping discount type")}
+            description=${localizeTerm(
+              this,
+              "merchelloDiscounts_shippingDiscountTypeDescription",
+              "Offer 100% free shipping, a percentage off eligible shipping groups, or a fixed amount off shipping.",
+            )}>
+            <uui-select
+              slot="editor"
+              label=${localizeTerm(this, "merchelloDiscounts_shippingDiscountType", "Shipping discount type")}
+              .options=${[
+                { name: localizeTerm(this, "merchelloDiscounts_shippingValueFree", "Free shipping (100% off)"), value: DiscountValueType.Free, selected: (this._discount?.valueType ?? DiscountValueType.Free) === DiscountValueType.Free },
+                { name: localizeTerm(this, "merchelloDiscounts_percentageOff", "Percentage off"), value: DiscountValueType.Percentage, selected: this._discount?.valueType === DiscountValueType.Percentage },
+                { name: localizeTerm(this, "merchelloDiscounts_fixedAmountOff", "Fixed amount off"), value: DiscountValueType.FixedAmount, selected: this._discount?.valueType === DiscountValueType.FixedAmount },
+              ]}
+              @change=${(e: Event) => {
+                const vt = (e.target as HTMLSelectElement).value as DiscountValueType;
+                if (!this._discount) return;
+                this._isDirty = true;
+                this.#workspaceContext?.updateDiscount({
+                  ...this._discount,
+                  valueType: vt,
+                  value: vt === DiscountValueType.Free ? 0 : this._discount.value,
+                });
+                this._validationErrors.delete("value");
+                this.requestUpdate();
+              }}
+            ></uui-select>
+          </umb-property-layout>
+
+          ${(this._discount?.valueType ?? DiscountValueType.Free) !== DiscountValueType.Free
+            ? html`
+                <umb-property-layout
+                  label=${this._discount?.valueType === DiscountValueType.Percentage
+                    ? localizeTerm(this, "merchelloDiscounts_percentageLabel", "Percentage (%)")
+                    : localizeTerm(this, "merchelloDiscounts_amountWithCurrency", "Amount (%0%)", this._currencyCode)}
+                  ?mandatory=${true}
+                  ?invalid=${this._validationErrors.has("value")}>
+                  <div slot="editor">
+                    <uui-input
+                      label=${this._discount?.valueType === DiscountValueType.Percentage
+                        ? localizeTerm(this, "merchelloDiscounts_discountPercentage", "Discount percentage")
+                        : localizeTerm(this, "merchelloDiscounts_discountAmount", "Discount amount")}
+                      type="number"
+                      min="0"
+                      max=${this._discount?.valueType === DiscountValueType.Percentage ? "100" : ""}
+                      step=${this._discount?.valueType === DiscountValueType.Percentage ? "0.01" : getCurrencyStep(this._currencyCode)}
+                      .value=${String(this._discount?.value ?? "")}
+                      ?invalid=${this._validationErrors.has("value")}
+                      @input=${(e: Event) => {
+                        const raw = (e.target as HTMLInputElement).value;
+                        const parsed = raw.trim() === "" ? 0 : Number(raw);
+                        this._handleInputChange("value", Number.isFinite(parsed) ? parsed : 0);
+                      }}
+                    >
+                      ${this._discount?.valueType === DiscountValueType.FixedAmount
+                        ? html`<span slot="prepend" class="currency-prefix">${this._currencySymbol}</span>`
+                        : nothing}
+                    </uui-input>
+                    ${this._validationErrors.has("value")
+                      ? html`<div class="error-message" role="alert">${this._validationErrors.get("value")}</div>`
+                      : nothing}
+                  </div>
+                </umb-property-layout>
+              `
+            : nothing}
+
+          ${this._renderMaxDiscountCapField()}
+
           <umb-property-layout label=${localizeTerm(this, "merchelloDiscounts_countries", "Countries")}>
             <uui-select
               slot="editor"
@@ -1638,6 +1794,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
                         </umb-property-layout>
                       `
                     : nothing}
+                  ${this._renderMaxDiscountCapField()}
                 </div>
               </uui-box>
             `}
@@ -1894,13 +2051,26 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
         : nothing}
 
       <uui-box headline=${localizeTerm(this, "merchelloCommon_priority", "Priority")}>
-        <p class="box-description">
-          ${localizeTerm(
-            this,
-            "merchelloDiscounts_priorityBoxDescription",
-            "Lower numbers have higher priority. When multiple discounts apply, higher priority discounts are calculated first.",
-          )}
-        </p>
+        ${this._discountSelectionMode === "BestDiscountWins"
+          ? html`
+              <p class="box-description">
+                <strong>${localizeTerm(this, "merchelloDiscounts_bestDiscountWinsActive", "Store mode: Best Discount Wins.")}</strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloDiscounts_bestDiscountWinsHint",
+                  "Non-combinable discounts compete by highest customer savings; Priority acts as the tie-breaker and sequential calculation order within a winning combination.",
+                )}
+              </p>
+            `
+          : html`
+              <p class="box-description">
+                ${localizeTerm(
+                  this,
+                  "merchelloDiscounts_priorityBoxDescription",
+                  "Lower numbers have higher priority. When multiple discounts apply, higher priority discounts are calculated first.",
+                )}
+              </p>
+            `}
         <umb-property-layout
           label=${localizeTerm(this, "merchelloCommon_priority", "Priority")}
           description=${localizeTerm(
@@ -2005,12 +2175,102 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   }
 
   private _renderEligibilityTab(): unknown {
+    const channelOptions: Array<{ value: string; label: string }> = [
+      { value: "web", label: localizeTerm(this, "merchelloDiscounts_channelWeb", "Web Storefront") },
+      { value: "ucp", label: localizeTerm(this, "merchelloDiscounts_channelUcp", "UCP / Agentic Commerce") },
+      { value: "draft", label: localizeTerm(this, "merchelloDiscounts_channelDraft", "Draft Orders / B2B Quotes") },
+      { value: "api", label: localizeTerm(this, "merchelloDiscounts_channelApi", "Headless / API") },
+      { value: "pos", label: localizeTerm(this, "merchelloDiscounts_channelPos", "Point of Sale (POS)") },
+      { value: "mobile", label: localizeTerm(this, "merchelloDiscounts_channelMobile", "Mobile App") },
+    ];
+    const selectedChannels = this._discount?.allowedChannels ?? [];
+    const selectedMarketIds = this._discount?.allowedMarketIds ?? [];
+
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloDiscounts_customerEligibility", "Customer Eligibility")}>
         <merchello-eligibility-rule-builder
           .rules=${this._eligibilityRules}
           @rules-change=${this._handleEligibilityRulesChange}
         ></merchello-eligibility-rule-builder>
+      </uui-box>
+
+      <uui-box headline=${localizeTerm(this, "merchelloDiscounts_orderAndScopeEligibility", "Order, Channel & Market Restrictions")}>
+        <div class="form-grid">
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloDiscounts_firstOrderOnlyLabel", "First-order customers only")}
+            description=${localizeTerm(
+              this,
+              "merchelloDiscounts_firstOrderOnlyDescription",
+              "Only allow shoppers with no prior non-cancelled orders (checked by customer account and normalized email address).",
+            )}>
+            <uui-toggle
+              slot="editor"
+              label=${localizeTerm(this, "merchelloDiscounts_firstOrderOnlyLabel", "First-order customers only")}
+              .checked=${Boolean(this._discount?.firstOrderOnly)}
+              @change=${(e: Event) =>
+                this._handleInputChange("firstOrderOnly", (e.target as HTMLInputElement).checked)}>
+              <uui-visually-hidden>${localizeTerm(this, "merchelloDiscounts_firstOrderOnlyLabel", "First-order customers only")}</uui-visually-hidden>
+            </uui-toggle>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloDiscounts_allowedChannelsLabel", "Allowed Sales Channels")}
+            description=${localizeTerm(
+              this,
+              "merchelloDiscounts_allowedChannelsDescription",
+              "Leave all unchecked to allow this discount across all channels.",
+            )}>
+            <div slot="editor" class="checkbox-group">
+              ${channelOptions.map(
+                (ch) => html`
+                  <uui-checkbox
+                    label=${ch.label}
+                    .checked=${selectedChannels.some((c) => c.toLowerCase() === ch.value)}
+                    @change=${(e: Event) => {
+                      const checked = (e.target as HTMLInputElement).checked;
+                      const next = checked
+                        ? [...new Set([...selectedChannels, ch.value])]
+                        : selectedChannels.filter((c) => c.toLowerCase() !== ch.value);
+                      this._handleInputChange("allowedChannels", next.length > 0 ? next : null);
+                    }}>
+                    ${ch.label}
+                  </uui-checkbox>
+                `,
+              )}
+            </div>
+          </umb-property-layout>
+
+          ${this._markets.length > 0
+            ? html`
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloDiscounts_allowedMarketsLabel", "Allowed Markets")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloDiscounts_allowedMarketsDescription",
+                    "Leave all unchecked to allow this discount in all markets.",
+                  )}>
+                  <div slot="editor" class="checkbox-group">
+                    ${this._markets.map(
+                      (market) => html`
+                        <uui-checkbox
+                          label=${`${market.name} (${market.currencyCode})`}
+                          .checked=${selectedMarketIds.includes(market.id)}
+                          @change=${(e: Event) => {
+                            const checked = (e.target as HTMLInputElement).checked;
+                            const next = checked
+                              ? [...new Set([...selectedMarketIds, market.id])]
+                              : selectedMarketIds.filter((id) => id !== market.id);
+                            this._handleInputChange("allowedMarketIds", next.length > 0 ? next : null);
+                          }}>
+                          ${market.name} (${market.currencyCode})
+                        </uui-checkbox>
+                      `,
+                    )}
+                  </div>
+                </umb-property-layout>
+              `
+            : nothing}
+        </div>
       </uui-box>
     `;
   }

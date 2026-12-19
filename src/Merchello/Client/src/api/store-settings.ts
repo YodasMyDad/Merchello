@@ -35,6 +35,7 @@ const defaultSettings: StoreSettingsDto = {
   shippingPricesIncludeTax: false,
   enableCrossBorderDynamicVat: false,
   homeTaxCountryCode: null,
+  discountSelectionMode: "Priority",
 };
 
 function notifyListeners(settings: StoreSettingsDto): void {

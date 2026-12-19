@@ -748,7 +748,22 @@
     "privacyPolicyHeadline": "سياسة الخصوصية",
     "refundPolicyHeadline": "سياسة الاسترداد",
     "shippingPolicyHeadline": "سياسة الشحن",
-    "termsPolicyHeadline": "الشروط والأحكام"
+    "termsPolicyHeadline": "الشروط والأحكام",
+    "backInStockHeadline": "قائمة انتظار توفر المخزون",
+    "backInStockEnabledLabel": "تفعيل قائمة انتظار توفر المخزون",
+    "backInStockEnabledDescription": "السماح للمتسوقين بالاشتراك لتلقي تنبيهات البريد الإلكتروني للمنتجات غير المتوفرة وإرسال إشعارات إعادة التوفر تلقائياً على دفعات.",
+    "backInStockMinStockLabel": "الحد الأدنى للمخزون المتاح للإشعار",
+    "backInStockMinStockDescription": "الحد الأدنى للوحدات القابلة للبيع المطلوبة قبل إرسال رسائل إعادة التوفر.",
+    "backInStockBatchSizeLabel": "حجم دفعة الإشعارات",
+    "backInStockBatchSizeDescription": "الحد الأقصى للمنتظرين الذين يتم إشعارهم لكل منتج في كل دفعة (الأقدم أولاً).",
+    "backInStockMaxPerRunLabel": "الحد الأقصى للإشعارات لكل تشغيل",
+    "backInStockMaxPerRunDescription": "إجمالي رسائل إعادة التوفر المرسلة في كل تشغيل خلفي عبر جميع المنتجات لحماية سمعة المرسل.",
+    "backInStockExpireDaysLabel": "انتهاء صلاحية الاشتراكات بعد (أيام)",
+    "backInStockExpireDaysDescription": "إنهاء صلاحية طلبات الانتظار غير المُبلّغة تلقائياً بعد هذا العدد من الأيام (0 = بلا انتهاء).",
+    "discountSelectionModeLabel": "وضع اختيار الخصومات",
+    "discountSelectionModePriority": "ترتيب الأولوية (افتراضي)",
+    "discountSelectionModeBest": "أفضل خصم يفوز (أعلى توفير للمتسوق)",
+    "discountSelectionModeDescription": "يتحكم في كيفية تنافس الخصومات غير القابلة للدمج عند الدفع. يستخدم ترتيب الأولوية الرقم الأصغر أولاً؛ بينما يقيّم وضع أفضل خصم المجموعات الصالحة ويطبق الأعلى توفيراً."
   },
   "merchelloEmail": {
     "addCustomEmail": "إضافة بريد إلكتروني مخصص",

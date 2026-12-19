@@ -29,4 +29,22 @@ export const manifests: Array<UmbExtensionManifest> = [
       },
     ],
   },
+  {
+    type: "workspaceView",
+    alias: "Merchello.Inventory.Waitlist.View",
+    name: "Merchello Back-in-Stock Waitlist View",
+    js: () => import("@inventory/components/back-in-stock-list.element.js"),
+    weight: 90,
+    meta: {
+      label: "#merchelloWarehouses_waitlistTab",
+      pathname: "waitlist",
+      icon: "icon-bell",
+    },
+    conditions: [
+      {
+        alias: "Umb.Condition.WorkspaceAlias",
+        match: "Merchello.Inventory.Workspace",
+      },
+    ],
+  },
 ];

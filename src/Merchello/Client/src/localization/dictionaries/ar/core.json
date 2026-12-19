@@ -360,7 +360,9 @@
     "discardChanges": "تجاهل التغييرات",
     "dismiss": "إغلاق",
     "other": "أخرى",
-    "unsavedChangesHeadline": "تغييرات غير محفوظة"
+    "unsavedChangesHeadline": "تغييرات غير محفوظة",
+    "clearFilter": "مسح عامل التصفية",
+    "product": "المنتج"
   },
   "merchelloStatus": {
     "paid": "مدفوع",

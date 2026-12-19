@@ -489,7 +489,15 @@ public class CustomerAccountService(
                 CurrencyCode = c.CurrencyCode,
                 FormattedBalance = currencyService.FormatWithSymbol(c.CurrentBalance, currencyInfo.Symbol, currencyInfo.DecimalPlaces),
                 Status = c.Status.GetStatusLabel(),
-                ExpirationDate = c.ExpirationDate
+                ExpirationDate = c.ExpirationDate,
+                CardType = c.CardType,
+                CardTypeLabel = c.CardType switch
+                {
+                    GiftCards.Models.GiftCardType.StoreCredit => "Store Credit",
+                    GiftCards.Models.GiftCardType.Physical => "Physical",
+                    _ => "Digital"
+                },
+                IsReloadable = c.IsReloadable
             };
         }).ToList();
     }

@@ -707,7 +707,18 @@
     "inlineInvalidStock": "Zadejte celé číslo (0 nebo větší).",
     "queueForRemoval": "Zařadit k odebrání",
     "tagDuplicateNotice": "Štítek je již přidán.",
-    "tagTruncatedNotice": "Štítky jsou omezeny na 100 znaků."
+    "tagTruncatedNotice": "Štítky jsou omezeny na 100 znaků.",
+    "saleStatusScheduled": "Naplánováno",
+    "saleStatusEnded": "Ukončeno (vráceno na běžnou cenu)",
+    "saleStatusActivePercent": "Aktivní (-%0%)",
+    "saleStatusActive": "Aktivní",
+    "saleRegularPriceCharged": "Zákazníci mimo období akce aktuálně vidí %0%.",
+    "saleStartUtc": "Datum a čas začátku akce",
+    "saleStartUtcDescription": "Volitelné datum/čas aktivace akční ceny (ponechte prázdné pro okamžitý začátek).",
+    "saleEndUtc": "Datum a čas konce akce",
+    "saleEndUtcDescription": "Volitelné datum/čas automatického návratu na původní cenu.",
+    "saleEndAfterStart": "Datum ukončení akce musí být po datu začátku",
+    "scheduledSalePreviousPriceRequired": "Naplánované akce vyžadují původní (běžnou) cenu vyšší než akční cenu"
   },
   "merchelloCollections": {
     "addCollection": "Přidat kolekci",

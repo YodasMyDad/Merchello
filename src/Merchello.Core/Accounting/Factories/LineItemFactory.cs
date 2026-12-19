@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
@@ -33,7 +34,7 @@ public class LineItemFactory(ICurrencyService currencyService)
             Name = product.Name,
             Sku = product.Sku,
             Quantity = quantity,
-            Amount = product.Price,
+            Amount = product.GetEffectiveSalePricing().EffectivePrice,
             Cost = product.CostOfGoods,
             LineItemType = LineItemType.Product,
             IsTaxable = product.ProductRoot.TaxGroupId != Guid.Empty,
@@ -542,7 +543,7 @@ public class LineItemFactory(ICurrencyService currencyService)
         decimal? unitPriceOverride = null,
         decimal? originalAmountOverride = null)
     {
-        var unitPrice = unitPriceOverride ?? product.Price;
+        var unitPrice = unitPriceOverride ?? product.GetEffectiveSalePricing().EffectivePrice;
         var originalAmount = originalAmountOverride ?? unitPrice;
 
         return new LineItem

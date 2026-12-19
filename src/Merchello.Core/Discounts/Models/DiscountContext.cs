@@ -116,4 +116,28 @@ public class DiscountContext
     /// matched <see cref="Discount.CurrencyValues"/> back into store currency during basket evaluation.
     /// </summary>
     public decimal PresentmentToStoreRate { get; set; } = 1m;
+
+    /// <summary>
+    /// Optional sales channel identifier (from <see cref="Constants.InvoiceSources"/>, e.g. "web", "ucp", "draft").
+    /// Evaluated against <see cref="Discount.AllowedChannels"/> when configured.
+    /// </summary>
+    public string? Channel { get; set; }
+
+    /// <summary>
+    /// Optional resolved Market identifier for this checkout/basket.
+    /// Evaluated against <see cref="Discount.AllowedMarketIds"/> when configured.
+    /// </summary>
+    public Guid? MarketId { get; set; }
+
+    /// <summary>
+    /// Store-level arbitration strategy for resolving conflicting (non-combinable) discounts.
+    /// Defaults to <see cref="DiscountSelectionMode.Priority"/> for backward compatibility.
+    /// </summary>
+    public DiscountSelectionMode SelectionMode { get; set; } = DiscountSelectionMode.Priority;
+
+    /// <summary>
+    /// Optional per-group shipping selections and costs (populated by checkout for multi-warehouse shipping discounts).
+    /// When empty, legacy aggregate <see cref="ShippingTotal"/> / <see cref="SelectedShippingOptionIds"/> evaluation applies.
+    /// </summary>
+    public List<DiscountContextShippingOption> ShippingOptions { get; set; } = [];
 }

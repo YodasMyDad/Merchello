@@ -360,7 +360,9 @@
     "discardChanges": "Kassér ændringer",
     "dismiss": "Luk",
     "other": "Andet",
-    "unsavedChangesHeadline": "Ikke-gemte ændringer"
+    "unsavedChangesHeadline": "Ikke-gemte ændringer",
+    "clearFilter": "Ryd filter",
+    "product": "Produkt"
   },
   "merchelloStatus": {
     "paid": "Betalt",
