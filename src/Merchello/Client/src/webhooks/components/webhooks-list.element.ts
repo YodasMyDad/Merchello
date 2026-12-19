@@ -14,6 +14,7 @@ import type {
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatRelativeDate, formatNumber } from "@shared/utils/formatting.js";
 import { navigateToWebhookDetail } from "@shared/utils/navigation.js";
 import { MERCHELLO_WEBHOOK_SUBSCRIPTION_MODAL } from "@webhooks/modals/webhook-subscription-modal.token.js";
@@ -24,6 +25,8 @@ import "@shared/components/merchello-empty-state.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type FilterTab = "all" | "active" | "inactive";
@@ -66,14 +69,14 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
@@ -254,25 +257,34 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     e.stopPropagation();
 
     // Optimistically update UI
-    const idx = this._subscriptions.findIndex((item) => item.id === subscription.id);
-    if (idx === -1) return;
+    const initialIdx = this._subscriptions.findIndex((item) => item.id === subscription.id);
+    if (initialIdx === -1) return;
 
-    const originalSubscriptions = [...this._subscriptions];
+    const previousState = this._subscriptions[initialIdx];
+    const nextIsActive = !previousState.isActive;
     this._subscriptions = [
-      ...this._subscriptions.slice(0, idx),
-      { ...subscription, isActive: !subscription.isActive },
-      ...this._subscriptions.slice(idx + 1),
+      ...this._subscriptions.slice(0, initialIdx),
+      { ...previousState, isActive: nextIsActive },
+      ...this._subscriptions.slice(initialIdx + 1),
     ];
 
     const { data: updated, error } = await MerchelloApi.updateWebhookSubscription(subscription.id, {
-      isActive: !subscription.isActive,
+      isActive: nextIsActive,
     });
 
     if (!this.#isConnected) return;
 
+    const currentIdx = this._subscriptions.findIndex((item) => item.id === subscription.id);
+
     if (error) {
-      // Revert on error
-      this._subscriptions = originalSubscriptions;
+      // Revert only the affected row if still present
+      if (currentIdx !== -1) {
+        this._subscriptions = [
+          ...this._subscriptions.slice(0, currentIdx),
+          previousState,
+          ...this._subscriptions.slice(currentIdx + 1),
+        ];
+      }
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloStatus_failed", "Failed"),
@@ -282,11 +294,11 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       return;
     }
 
-    if (updated) {
+    if (updated && currentIdx !== -1) {
       this._subscriptions = [
-        ...this._subscriptions.slice(0, idx),
+        ...this._subscriptions.slice(0, currentIdx),
         updated,
-        ...this._subscriptions.slice(idx + 1),
+        ...this._subscriptions.slice(currentIdx + 1),
       ];
     }
 
@@ -376,7 +388,17 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     navigateToWebhookDetail(subscription.id);
   }
 
+  private static _isInteractiveTarget(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      Boolean(target.closest("a, button, uui-button, uui-toggle, input, select, textarea"))
+    );
+  }
+
   private _handleRowKeydown(e: KeyboardEvent, subscription: WebhookSubscriptionDto): void {
+    if (MerchelloWebhooksListElement._isInteractiveTarget(e.target)) {
+      return;
+    }
     if (e.key !== "Enter" && e.key !== " ") {
       return;
     }
@@ -616,7 +638,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             ${subscription.isAutoDisabled
               ? html`
                   <span
-                    class="auto-disabled-badge"
+                    class="badge badge-danger"
                     title=${subscription.autoDisabledReason ?? ""}>
                     ${localizeTerm(this, "merchelloWebhooks_autoDisabledBadge", "Auto-Disabled")}
                   </span>
@@ -649,7 +671,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         </uui-table-cell>
         ${canWriteSettings
           ? html`
-              <uui-table-cell>
+              <uui-table-cell class="actions-col">
                 <div class="actions-cell">
                   <uui-button
                     look="secondary"
@@ -708,7 +730,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
     return html`
       <div class="table-container">
-        <uui-table class="webhooks-table">
+        <uui-table class="merchello-table webhooks-table">
           <uui-table-head>
             <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colNameUrl", "Name / URL")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colTopic", "Topic")}</uui-table-head-cell>
@@ -716,7 +738,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <uui-table-head-cell>${localizeTerm(this, "merchelloWebhooks_colLastTriggered", "Last Triggered")}</uui-table-head-cell>
             <uui-table-head-cell class="center">${localizeTerm(this, "merchelloWebhooks_colSuccessFail", "Success / Fail")}</uui-table-head-cell>
             ${canWriteSettings
-              ? html`<uui-table-head-cell class="actions-header">${localizeTerm(
+              ? html`<uui-table-head-cell class="actions-col">${localizeTerm(
                   this,
                   "merchelloCommon_actions",
                   "Actions",
@@ -766,6 +788,8 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
   static override readonly styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
+    badgeStyles,
     css`
       :host {
         display: block;
@@ -804,17 +828,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         max-width: 400px;
       }
 
-      .table-container {
-        overflow-x: auto;
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-      }
-
-      .webhooks-table {
-        width: 100%;
-      }
-
       uui-table-head-cell,
       uui-table-cell {
         white-space: nowrap;
@@ -823,16 +836,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       uui-table-head-cell.center,
       uui-table-cell.center {
         text-align: center;
-      }
-
-      uui-table-row.clickable {
-        cursor: pointer;
-      }
-
-      uui-table-row.clickable:hover,
-      uui-table-row.clickable:focus-visible {
-        background: var(--uui-color-surface-emphasis);
-        outline: none;
       }
 
       .subscription-info {
@@ -865,16 +868,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         gap: 4px;
       }
 
-      .auto-disabled-badge {
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 12px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        background: var(--uui-color-danger-standalone);
-        color: var(--uui-color-danger-contrast);
-      }
-
       .consecutive-warning {
         font-size: 0.72rem;
         color: var(--uui-color-danger);
@@ -899,16 +892,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       .stat-failure {
         color: var(--uui-color-danger);
         font-weight: 500;
-      }
-
-      .actions-header {
-        text-align: end;
-      }
-
-      .actions-cell {
-        display: flex;
-        gap: var(--uui-size-space-1);
-        justify-content: flex-end;
       }
 
       .loading {

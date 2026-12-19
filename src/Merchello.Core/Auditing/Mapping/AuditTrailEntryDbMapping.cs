@@ -36,6 +36,9 @@ public class AuditTrailEntryDbMapping : IEntityTypeConfiguration<AuditTrailEntry
         // Context
         builder.Property(x => x.Source).HasMaxLength(50);
         builder.Property(x => x.ParentEntityType).HasMaxLength(100);
+        builder.Property(x => x.DateCreated).HasConversion(
+            v => v.Kind == DateTimeKind.Utc ? v : v.ToUniversalTime(),
+            v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 
         // ExtendedData as JSON (null columnSize = nvarchar(max))
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);

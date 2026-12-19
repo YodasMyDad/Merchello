@@ -718,7 +718,10 @@
     "saleEndUtc": "תאריך ושעת סיום המבצע",
     "saleEndUtcDescription": "תאריך/שעה אופציונליים שבהם המחיר חוזר אוטומטית למחיר הקודם.",
     "saleEndAfterStart": "תאריך סיום המבצע חייב להיות אחרי תאריך ההתחלה",
-    "scheduledSalePreviousPriceRequired": "מבצעים מתוזמנים דורשים מחיר קודם (רגיל) גבוה ממחיר המבצע"
+    "scheduledSalePreviousPriceRequired": "מבצעים מתוזמנים דורשים מחיר קודם (רגיל) גבוה ממחיר המבצע",
+    "localTimeHint": "משתמש באזור הזמן המקומי של הדפדפן; נשמר ב-UTC.",
+    "saleStatusEndedSimple": "הסתיים",
+    "saleStatusInvalidRange": "תזמון לא תקין"
   },
   "merchelloCollections": {
     "addCollection": "הוסף אוסף",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "כלול עלויות משלוח בתעריף קבוע למדינת היעד (XML מובנה או CSV/TSV מופרד בנקודתיים).",
     "descIncludeShippingLabelSocial": "כלול shipping_label מאפשרות המשלוח הזכאית בעלת העדיפות הגבוהה ביותר.",
     "socialCatalogNote": "פידים של %0% מפיקים אוטומטית תיאורים בטקסט רגיל וערכי זמינות מופרדים ברווח (\"in stock\" / \"out of stock\") בהתאם למפרט הקטלוג של הפלטפורמה.",
-    "tikTokSkuIdNote": "פידים של קטלוג TikTok מפיקים מזהי פריטים בשדה החובה sku_id."
+    "tikTokSkuIdNote": "פידים של קטלוג TikTok מפיקים מזהי פריטים בשדה החובה sku_id.",
+    "allChannels": "כל הערוצים",
+    "filterByChannel": "סנן לפי ערוץ"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "זיהוי אוטומטי (מומלץ)",

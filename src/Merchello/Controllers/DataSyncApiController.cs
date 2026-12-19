@@ -688,7 +688,7 @@ public class DataSyncApiController(
     private (string? UserId, string? UserName) GetCurrentUser()
     {
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
-        return (currentUser?.Key.ToString(), currentUser?.Name ?? currentUser?.Username);
+        return (currentUser?.Key.ToString(), currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name);
     }
 
     private IActionResult MapCrudResult<T>(CrudResult<T> result)

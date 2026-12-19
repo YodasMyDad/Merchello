@@ -238,6 +238,8 @@ public static class Constants
         public const string RawQuotedShippingAdjustedAmount = "RawQuotedShippingAdjustedAmount";
         public const string RawQuotedShippingContextSignature = "RawQuotedShippingContextSignature";
         public const string RawQuotedShippingIsExplicitSelection = "RawQuotedShippingIsExplicitSelection";
+        public const string PickupOriginWarehouseId = "PickupOriginWarehouseId";
+        public const string CheckoutChannel = "CheckoutChannel";
 
         // Order raw pre-VAT-adjusted shipping metadata (stored in Order.ExtendedData so invoice recalculations never double-strip VAT)
         public const string RawOrderShippingCost = "RawOrderShippingCost";

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Merchello.Core.ApiKeys.Dtos;
 using Merchello.Core.ApiKeys.Factories;
@@ -43,6 +44,8 @@ public class CommerceApiKeyService(
     private const int MinExpiryDays = 1;
     private const int MaxExpiryDays = 3650;
     private const int MaxAllowedIpEntries = 50;
+    private static readonly long LastUsedThrottleTicks = TimeSpan.FromMinutes(1).Ticks;
+    private static readonly ConcurrentDictionary<Guid, long> LastUsedWriteGateUtcTicks = new();
 
     private static readonly IReadOnlyList<CommerceApiKeyPermissionOptionDto> AllAssignablePermissions =
     [
@@ -246,13 +249,12 @@ public class CommerceApiKeyService(
             return result;
         }
 
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         CommerceApiKey? existing;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             existing = await readScope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct));
             readScope.Complete();
         }
@@ -273,6 +275,21 @@ public class CommerceApiKeyService(
         if (existing.IsRevoked)
         {
             result.AddErrorMessage("Revoked API keys cannot be modified.");
+            return result;
+        }
+
+        if (existing.ExpiresAtUtc.HasValue && existing.ExpiresAtUtc.Value <= DateTime.UtcNow)
+        {
+            result.AddErrorMessage("Expired API keys cannot be modified. Create a new key instead.");
+            return result;
+        }
+
+        // Non-escalation guard: caller must hold every existing permission on the key before modifying
+        // ANY security control (IP allowlist, expiry, rate limit, or scopes).
+        var existingPermissions = CommerceApiKeyPrincipalHelper.DeserializeStringList(existing.PermissionsJson);
+        if (!TryValidatePermissions(existingPermissions, user, out _, out var existingPermError))
+        {
+            result.AddErrorMessage(existingPermError!);
             return result;
         }
 
@@ -328,10 +345,11 @@ public class CommerceApiKeyService(
             }
         }
 
+        DateTime? normalizedExpiryUtc = null;
         if (!parameters.ClearExpiration && parameters.ExpiresAtUtc.HasValue)
         {
-            var normalizedExpiry = DateTime.SpecifyKind(parameters.ExpiresAtUtc.Value, DateTimeKind.Utc);
-            if (normalizedExpiry <= DateTime.UtcNow)
+            normalizedExpiryUtc = NormalizeToUtc(parameters.ExpiresAtUtc.Value);
+            if (normalizedExpiryUtc.Value <= DateTime.UtcNow)
             {
                 result.AddErrorMessage("Expiration date must be in the future.");
                 return result;
@@ -345,10 +363,11 @@ public class CommerceApiKeyService(
         {
             updatedEntity = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var entity = await db.CommerceApiKeys
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                var entity = await ApplyApiKeyStoreScope(db.CommerceApiKeys, isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct);
-                if (entity == null || entity.IsRevoked)
+                if (entity == null ||
+                    entity.IsRevoked ||
+                    (entity.ExpiresAtUtc.HasValue && entity.ExpiresAtUtc.Value <= DateTime.UtcNow))
                 {
                     return null;
                 }
@@ -387,9 +406,9 @@ public class CommerceApiKeyService(
                 {
                     entity.ExpiresAtUtc = null;
                 }
-                else if (parameters.ExpiresAtUtc.HasValue)
+                else if (normalizedExpiryUtc.HasValue)
                 {
-                    entity.ExpiresAtUtc = DateTime.SpecifyKind(parameters.ExpiresAtUtc.Value, DateTimeKind.Utc);
+                    entity.ExpiresAtUtc = normalizedExpiryUtc.Value;
                 }
 
                 entity.DateUpdatedUtc = DateTime.UtcNow;
@@ -446,13 +465,12 @@ public class CommerceApiKeyService(
             return result;
         }
 
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         CommerceApiKey? existing;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             existing = await readScope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct));
             readScope.Complete();
         }
@@ -476,6 +494,12 @@ public class CommerceApiKeyService(
             return result;
         }
 
+        if (existing.ExpiresAtUtc.HasValue && existing.ExpiresAtUtc.Value <= DateTime.UtcNow)
+        {
+            result.AddErrorMessage("Expired API keys cannot be rotated. Create a new key instead.");
+            return result;
+        }
+
         // Prevent a lower-privileged user from rotating a higher-privileged key to gain its credentials
         var existingPermissions = CommerceApiKeyPrincipalHelper.DeserializeStringList(existing.PermissionsJson);
         if (!TryValidatePermissions(existingPermissions, user, out _, out var permError))
@@ -493,10 +517,11 @@ public class CommerceApiKeyService(
         {
             rotatedEntity = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var entity = await db.CommerceApiKeys
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                var entity = await ApplyApiKeyStoreScope(db.CommerceApiKeys, isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct);
-                if (entity == null || entity.IsRevoked)
+                if (entity == null ||
+                    entity.IsRevoked ||
+                    (entity.ExpiresAtUtc.HasValue && entity.ExpiresAtUtc.Value <= DateTime.UtcNow))
                 {
                     return null;
                 }
@@ -565,13 +590,12 @@ public class CommerceApiKeyService(
             return result;
         }
 
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         CommerceApiKey? existing;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             existing = await readScope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct));
             readScope.Complete();
         }
@@ -596,8 +620,7 @@ public class CommerceApiKeyService(
         {
             var found = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var entity = await db.CommerceApiKeys
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                var entity = await ApplyApiKeyStoreScope(db.CommerceApiKeys, isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct);
                 if (entity == null)
                 {
@@ -662,13 +685,12 @@ public class CommerceApiKeyService(
             return result;
         }
 
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         CommerceApiKey? existing;
         using (var readScope = efCoreScopeProvider.CreateScope())
         {
             existing = await readScope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct));
             readScope.Complete();
         }
@@ -699,8 +721,7 @@ public class CommerceApiKeyService(
         {
             var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var entity = await db.CommerceApiKeys
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                var entity = await ApplyApiKeyStoreScope(db.CommerceApiKeys, isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == parameters.Id, ct);
                 if (entity == null)
                 {
@@ -748,13 +769,12 @@ public class CommerceApiKeyService(
     public async Task<CommerceApiKeyListDto> ListAsync(CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         List<CommerceApiKey> entities;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             entities = await scope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .OrderByDescending(k => k.DateCreatedUtc)
                     .ToListAsync(ct));
             scope.Complete();
@@ -774,13 +794,12 @@ public class CommerceApiKeyService(
 
     public async Task<CommerceApiKeyDto?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        var isMultiStore = await IsMultiStoreDeploymentAsync(ct);
         CommerceApiKey? entity;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             entity = await scope.ExecuteWithContextAsync(async db =>
-                await db.CommerceApiKeys
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, k => k.StoreId)
+                await ApplyApiKeyStoreScope(db.CommerceApiKeys.AsNoTracking(), isMultiStore)
                     .FirstOrDefaultAsync(k => k.Id == id, ct));
             scope.Complete();
         }
@@ -841,8 +860,10 @@ public class CommerceApiKeyService(
             return null;
         }
 
-        // Throttled best-effort last-used telemetry outside the pure-read lookup path
-        if (!candidate.LastUsedAtUtc.HasValue || (now - candidate.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1))
+        // Throttled best-effort last-used telemetry guarded by an atomic per-key CAS gate
+        // so concurrent read bursts never trigger a SQLite write-lock thundering herd.
+        if ((!candidate.LastUsedAtUtc.HasValue || (now - candidate.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1)) &&
+            TryClaimLastUsedUpdateWindow(candidate.Id, now.Ticks))
         {
             try
             {
@@ -1076,7 +1097,7 @@ public class CommerceApiKeyService(
     {
         if (explicitExpiresAtUtc.HasValue)
         {
-            var utc = DateTime.SpecifyKind(explicitExpiresAtUtc.Value, DateTimeKind.Utc);
+            var utc = NormalizeToUtc(explicitExpiresAtUtc.Value);
             if (utc <= DateTime.UtcNow)
             {
                 return (null, "Expiration date must be in the future.");
@@ -1096,6 +1117,99 @@ public class CommerceApiKeyService(
         }
 
         return (null, null);
+    }
+
+    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
+    private static bool TryClaimLastUsedUpdateWindow(Guid keyId, long nowTicks)
+    {
+        if (LastUsedWriteGateUtcTicks.Count > 10_000)
+        {
+            var staleThreshold = nowTicks - (LastUsedThrottleTicks * 5);
+            foreach (var entry in LastUsedWriteGateUtcTicks)
+            {
+                if (entry.Value < staleThreshold)
+                {
+                    LastUsedWriteGateUtcTicks.TryRemove(entry.Key, out _);
+                }
+            }
+        }
+
+        while (true)
+        {
+            if (!LastUsedWriteGateUtcTicks.TryGetValue(keyId, out var lastTicks))
+            {
+                if (LastUsedWriteGateUtcTicks.TryAdd(keyId, nowTicks))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if ((nowTicks - lastTicks) < LastUsedThrottleTicks)
+            {
+                return false;
+            }
+
+            if (LastUsedWriteGateUtcTicks.TryUpdate(keyId, nowTicks, lastTicks))
+            {
+                return true;
+            }
+        }
+    }
+
+    private async Task<bool> IsMultiStoreDeploymentAsync(CancellationToken ct)
+    {
+        if (multiStoreService == null)
+        {
+            return false;
+        }
+
+        var activeStores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+        return activeStores.Count > 1;
+    }
+
+    /// <summary>
+    /// On CommerceApiKey, <c>StoreId == null</c> explicitly represents an All-Stores Global Key.
+    /// In multi-store deployments, never leak Global Keys to callers viewing a single store (even Default Store)
+    /// or a restricted store subset — include <c>StoreId == null</c> ONLY for unrestricted All-Stores scopes
+    /// (or single-store installs where there is no All-Stores switcher).
+    /// </summary>
+    private IQueryable<CommerceApiKey> ApplyApiKeyStoreScope(
+        IQueryable<CommerceApiKey> query,
+        bool isMultiStore)
+    {
+        if (storeContext == null)
+        {
+            return query;
+        }
+
+        var filter = storeContext.GetScopeFilter();
+        if (filter.IsUnrestrictedAllStores)
+        {
+            return query;
+        }
+
+        if (!isMultiStore)
+        {
+            return query.ApplyStoreScope(filter, k => k.StoreId);
+        }
+
+        if (filter.IsAllStores && filter.AllowedStoreIds != null)
+        {
+            var allowed = filter.AllowedStoreIds.ToList();
+            return allowed.Count == 0
+                ? query.Where(_ => false)
+                : query.Where(k => k.StoreId.HasValue && allowed.Contains(k.StoreId.Value));
+        }
+
+        return query.Where(k => k.StoreId == filter.StoreId);
     }
 
     private async Task<Dictionary<Guid, string>> LoadStoreNameMapAsync(CancellationToken ct)

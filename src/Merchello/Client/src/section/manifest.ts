@@ -108,6 +108,7 @@ export const manifests: Array<UmbExtensionManifest> = [
         alias: "Merchello.Condition.Permission",
         matchAny: [
           MERCHELLO_PERMISSIONS.ordersRead,
+          MERCHELLO_PERMISSIONS.catalogRead,
           MERCHELLO_PERMISSIONS.customersRead,
           MERCHELLO_PERMISSIONS.reportsRead,
         ],
@@ -171,7 +172,13 @@ export const manifests: Array<UmbExtensionManifest> = [
       menus: [MERCHELLO_MENU_SALES_ALIAS],
     },
     conditions: [
-      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.ordersRead },
+      {
+        alias: "Merchello.Condition.Permission",
+        matchAny: [
+          MERCHELLO_PERMISSIONS.ordersRead,
+          MERCHELLO_PERMISSIONS.catalogRead,
+        ],
+      },
     ],
   },
   {

@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% הנחה על משלוח",
     "summaryValueWithCap": "%0% (עד %1%)",
     "firstOrderOnlySummaryLabel": "זכאות",
-    "marketsCountSummary": "%0% שווקים"
+    "marketsCountSummary": "%0% שווקים",
+    "bulkCodeExpired": "פג תוקף",
+    "bulkExpiresColumn": "פג תוקף",
+    "expiresAtLocalLabel": "תאריך תפוגה (אופציונלי, זמן מקומי)",
+    "maxDiscountCapSummaryLabel": "תקרת הנחה מרבית",
+    "modalUnavailable": "חלון האישור אינו זמין כרגע. רענן ונסה שוב.",
+    "noMatchingBulkCodes": "אין קודי קופון קבוצתיים התואמים למסננים הפעילים.",
+    "ruleProviderLabel": "תנאי כלל",
+    "tierValueTypeLabel": "סוג הנחת מדרגה"
   },
   "merchelloGiftCards": {
     "searchLabel": "חיפוש כרטיסי מתנה",

@@ -944,7 +944,8 @@
     "attributionClickId": "ID de clic",
     "attributionCopyClickId": "Copiar ID de clic",
     "attributionReferringSite": "Sitio de referencia",
-    "attributionLandingPage": "Página de destino"
+    "attributionLandingPage": "Página de destino",
+    "deleteConfirmUnavailable": "El diálogo de confirmación no está disponible. Actualiza e inténtalo de nuevo."
   },
   "merchelloDraftOrders": {
     "headline": "Borradores de pedidos y presupuestos",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "No se pudieron guardar los planes de venta.",
     "unableToSkip": "No se pudo omitir la próxima entrega.",
     "unableToUpdateAddress": "No se pudo actualizar la dirección de envío.",
-    "zeroUpfrontTrialToggle": "Prueba gratuita de $0 inicial (guardar el método de pago hoy y cobrar el precio recurrente al terminar la prueba)"
+    "zeroUpfrontTrialToggle": "Prueba gratuita de $0 inicial (guardar el método de pago hoy y cobrar el precio recurrente al terminar la prueba)",
+    "defaultPlanName": "Entrega mensual (Ahorra 10%)",
+    "fixedAmountOffSummary": "%0% de descuento",
+    "fixedPriceSummary": "Fijo %0%",
+    "groupDescPlaceholder": "Ahorra con envíos automáticos. Omite o cancela cuando quieras.",
+    "groupDetailsHeading": "Detalles del grupo",
+    "groupNamePlaceholder": "Suscribirse y ahorrar",
+    "loadSellingPlansError": "Error al cargar los grupos de planes de venta.",
+    "manageSellingPlans": "Gestionar planes de venta",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "El gestor de modales no está disponible. Actualiza e inténtalo de nuevo.",
+    "noSellingPlanGroupsHeadline": "Aún no hay grupos de planes de venta",
+    "percentOffSummary": "%0%% de descuento",
+    "planDescPlaceholder": "Nota opcional visible para el cliente",
+    "planIntervalCountRangeError": "El intervalo del plan #%0% debe estar entre 1 y 365.",
+    "planNameRequired": "El plan #%0% requiere un nombre.",
+    "planPercentageRangeError": "El porcentaje de descuento del plan #%0% debe estar entre 0 y 100.",
+    "planTrialDaysRangeError": "Los días de prueba del plan #%0% deben estar entre 0 y 365.",
+    "sellingPlanGroupsDescFormatted": "Define frecuencias reutilizables de suscripción, descuentos recurrentes y pruebas gratuitas de %0%, y asócialas a cualquier producto.",
+    "trialDaysSummary": "Prueba de %0% días",
+    "zeroUpfrontTrialSummary": "%0% hoy (prueba de %1% días)",
+    "zeroUpfrontTrialToggleFormatted": "Prueba gratuita de %0% hoy (guardar método de pago hoy y cobrar el precio recurrente al finalizar la prueba)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Se marcó %0% factura como pagada con advertencias",

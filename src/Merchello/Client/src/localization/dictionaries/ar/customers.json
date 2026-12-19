@@ -636,6 +636,14 @@
     "sendActivationInvite": "إرسال دعوة تفعيل",
     "sendActivationInvites": "إرسال دعوات التفعيل",
     "sendingActivationInvites": "جارٍ إرسال الدعوات...",
-    "sendNextWave": "إرسال الدفعة التالية"
+    "sendNextWave": "إرسال الدفعة التالية",
+    "activationConfirmAllWave": "هل تريد إرسال رسائل تفعيل الحساب إلى ما يصل إلى 500 عميل مؤهل غير مرتبط في هذا المتجر؟",
+    "activationConfirmBulkHeadline": "تأكيد دفعة التفعيل الجماعي",
+    "activationConfirmSegmentWave": "هل تريد إرسال رسائل تفعيل الحساب إلى ما يصل إلى 500 عميل مؤهل في \"%0%\"؟",
+    "confirmModalUnavailable": "نافذة التأكيد غير متوفرة حاليًا. يرجى التحديث والمحاولة مجددًا.",
+    "invitePendingBadge": "الدعوة معلّقة",
+    "memberLinkedBadge": "حساب",
+    "openStoreSettingsGeneral": "فتح إعدادات المتجر",
+    "sendingActivationInvite": "جارٍ إرسال الدعوة..."
   }
 }

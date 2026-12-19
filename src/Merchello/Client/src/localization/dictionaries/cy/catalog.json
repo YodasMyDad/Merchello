@@ -718,7 +718,10 @@
     "saleEndUtc": "Dyddiad ac Amser Gorffen y Sêl",
     "saleEndUtcDescription": "Dyddiad/amser dewisol pan fydd y pris yn dychwelyd yn awtomatig i'r Pris Blaenorol.",
     "saleEndAfterStart": "Rhaid i ddyddiad gorffen y sêl fod ar ôl y dyddiad dechrau",
-    "scheduledSalePreviousPriceRequired": "Mae sêls wedi'u trefnu angen pris blaenorol (arferol) sy'n uwch na'r pris sêl"
+    "scheduledSalePreviousPriceRequired": "Mae sêls wedi'u trefnu angen pris blaenorol (arferol) sy'n uwch na'r pris sêl",
+    "localTimeHint": "Yn defnyddio parth amser lleol eich porwr; wedi'i storio yn UTC.",
+    "saleStatusEndedSimple": "Wedi dod i ben",
+    "saleStatusInvalidRange": "Amserlen annilys"
   },
   "merchelloCollections": {
     "addCollection": "Ychwanegu casgliad",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Cynnwys costau cludo cyfradd unffurf ar gyfer y wlad darged (XML strwythuredig neu CSV/TSV wedi'i wahanu gan golon).",
     "descIncludeShippingLabelSocial": "Cynnwys shipping_label o'r opsiwn cludo cymwys â'r flaenoriaeth uchaf.",
     "socialCatalogNote": "Mae porthiannau %0% yn allbynnu disgrifiadau testun plaen a gwerthoedd argaeledd wedi'u gwahanu gan fwlch (\"in stock\" / \"out of stock\") yn awtomatig i gyd-fynd â manyleb catalog y platfform.",
-    "tikTokSkuIdNote": "Mae porthiannau Catalog TikTok yn allbynnu dynodwyr eitemau yn y maes gofynnol sku_id."
+    "tikTokSkuIdNote": "Mae porthiannau Catalog TikTok yn allbynnu dynodwyr eitemau yn y maes gofynnol sku_id.",
+    "allChannels": "Pob sianel",
+    "filterByChannel": "Hidlo yn ôl sianel"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Awtoganfod (Argymhellir)",

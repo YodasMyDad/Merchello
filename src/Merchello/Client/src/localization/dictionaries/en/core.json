@@ -364,7 +364,9 @@
     "other": "Other",
     "unsavedChangesHeadline": "Unsaved changes",
     "clearFilter": "Clear filter",
-    "product": "Product"
+    "product": "Product",
+    "copyFailed": "Unable to copy to clipboard.",
+    "error": "Error"
   },
   "merchelloStatus": {
     "paid": "Paid",

@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% de dto. en envío",
     "summaryValueWithCap": "%0% (máx. %1%)",
     "firstOrderOnlySummaryLabel": "Elegibilidad",
-    "marketsCountSummary": "%0% mercado(s)"
+    "marketsCountSummary": "%0% mercado(s)",
+    "bulkCodeExpired": "Caducado",
+    "bulkExpiresColumn": "Caduca",
+    "expiresAtLocalLabel": "Caduca (opcional, hora local)",
+    "maxDiscountCapSummaryLabel": "Tope máximo de descuento",
+    "modalUnavailable": "El diálogo de confirmación no está disponible ahora mismo. Actualiza e inténtalo de nuevo.",
+    "noMatchingBulkCodes": "Ningún código de cupón masivo coincide con los filtros activos.",
+    "ruleProviderLabel": "Condición de regla",
+    "tierValueTypeLabel": "Tipo de descuento por nivel"
   },
   "merchelloGiftCards": {
     "searchLabel": "Buscar tarjetas regalo",

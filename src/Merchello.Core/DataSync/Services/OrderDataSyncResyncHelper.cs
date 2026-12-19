@@ -425,7 +425,8 @@ internal static class OrderDataSyncResyncHelper
             }
             else
             {
-                if (targetStatus == OrderStatus.Completed && existing.PrimaryShipmentStatus != ShipmentStatus.Delivered)
+                if (targetStatus == OrderStatus.Completed &&
+                    (existing.PrimaryShipmentStatus != ShipmentStatus.Delivered || existing.HasUndeliveredShipments))
                 {
                     return true;
                 }
@@ -435,6 +436,9 @@ internal static class OrderDataSyncResyncHelper
                     : !string.IsNullOrWhiteSpace(existing.PrimaryTrackingNumber)
                         ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { existing.PrimaryTrackingNumber }
                         : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var existingExternalIdSet = existing.ExistingExternalFulfillmentIds != null
+                    ? new HashSet<string>(existing.ExistingExternalFulfillmentIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase)
+                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 if (incomingFulfillments.Count > 1)
                 {
@@ -446,6 +450,13 @@ internal static class OrderDataSyncResyncHelper
 
                     foreach (var entry in incomingFulfillments)
                     {
+                        if (!string.IsNullOrWhiteSpace(entry.ExternalId) &&
+                            existingExternalIdSet.Count > 0 &&
+                            !existingExternalIdSet.Contains(entry.ExternalId.Trim()))
+                        {
+                            return true;
+                        }
+
                         if (!string.IsNullOrWhiteSpace(entry.TrackingNumber) && !existingTrackingSet.Contains(entry.TrackingNumber))
                         {
                             return true;

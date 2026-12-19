@@ -364,7 +364,9 @@
     "other": "Khác",
     "unsavedChangesHeadline": "Thay đổi chưa lưu",
     "clearFilter": "Xóa bộ lọc",
-    "product": "Sản phẩm"
+    "product": "Sản phẩm",
+    "copyFailed": "Không thể sao chép vào khay nhớ tạm.",
+    "error": "Lỗi"
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",

@@ -718,7 +718,10 @@
     "saleEndUtc": "할인 종료 일시",
     "saleEndUtcDescription": "할인가가 이전 가격으로 자동 복귀되는 선택적 날짜/시간.",
     "saleEndAfterStart": "할인 종료 일시는 시작 일시 이후여야 합니다",
-    "scheduledSalePreviousPriceRequired": "예약 할인에는 할인가보다 높은 이전(정상) 가격이 필요합니다"
+    "scheduledSalePreviousPriceRequired": "예약 할인에는 할인가보다 높은 이전(정상) 가격이 필요합니다",
+    "localTimeHint": "브라우저의 현지 시간대를 사용하며 UTC로 저장됩니다.",
+    "saleStatusEndedSimple": "종료됨",
+    "saleStatusInvalidRange": "잘못된 일정"
   },
   "merchelloCollections": {
     "addCollection": "컬렉션 추가",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "대상 국가의 정액 배송비(구조화 XML 또는 콜론 구분 CSV/TSV)를 출력합니다.",
     "descIncludeShippingLabelSocial": "우선순위가 가장 높은 적격 배송 옵션에서 shipping_label을 출력합니다.",
     "socialCatalogNote": "%0% 피드는 플랫폼 카탈로그 사양에 맞춰 일반 텍스트 설명과 공백으로 구분된 재고 상태(\"in stock\" / \"out of stock\")를 자동으로 출력합니다.",
-    "tikTokSkuIdNote": "TikTok 카탈로그 피드는 필수 sku_id 필드에 상품 식별자를 출력합니다."
+    "tikTokSkuIdNote": "TikTok 카탈로그 피드는 필수 sku_id 필드에 상품 식별자를 출력합니다.",
+    "allChannels": "모든 채널",
+    "filterByChannel": "채널별 필터링"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "자동 감지 (권장)",

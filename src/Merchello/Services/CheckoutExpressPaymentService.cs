@@ -1019,12 +1019,14 @@ public class CheckoutExpressPaymentService(
             var expressChargeAmount = invoice.Total;
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
             {
+                var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
                 var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                     giftCardService,
                     paymentService,
                     invoice,
                     session,
                     expressRedeemedGiftCards,
+                    authCustomerId,
                     cancellationToken);
                 if (!gcOutcome.Success)
                 {
@@ -2124,25 +2126,35 @@ public class CheckoutExpressPaymentService(
             decimal? widgetAmountOverride = null;
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
             {
+                var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
                 var verifiedCoverage = await CheckoutGiftCardHelper.EstimateVerifiedCoverageAsync(
                     giftCardService,
                     invoice,
                     session,
+                    authCustomerId,
                     cancellationToken);
                 if (verifiedCoverage > 0m)
                 {
                     var remainingAfterGc = Math.Max(0m, invoice.Total - verifiedCoverage);
                     if (remainingAfterGc <= 0m)
                     {
-                        return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                        var isZeroBalanceWidgetSubscription = guardService.InvoiceHasSubscriptionProducts(invoice);
+                        if (!isZeroBalanceWidgetSubscription || !shouldSavePaymentMethod)
                         {
-                            Success = false,
-                            InvoiceId = invoice.Id,
-                            ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
-                        });
-                    }
+                            return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                            {
+                                Success = false,
+                                InvoiceId = invoice.Id,
+                                ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
+                            });
+                        }
 
-                    widgetAmountOverride = remainingAfterGc;
+                        widgetAmountOverride = 0m;
+                    }
+                    else
+                    {
+                        widgetAmountOverride = remainingAfterGc;
+                    }
                 }
             }
 
@@ -2163,13 +2175,44 @@ public class CheckoutExpressPaymentService(
                 },
                 cancellationToken);
 
-            if (!result.Success || result.SdkConfiguration == null)
+            if (!result.Success)
             {
                 logger.LogWarning(
                     "Widget create-order ({Provider}) failed for invoice {InvoiceId}: {Error}",
                     providerAlias,
                     invoice.Id,
                     result.ErrorMessage);
+
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    ErrorMessage = result.ErrorMessage ?? $"Failed to create {providerAlias} order."
+                });
+            }
+
+            // Handle redirect-based $0 trial vault setup (e.g., PayPal Vault Setup Token redirect)
+            if (result.SdkConfiguration == null && !string.IsNullOrWhiteSpace(result.RedirectUrl))
+            {
+                logger.LogInformation(
+                    "Widget create-order ({Provider}) switched to redirect vault setup for invoice {InvoiceId}",
+                    providerAlias,
+                    invoice.Id);
+
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = true,
+                    OrderId = result.SessionId,
+                    InvoiceId = invoice.Id,
+                    RedirectUrl = result.RedirectUrl
+                });
+            }
+
+            if (result.SdkConfiguration == null)
+            {
+                logger.LogWarning(
+                    "Widget create-order ({Provider}) failed for invoice {InvoiceId}: missing SDK configuration",
+                    providerAlias,
+                    invoice.Id);
 
                 return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
                 {
@@ -2428,12 +2471,14 @@ public class CheckoutExpressPaymentService(
             var widgetChargeAmount = invoice.Total;
             if (giftCardService != null && currentSession != null && currentSession.AppliedGiftCards.Count > 0)
             {
+                var authCustomerId = customerId ?? await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
                 var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                     giftCardService,
                     paymentService,
                     invoice,
                     currentSession,
                     widgetRedeemedGiftCards,
+                    authCustomerId,
                     cancellationToken);
                 if (!gcOutcome.Success)
                 {

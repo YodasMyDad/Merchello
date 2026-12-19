@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "Скидка %0% на доставку",
     "summaryValueWithCap": "%0% (макс. %1%)",
     "firstOrderOnlySummaryLabel": "Условия",
-    "marketsCountSummary": "%0% рын."
+    "marketsCountSummary": "%0% рын.",
+    "bulkCodeExpired": "Истёк",
+    "bulkExpiresColumn": "Истекает",
+    "expiresAtLocalLabel": "Истекает (необязательно, местное время)",
+    "maxDiscountCapSummaryLabel": "Макс. лимит скидки",
+    "modalUnavailable": "Окно подтверждения сейчас недоступно. Обновите страницу и повторите попытку.",
+    "noMatchingBulkCodes": "Нет массовых купонов, соответствующих активным фильтрам.",
+    "ruleProviderLabel": "Условие правила",
+    "tierValueTypeLabel": "Тип ступенчатой скидки"
   },
   "merchelloGiftCards": {
     "searchLabel": "Поиск подарочных карт",

@@ -364,7 +364,9 @@
     "other": "Overig",
     "unsavedChangesHeadline": "Niet-opgeslagen wijzigingen",
     "clearFilter": "Filter wissen",
-    "product": "Product"
+    "product": "Product",
+    "copyFailed": "Kan niet kopiëren naar het klembord.",
+    "error": "Fout"
   },
   "merchelloStatus": {
     "paid": "Betaald",

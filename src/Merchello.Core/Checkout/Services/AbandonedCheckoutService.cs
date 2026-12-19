@@ -1244,8 +1244,11 @@ public class AbandonedCheckoutService(
 
                             if (auditTrailEntryFactory != null)
                             {
+                                var auditStoreId = matches.FirstOrDefault(r => r.StoreId.HasValue)?.StoreId
+                                    ?? storeContext?.GetStampStoreId();
                                 db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
                                 {
+                                    StoreId = auditStoreId,
                                     EntityType = "Customer",
                                     EntityId = customer.Id,
                                     EntityReference = customer.Email,

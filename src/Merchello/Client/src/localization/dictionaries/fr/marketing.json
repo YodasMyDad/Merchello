@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% sur la livraison",
     "summaryValueWithCap": "%0% (max. %1%)",
     "firstOrderOnlySummaryLabel": "Éligibilité",
-    "marketsCountSummary": "%0% marché(s)"
+    "marketsCountSummary": "%0% marché(s)",
+    "bulkCodeExpired": "Expiré",
+    "bulkExpiresColumn": "Expire le",
+    "expiresAtLocalLabel": "Expire le (facultatif, heure locale)",
+    "maxDiscountCapSummaryLabel": "Plafond de remise max.",
+    "modalUnavailable": "La fenêtre de confirmation est indisponible pour le moment. Actualisez et réessayez.",
+    "noMatchingBulkCodes": "Aucun code promo groupé ne correspond aux filtres actifs.",
+    "ruleProviderLabel": "Condition de règle",
+    "tierValueTypeLabel": "Type de remise par palier"
   },
   "merchelloGiftCards": {
     "searchLabel": "Rechercher des cartes cadeaux",

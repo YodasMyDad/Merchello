@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using Merchello.Authorization;
 using Merchello.Authorization.Services.Interfaces;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Mcp.Dtos;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
@@ -34,6 +35,11 @@ public class McpProposalsApiController(
         [FromQuery] int pageSize = 25,
         CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -58,6 +64,11 @@ public class McpProposalsApiController(
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetProposal(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         var user = currentUserPermissionService.GetCurrentUser();
         if (user == null)
         {
@@ -81,6 +92,11 @@ public class McpProposalsApiController(
         [FromBody] ExecuteMcpProposalDto? request,
         CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         if (IsMcpBearerTokenAttempt())
         {
             return Unauthorized(new { error = "mcp_token_forbidden", message = "MCP bearer tokens cannot execute proposals. Use Umbraco Backoffice." });
@@ -116,6 +132,11 @@ public class McpProposalsApiController(
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CancelProposal(Guid id, CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         if (IsMcpBearerTokenAttempt())
         {
             return Unauthorized(new { error = "mcp_token_forbidden", message = "MCP bearer tokens cannot cancel proposals via Backoffice API." });
@@ -152,6 +173,11 @@ public class McpProposalsApiController(
         [FromBody] CompleteProviderHandoffDto? request,
         CancellationToken ct = default)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(User))
+        {
+            return ForbidApiKeyAccess();
+        }
+
         if (IsMcpBearerTokenAttempt())
         {
             return Unauthorized(new { error = "mcp_token_forbidden", message = "MCP bearer tokens cannot complete provider secret handoffs." });
@@ -198,4 +224,9 @@ public class McpProposalsApiController(
         return token.StartsWith(McpCryptoHelper.AccessTokenPrefix, StringComparison.Ordinal) ||
                token.StartsWith(McpCryptoHelper.ApiKeyPrefix, StringComparison.Ordinal);
     }
+
+    private IActionResult ForbidApiKeyAccess() =>
+        StatusCode(
+            StatusCodes.Status403Forbidden,
+            new { error = "M2M Admin API keys cannot inspect or execute MCP proposals. Use an Umbraco Backoffice user session." });
 }

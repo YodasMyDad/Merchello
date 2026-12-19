@@ -944,7 +944,8 @@
     "attributionClickId": "Klikk-ID",
     "attributionCopyClickId": "Kopier klikk-ID",
     "attributionReferringSite": "Henvisende nettsted",
-    "attributionLandingPage": "Landingsside"
+    "attributionLandingPage": "Landingsside",
+    "deleteConfirmUnavailable": "Bekreftelsesdialog er ikke tilgjengelig. Oppdater og prøv igjen."
   },
   "merchelloDraftOrders": {
     "headline": "Ordreutkast og tilbud",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Kunne ikke lagre salgsplaner.",
     "unableToSkip": "Kunne ikke hoppe over neste levering.",
     "unableToUpdateAddress": "Kunne ikke oppdatere leveringsadresse.",
-    "zeroUpfrontTrialToggle": "Gratis prøveperiode til $0 på forskudd (lagre betalingsmåte i dag, belast løpende pris etter prøveperioden)"
+    "zeroUpfrontTrialToggle": "Gratis prøveperiode til $0 på forskudd (lagre betalingsmåte i dag, belast løpende pris etter prøveperioden)",
+    "defaultPlanName": "Levering hver måned (Spar 10 %)",
+    "fixedAmountOffSummary": "%0% rabatt",
+    "fixedPriceSummary": "Fastpris %0%",
+    "groupDescPlaceholder": "Spar på automatiske leveringer. Hopp over eller si opp når som helst.",
+    "groupDetailsHeading": "Gruppedetaljer",
+    "groupNamePlaceholder": "Abonner og spar",
+    "loadSellingPlansError": "Kunne ikke laste salgsplangrupper.",
+    "manageSellingPlans": "Administrer salgsplaner",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Modalbehandler er ikke tilgjengelig. Oppdater og prøv igjen.",
+    "noSellingPlanGroupsHeadline": "Ingen salgsplangrupper ennå",
+    "percentOffSummary": "%0%% rabatt",
+    "planDescPlaceholder": "Valgfritt notat synlig for kunder",
+    "planIntervalCountRangeError": "Intervallantall for plan #%0% må være mellom 1 og 365.",
+    "planNameRequired": "Plan #%0% krever et navn.",
+    "planPercentageRangeError": "Prosentrabatt for plan #%0% må være mellom 0 og 100.",
+    "planTrialDaysRangeError": "Prøvedager for plan #%0% må være mellom 0 og 365.",
+    "sellingPlanGroupsDescFormatted": "Definer gjenbrukbare Abonner og spar-frekvenser, løpende rabatter og gratis prøveperioder til %0%, og koble grupper til et hvilket som helst produkt.",
+    "trialDaysSummary": "%0%-dagers prøve",
+    "zeroUpfrontTrialSummary": "%0% i dag (%1%-dagers prøve)",
+    "zeroUpfrontTrialToggleFormatted": "Gratis prøveperiode til %0% i dag (lagre betalingsmetode i dag, belast løpende pris etter prøveperioden)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Merket %0% faktura som betalt med advarsler",

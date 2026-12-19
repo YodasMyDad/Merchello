@@ -364,7 +364,9 @@
     "other": "その他",
     "unsavedChangesHeadline": "未保存の変更",
     "clearFilter": "フィルターをクリア",
-    "product": "商品"
+    "product": "商品",
+    "copyFailed": "クリップボードにコピーできませんでした。",
+    "error": "エラー"
   },
   "merchelloStatus": {
     "paid": "支払い済み",

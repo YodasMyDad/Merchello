@@ -157,7 +157,7 @@ public class SocialProductFeedGenerator(
                         : string.Empty;
                 }
 
-                await WriteDelimitedRowAsync(streamWriter, rowValues, delimiter);
+                await WriteDelimitedRowAsync(streamWriter, rowValues, delimiter, columns);
 
                 generatedItems.Add(new ProductFeedGeneratedItem
                 {
@@ -200,7 +200,7 @@ public class SocialProductFeedGenerator(
         var channelName = ProductFeedChannelCatalog.GetChannel(run.Channel)?.DisplayName ?? run.Channel;
         var generatedItems = new List<ProductFeedGeneratedItem>();
         var batchSize = Math.Max(1, BatchSize);
-        var idFieldName = GetIdentifierFieldName(run.Channel);
+        var idFieldName = GetIdentifierFieldName(run.Channel, Constants.ProductFeedFormats.Xml);
         var inventoryFieldName = GetInventoryFieldName(run.Channel);
 
         var xmlSettings = new XmlWriterSettings
@@ -322,10 +322,14 @@ public class SocialProductFeedGenerator(
                 if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
                 {
                     await WriteGoogleElementAsync(writer, "sale_price", item.SalePriceFormatted);
-                    if (!string.IsNullOrWhiteSpace(item.SalePriceEffectiveDate))
-                    {
-                        await WriteGoogleElementAsync(writer, "sale_price_effective_date", item.SalePriceEffectiveDate);
-                    }
+                    await WriteOptionalGoogleElementAsync(
+                        writer,
+                        "sale_price_effective_date",
+                        ConsumeOverride("sale_price_effective_date", item.SalePriceEffectiveDate));
+                }
+                else
+                {
+                    singleOverrides.Remove("sale_price_effective_date");
                 }
 
                 await WriteOptionalGoogleElementAsync(writer, "brand", ConsumeOverride("brand", item.Brand));
@@ -683,8 +687,9 @@ public class SocialProductFeedGenerator(
         return columns;
     }
 
-    internal static string GetIdentifierFieldName(string channel) =>
-        string.Equals(channel, Constants.ProductFeedChannels.TikTok, StringComparison.OrdinalIgnoreCase)
+    internal static string GetIdentifierFieldName(string channel, string? format = null) =>
+        string.Equals(channel, Constants.ProductFeedChannels.TikTok, StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(format, Constants.ProductFeedFormats.Xml, StringComparison.OrdinalIgnoreCase)
             ? "sku_id"
             : "id";
 
@@ -702,7 +707,8 @@ public class SocialProductFeedGenerator(
             "preorder" or "pre_order" => "preorder",
             "backorder" or "back order" => channel switch
             {
-                Constants.ProductFeedChannels.Pinterest => "back order",
+                // Pinterest Catalog strictly allows "in stock", "out of stock", or "preorder" (rejects "back order").
+                Constants.ProductFeedChannels.Pinterest => "preorder",
                 Constants.ProductFeedChannels.Meta => "available for order",
                 _ => "out of stock"
             },
@@ -805,7 +811,8 @@ public class SocialProductFeedGenerator(
     private static async Task WriteDelimitedRowAsync(
         StreamWriter writer,
         IReadOnlyList<string> values,
-        char delimiter)
+        char delimiter,
+        IReadOnlyList<string>? columnNames = null)
     {
         var sb = new StringBuilder();
         for (var i = 0; i < values.Count; i++)
@@ -816,7 +823,9 @@ public class SocialProductFeedGenerator(
             }
 
             var cell = values[i] ?? string.Empty;
-            if (ShouldNeutralizeFormula(cell))
+            var isIdentifierCol = columnNames != null && i < columnNames.Count &&
+                columnNames[i] is "id" or "sku_id" or "item_group_id";
+            if (ShouldNeutralizeFormula(cell, isIdentifierCol))
             {
                 cell = "'" + cell;
             }
@@ -846,22 +855,38 @@ public class SocialProductFeedGenerator(
         await writer.WriteAsync(sb.ToString());
     }
 
-    private static bool ShouldNeutralizeFormula(string value)
+    private static bool ShouldNeutralizeFormula(string value, bool isIdentifierColumn = false)
     {
         if (string.IsNullOrEmpty(value))
         {
             return false;
         }
 
+        // Preserve pure identifier columns (id / sku_id / item_group_id) for +/- prefixed SKUs unless clearly a spreadsheet formula.
         var first = value[0];
-        if (first is '=' or '@' or '\t' or '\r')
+        if (first is '=' or '@' or '\t' or '\r' or '\n')
         {
             return true;
         }
 
-        if (first is '+' or '-')
+        var trimmedStart = value.TrimStart();
+        if (trimmedStart.Length > 0)
         {
-            return !decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            var trimmedFirst = trimmedStart[0];
+            if (trimmedFirst is '=' or '@')
+            {
+                return true;
+            }
+
+            if (trimmedFirst is '+' or '-')
+            {
+                if (isIdentifierColumn)
+                {
+                    return false;
+                }
+
+                return !decimal.TryParse(trimmedStart, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            }
         }
 
         return false;

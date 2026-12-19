@@ -636,6 +636,14 @@
     "sendActivationInvite": "Skicka aktiveringsinbjudan",
     "sendActivationInvites": "Skicka aktiveringsinbjudningar",
     "sendingActivationInvites": "Skickar inbjudningar...",
-    "sendNextWave": "Skicka nästa omgång"
+    "sendNextWave": "Skicka nästa omgång",
+    "activationConfirmAllWave": "Skicka kontoaktiveringsmejl till upp till 500 behöriga okopplade kunder i den här butiken?",
+    "activationConfirmBulkHeadline": "Bekräfta massaktiveringsvåg",
+    "activationConfirmSegmentWave": "Skicka kontoaktiveringsmejl till upp till 500 behöriga kunder i \"%0%\"?",
+    "confirmModalUnavailable": "Bekräftelsedialogen är inte tillgänglig just nu. Ladda om sidan och försök igen.",
+    "invitePendingBadge": "Inbjudan väntar",
+    "memberLinkedBadge": "Konto",
+    "openStoreSettingsGeneral": "Öppna butiksinställningar",
+    "sendingActivationInvite": "Skickar inbjudan..."
   }
 }

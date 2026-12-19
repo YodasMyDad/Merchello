@@ -2340,12 +2340,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     label=${batchSizeLabel}
                     type="number"
                     min="1"
-                    max="5000"
+                    max="1000"
                     ?disabled=${!canWriteSettings}
                     .value=${String(bis.notificationBatchSize)}
                     @input=${(e: Event) => {
                       const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 1) {
+                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) {
                         this._updateBackInStockConfig({ notificationBatchSize: parsed });
                       }
                     }}
@@ -2365,12 +2365,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     label=${maxPerRunLabel}
                     type="number"
                     min="1"
-                    max="10000"
+                    max="5000"
                     ?disabled=${!canWriteSettings}
                     .value=${String(bis.maxNotificationsPerRun)}
                     @input=${(e: Event) => {
                       const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 1) {
+                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5000) {
                         this._updateBackInStockConfig({ maxNotificationsPerRun: parsed });
                       }
                     }}
@@ -4990,6 +4990,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       },
     ];
 
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
       if (!this._configuration) return;
       this._configuration = {
@@ -5170,6 +5171,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             <uui-select
               label=${discountSelectionModeLabel}
               .options=${discountSelectionModeOptions}
+              ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 updateStorePatch({
                   discountSelectionMode: (e.target as HTMLSelectElement).value as "Priority" | "BestDiscountWins",

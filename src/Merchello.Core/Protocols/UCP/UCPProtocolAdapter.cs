@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
@@ -42,6 +43,7 @@ using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -90,6 +92,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
     private readonly IStoreContext? _storeContext;
     private readonly IMerchelloMultiStoreService? _multiStoreService;
     private readonly IRateLimiter? _rateLimiter;
+    private readonly ISellingPlanService? _sellingPlanService;
 
     private const int MaxDiscountCodesPerRequest = 10;
     private const int MaxUcpDiscountAttemptsPerMinute = 20;
@@ -123,7 +126,8 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         IMerchelloStoreSettingsService? storeSettingsService = null,
         IStoreContext? storeContext = null,
         IMerchelloMultiStoreService? multiStoreService = null,
-        IRateLimiter? rateLimiter = null)
+        IRateLimiter? rateLimiter = null,
+        ISellingPlanService? sellingPlanService = null)
     {
         _checkoutService = checkoutService;
         _checkoutSessionService = checkoutSessionService;
@@ -148,6 +152,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
         _storeContext = storeContext;
         _multiStoreService = multiStoreService;
         _rateLimiter = rateLimiter;
+        _sellingPlanService = sellingPlanService;
     }
 
     public CommerceProtocolAdapterMetadata Metadata
@@ -341,6 +346,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = _checkoutService.CreateBasket(
                 currency,
                 _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
+            StampUcpCheckoutChannel(basket);
 
             // Persist initial durable ProtocolSession immediately so CheckoutSessionService binds cleanly
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
@@ -1378,6 +1384,7 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
             var basket = _checkoutService.CreateBasket(
                 currency,
                 _currencyService?.GetCurrency(currency).Symbol ?? runtimeSettings?.Merchello.CurrencySymbol);
+            StampUcpCheckoutChannel(basket);
 
             var businessCaps = BuildCapabilitiesMap(effectiveUcp);
             var negotiatedCaps = UcpCapabilityNegotiator.BuildOperationResponseCapabilities(
@@ -2557,6 +2564,28 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
                 continue;
             }
 
+            if (_sellingPlanService != null)
+            {
+                var spResolution = await _sellingPlanService.ResolveSellingPlanForProductAsync(
+                    product.ProductRootId,
+                    sellingPlanId: null,
+                    preloadedProductRoot: product.ProductRoot,
+                    ct);
+                if (!spResolution.IsValid)
+                {
+                    transientMessages.Add(new CheckoutMessageState
+                    {
+                        Type = ProtocolMessageTypes.Error,
+                        Code = ProtocolMessageCodes.Invalid,
+                        Path = $"$.line_items[{i}]",
+                        Content = spResolution.ErrorMessage ?? $"Product '{product.Name ?? product.Sku ?? rawProductId}' requires a subscription selling plan.",
+                        Severity = ProtocolMessageSeverities.Recoverable
+                    });
+                    continue;
+                }
+            }
+
+            StampUcpCheckoutChannel(basket);
             var lineItem = _checkoutService.CreateLineItem(product, quantity);
             lineItem.ExtendedData[UcpProtocolMetadataKey] = ProtocolAliases.Ucp;
             lineItem.ExtendedData[UcpAgentIdMetadataKey] = agentId;
@@ -4133,6 +4162,13 @@ public class UCPProtocolAdapter : ICommerceProtocolAdapter
 
     private static string? FirstNonEmpty(params string?[] values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static void StampUcpCheckoutChannel(Basket basket)
+    {
+        var protectedData = basket.GetProtectedExtendedData();
+        protectedData[Constants.ExtendedDataKeys.CheckoutChannel] = ProtocolAliases.Ucp;
+        basket.SetProtectedExtendedData(protectedData);
+    }
 
     #endregion
 }

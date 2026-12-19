@@ -9,6 +9,7 @@ public class CompleteAccountActivationResponseDto
     public string Status { get; set; } = string.Empty;
     public string? MaskedEmail { get; set; }
     public string? ErrorMessage { get; set; }
+    public string? ErrorMessageKey { get; set; }
     public List<string> ValidationErrors { get; set; } = [];
     public string? AccountUrl { get; set; }
 }

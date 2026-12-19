@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Når kunder ber om lagervarsler på utsolgte produkter, vises forespørslene deres her.",
     "availableStock": "Tilgjengelig beholdning",
     "waitlistRequestedAt": "Forespurt",
-    "waitlistNotifiedAt": "Varslet"
+    "waitlistNotifiedAt": "Varslet",
+    "deleteConfirmUnavailable": "Slettingsbekreftelse er ikke tilgjengelig akkurat nå. Oppdater og prøv igjen.",
+    "openStoreSettings": "Butikkinnstillinger",
+    "waitlistAttempts": "%0% forsøk",
+    "waitlistDisabledHeadline": "Venteliste for tilbake på lager er deaktivert for denne butikken",
+    "waitlistDisabledMessage": "Aktiver den i Butikkinnstillinger slik at kunder kan registrere seg på utsolgte produkter og motta varsler.",
+    "waitlistFilteredEmptyHeadline": "Ingen samsvarende ventelistepåmeldinger",
+    "waitlistFilteredEmptyMessage": "Prøv å tømme eller justere status-, produkt- eller søkefiltrene dine.",
+    "waitlistNoEmailTemplateHeadline": "E-postmal for tilbake på lager er ikke aktivert",
+    "waitlistNoEmailTemplateMessage": "Ventende abonnenter forblir aktive til det finnes en aktivert e-postmal for emnet Tilbake på lager (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

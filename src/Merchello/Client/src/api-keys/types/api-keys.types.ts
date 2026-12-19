@@ -63,9 +63,11 @@ export interface CommerceApiKeyPermissionOptionDto {
 export interface ApiKeyModalData {
   apiKey?: CommerceApiKeyDto;
   permissions: CommerceApiKeyPermissionOptionDto[];
+  readonly?: boolean;
 }
 
 export interface ApiKeyModalValue {
   saved: boolean;
+  updatedName?: string;
   createdResult?: CreateCommerceApiKeyResultDto;
 }

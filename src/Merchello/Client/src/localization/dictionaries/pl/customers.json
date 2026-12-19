@@ -636,6 +636,14 @@
     "sendActivationInvite": "Wyślij zaproszenie aktywacyjne",
     "sendActivationInvites": "Wyślij zaproszenia aktywacyjne",
     "sendingActivationInvites": "Wysyłanie zaproszeń...",
-    "sendNextWave": "Wyślij kolejną turę"
+    "sendNextWave": "Wyślij kolejną turę",
+    "activationConfirmAllWave": "Wysłać e-maile aktywacyjne do maksymalnie 500 kwalifikujących się niepowiązanych klientów w tym sklepie?",
+    "activationConfirmBulkHeadline": "Potwierdź zbiorczą falę aktywacji",
+    "activationConfirmSegmentWave": "Wysłać e-maile aktywacyjne do maksymalnie 500 kwalifikujących się klientów w „%0%”?",
+    "confirmModalUnavailable": "Okno potwierdzenia jest obecnie niedostępne. Odśwież stronę i spróbuj ponownie.",
+    "invitePendingBadge": "Oczekujące zaproszenie",
+    "memberLinkedBadge": "Konto",
+    "openStoreSettingsGeneral": "Otwórz ustawienia sklepu",
+    "sendingActivationInvite": "Wysyłanie zaproszenia..."
   }
 }

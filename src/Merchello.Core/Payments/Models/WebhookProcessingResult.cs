@@ -113,6 +113,11 @@ public class WebhookProcessingResult
     public SubscriptionWebhookData? SubscriptionData { get; init; }
 
     /// <summary>
+    /// Vaulted payment method details extracted from setup-mode / vault webhooks (e.g. Stripe Checkout mode=setup or setup_intent.succeeded).
+    /// </summary>
+    public VaultConfirmResult? VaultedMethodDetails { get; init; }
+
+    /// <summary>
     /// Creates a successful result.
     /// </summary>
     public static WebhookProcessingResult Successful(

@@ -944,7 +944,8 @@
     "attributionClickId": "ID клика",
     "attributionCopyClickId": "Копировать ID клика",
     "attributionReferringSite": "Сайт-источник",
-    "attributionLandingPage": "Целевая страница"
+    "attributionLandingPage": "Целевая страница",
+    "deleteConfirmUnavailable": "Окно подтверждения недоступно. Обновите страницу и повторите попытку."
   },
   "merchelloDraftOrders": {
     "headline": "Черновики заказов и коммерческие предложения",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Не удалось сохранить планы продаж.",
     "unableToSkip": "Не удалось пропустить следующую доставку.",
     "unableToUpdateAddress": "Не удалось обновить адрес доставки.",
-    "zeroUpfrontTrialToggle": "Бесплатный пробный период за $0 (сохранить способ оплаты сегодня, списать регулярную цену после завершения пробного периода)"
+    "zeroUpfrontTrialToggle": "Бесплатный пробный период за $0 (сохранить способ оплаты сегодня, списать регулярную цену после завершения пробного периода)",
+    "defaultPlanName": "Доставка каждый месяц (Скидка 10%)",
+    "fixedAmountOffSummary": "Скидка %0%",
+    "fixedPriceSummary": "Фикс. %0%",
+    "groupDescPlaceholder": "Экономьте на автоматических доставках. Пропускайте или отменяйте в любое время.",
+    "groupDetailsHeading": "Сведения о группе",
+    "groupNamePlaceholder": "Подписка с выгодой",
+    "loadSellingPlansError": "Не удалось загрузить группы планов продаж.",
+    "manageSellingPlans": "Управление планами продаж",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Менеджер окон недоступен. Обновите страницу и повторите попытку.",
+    "noSellingPlanGroupsHeadline": "Групп планов продаж пока нет",
+    "percentOffSummary": "Скидка %0%%",
+    "planDescPlaceholder": "Необязательное примечание для покупателей",
+    "planIntervalCountRangeError": "Число интервалов плана #%0% должно быть от 1 до 365.",
+    "planNameRequired": "Для плана #%0% требуется название.",
+    "planPercentageRangeError": "Процент скидки плана #%0% должен быть от 0 до 100.",
+    "planTrialDaysRangeError": "Число пробных дней плана #%0% должно быть от 0 до 365.",
+    "sellingPlanGroupsDescFormatted": "Настройте переиспользуемую периодичность подписок, регулярные скидки и бесплатные пробные периоды за %0%, затем привяжите группы к любым товарам.",
+    "trialDaysSummary": "Пробный период %0% дн.",
+    "zeroUpfrontTrialSummary": "%0% сегодня (пробный период %1% дн.)",
+    "zeroUpfrontTrialToggleFormatted": "Бесплатный пробный период за %0% сегодня (сохранить способ оплаты сегодня, списать регулярную цену после окончания)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Счёт (%0%) отмечен как оплаченный с предупреждениями",

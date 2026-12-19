@@ -56,11 +56,11 @@
 
     string BadgeClass(string css) => css switch
     {
-        "positive" or "delivered" or "picked-up" => "bg-emerald-100 text-emerald-800 border-emerald-200",
-        "ready-for-pickup" or "shipped" => "bg-blue-100 text-blue-800 border-blue-200",
-        "cancelled" => "bg-red-100 text-red-800 border-red-200",
-        "warning" or "partial" or "awaiting" or "preparing" => "bg-amber-100 text-amber-900 border-amber-200",
-        _ => "bg-gray-100 text-gray-800 border-gray-200"
+        "positive" or "delivered" or "picked-up" => "order-status-pill--positive",
+        "ready-for-pickup" or "shipped" => "order-status-pill--info",
+        "cancelled" => "order-status-pill--danger",
+        "warning" or "partial" or "awaiting" or "preparing" => "order-status-pill--warning",
+        _ => "order-status-pill--neutral"
     };
 
     string LocalizeStatus(string? label, string? css)
@@ -202,6 +202,40 @@
             border-color: var(--checkout-border);
             color: var(--checkout-text-muted);
         }
+        .order-status-pill--positive {
+            background-color: color-mix(in srgb, #10b981 16%, var(--checkout-surface));
+            border-color: color-mix(in srgb, #10b981 42%, var(--checkout-border));
+            color: var(--checkout-text);
+        }
+        .order-status-pill--info {
+            background-color: color-mix(in srgb, var(--color-accent) 15%, var(--checkout-surface));
+            border-color: color-mix(in srgb, var(--color-accent) 42%, var(--checkout-border));
+            color: var(--checkout-text);
+        }
+        .order-status-pill--warning {
+            background-color: color-mix(in srgb, #d97706 16%, var(--checkout-surface));
+            border-color: color-mix(in srgb, #d97706 45%, var(--checkout-border));
+            color: var(--checkout-text);
+        }
+        .order-status-pill--danger {
+            background-color: color-mix(in srgb, var(--color-error) 15%, var(--checkout-surface));
+            border-color: color-mix(in srgb, var(--color-error) 45%, var(--checkout-border));
+            color: var(--checkout-text);
+        }
+        .order-status-pill--neutral {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text);
+        }
+        .order-progress-step--done {
+            background-color: var(--color-primary);
+            color: var(--color-primary-contrast);
+        }
+        .order-progress-step--pending {
+            background-color: var(--checkout-surface-subtle);
+            color: var(--checkout-text-muted);
+            border: 1px solid var(--checkout-border);
+        }
     </style>
 </head>
 <body class="font-body antialiased min-h-screen flex flex-col">
@@ -336,7 +370,7 @@
                                 var isDone = i <= activeStep;
                                 var isCurrent = i == activeStep;
                                 <li class="flex items-center gap-2.5" aria-current="@(isCurrent ? "step" : null)">
-                                    <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold @(isDone ? "bg-emerald-600 text-white" : "bg-gray-100 text-gray-500 border border-gray-300")">
+                                    <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold @(isDone ? "order-progress-step--done" : "order-progress-step--pending")">
                                         @if (isDone)
                                         {
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -739,8 +773,10 @@
             }
         </div>
     </footer>
+    <span id="order-status-copy-announcer" class="sr-only" aria-live="polite"></span>
     <script>
         (function () {
+            var announcer = document.getElementById("order-status-copy-announcer");
             document.addEventListener("click", function (event) {
                 var btn = event.target && event.target.closest ? event.target.closest("[data-copy-tracking]") : null;
                 if (!btn || !navigator.clipboard) return;
@@ -750,6 +786,10 @@
                 var copiedLabel = btn.getAttribute("data-copied-label") || "Copied";
                 navigator.clipboard.writeText(value).then(function () {
                     btn.textContent = copiedLabel;
+                    if (announcer) {
+                        announcer.textContent = "";
+                        window.setTimeout(function () { announcer.textContent = copiedLabel; }, 20);
+                    }
                     window.setTimeout(function () { btn.textContent = originalText; }, 1800);
                 }).catch(function () {});
             });

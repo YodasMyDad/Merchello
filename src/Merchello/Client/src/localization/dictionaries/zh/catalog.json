@@ -718,7 +718,10 @@
     "saleEndUtc": "促销结束日期与时间",
     "saleEndUtcDescription": "价格自动恢复为原价的可选日期/时间。",
     "saleEndAfterStart": "促销结束时间必须晚于开始时间",
-    "scheduledSalePreviousPriceRequired": "定时促销需要设置高于促销价的原价（以前价格）"
+    "scheduledSalePreviousPriceRequired": "定时促销需要设置高于促销价的原价（以前价格）",
+    "localTimeHint": "使用浏览器本地时区；以 UTC 格式存储。",
+    "saleStatusEndedSimple": "已结束",
+    "saleStatusInvalidRange": "排期无效"
   },
   "merchelloCollections": {
     "addCollection": "添加集合",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "为目标国家/地区输出固定运费（结构化 XML 或冒号分隔的 CSV/TSV）。",
     "descIncludeShippingLabelSocial": "从优先级最高的可用配送选项输出 shipping_label。",
     "socialCatalogNote": "%0% 信息流会自动输出纯文本描述以及以空格分隔的库存状态值（\"in stock\" / \"out of stock\"），符合平台目录规范。",
-    "tikTokSkuIdNote": "TikTok 商品目录信息流会在必填字段 sku_id 中输出商品标识符。"
+    "tikTokSkuIdNote": "TikTok 商品目录信息流会在必填字段 sku_id 中输出商品标识符。",
+    "allChannels": "所有渠道",
+    "filterByChannel": "按渠道筛选"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "自动检测（推荐）",

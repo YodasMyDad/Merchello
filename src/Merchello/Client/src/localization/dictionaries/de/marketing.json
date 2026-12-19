@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% auf Versand",
     "summaryValueWithCap": "%0% (max. %1%)",
     "firstOrderOnlySummaryLabel": "Berechtigung",
-    "marketsCountSummary": "%0% Markt/Märkte"
+    "marketsCountSummary": "%0% Markt/Märkte",
+    "bulkCodeExpired": "Abgelaufen",
+    "bulkExpiresColumn": "Läuft ab",
+    "expiresAtLocalLabel": "Läuft ab (optional, Ortszeit)",
+    "maxDiscountCapSummaryLabel": "Max. Rabattobergrenze",
+    "modalUnavailable": "Der Bestätigungsdialog ist derzeit nicht verfügbar. Bitte aktualisieren und erneut versuchen.",
+    "noMatchingBulkCodes": "Keine Massengutscheincodes entsprechen den aktiven Filtern.",
+    "ruleProviderLabel": "Regelbedingung",
+    "tierValueTypeLabel": "Staffelrabatttyp"
   },
   "merchelloGiftCards": {
     "searchLabel": "Geschenkkarten suchen",

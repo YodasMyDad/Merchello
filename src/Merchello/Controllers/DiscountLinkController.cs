@@ -32,8 +32,20 @@ public class DiscountLinkController(
         string code,
         [FromQuery] string? redirect = null,
         [FromQuery] string? returnUrl = null,
+        [FromRoute] string? storePrefix = null,
+        [FromRoute] string? storePrefix1 = null,
+        [FromRoute] string? storePrefix2 = null,
         CancellationToken ct = default)
     {
+        // Prevent arbitrary 1- or 2-segment URLs (e.g. /blog/discount/black-friday) from hijacking Umbraco CMS pages.
+        var routePrefix = ResolveRoutePrefix(storePrefix, storePrefix1, storePrefix2);
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        if (!string.IsNullOrEmpty(routePrefix) &&
+            !string.Equals(routePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return NotFound();
+        }
+
         Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
         Response.Headers["Pragma"] = "no-cache";
         Response.Headers["Expires"] = "0";
@@ -139,5 +151,16 @@ public class DiscountLinkController(
         }
 
         return Uri.TryCreate(path, UriKind.Relative, out _);
+    }
+
+    private static string ResolveRoutePrefix(string? storePrefix, string? storePrefix1, string? storePrefix2)
+    {
+        var raw = !string.IsNullOrEmpty(storePrefix1) && !string.IsNullOrEmpty(storePrefix2)
+            ? $"/{storePrefix1}/{storePrefix2}"
+            : !string.IsNullOrEmpty(storePrefix)
+                ? $"/{storePrefix}"
+                : string.Empty;
+
+        return StoreRoutingHelper.NormalizePathPrefix(raw);
     }
 }

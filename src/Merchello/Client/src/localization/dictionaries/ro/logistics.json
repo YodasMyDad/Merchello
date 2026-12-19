@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Când cumpărătorii solicită alerte de reaprovizionare pentru produse epuizate, cererile lor vor apărea aici.",
     "availableStock": "Stoc disponibil",
     "waitlistRequestedAt": "Solicitat",
-    "waitlistNotifiedAt": "Notificat"
+    "waitlistNotifiedAt": "Notificat",
+    "deleteConfirmUnavailable": "Confirmarea ștergerii nu este disponibilă momentan. Reîmprospătați și încercați din nou.",
+    "openStoreSettings": "Setări magazin",
+    "waitlistAttempts": "%0% încercări",
+    "waitlistDisabledHeadline": "Lista de așteptare pentru revenire în stoc este dezactivată pentru acest magazin",
+    "waitlistDisabledMessage": "Activeaz-o din Setările magazinului pentru ca clienții să se poată înscrie la produsele epuizate și să primească alerte.",
+    "waitlistFilteredEmptyHeadline": "Nu există înscrieri corespunzătoare în lista de așteptare",
+    "waitlistFilteredEmptyMessage": "Încearcă să ștergi sau să ajustezi filtrele de stare, produs sau căutare.",
+    "waitlistNoEmailTemplateHeadline": "Șablonul de e-mail pentru revenire în stoc nu este activat",
+    "waitlistNoEmailTemplateMessage": "Abonații în așteptare vor rămâne activi până când există un șablon de e-mail activat pentru subiectul Înapoi în stoc (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Furnizor",

@@ -61,6 +61,12 @@ public static class MerchelloAuthorizationPolicies
     /// </summary>
     public const string OrdersExport = nameof(OrdersExport);
 
+    /// <summary>
+    /// Requires BOTH <c>Merchello.Settings.Read</c> AND <c>Merchello.Customers.Export</c>
+    /// because compliance audit trail exports can include customer emails and actor IP addresses.
+    /// </summary>
+    public const string AuditExport = nameof(AuditExport);
+
     public const string CatalogReadOrOrdersRead = nameof(CatalogReadOrOrdersRead);
     public const string OrdersReadOrReportsRead = nameof(OrdersReadOrReportsRead);
     public const string OrdersReadOrCustomersRead = nameof(OrdersReadOrCustomersRead);
@@ -130,11 +136,17 @@ public static class MerchelloAuthorizationPolicies
         AddPermissionPolicy(options, ReviewsRead, MerchelloPermissions.Reviews.Read);
         AddPermissionPolicy(options, ReviewsWrite, MerchelloPermissions.Reviews.Write);
 
-        // Composite AND policy
+        // Composite AND policies
         AddCompositePolicy(
             options,
             OrdersExport,
             [MerchelloPermissions.Orders.Read, MerchelloPermissions.Customers.Export],
+            requireAll: true);
+
+        AddCompositePolicy(
+            options,
+            AuditExport,
+            [MerchelloPermissions.Settings.Read, MerchelloPermissions.Customers.Export],
             requireAll: true);
 
         // Composite OR policies for shared cross-domain pickers & lookups

@@ -66,6 +66,7 @@ public class StorefrontBackInStockApiController(
             });
         }
 
+        var submittedEmail = dto.Email?.Trim() ?? string.Empty;
         Guid? customerId = null;
         if (memberManager != null && customerService != null)
         {
@@ -73,7 +74,8 @@ public class StorefrontBackInStockApiController(
             if (member != null)
             {
                 var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
-                if (customer is { IsAnonymized: false })
+                if (customer is { IsAnonymized: false } &&
+                    string.Equals(customer.Email?.Trim(), submittedEmail, StringComparison.OrdinalIgnoreCase))
                 {
                     customerId = customer.Id;
                 }
@@ -87,7 +89,7 @@ public class StorefrontBackInStockApiController(
         var result = await backInStockService.SubscribeAsync(new SubscribeBackInStockParameters
         {
             ProductId = dto.ProductId,
-            Email = dto.Email,
+            Email = submittedEmail,
             CustomerId = customerId,
             Culture = culture
         }, ct);
@@ -105,7 +107,14 @@ public class StorefrontBackInStockApiController(
             });
         }
 
-        return Ok(result.ResultObject);
+        // Return a uniform public response so unauthenticated callers cannot enumerate existing waitlist subscribers
+        return Ok(new BackInStockSubscribeResultDto
+        {
+            Success = true,
+            IsWaitlistEnabled = result.ResultObject.IsWaitlistEnabled,
+            AlreadySubscribed = false,
+            Message = "You're on the waitlist! We'll email you as soon as this item is back in stock."
+        });
     }
 
     [HttpPost("unsubscribe")]

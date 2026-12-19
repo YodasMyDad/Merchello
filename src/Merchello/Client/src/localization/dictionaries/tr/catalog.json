@@ -718,7 +718,10 @@
     "saleEndUtc": "İndirim Bitiş Tarih ve Saati",
     "saleEndUtcDescription": "Fiyatın otomatik olarak önceki fiyata döneceği isteğe bağlı tarih/saat.",
     "saleEndAfterStart": "İndirim bitiş tarihi başlangıç tarihinden sonra olmalıdır",
-    "scheduledSalePreviousPriceRequired": "Planlanan indirimler, indirimli fiyattan yüksek bir önceki (normal) fiyat gerektirir"
+    "scheduledSalePreviousPriceRequired": "Planlanan indirimler, indirimli fiyattan yüksek bir önceki (normal) fiyat gerektirir",
+    "localTimeHint": "Tarayıcınızın yerel saat dilimini kullanır; UTC olarak kaydedilir.",
+    "saleStatusEndedSimple": "Sona erdi",
+    "saleStatusInvalidRange": "Geçersiz zamanlama"
   },
   "merchelloCollections": {
     "addCollection": "Koleksiyon ekle",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Hedef ülke için sabit kargo ücretlerini (yapılandırılmış XML veya iki nokta üst üste ile ayrılmış CSV/TSV) dışa aktar.",
     "descIncludeShippingLabelSocial": "En yüksek öncelikli uygun kargo seçeneğinden shipping_label değerini dışa aktar.",
     "socialCatalogNote": "%0% akışları, platform katalog spesifikasyonuna uygun olarak düz metin açıklamaları ve boşlukla ayrılmış stok durumu değerlerini (\"in stock\" / \"out of stock\") otomatik olarak üretir.",
-    "tikTokSkuIdNote": "TikTok Kataloğu akışları, ürün kimliklerini zorunlu sku_id alanında dışa aktarır."
+    "tikTokSkuIdNote": "TikTok Kataloğu akışları, ürün kimliklerini zorunlu sku_id alanında dışa aktarır.",
+    "allChannels": "Tüm kanallar",
+    "filterByChannel": "Kanala göre filtrele"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Otomatik algıla (Önerilen)",

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.AddressLookup.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.GiftCards.Dtos;
@@ -206,14 +207,19 @@ public class CheckoutStateService(
         var requiresShipping = guardService.BasketRequiresShipping(basket);
         var isDigitalOnly = hasDigitalProducts && !requiresShipping;
 
+        var isDraftLockedBasket = basket.GetProtectedExtendedData()
+            .TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
+            !string.IsNullOrWhiteSpace(draftLockVal);
+
         List<ShippingGroupDto> shippingGroups = [];
         List<CheckoutShippingOptionDto> pickupLocations = [];
-        var isPickupSession = string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
+        var isPickupSession = !isDraftLockedBasket &&
+            string.Equals(session.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
 
         if (parameters.PrecomputedShippingGroups != null)
         {
             shippingGroups = parameters.PrecomputedShippingGroups;
-            pickupLocations = parameters.PrecomputedPickupLocations ?? [];
+            pickupLocations = isDraftLockedBasket ? [] : (parameters.PrecomputedPickupLocations ?? []);
         }
         else if (requiresShipping && (!string.IsNullOrWhiteSpace(resolvedCountryCode) || isPickupSession))
         {
@@ -234,9 +240,11 @@ public class CheckoutStateService(
                 },
                 ct);
 
-            pickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
-                groupingResult.AvailablePickupLocations,
-                displayContext);
+            pickupLocations = isDraftLockedBasket
+                ? []
+                : checkoutDtoMapper.MapPickupLocationsToDto(
+                    groupingResult.AvailablePickupLocations,
+                    displayContext);
 
             if (groupingResult.Groups.Count > 0)
             {

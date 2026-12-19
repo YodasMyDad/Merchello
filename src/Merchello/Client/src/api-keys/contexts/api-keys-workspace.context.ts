@@ -40,6 +40,10 @@ export class MerchelloApiKeysWorkspaceContext
         path: "",
         redirectTo: "edit/api-keys",
       },
+      {
+        path: "**",
+        redirectTo: "edit/api-keys",
+      },
     ]);
   }
 

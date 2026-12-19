@@ -51,6 +51,7 @@ import "@discounts/components/discount-advanced-rules.element.js";
 import type { DiscountAdvancedPatch } from "@discounts/components/discount-advanced-rules.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 
 function normalizeUtcIsoString(isoString: string): string {
@@ -161,8 +162,13 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
     });
   }
 
+  #onStoreChanged = (): void => {
+    void this._loadMarkets();
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     this.#unsubscribeSettings = subscribeStoreSettings((settings) => {
       this._currencyCode = settings.currencyCode;
       this._currencySymbol = settings.currencySymbol;
@@ -176,6 +182,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#onStoreChanged);
     super.disconnectedCallback();
     this.#unsubscribeSettings?.();
     this.#unsubscribeSettings = undefined;
@@ -2365,6 +2372,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
             <merchello-discount-advanced-rules
               .discount=${this._discount}
               .isNew=${this._isNew}
+              ?readonly=${!this.#permissions.has(MERCHELLO_PERMISSIONS.discountsWrite)}
               @advanced-change=${(e: CustomEvent<DiscountAdvancedPatch>) => this._handleAdvancedChange(e)}
             ></merchello-discount-advanced-rules>
           `
@@ -2580,9 +2588,10 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
 
     .detail-layout {
       display: grid;
-      grid-template-columns: 1fr 320px;
+      grid-template-columns: minmax(0, 1fr) 320px;
       gap: var(--uui-size-layout-1);
       padding: var(--uui-size-layout-1);
+      box-sizing: border-box;
     }
 
     @media (max-width: 1024px) {
@@ -2600,12 +2609,14 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       flex-direction: column;
       gap: var(--uui-size-space-4);
       align-self: start;
+      min-width: 0;
     }
 
     .tab-content {
       display: flex;
       flex-direction: column;
       gap: var(--uui-size-space-4);
+      min-width: 0;
     }
 
     /* Tab group styling */
@@ -2692,6 +2703,7 @@ export class MerchelloDiscountDetailElement extends UmbElementMixin(LitElement) 
       position: sticky;
       top: var(--uui-size-space-4);
       align-self: start;
+      min-width: 0;
     }
 
     .schedule-form {

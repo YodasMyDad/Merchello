@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Khi khách hàng yêu cầu thông báo có hàng cho sản phẩm hết hàng, yêu cầu của họ sẽ xuất hiện tại đây.",
     "availableStock": "Tồn kho khả dụng",
     "waitlistRequestedAt": "Đã yêu cầu",
-    "waitlistNotifiedAt": "Đã thông báo"
+    "waitlistNotifiedAt": "Đã thông báo",
+    "deleteConfirmUnavailable": "Xác nhận xóa hiện không khả dụng. Vui lòng tải lại và thử lại.",
+    "openStoreSettings": "Cài đặt cửa hàng",
+    "waitlistAttempts": "%0% lần thử",
+    "waitlistDisabledHeadline": "Danh sách chờ có hàng trở lại đang tắt cho cửa hàng này",
+    "waitlistDisabledMessage": "Bật trong Cài đặt cửa hàng để người mua có thể đăng ký cho sản phẩm hết hàng và nhận thông báo nhập kho.",
+    "waitlistFilteredEmptyHeadline": "Không có đăng ký danh sách chờ nào phù hợp",
+    "waitlistFilteredEmptyMessage": "Hãy thử xóa hoặc điều chỉnh bộ lọc trạng thái, sản phẩm hoặc tìm kiếm.",
+    "waitlistNoEmailTemplateHeadline": "Mẫu email thông báo có hàng trở lại chưa được bật",
+    "waitlistNoEmailTemplateMessage": "Người đăng ký chờ sẽ vẫn ở trạng thái hoạt động cho đến khi có mẫu email được bật cho chủ đề Có hàng trở lại (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Nhà cung cấp",

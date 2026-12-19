@@ -454,6 +454,68 @@ public class CommerceApiKeyTests : IAsyncLifetime
         actor.CorrelationId.ShouldNotBeNull();
     }
 
+    [Fact]
+    public async Task AuditHardening_DualCredentialsReturn400_UpdateGuardsSupersetKey_AndEmptyDescriptionClears()
+    {
+        var admin = CreateMockUser("Admin", "admin@example.com", isAdmin: true, permissions: MerchelloPermissions.All);
+        var limitedSettingsUser = CreateMockUser(
+            "Settings Ops",
+            "settings@example.com",
+            isAdmin: false,
+            permissions: [MerchelloPermissions.Settings.Read, MerchelloPermissions.Settings.Write]);
+
+        var created = await _apiKeyService.CreateAsync(new CreateCommerceApiKeyParameters
+        {
+            Name = "High Privilege Sync",
+            Description = "Initial notes",
+            Permissions = [MerchelloPermissions.Orders.Read, MerchelloPermissions.Customers.Read],
+            AllowedIpCidrs = ["10.0.0.0/8"],
+            AuthorizingUser = admin
+        });
+        created.Success.ShouldBeTrue();
+        var keyDto = created.ResultObject!.ApiKey;
+
+        // Non-escalation: caller lacking Customers.Read cannot clear IP allowlist even with Permissions = null
+        var escalatedUpdate = await _apiKeyService.UpdateAsync(new UpdateCommerceApiKeyParameters
+        {
+            Id = keyDto.Id,
+            AllowedIpCidrs = [],
+            AuthorizingUser = limitedSettingsUser
+        });
+        escalatedUpdate.Success.ShouldBeFalse();
+
+        // Admin sending empty string Description clears it cleanly to null
+        var clearDesc = await _apiKeyService.UpdateAsync(new UpdateCommerceApiKeyParameters
+        {
+            Id = keyDto.Id,
+            Description = "",
+            AuthorizingUser = admin
+        });
+        clearDesc.Success.ShouldBeTrue();
+        clearDesc.ResultObject!.Description.ShouldBeNull();
+
+        // Middleware rejects ambiguous dual-credential requests with 400 Bad Request
+        var services = new ServiceCollection()
+            .AddSingleton(_apiKeyService)
+            .AddSingleton<IRateLimiter>(new AtomicRateLimiter())
+            .BuildServiceProvider();
+
+        var nextCalled = false;
+        var middleware = new CommerceApiKeyMiddleware(_ =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
+
+        var dualCtx = CreateApiContext("/umbraco/api/v1/orders", services);
+        dualCtx.Request.Headers[CommerceApiKeyAuthenticationDefaults.HeaderName] = created.ResultObject.PlaintextKey;
+        dualCtx.Request.Headers.Authorization = "Bearer some_other_token";
+
+        await middleware.InvokeAsync(dualCtx);
+        dualCtx.Response.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        nextCalled.ShouldBeFalse();
+    }
+
     private static DefaultHttpContext CreateApiContext(string path, IServiceProvider? requestServices = null)
     {
         var ctx = new DefaultHttpContext();

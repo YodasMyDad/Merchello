@@ -2918,6 +2918,14 @@ public class ProductService(
                 // Capture name for notification before deletion
                 productName = productRoot.RootName;
 
+                var variantIds = productRoot.Products.Select(p => p.Id).ToList();
+                if (variantIds.Count > 0 &&
+                    await db.Subscriptions.AsNoTracking().AnyAsync(s => variantIds.Contains(s.ProductId), cancellationToken))
+                {
+                    result.AddErrorMessage("Cannot delete this product because one or more variants are linked to existing subscriptions. Archive or hide the product instead.");
+                    return false;
+                }
+
                 // Publish "Before" notification - handlers can cancel
                 var deletingNotification = new ProductDeletingNotification(productRoot);
                 if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
@@ -3134,6 +3142,13 @@ public class ProductService(
                         variant.SaleEndUtc = request.SaleEndUtc.Value.Kind == DateTimeKind.Local
                             ? request.SaleEndUtc.Value.ToUniversalTime()
                             : DateTime.SpecifyKind(request.SaleEndUtc.Value, DateTimeKind.Utc);
+                    }
+
+                    if (!variant.OnSale && !request.SaleStartUtc.HasValue && !request.SaleEndUtc.HasValue)
+                    {
+                        // Turning OnSale off clears stale schedule bounds so a future re-toggle does not resurrect an expired window
+                        variant.SaleStartUtc = null;
+                        variant.SaleEndUtc = null;
                     }
 
                     if (variant.SaleStartUtc.HasValue && variant.SaleEndUtc.HasValue &&
@@ -5168,7 +5183,7 @@ public class ProductService(
                 return null;
             }
 
-            var basePrice = variant.Price;
+            var basePrice = variant.GetEffectiveSalePricing().EffectivePrice;
             var addonsTotal = 0m;
 
             // Calculate addon total from selected add-on values

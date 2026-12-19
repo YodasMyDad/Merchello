@@ -648,6 +648,7 @@ public class DiscountEngine(
                 context.CustomerId,
                 resolvedEmail,
                 context.BasketId,
+                context.ExcludeInvoiceId,
                 ct);
             if (hasPriorOrders)
             {
@@ -821,6 +822,9 @@ public class DiscountEngine(
             return result;
         }
 
+        var isAfterTaxNet = discount.ApplyAfterTax && !context.PricesIncludeTax && !context.IsTaxExempt;
+        var rawGrossDiscounts = isAfterTaxNet ? new List<(DiscountContextLineItem Item, decimal GrossDiscount, decimal TaxMultiplier)>() : null;
+
         foreach (var item in matchingItems)
         {
             // Do not apply FixedAmount per-unit product discounts onto add-on lines (prevents double-dipping per product)
@@ -834,9 +838,7 @@ public class DiscountEngine(
                 continue;
             }
 
-            decimal discountPerUnit;
-            decimal totalDiscount;
-            if (discount.ApplyAfterTax && !context.PricesIncludeTax && !context.IsTaxExempt)
+            if (isAfterTaxNet)
             {
                 var taxMultiplier = GetTaxMultiplier(item);
                 var unitPriceIncludingTax = currencyService.Round(item.UnitPrice * taxMultiplier, context.CurrencyCode);
@@ -851,16 +853,13 @@ public class DiscountEngine(
                 };
 
                 var totalDiscountIncludingTax = discountPerUnitIncludingTax * item.Quantity;
-                var lineCap = currencyService.Round(item.UnitPrice * item.Quantity, context.CurrencyCode);
-                totalDiscount = Math.Clamp(
-                    currencyService.Round(totalDiscountIncludingTax / taxMultiplier, context.CurrencyCode),
-                    0m,
-                    lineCap);
-                discountPerUnit = item.Quantity > 0
-                    ? Math.Clamp(currencyService.Round(totalDiscount / item.Quantity, context.CurrencyCode), 0m, item.UnitPrice)
-                    : 0m;
+                rawGrossDiscounts!.Add((item, totalDiscountIncludingTax, taxMultiplier));
+                continue;
             }
-            else if (effectiveValueType == Accounting.Models.DiscountValueType.Percentage)
+
+            decimal discountPerUnit;
+            decimal totalDiscount;
+            if (effectiveValueType == Accounting.Models.DiscountValueType.Percentage)
             {
                 discountPerUnit = currencyService.Round(item.UnitPrice * (effectiveValue / 100m), context.CurrencyCode);
                 totalDiscount = currencyService.Round(discountPerUnit * item.Quantity, context.CurrencyCode);
@@ -888,6 +887,57 @@ public class DiscountEngine(
             });
 
             result.ProductDiscountAmount += totalDiscount;
+        }
+
+        if (isAfterTaxNet && rawGrossDiscounts is { Count: > 0 })
+        {
+            var grossSum = rawGrossDiscounts.Sum(x => x.GrossDiscount);
+            var grossCap = discount.MaxDiscountAmount is > 0m
+                ? currencyService.Round(discount.MaxDiscountAmount.Value, context.CurrencyCode)
+                : (decimal?)null;
+            var needsGrossScale = grossCap.HasValue && grossSum > grossCap.Value && grossSum > 0m;
+            var remainingGrossCap = grossCap ?? 0m;
+
+            for (var i = 0; i < rawGrossDiscounts.Count; i++)
+            {
+                var (item, itemGross, taxMultiplier) = rawGrossDiscounts[i];
+                var effectiveGross = needsGrossScale
+                    ? (i == rawGrossDiscounts.Count - 1
+                        ? Math.Min(itemGross, remainingGrossCap)
+                        : Math.Min(itemGross, currencyService.Round(grossCap!.Value * (itemGross / grossSum), context.CurrencyCode)))
+                    : itemGross;
+                if (needsGrossScale)
+                {
+                    remainingGrossCap = Math.Max(0m, currencyService.Round(remainingGrossCap - effectiveGross, context.CurrencyCode));
+                }
+
+                var lineCap = currencyService.Round(item.UnitPrice * item.Quantity, context.CurrencyCode);
+                var totalDiscount = Math.Clamp(
+                    currencyService.Round(effectiveGross / taxMultiplier, context.CurrencyCode),
+                    0m,
+                    lineCap);
+                if (totalDiscount <= 0m)
+                {
+                    continue;
+                }
+
+                var discountPerUnit = item.Quantity > 0
+                    ? Math.Clamp(currencyService.Round(totalDiscount / item.Quantity, context.CurrencyCode), 0m, item.UnitPrice)
+                    : 0m;
+
+                result.DiscountedLineItems.Add(new DiscountedLineItem
+                {
+                    LineItemId = item.LineItemId,
+                    ProductId = item.ProductId,
+                    DiscountedQuantity = item.Quantity,
+                    DiscountPerUnit = discountPerUnit,
+                    TotalDiscount = totalDiscount,
+                    OriginalUnitPrice = item.UnitPrice,
+                    DiscountedUnitPrice = Math.Max(0, item.UnitPrice - discountPerUnit)
+                });
+
+                result.ProductDiscountAmount += totalDiscount;
+            }
         }
 
         result.TotalDiscountAmount = result.ProductDiscountAmount;
@@ -940,6 +990,13 @@ public class DiscountEngine(
                         Math.Min(effectiveValue, afterTaxBase),
                     _ => 0m
                 };
+
+                // Apply MaxDiscountAmount cap to the gross after-tax discount BEFORE pre-tax conversion
+                if (discount.MaxDiscountAmount is > 0m)
+                {
+                    var grossCap = currencyService.Round(discount.MaxDiscountAmount.Value, context.CurrencyCode);
+                    afterTaxDiscount = Math.Min(afterTaxDiscount, grossCap);
+                }
 
                 orderDiscount = ConvertAfterTaxToPreTaxDiscount(
                     afterTaxDiscount,
@@ -1377,9 +1434,26 @@ public class DiscountEngine(
             candidates = sorted;
         }
 
-        // Enumerate maximal combinable subsets
+        // Enumerate maximal combinable subsets with a strict node budget to prevent exponential stalls
+        const int maxVisitedNodes = 2048;
+        var visitedNodes = 0;
         var maximalSubsets = new List<List<Discount>>();
-        CollectMaximalCombinableSubsets(candidates, 0, [], maximalSubsets, maxEvaluatedSubsets);
+        CollectMaximalCombinableSubsets(candidates, 0, [], maximalSubsets, maxEvaluatedSubsets, ref visitedNodes, maxVisitedNodes);
+
+        // When any candidate has minimum spend/quantity thresholds or tiered rewards, a smaller higher-priority
+        // discount in a maximal clique can reduce the running subtotal below a larger discount's threshold;
+        // always include singletons so BestDiscountWins evaluates each discount standalone too.
+        var hasThresholdOrTiered = candidates.Any(d =>
+            d.RequirementType != DiscountRequirementType.None ||
+            d.Category == DiscountCategory.BuyXGetY ||
+            !string.IsNullOrWhiteSpace(d.TieredConfigJson));
+        if (hasThresholdOrTiered)
+        {
+            foreach (var candidate in candidates)
+            {
+                maximalSubsets.Add([candidate]);
+            }
+        }
 
         // Always include the priority-greedy baseline so BestDiscountWins never underperforms Priority mode
         var greedyBaseline = FilterCombinableDiscounts(sorted);
@@ -1430,12 +1504,16 @@ public class DiscountEngine(
         int startIndex,
         List<Discount> current,
         List<List<Discount>> results,
-        int maxResults)
+        int maxResults,
+        ref int visitedNodes,
+        int maxVisitedNodes)
     {
-        if (results.Count >= maxResults)
+        if (results.Count >= maxResults || visitedNodes >= maxVisitedNodes)
         {
             return;
         }
+
+        visitedNodes++;
 
         var extended = false;
         for (var i = startIndex; i < candidates.Count; i++)
@@ -1445,9 +1523,9 @@ public class DiscountEngine(
             {
                 extended = true;
                 current.Add(next);
-                CollectMaximalCombinableSubsets(candidates, i + 1, current, results, maxResults);
+                CollectMaximalCombinableSubsets(candidates, i + 1, current, results, maxResults, ref visitedNodes, maxVisitedNodes);
                 current.RemoveAt(current.Count - 1);
-                if (results.Count >= maxResults)
+                if (results.Count >= maxResults || visitedNodes >= maxVisitedNodes)
                 {
                     return;
                 }

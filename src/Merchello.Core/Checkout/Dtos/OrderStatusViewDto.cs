@@ -20,6 +20,7 @@ public class OrderStatusViewDto
     public string? CancellationReason { get; set; }
     public bool IsRefunded { get; set; }
     public bool IsLocalPickup { get; set; }
+    public bool HasLocalPickup { get; set; }
     public bool HasDigitalProducts { get; set; }
     public string? PaymentMethod { get; set; }
     public AddressDto BillingAddress { get; set; } = new();

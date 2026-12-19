@@ -57,8 +57,11 @@ vi.mock("@umbraco-cms/backoffice/modal", async () => {
     value?: TValue;
     modalContext?: { submit: () => void; reject: () => void };
     consumeContext(token: unknown, callback: (ctx: unknown) => void): void {
-      if (String(token).includes("UMB_NOTIFICATION_CONTEXT")) {
+      const key = String(token);
+      if (key.includes("UMB_NOTIFICATION_CONTEXT")) {
         callback({ peek: (...args: unknown[]) => notificationPeekMock(...args) });
+      } else if (key.includes("UMB_MODAL_MANAGER_CONTEXT")) {
+        callback({ open: (...args: unknown[]) => modalOpenMock(...args) });
       }
     }
   }
@@ -269,8 +272,11 @@ describe("Phase 20 Backoffice Customer Account Activation UI", () => {
     await flushMicrotasks();
     await modal.updateComplete;
 
-    // Missing email warning and 1-click enable button render
+    // Missing email warning, disabled Send button, and 1-click enable button render
     expect(modal.shadowRoot?.textContent).toContain("Activation email template is not enabled");
+    const disabledSendBtn = modal.shadowRoot?.querySelector('uui-button[type="submit"][form="account-activation-form"]');
+    expect(disabledSendBtn?.hasAttribute("disabled")).toBe(true);
+
     const enableBtn = Array.from(modal.shadowRoot?.querySelectorAll("uui-button") ?? []).find((b) =>
       b.textContent?.includes("Enable starter email template"),
     );
@@ -284,15 +290,19 @@ describe("Phase 20 Backoffice Customer Account Activation UI", () => {
       enableByDefault: true,
     });
 
-    // Click primary Send activation invites button
-    const sendBtn = Array.from(modal.shadowRoot?.querySelectorAll("uui-button") ?? []).find((b) =>
-      b.textContent?.includes("Send activation invites"),
+    // After template is enabled, Send button is enabled and bulk submission requires confirmation modal
+    const sendBtn = modal.shadowRoot?.querySelector('uui-button[type="submit"][form="account-activation-form"]');
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn?.hasAttribute("disabled")).toBe(false);
+
+    modalOpenMock.mockReturnValueOnce({ onSubmit: () => Promise.resolve(undefined) });
+    modal.shadowRoot?.querySelector("form#account-activation-form")?.dispatchEvent(
+      new Event("submit", { cancelable: true }),
     );
-    expect(sendBtn).toBeDefined();
-    sendBtn!.click();
     await flushMicrotasks();
     await modal.updateComplete;
 
+    expect(modalOpenMock).toHaveBeenCalled();
     expect(sendAccountActivationInvitesMock).toHaveBeenCalledWith({
       segmentId: null,
       onlyUninvited: true,

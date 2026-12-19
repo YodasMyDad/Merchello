@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "Giảm %0% phí vận chuyển",
     "summaryValueWithCap": "%0% (tối đa %1%)",
     "firstOrderOnlySummaryLabel": "Điều kiện",
-    "marketsCountSummary": "%0% thị trường"
+    "marketsCountSummary": "%0% thị trường",
+    "bulkCodeExpired": "Đã hết hạn",
+    "bulkExpiresColumn": "Hết hạn",
+    "expiresAtLocalLabel": "Hết hạn (tùy chọn, giờ địa phương)",
+    "maxDiscountCapSummaryLabel": "Giới hạn giảm giá tối đa",
+    "modalUnavailable": "Hộp thoại xác nhận hiện không khả dụng. Vui lòng tải lại và thử lại.",
+    "noMatchingBulkCodes": "Không có mã giảm giá hàng loạt nào khớp với bộ lọc đang bật.",
+    "ruleProviderLabel": "Điều kiện quy tắc",
+    "tierValueTypeLabel": "Loại giảm giá theo bậc"
   },
   "merchelloGiftCards": {
     "searchLabel": "Tìm kiếm thẻ quà tặng",

@@ -636,6 +636,14 @@
     "sendActivationInvite": "发送激活邀请",
     "sendActivationInvites": "发送激活邀请",
     "sendingActivationInvites": "正在发送邀请...",
-    "sendNextWave": "发送下一批"
+    "sendNextWave": "发送下一批",
+    "activationConfirmAllWave": "向此商店中最多 500 位符合条件的未关联客户发送账户激活邮件？",
+    "activationConfirmBulkHeadline": "确认批量激活发送",
+    "activationConfirmSegmentWave": "向“%0%”中最多 500 位符合条件的客户发送账户激活邮件？",
+    "confirmModalUnavailable": "确认对话框当前不可用。请刷新后重试。",
+    "invitePendingBadge": "邀请待处理",
+    "memberLinkedBadge": "账户",
+    "openStoreSettingsGeneral": "打开商店设置",
+    "sendingActivationInvite": "正在发送邀请..."
   }
 }

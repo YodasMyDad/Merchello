@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Alışveriş yapanlar tükenen ürünler için stok uyarısı istediğinde talepleri burada görünecektir.",
     "availableStock": "Kullanılabilir Stok",
     "waitlistRequestedAt": "Talep Tarihi",
-    "waitlistNotifiedAt": "Bildirim Tarihi"
+    "waitlistNotifiedAt": "Bildirim Tarihi",
+    "deleteConfirmUnavailable": "Silme onayı şu anda kullanılamıyor. Yenileyip tekrar deneyin.",
+    "openStoreSettings": "Mağaza Ayarları",
+    "waitlistAttempts": "%0% deneme",
+    "waitlistDisabledHeadline": "Stoğa dönüş bekleme listesi bu mağaza için devre dışı",
+    "waitlistDisabledMessage": "Müşterilerin tükenen ürünlere kaydolup stok bildirimi alabilmesi için Mağaza Ayarlarından etkinleştirin.",
+    "waitlistFilteredEmptyHeadline": "Eşleşen bekleme listesi kaydı yok",
+    "waitlistFilteredEmptyMessage": "Durum, ürün veya arama filtrelerini temizlemeyi veya değiştirmeyi deneyin.",
+    "waitlistNoEmailTemplateHeadline": "Stoğa dönüş e-posta şablonu etkinleştirilmedi",
+    "waitlistNoEmailTemplateMessage": "Stoğa Dönüş konusu (inventory.back_in_stock) için etkin bir e-posta şablonu bulunana kadar bekleyen aboneler etkin kalacaktır."
   },
   "merchelloSuppliers": {
     "supplier": "Tedarikçi",

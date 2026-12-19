@@ -334,7 +334,7 @@ public class UcpOrderMapper(ICurrencyService currencyService) : IUcpOrderMapper
         var shipped = orders
             .Where(o => o.Shipments != null)
             .SelectMany(o => o.Shipments!)
-            .Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered && s.LineItems != null)
+            .Where(s => s.Status is ShipmentStatus.Shipped or ShipmentStatus.Delivered or ShipmentStatus.PickedUp && s.LineItems != null)
             .SelectMany(s => s.LineItems!)
             .Where(sli => sli.Id == lineItem.Id || (!string.IsNullOrEmpty(lineItem.Sku) && sli.Sku == lineItem.Sku))
             .Sum(sli => sli.Quantity);

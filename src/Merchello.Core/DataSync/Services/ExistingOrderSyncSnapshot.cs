@@ -20,4 +20,6 @@ internal sealed record ExistingOrderSyncSnapshot(
     decimal ExistingRefundedTotal,
     bool HasSuccessfulPayment,
     IReadOnlyList<string>? ExistingTrackingNumbers = null,
-    int ExistingShipmentCount = 0);
+    int ExistingShipmentCount = 0,
+    bool HasUndeliveredShipments = false,
+    IReadOnlyList<string>? ExistingExternalFulfillmentIds = null);

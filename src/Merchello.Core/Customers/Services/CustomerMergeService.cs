@@ -15,6 +15,7 @@ using Merchello.Core.DigitalProducts.Factories;
 using Merchello.Core.Discounts.Models;
 using Merchello.Core.Notifications.CustomerNotifications;
 using Merchello.Core.Notifications.Interfaces;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Upsells.Models;
@@ -33,7 +34,8 @@ public class CustomerMergeService(
     AuditTrailEntryFactory auditTrailEntryFactory,
     IMerchelloNotificationPublisher notificationPublisher,
     ILogger<CustomerMergeService> logger,
-    ICustomLineItemFileService? customLineItemFileService = null) : ICustomerMergeService
+    ICustomLineItemFileService? customLineItemFileService = null,
+    IStoreContext? storeContext = null) : ICustomerMergeService
 {
     internal const string MergedFromExtendedDataKey = "MergedFromCustomerIds";
     internal const string MergedFromEmailsExtendedDataKey = "MergedFromEmails";
@@ -653,12 +655,40 @@ public class CustomerMergeService(
                 invitation.CustomerId = target.Id;
             }
 
+            var normalizedTargetEmail = (target.Email ?? string.Empty).Trim().ToLowerInvariant();
+            var targetActiveWaitlistKeys = await db.BackInStockSubscriptions
+                .AsNoTracking()
+                .Where(b => b.Status == BackInStock.Models.BackInStockSubscriptionStatus.Active &&
+                            (b.CustomerId == target.Id ||
+                             (!string.IsNullOrEmpty(normalizedTargetEmail) && b.NormalizedEmail == normalizedTargetEmail)))
+                .Select(b => new { b.StoreId, b.ProductId })
+                .ToListAsync(ct);
+            var activeWaitlistKeySet = targetActiveWaitlistKeys
+                .Select(k => (k.StoreId, k.ProductId))
+                .ToHashSet();
+
             var backInStockSubscriptions = await db.BackInStockSubscriptions
                 .Where(b => b.CustomerId == source.Id ||
                             (b.CustomerId == null && b.NormalizedEmail == normalizedSourceEmail))
                 .ToListAsync(ct);
             foreach (var bis in backInStockSubscriptions)
             {
+                if (bis.Status == BackInStock.Models.BackInStockSubscriptionStatus.Active)
+                {
+                    var dedupKey = (bis.StoreId, bis.ProductId);
+                    if (!activeWaitlistKeySet.Add(dedupKey))
+                    {
+                        db.BackInStockSubscriptions.Remove(bis);
+                        continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(target.Email))
+                    {
+                        bis.Email = target.Email.Trim();
+                        bis.NormalizedEmail = normalizedTargetEmail;
+                    }
+                }
+
                 bis.CustomerId = target.Id;
             }
 
@@ -723,6 +753,7 @@ public class CustomerMergeService(
             // 10. Write compliance AuditTrailEntry and delete absorbed source customer
             var auditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
             {
+                StoreId = storeContext?.GetStampStoreId(),
                 EntityType = "Customer",
                 EntityId = target.Id,
                 EntityReference = target.Email,
@@ -981,7 +1012,26 @@ public class CustomerMergeService(
         var mergedExtendedData = new Dictionary<string, object>(target.ExtendedData, StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in source.ExtendedData)
         {
+            // Never copy source customer's AccountActivation tokens/invites onto target (bound to source.Id).
+            if (kvp.Key.StartsWith("AccountActivation:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(kvp.Key, Constants.ExtendedDataKeys.CustomerAccountActivationActivatedAtUtc, StringComparison.OrdinalIgnoreCase) &&
+                    parameters.MemberKeyStrategy == MergeMemberKeyStrategy.TakeSource)
+                {
+                    mergedExtendedData[kvp.Key] = kvp.Value;
+                }
+
+                continue;
+            }
+
             mergedExtendedData.TryAdd(kvp.Key, kvp.Value);
+        }
+
+        // If MemberKey is now linked on the surviving target customer, invalidate any stale pending activation invite keys.
+        if (target.MemberKey.HasValue)
+        {
+            mergedExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
+            mergedExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationInviteExpiresAtUtc);
         }
 
         var mergedFromIds = targetMergedIds

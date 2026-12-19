@@ -636,6 +636,14 @@
     "sendActivationInvite": "שלח הזמנת הפעלה",
     "sendActivationInvites": "שלח הזמנות הפעלה",
     "sendingActivationInvites": "שולח הזמנות...",
-    "sendNextWave": "שלח גל הבא"
+    "sendNextWave": "שלח גל הבא",
+    "activationConfirmAllWave": "לשלוח הודעות אימייל להפעלת חשבון לעד 500 לקוחות זכאים שאינם מקושרים בחנות זו?",
+    "activationConfirmBulkHeadline": "אישור גל הפעלה קבוצתי",
+    "activationConfirmSegmentWave": "לשלוח הודעות אימייל להפעלת חשבון לעד 500 לקוחות זכאים ב-\"%0%\"?",
+    "confirmModalUnavailable": "חלון האישור אינו זמין כרגע. רענן ונסה שוב.",
+    "invitePendingBadge": "הזמנה ממתינה",
+    "memberLinkedBadge": "חשבון",
+    "openStoreSettingsGeneral": "פתח הגדרות חנות",
+    "sendingActivationInvite": "שולח הזמנה..."
   }
 }

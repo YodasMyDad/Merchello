@@ -944,7 +944,8 @@
     "attributionClickId": "Klick-ID",
     "attributionCopyClickId": "Kopiera klick-ID",
     "attributionReferringSite": "Hänvisande webbplats",
-    "attributionLandingPage": "Landningssida"
+    "attributionLandingPage": "Landningssida",
+    "deleteConfirmUnavailable": "Bekräftelsedialogen är inte tillgänglig. Ladda om och försök igen."
   },
   "merchelloDraftOrders": {
     "headline": "Beställningsutkast och offerter",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Kunde inte spara försäljningsplaner.",
     "unableToSkip": "Kunde inte hoppa över nästa leverans.",
     "unableToUpdateAddress": "Kunde inte uppdatera leveransadressen.",
-    "zeroUpfrontTrialToggle": "Gratis provperiod för $0 i förskott (spara betalningsmetod idag, debitera återkommande pris efter provperioden)"
+    "zeroUpfrontTrialToggle": "Gratis provperiod för $0 i förskott (spara betalningsmetod idag, debitera återkommande pris efter provperioden)",
+    "defaultPlanName": "Leverans varje månad (Spara 10 %)",
+    "fixedAmountOffSummary": "%0% rabatt",
+    "fixedPriceSummary": "Fast pris %0%",
+    "groupDescPlaceholder": "Spara på automatiska leveranser. Hoppa över eller säg upp när som helst.",
+    "groupDetailsHeading": "Gruppdetaljer",
+    "groupNamePlaceholder": "Prenumerera och spara",
+    "loadSellingPlansError": "Kunde inte läsa in försäljningsplangrupper.",
+    "manageSellingPlans": "Hantera försäljningsplaner",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Modalhanteraren är inte tillgänglig. Ladda om och försök igen.",
+    "noSellingPlanGroupsHeadline": "Inga försäljningsplangrupper ännu",
+    "percentOffSummary": "%0%% rabatt",
+    "planDescPlaceholder": "Valfri anteckning synlig för kunder",
+    "planIntervalCountRangeError": "Intervallantalet för plan #%0% måste vara mellan 1 och 365.",
+    "planNameRequired": "Plan #%0% kräver en etikett.",
+    "planPercentageRangeError": "Procentrabatten för plan #%0% måste vara mellan 0 och 100.",
+    "planTrialDaysRangeError": "Provdagarna för plan #%0% måste vara mellan 0 och 365.",
+    "sellingPlanGroupsDescFormatted": "Definiera återanvändbara prenumerationsintervall, återkommande rabatter och gratis provperioder för %0%, och koppla grupper till valfri produkt.",
+    "trialDaysSummary": "%0% dagars provperiod",
+    "zeroUpfrontTrialSummary": "%0% idag (%1% dagars provperiod)",
+    "zeroUpfrontTrialToggleFormatted": "Gratis provperiod för %0% idag (spara betalningsmetod idag, debitera löpande pris efter provperioden)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Markerade %0% faktura som betald med varningar",

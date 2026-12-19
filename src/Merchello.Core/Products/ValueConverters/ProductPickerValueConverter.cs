@@ -1,4 +1,5 @@
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -92,23 +93,27 @@ public class ProductPickerValueConverter(IServiceScopeFactory serviceScopeFactor
         var variants = LoadOrderedVariants(scope.ServiceProvider, ids, preview);
         var mediaUrlResolver = scope.ServiceProvider.GetService<IMediaUrlResolver>();
 
-        return variants.Select(variant => new DeliveryApiProductDto
+        return variants.Select(variant =>
         {
-            Id = variant.Id,
-            ProductRootId = variant.ProductRootId,
-            Name = variant.Name,
-            RootName = variant.ProductRoot?.RootName,
-            Sku = variant.Sku,
-            Price = variant.Price,
-            OnSale = variant.OnSale,
-            PreviousPrice = variant.PreviousPrice,
-            AvailableForPurchase = variant.AvailableForPurchase,
-            CanPurchase = variant.CanPurchase,
-            Default = variant.Default,
-            IsDigitalProduct = variant.ProductRoot?.IsDigitalProduct ?? false,
-            Url = variant.Url,
-            RootUrl = variant.ProductRoot?.RootUrl,
-            Images = ResolveImages(variant, mediaUrlResolver)
+            var sale = variant.GetEffectiveSalePricing();
+            return new DeliveryApiProductDto
+            {
+                Id = variant.Id,
+                ProductRootId = variant.ProductRootId,
+                Name = variant.Name,
+                RootName = variant.ProductRoot?.RootName,
+                Sku = variant.Sku,
+                Price = sale.EffectivePrice,
+                OnSale = sale.IsOnSale,
+                PreviousPrice = sale.CompareAtPrice,
+                AvailableForPurchase = variant.AvailableForPurchase,
+                CanPurchase = variant.CanPurchase,
+                Default = variant.Default,
+                IsDigitalProduct = variant.ProductRoot?.IsDigitalProduct ?? false,
+                Url = variant.Url,
+                RootUrl = variant.ProductRoot?.RootUrl,
+                Images = ResolveImages(variant, mediaUrlResolver)
+            };
         }).ToList();
     }
 

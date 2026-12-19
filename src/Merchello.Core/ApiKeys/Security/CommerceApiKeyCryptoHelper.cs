@@ -117,7 +117,7 @@ public static class CommerceApiKeyCryptoHelper
                     return false;
                 }
 
-                var canonical = network.ToString();
+                var canonical = NormalizeNetwork(network).ToString();
                 if (seen.Add(canonical))
                 {
                     normalized.Add(canonical);
@@ -170,7 +170,8 @@ public static class CommerceApiKeyCryptoHelper
             var trimmed = entry.Trim();
             if (trimmed.Contains('/'))
             {
-                if (System.Net.IPNetwork.TryParse(trimmed, out var network) && network.Contains(remoteIp))
+                if (System.Net.IPNetwork.TryParse(trimmed, out var network) &&
+                    NormalizeNetwork(network).Contains(remoteIp))
                 {
                     return true;
                 }
@@ -186,6 +187,11 @@ public static class CommerceApiKeyCryptoHelper
 
     private static IPAddress NormalizeIp(IPAddress ip) =>
         ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+
+    private static System.Net.IPNetwork NormalizeNetwork(System.Net.IPNetwork network) =>
+        network.BaseAddress.IsIPv4MappedToIPv6 && network.PrefixLength >= 96
+            ? new System.Net.IPNetwork(network.BaseAddress.MapToIPv4(), network.PrefixLength - 96)
+            : network;
 
     private static string Base64UrlEncode(ReadOnlySpan<byte> bytes) =>
         Convert.ToBase64String(bytes)

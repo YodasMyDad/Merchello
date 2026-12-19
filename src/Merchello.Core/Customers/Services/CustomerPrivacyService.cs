@@ -57,7 +57,8 @@ public class CustomerPrivacyService(
     ICustomLineItemFileService? customLineItemFileService = null,
     IDraftOrderService? draftOrderService = null,
     IDataSyncArtifactService? dataSyncArtifactService = null,
-    IReviewPhotoService? reviewPhotoService = null) : ICustomerPrivacyService
+    IReviewPhotoService? reviewPhotoService = null,
+    IStoreContext? storeContext = null) : ICustomerPrivacyService
 {
     private const string AnonymizedNamePlaceholder = "Anonymized";
     private const string RedactedPlaceholder = "[Redacted]";
@@ -514,13 +515,17 @@ public class CustomerPrivacyService(
                             {
                                 Id = s.Id,
                                 Status = s.Status.ToString(),
+                                ShipmentType = s.ShipmentType.ToString(),
                                 Carrier = s.Carrier,
                                 TrackingNumber = s.TrackingNumber,
                                 TrackingUrl = s.TrackingUrl,
                                 Address = MapAddressToDto(s.Address),
                                 DateCreatedUtc = s.DateCreated,
                                 ShippedDateUtc = s.ShippedDate,
-                                ActualDeliveryDateUtc = s.ActualDeliveryDate
+                                ActualDeliveryDateUtc = s.ActualDeliveryDate,
+                                ReadyForPickupDateUtc = s.ReadyForPickupDate,
+                                PickedUpDateUtc = s.PickedUpDate,
+                                PickedUpBy = s.PickedUpBy
                             }).ToList()
                         };
                     }).ToList();
@@ -1028,6 +1033,7 @@ public class CustomerPrivacyService(
             {
                 var entry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
                 {
+                    StoreId = storeContext?.GetStampStoreId(),
                     EntityType = "Customer",
                     EntityId = customer.Id,
                     Action = AuditAction.Exported,
@@ -2345,6 +2351,8 @@ public class CustomerPrivacyService(
             await AddAuditEntityMatchesAsync(db, "SavedPaymentMethod", savedPaymentMethodIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "CustomerAddress", addresses.Select(a => a.Id).ToList(), directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "ProductReview", productReviewIdsList, directEntityAuditIds, ct);
+            await AddAuditEntityMatchesAsync(db, "ReviewInvitation", reviewInvitationIds, directEntityAuditIds, ct);
+            await AddAuditEntityMatchesAsync(db, "BackInStockSubscription", backInStockIdsForDeliveries, directEntityAuditIds, ct);
 
             var matchedAuditIds = new HashSet<Guid>(directEntityAuditIds);
 
@@ -2435,16 +2443,16 @@ public class CustomerPrivacyService(
                         var origDesc = entry.ActionDescription;
                         var origExtJson = entry.ExtendedData is { Count: > 0 } ? JsonSerializer.Serialize(entry.ExtendedData) : null;
 
-                        entry.EntityReference = RedactCustomerTokens(entry.EntityReference, historicalEmails, originalFullName);
-                        entry.OldValue = RedactCustomerTokens(entry.OldValue, historicalEmails, originalFullName);
-                        entry.NewValue = RedactCustomerTokens(entry.NewValue, historicalEmails, originalFullName);
-                        entry.ChangesJson = RedactCustomerTokens(entry.ChangesJson, historicalEmails, originalFullName);
-                        entry.ActionDescription = RedactCustomerTokens(entry.ActionDescription, historicalEmails, originalFullName);
+                        entry.EntityReference = RedactCustomerTokens(entry.EntityReference, historicalEmails, originalFullName, pickedUpByTokens);
+                        entry.OldValue = RedactCustomerTokens(entry.OldValue, historicalEmails, originalFullName, pickedUpByTokens);
+                        entry.NewValue = RedactCustomerTokens(entry.NewValue, historicalEmails, originalFullName, pickedUpByTokens);
+                        entry.ChangesJson = RedactCustomerTokens(entry.ChangesJson, historicalEmails, originalFullName, pickedUpByTokens);
+                        entry.ActionDescription = RedactCustomerTokens(entry.ActionDescription, historicalEmails, originalFullName, pickedUpByTokens);
                         entry.UserEmail = redactedUserEmail;
                         entry.UserName = redactedUserName;
                         if (entry.ExtendedData is { Count: > 0 })
                         {
-                            entry.ExtendedData = ScrubPiiExtendedData(entry.ExtendedData, historicalEmails, originalFullName);
+                            entry.ExtendedData = ScrubPiiExtendedData(entry.ExtendedData, historicalEmails, originalFullName, pickedUpByTokens);
                         }
 
                         var newExtJson = entry.ExtendedData is { Count: > 0 } ? JsonSerializer.Serialize(entry.ExtendedData) : null;
@@ -2460,7 +2468,7 @@ public class CustomerPrivacyService(
                             "Customer" or "Invoice" or "Order" or "Shipment" or "Payment" or
                             "Return" or "Subscription" or "DraftOrder" or "GiftCard" or "Basket" or
                             "AbandonedCheckout" or "DownloadLink" or "SavedPaymentMethod" or "CustomerAddress" or
-                            "ProductReview";
+                            "ProductReview" or "ReviewInvitation" or "BackInStockSubscription";
                         if ((isCustomerLifecycleEntity && (directEntityAuditIds.Contains(entry.Id) || didRedactAnyField)) ||
                             userMatchedCustomerPii)
                         {
@@ -2624,6 +2632,7 @@ public class CustomerPrivacyService(
 
             var complianceAuditEntry = auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
             {
+                StoreId = storeContext?.GetStampStoreId(),
                 EntityType = "Customer",
                 EntityId = trackedCustomer.Id,
                 EntityReference = anonEmail,

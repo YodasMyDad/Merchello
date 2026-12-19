@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Wanneer klanten een melding aanvragen voor uitverkochte producten, verschijnen hun verzoeken hier.",
     "availableStock": "Beschikbare voorraad",
     "waitlistRequestedAt": "Aangevraagd",
-    "waitlistNotifiedAt": "Gemeld"
+    "waitlistNotifiedAt": "Gemeld",
+    "deleteConfirmUnavailable": "Verwijderbevestiging is momenteel niet beschikbaar. Vernieuw en probeer opnieuw.",
+    "openStoreSettings": "Winkelinstellingen",
+    "waitlistAttempts": "%0% poging(en)",
+    "waitlistDisabledHeadline": "Weer-op-voorraad-wachtlijst is uitgeschakeld voor deze winkel",
+    "waitlistDisabledMessage": "Schakel deze in via Winkelinstellingen zodat klanten zich kunnen inschrijven bij uitverkochte producten.",
+    "waitlistFilteredEmptyHeadline": "Geen overeenkomende wachtlijstinschrijvingen",
+    "waitlistFilteredEmptyMessage": "Probeer je status-, product- of zoekfilters te wissen of aan te passen.",
+    "waitlistNoEmailTemplateHeadline": "E-mailsjabloon voor weer op voorraad is niet ingeschakeld",
+    "waitlistNoEmailTemplateMessage": "Wachtende abonnees blijven actief totdat er een ingeschakeld e-mailsjabloon bestaat voor het onderwerp Weer op voorraad (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Leverancier",

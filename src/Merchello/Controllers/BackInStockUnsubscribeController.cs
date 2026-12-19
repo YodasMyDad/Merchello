@@ -33,6 +33,23 @@ public class BackInStockUnsubscribeController(
     {
         ApplySensitiveHeaders();
 
+        var routePrefix = ResolveRoutePrefix();
+        if (!string.IsNullOrEmpty(routePrefix))
+        {
+            var activePrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+            if (!string.Equals(routePrefix, activePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound();
+            }
+        }
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var limit = rateLimiter.TryAcquire($"waitlist-unsub-get:{ip}", 30, TimeSpan.FromMinutes(1));
+        if (!limit.IsAllowed)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, "Too many requests. Please try again shortly.");
+        }
+
         var storeName = await ResolveStoreNameAsync(ct);
         var homeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor);
 
@@ -68,6 +85,16 @@ public class BackInStockUnsubscribeController(
     public async Task<IActionResult> Confirm([FromQuery] string? token, [FromForm(Name = "token")] string? formToken, CancellationToken ct)
     {
         ApplySensitiveHeaders();
+
+        var routePrefix = ResolveRoutePrefix();
+        if (!string.IsNullOrEmpty(routePrefix))
+        {
+            var activePrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+            if (!string.Equals(routePrefix, activePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return NotFound();
+            }
+        }
 
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var limit = rateLimiter.TryAcquire($"waitlist-unsub:{ip}", MaxUnsubscribeAttemptsPerMinute, TimeSpan.FromMinutes(1));
@@ -166,5 +193,26 @@ public class BackInStockUnsubscribeController(
 </html>
 """;
         return Content(html, "text/html; charset=utf-8");
+    }
+
+    private string? ResolveRoutePrefix()
+    {
+        var routeValues = RouteData?.Values;
+        if (routeValues == null)
+        {
+            return null;
+        }
+
+        var p1 = routeValues["storePrefix"]?.ToString()
+            ?? routeValues["storePrefix1"]?.ToString();
+        var p2 = routeValues["storePrefix2"]?.ToString();
+        if (string.IsNullOrWhiteSpace(p1))
+        {
+            return null;
+        }
+
+        return string.IsNullOrWhiteSpace(p2)
+            ? StoreRoutingHelper.NormalizePathPrefix(p1)
+            : StoreRoutingHelper.NormalizePathPrefix($"{p1}/{p2}");
     }
 }

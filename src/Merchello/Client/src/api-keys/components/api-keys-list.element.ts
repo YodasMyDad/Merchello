@@ -12,13 +12,14 @@ import type {
 } from "@api-keys/types/api-keys.types.js";
 import { MERCHELLO_API_KEY_MODAL } from "@api-keys/modals/api-key-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatRelativeDate, formatShortDate, formatNumber } from "@shared/utils/formatting.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { localizeTerm } from "@localization/utils/localize.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/merchello-empty-state.element.js";
 
 type ApiKeyFilterTab = "all" | "active" | "inactive";
@@ -56,14 +57,14 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._loadData();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private async _loadData(): Promise<void> {
@@ -154,6 +155,18 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
     await this._loadData();
   }
 
+  private _handleInspect(apiKey: CommerceApiKeyDto): void {
+    if (!this.#modalManager) return;
+
+    this.#modalManager.open(this, MERCHELLO_API_KEY_MODAL, {
+      data: {
+        apiKey,
+        permissions: this._assignablePermissions,
+        readonly: true,
+      },
+    });
+  }
+
   private async _handleEdit(apiKey: CommerceApiKeyDto): Promise<void> {
     if (!this.#modalManager) return;
 
@@ -174,7 +187,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
           this,
           "merchelloApiKeys_updatedMessage",
           'API key "%0%" has been updated.',
-          apiKey.name,
+          result.updatedName || apiKey.name,
         ),
       },
     });
@@ -546,7 +559,13 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
           <span class="badge ${key.storeId ? "badge-default" : "badge-info"}">${storeScopeText}</span>
         </uui-table-cell>
         <uui-table-cell class="nowrap-col">
-          <span class="scope-summary" title=${key.permissions.join(", ")}>${scopeLabel}</span>
+          <button
+            type="button"
+            class="scope-summary-btn"
+            title=${key.permissions.join(", ")}
+            @click=${() => this._handleInspect(key)}>
+            ${scopeLabel}
+          </button>
         </uui-table-cell>
         <uui-table-cell class="numeric-col">
           ${localizeTerm(
@@ -567,59 +586,68 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
             : localizeTerm(this, "merchelloApiKeys_neverExpires", "Never")}
         </uui-table-cell>
         <uui-table-cell class="nowrap-col">
-          <span class="badge ${key.statusCssClass}">${key.statusLabel}</span>
+          <span class="badge ${key.statusCssClass}">
+            ${localizeStatusLabel(this, key.statusLabel, key.statusCssClass)}
+          </span>
         </uui-table-cell>
-        ${canWriteSettings
-          ? html`
-              <uui-table-cell class="actions-col">
-                <div class="actions-cell">
-                  ${key.isActive
-                    ? html`
-                        <uui-button
-                          look="secondary"
-                          compact
-                          ?disabled=${isBusy}
-                          label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                          title=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                          @click=${() => this._handleEdit(key)}>
-                          <uui-icon name="icon-edit"></uui-icon>
-                        </uui-button>
-                        <uui-button
-                          look="secondary"
-                          compact
-                          ?disabled=${isBusy}
-                          label=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
-                          title=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
-                          @click=${() => this._handleRotate(key)}>
-                          <uui-icon name="icon-refresh"></uui-icon>
-                        </uui-button>
-                        <uui-button
-                          look="secondary"
-                          compact
-                          color="danger"
-                          ?disabled=${isBusy}
-                          label=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
-                          title=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
-                          @click=${() => this._handleRevoke(key)}>
-                          <uui-icon name="icon-block"></uui-icon>
-                        </uui-button>
-                      `
-                    : html`
-                        <uui-button
-                          look="secondary"
-                          compact
-                          color="danger"
-                          ?disabled=${isBusy}
-                          label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                          title=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                          @click=${() => this._handleDelete(key)}>
-                          <uui-icon name="icon-trash"></uui-icon>
-                        </uui-button>
-                      `}
-                </div>
-              </uui-table-cell>
-            `
-          : nothing}
+        <uui-table-cell class="actions-col">
+          <div class="actions-cell">
+            <uui-button
+              look="secondary"
+              compact
+              ?disabled=${isBusy}
+              label=${localizeTerm(this, "merchelloCommon_view", "View")}
+              title=${localizeTerm(this, "merchelloCommon_view", "View")}
+              @click=${() => this._handleInspect(key)}>
+              <uui-icon name="icon-eye"></uui-icon>
+            </uui-button>
+            ${canWriteSettings
+              ? key.isActive
+                ? html`
+                    <uui-button
+                      look="secondary"
+                      compact
+                      ?disabled=${isBusy}
+                      label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                      title=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                      @click=${() => this._handleEdit(key)}>
+                      <uui-icon name="icon-edit"></uui-icon>
+                    </uui-button>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      ?disabled=${isBusy}
+                      label=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
+                      title=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
+                      @click=${() => this._handleRotate(key)}>
+                      <uui-icon name="icon-refresh"></uui-icon>
+                    </uui-button>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      color="danger"
+                      ?disabled=${isBusy}
+                      label=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
+                      title=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
+                      @click=${() => this._handleRevoke(key)}>
+                      <uui-icon name="icon-block"></uui-icon>
+                    </uui-button>
+                  `
+                : html`
+                    <uui-button
+                      look="secondary"
+                      compact
+                      color="danger"
+                      ?disabled=${isBusy}
+                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                      title=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                      @click=${() => this._handleDelete(key)}>
+                      <uui-icon name="icon-trash"></uui-icon>
+                    </uui-button>
+                  `
+              : nothing}
+          </div>
+        </uui-table-cell>
       </uui-table-row>
     `;
   }
@@ -696,9 +724,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
             <uui-table-head-cell>${localizeTerm(this, "merchelloApiKeys_colLastUsed", "Last Used")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloApiKeys_colExpires", "Expires")}</uui-table-head-cell>
             <uui-table-head-cell>${localizeTerm(this, "merchelloApiKeys_colStatus", "Status")}</uui-table-head-cell>
-            ${canWriteSettings
-              ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>`
-              : nothing}
+            <uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
           </uui-table-head>
           ${filtered.map((key) => this._renderRow(key, canWriteSettings))}
         </uui-table>
@@ -758,7 +784,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
       }
 
       .secret-banner {
-        border-left: 4px solid var(--uui-color-positive-standalone);
+        border-inline-start: 4px solid var(--uui-color-positive-standalone);
       }
 
       .secret-banner-body {
@@ -842,10 +868,26 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
         line-height: 1.3;
       }
 
-      .scope-summary {
+      .scope-summary-btn {
+        background: none;
+        border: none;
+        padding: 2px 4px;
+        margin: -2px -4px;
+        border-radius: var(--uui-border-radius);
+        font: inherit;
         font-size: var(--uui-type-small-size);
+        color: var(--uui-color-interactive);
         text-decoration: underline dotted var(--uui-color-border-emphasis);
-        cursor: help;
+        cursor: pointer;
+      }
+
+      .scope-summary-btn:hover {
+        text-decoration: underline solid currentColor;
+      }
+
+      .scope-summary-btn:focus-visible {
+        outline: 2px solid var(--uui-color-focus);
+        outline-offset: 2px;
       }
     `,
   ];

@@ -364,7 +364,9 @@
     "other": "Altele",
     "unsavedChangesHeadline": "Modificări nesalvate",
     "clearFilter": "Șterge filtrul",
-    "product": "Produs"
+    "product": "Produs",
+    "copyFailed": "Nu s-a putut copia în clipboard.",
+    "error": "Eroare"
   },
   "merchelloStatus": {
     "paid": "Plătit",

@@ -1,4 +1,5 @@
 using Merchello.Core.Checkout.Services.Interfaces;
+using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,15 @@ public class OrderAttributionMiddleware(
         "/lib/",
         "/images/",
         "/favicon.ico"
+    ];
+
+    private static readonly string[] ExcludedStoreRelativePrefixes =
+    [
+        "/checkout",
+        "/account/",
+        "/reviews/",
+        "/waitlist/",
+        "/marketing/"
     ];
 
     private static readonly HashSet<string> StaticFileExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -74,6 +84,23 @@ public class OrderAttributionMiddleware(
             foreach (var prefix in ExcludedPrefixes)
             {
                 if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            // Strip active multi-store path prefix so store-prefixed checkout/token/account routes
+            // (e.g. /uk/checkout/order-status/{token}, /uk/account/activate) never leak tokens or
+            // let payment-gateway redirects overwrite referrer analytics.
+            var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(request.HttpContext);
+            var unprefixed = StoreRoutingHelper.StripPathPrefix(path, stashedPrefix);
+            var normalizedStorePath = string.IsNullOrEmpty(unprefixed)
+                ? "/"
+                : (unprefixed[0] == '/' ? unprefixed : "/" + unprefixed);
+            foreach (var excluded in ExcludedStoreRelativePrefixes)
+            {
+                if (normalizedStorePath.Equals(excluded.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) ||
+                    normalizedStorePath.StartsWith(excluded, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

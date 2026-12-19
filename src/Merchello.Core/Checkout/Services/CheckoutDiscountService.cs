@@ -628,26 +628,8 @@ public class CheckoutDiscountService(
             .Concat(automaticDiscounts)
             .ToList();
 
-        var filteredDiscounts = await discountEngine.SelectCombinableDiscountsAsync(
-            candidateDiscounts,
-            baseContext,
-            cancellationToken);
-        var filteredDiscountIds = filteredDiscounts.Select(d => d.Id).ToHashSet();
-
-        foreach (var removedCodeDiscount in validCodeDiscounts.Where(d => !filteredDiscountIds.Contains(d.Id)))
-        {
-            if (codeByDiscountId.TryGetValue(removedCodeDiscount.Id, out var code))
-            {
-                var message = baseContext.SelectionMode == DiscountSelectionMode.BestDiscountWins
-                    ? $"A better discount is already applied to your order, so discount code '{code}' was not applied."
-                    : $"Discount code '{code}' could not be combined with other discounts and was removed.";
-                result.AddWarningMessage(message);
-            }
-        }
-
-        // Apply selected discounts in priority order with per-line remaining amounts,
-        // running subtotal, and remaining shipping total (deducting non-promotional / Google auto discounts first).
-        // PaymentFee discounts run in Pass 2 after recalculating the post-discount payment fee (M11).
+        // Apply non-promotional / Google auto discounts BEFORE BestDiscountWins arbitration so
+        // combinable discount selection evaluates accurate remaining line totals and subtotal.
         var remainingLineTotals = baseContext.LineItems.ToDictionary(
             li => li.LineItemId,
             li => Math.Max(0m, li.LineTotal));
@@ -666,6 +648,35 @@ public class CheckoutDiscountService(
 
         ApplyExistingNonPromotionalDiscounts(basket, baseContext, remainingLineTotals, ref runningSubTotal);
 
+        var arbitrationContext = CreateWorkingContext(
+            baseContext,
+            runningSubTotal,
+            remainingShippingTotal,
+            remainingShippingOptions,
+            remainingPaymentFeeTotal,
+            remainingLineTotals,
+            DiscountCategory.AmountOffOrder);
+
+        var filteredDiscounts = await discountEngine.SelectCombinableDiscountsAsync(
+            candidateDiscounts,
+            arbitrationContext,
+            cancellationToken);
+        var filteredDiscountIds = filteredDiscounts.Select(d => d.Id).ToHashSet();
+
+        foreach (var removedCodeDiscount in validCodeDiscounts.Where(d => !filteredDiscountIds.Contains(d.Id)))
+        {
+            if (codeByDiscountId.TryGetValue(removedCodeDiscount.Id, out var code))
+            {
+                var message = baseContext.SelectionMode == DiscountSelectionMode.BestDiscountWins
+                    ? $"A better discount is already applied to your order, so discount code '{code}' was not applied."
+                    : $"Discount code '{code}' could not be combined with other discounts and was removed.";
+                result.AddWarningMessage(message);
+            }
+        }
+
+        // Apply selected discounts in priority order with per-line remaining amounts,
+        // running subtotal, and remaining shipping total (already net of non-promotional discounts).
+        // PaymentFee discounts run in Pass 2 after recalculating the post-discount payment fee (M11).
         var primaryDiscounts = filteredDiscounts.Where(d => d.RewardType != DiscountRewardType.PaymentFee).ToList();
         var paymentFeeDiscounts = filteredDiscounts.Where(d => d.RewardType == DiscountRewardType.PaymentFee).ToList();
 
@@ -1029,9 +1040,13 @@ public class CheckoutDiscountService(
         var isTaxExemptBasket = basket.IsTaxExempt ||
             (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
              bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
-        var resolvedChannel = protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId)
-            ? Constants.InvoiceSources.Draft
-            : Constants.InvoiceSources.Web;
+        var resolvedChannel =
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.CheckoutChannel, out var rawChannel) &&
+            !string.IsNullOrWhiteSpace(rawChannel)
+                ? rawChannel.Trim().ToLowerInvariant()
+                : protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId)
+                    ? Constants.InvoiceSources.Draft
+                    : Constants.InvoiceSources.Web;
         var selectedShippingOptionsList = selectedShippingOptionIds.ToList();
         var context = new DiscountContext
         {
@@ -1599,8 +1614,12 @@ public class CheckoutDiscountService(
                 var allowedIds = allowedList is { Count: > 0 }
                     ? allowedList.ToHashSet()
                     : null;
+                var maxRateThreshold = config is { ExcludeRatesOverAmount: true, ExcludeRatesOverValue: > 0m }
+                    ? config.ExcludeRatesOverValue.Value
+                    : (decimal?)null;
                 var matchingOptions = remainingShippingOptions
                     .Where(o => o.Cost > 0m &&
+                                (!maxRateThreshold.HasValue || o.Cost <= maxRateThreshold.Value) &&
                                 (allowedIds == null || (o.ShippingOptionId.HasValue && allowedIds.Contains(o.ShippingOptionId.Value))))
                     .ToList();
                 var matchingSum = matchingOptions.Sum(o => o.Cost);

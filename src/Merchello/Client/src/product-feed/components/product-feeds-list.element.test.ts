@@ -242,13 +242,12 @@ describe("product feed types and list", () => {
     expect(defaults.openAi.shippingFormat).toBe("both");
   });
 
-  it("filters feeds by Google Shopping, Meta, TikTok, Pinterest, OpenAI, enabled, disabled, and format search", async () => {
+  it("filters feeds by status tabs, channel selector (Google Shopping, Meta, TikTok, Pinterest, OpenAI), and format search", async () => {
     const element = new MerchelloProductFeedsListElement() as unknown as {
       connectedCallback: () => void;
       disconnectedCallback: () => void;
-      _setFilter: (
-        tab: "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai" | "enabled" | "disabled",
-      ) => void;
+      _setFilter: (tab: "all" | "enabled" | "disabled") => void;
+      _channelFilter: "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai";
       _search: string;
       _getFilteredFeeds: () => ProductFeedListItemDto[];
     };
@@ -266,22 +265,27 @@ describe("product feed types and list", () => {
       "feed-pinterest",
     ]);
 
-    element._setFilter("google-shopping");
+    element._channelFilter = "google-shopping";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-google"]);
 
-    element._setFilter("meta");
+    element._channelFilter = "meta";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-meta"]);
 
-    element._setFilter("tiktok");
+    element._channelFilter = "tiktok";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-tiktok"]);
 
-    element._setFilter("pinterest");
+    element._channelFilter = "pinterest";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-pinterest"]);
 
-    element._setFilter("openai");
+    element._channelFilter = "openai";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai", "feed-openai-disabled"]);
 
+    // Orthogonal composition: OpenAI + Disabled
     element._setFilter("disabled");
+    expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai-disabled"]);
+
+    // All channels + Disabled
+    element._channelFilter = "all";
     expect(element._getFilteredFeeds().map((f) => f.id)).toEqual(["feed-openai-disabled"]);
 
     element._setFilter("all");

@@ -177,12 +177,20 @@ describe("Milestone P5 Subscriptions, Account Portal & Checkout UI", () => {
     );
 
     const menuItem = sectionManifests.find((m) => m.alias === "Merchello.MenuItem.Subscriptions") as
-      | { meta?: { icon?: string; entityType?: string }; conditions?: Array<{ match?: string }> }
+      | { meta?: { icon?: string; entityType?: string }; conditions?: Array<{ match?: string; matchAny?: string[] }> }
       | undefined;
     expect(menuItem).toBeDefined();
     expect(menuItem?.meta?.icon).toBe("icon-refresh");
     expect(menuItem?.meta?.entityType).toBe(MERCHELLO_SUBSCRIPTIONS_ENTITY_TYPE);
-    expect(menuItem?.conditions?.some((c) => c.match === MERCHELLO_PERMISSIONS.ordersRead)).toBe(true);
+    expect(
+      menuItem?.conditions?.some(
+        (c) =>
+          c.match === MERCHELLO_PERMISSIONS.ordersRead ||
+          (Array.isArray(c.matchAny) &&
+            c.matchAny.includes(MERCHELLO_PERMISSIONS.ordersRead) &&
+            c.matchAny.includes(MERCHELLO_PERMISSIONS.catalogRead)),
+      ),
+    ).toBe(true);
   });
 
   it("requires recurring billing consent in CheckoutEngine only when cart contains subscription items", () => {

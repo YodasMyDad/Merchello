@@ -20,6 +20,12 @@ public static class GlobalResourceAuthorizationHelper
         IAuthorizationHelper? authorizationHelper,
         ClaimsPrincipal? user)
     {
+        // Never fall back to an ambient Backoffice cookie/OpenIddict user on a dual-credential M2M API key request.
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            return null;
+        }
+
         if (backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser is { } currentUser)
         {
             return currentUser;
@@ -46,10 +52,11 @@ public static class GlobalResourceAuthorizationHelper
             return false;
         }
 
+        // Administrator-only operations (PCI Checkout.CustomScriptUrl, Upgrade Assistant, unrestricted catalog bypasses)
+        // must always require an authenticated human Umbraco Administrator session, never an M2M API key.
         if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
         {
-            // Only an unrestricted All-Stores API key (StoreId == null) may mutate global cross-store resources.
-            return !CommerceApiKeyPrincipalHelper.GetPinnedStoreId(user).HasValue;
+            return false;
         }
 
         var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);

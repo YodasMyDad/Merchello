@@ -1570,6 +1570,9 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             ?checked=${allowPickup}
             ?disabled=${!canWriteSettings}
             @change=${this._handlePickupToggle}>
+            <uui-visually-hidden>
+              ${localizeTerm(this, "merchelloWarehouses_allowLocalPickup", "Allow local pickup")}
+            </uui-visually-hidden>
           </uui-toggle>
         </umb-property-layout>
 
@@ -2177,7 +2180,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
             : !isNew
               ? html`
                   <div class="empty-state">
-                    <uui-icon name="icon-product"></uui-icon>
+                    <uui-icon name="icon-box"></uui-icon>
                     <p>${localizeTerm(this, "merchelloWarehouses_noProductsAssigned", "No products assigned to this warehouse")}</p>
                   </div>
                 `

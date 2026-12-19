@@ -45,7 +45,8 @@ public class SettingsApiController(
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
     IAuthorizationHelper? authorizationHelper = null,
-    IAuditTrailService? auditTrailService = null) : MerchelloApiControllerBase
+    IAuditTrailService? auditTrailService = null,
+    IAuditChangeDetector? auditChangeDetector = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -161,7 +162,7 @@ public class SettingsApiController(
             targetMode.ToString(),
             $"Store mode switched to {targetMode}.",
             result.ResultObject?.StoreKey,
-            ct);
+            ct: ct);
 
         return Ok(result.ResultObject);
     }
@@ -236,11 +237,16 @@ public class SettingsApiController(
             }
         }
 
+        StoreConfigurationDto? existingConfigBeforeSave = null;
+        if (configuration != null && (permissionEvaluator != null || auditTrailService != null))
+        {
+            existingConfigBeforeSave = await storeSettingsService.GetStoreConfigurationAsync(ct);
+        }
+
         // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
         if (permissionEvaluator != null && configuration?.Checkout != null)
         {
-            var existing = await storeSettingsService.GetStoreConfigurationAsync(ct);
-            var existingScriptUrl = (existing?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
+            var existingScriptUrl = (existingConfigBeforeSave?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
             var requestedScriptUrl = (configuration.Checkout.CustomScriptUrl ?? string.Empty).Trim();
             if (!string.Equals(existingScriptUrl, requestedScriptUrl, StringComparison.Ordinal) &&
                 !GlobalResourceAuthorizationHelper.IsAdministrator(
@@ -271,14 +277,55 @@ public class SettingsApiController(
             }
         }
 
+        var detectedChanges = DetectStoreConfigChanges(existingConfigBeforeSave, result.ResultObject);
         await TryAuditSettingsChangeAsync(
-            fieldName: null,
-            newValue: null,
-            description: "Store configuration updated.",
+            fieldName: detectedChanges.Count == 1 ? detectedChanges[0].FieldName : null,
+            newValue: detectedChanges.Count == 1 ? detectedChanges[0].NewValue : null,
+            description: detectedChanges.Count > 0
+                ? $"Store configuration updated ({detectedChanges.Count} field{(detectedChanges.Count == 1 ? "" : "s")} changed)."
+                : "Store configuration updated.",
             storeKey: result.ResultObject?.StoreKey,
+            changes: detectedChanges.Count > 0 ? detectedChanges : null,
             ct: ct);
 
         return Ok(result.ResultObject);
+    }
+
+    private IReadOnlyList<FieldChange> DetectStoreConfigChanges(
+        StoreConfigurationDto? before,
+        StoreConfigurationDto? after)
+    {
+        if (auditChangeDetector == null || before == null || after == null)
+        {
+            return [];
+        }
+
+        var changes = new List<FieldChange>();
+        AppendPanelChanges("Store", before.Store, after.Store, changes);
+        AppendPanelChanges("Checkout", before.Checkout, after.Checkout, changes);
+        AppendPanelChanges("InvoiceReminders", before.InvoiceReminders, after.InvoiceReminders, changes);
+        AppendPanelChanges("Policies", before.Policies, after.Policies, changes);
+        AppendPanelChanges("AbandonedCheckout", before.AbandonedCheckout, after.AbandonedCheckout, changes);
+        AppendPanelChanges("Email", before.Email, after.Email, changes);
+        AppendPanelChanges("Ucp", before.Ucp, after.Ucp, changes);
+        AppendPanelChanges("Mcp", before.Mcp, after.Mcp, changes);
+        AppendPanelChanges("Reviews", before.Reviews, after.Reviews, changes);
+        AppendPanelChanges("Returns", before.Returns, after.Returns, changes);
+        AppendPanelChanges("BackInStock", before.BackInStock, after.BackInStock, changes);
+        return changes;
+    }
+
+    private void AppendPanelChanges<T>(string prefix, T? before, T? after, List<FieldChange> target) where T : class
+    {
+        if (auditChangeDetector == null || before == null || after == null)
+        {
+            return;
+        }
+
+        foreach (var change in auditChangeDetector.DetectChanges(before, after))
+        {
+            target.Add(new FieldChange($"{prefix}.{change.FieldName}", change.OldValue, change.NewValue));
+        }
     }
 
     private async Task TryAuditSettingsChangeAsync(
@@ -286,7 +333,8 @@ public class SettingsApiController(
         string? newValue,
         string description,
         string? storeKey,
-        CancellationToken ct)
+        IReadOnlyList<FieldChange>? changes = null,
+        CancellationToken ct = default)
     {
         if (auditTrailService == null)
         {
@@ -306,7 +354,8 @@ public class SettingsApiController(
                 Action = AuditAction.Updated,
                 ActionDescription = description,
                 FieldName = fieldName,
-                NewValue = newValue
+                NewValue = newValue,
+                Changes = changes
             }, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

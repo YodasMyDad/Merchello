@@ -477,6 +477,22 @@ public class PaymentService(
             if (paymentResult.Status == PaymentResultStatus.Completed ||
                 paymentResult.Status == PaymentResultStatus.Authorized)
             {
+                var recordedAmount = paymentResult.Amount ?? request.Amount ?? 0m;
+                // Fail-closed $0 trial vault verification BEFORE persisting any $0 Completed/Authorized payment
+                // or publishing PaymentCreatedNotification (prevents unvaulted $0 freebies).
+                if (recordedAmount <= 0m &&
+                    (!request.SavePaymentMethod ||
+                     paymentResult.VaultedMethodDetails is not { Success: true } ||
+                     string.IsNullOrWhiteSpace(paymentResult.VaultedMethodDetails.ProviderMethodId)))
+                {
+                    logger.LogWarning(
+                        "Rejected $0 payment confirmation for invoice {InvoiceId} via {Provider} because no verified vaulted payment method was captured.",
+                        request.InvoiceId,
+                        request.ProviderAlias);
+                    result.AddErrorMessage("A verified payment method must be vaulted to complete a $0 trial order.");
+                    return result;
+                }
+
                 // Look up the method display name from the provider
                 var methodDisplayName = GetMethodDisplayName(registeredProvider.Provider, request.MethodAlias);
 

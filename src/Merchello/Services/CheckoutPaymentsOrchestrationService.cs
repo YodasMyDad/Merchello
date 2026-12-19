@@ -60,6 +60,12 @@ public class CheckoutPaymentsOrchestrationService(
     IStatementService? statementService = null,
     ISubscriptionService? subscriptionService = null) : ICheckoutPaymentsOrchestrationService
 {
+    private static readonly SemaphoreSlim[] ReturnInvoiceLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private static SemaphoreSlim GetReturnInvoiceLock(Guid invoiceId) =>
+        ReturnInvoiceLocks[(invoiceId.GetHashCode() & int.MaxValue) % ReturnInvoiceLocks.Length];
+
     private HttpContext CurrentHttpContext =>
         httpContextAccessor.HttpContext ?? throw new InvalidOperationException("No active HTTP context.");
 
@@ -413,8 +419,208 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
-        // Amazon Pay: complete the checkout session on return
+        // Handle Stripe $0 SetupIntent 3DS/redirect returns when webhook has not arrived yet
         var providerAlias = query.Provider ?? CurrentHttpContext.Request.Query["provider"].ToString();
+        if (!string.IsNullOrEmpty(transactionId) &&
+            transactionId.StartsWith("seti_", StringComparison.Ordinal) &&
+            query.InvoiceId.HasValue &&
+            (string.IsNullOrWhiteSpace(providerAlias) ||
+             string.Equals(providerAlias, Core.Constants.PaymentProviders.Aliases.Stripe, StringComparison.OrdinalIgnoreCase)))
+        {
+            var setupInvoiceLock = GetReturnInvoiceLock(query.InvoiceId.Value);
+            await setupInvoiceLock.WaitAsync(cancellationToken);
+            try
+            {
+                var existingAfterLock = await paymentService.GetPaymentByTransactionIdAsync(transactionId, cancellationToken);
+                if (existingAfterLock != null)
+                {
+                    if (existingAfterLock.InvoiceId != query.InvoiceId.Value)
+                    {
+                        return new PaymentReturnResultDto
+                        {
+                            Success = false,
+                            Message = "Payment reference does not match this order."
+                        };
+                    }
+
+                    var lockedInvoice = await invoiceService.GetInvoiceAsync(existingAfterLock.InvoiceId, cancellationToken);
+                    if (lockedInvoice == null || !await guardService.ValidateReturnOwnershipAsync(lockedInvoice, cancellationToken))
+                    {
+                        return new PaymentReturnResultDto
+                        {
+                            Success = false,
+                            Message = "Unable to verify payment ownership."
+                        };
+                    }
+
+                    var postReturnCt = CancellationToken.None;
+                    var (isSettledPaid, _) = existingAfterLock.PaymentSuccess
+                        ? await IsInvoiceCoveredAfterPaymentAsync(lockedInvoice, null, existingAfterLock, postReturnCt)
+                        : (false, InvoicePaymentStatus.Unpaid);
+                    string? existingRedirectUrl = null;
+                    if (isSettledPaid)
+                    {
+                        await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingAfterLock.InvoiceId, postReturnCt);
+                        guardService.SetConfirmationToken(existingAfterLock.InvoiceId);
+                        guardService.ClearBasketCookieAndSession();
+                        existingRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                            existingAfterLock.InvoiceId,
+                            existingAfterLock.PaymentProviderAlias ?? Core.Constants.PaymentProviders.Aliases.Stripe,
+                            null,
+                            postReturnCt);
+                    }
+
+                    return new PaymentReturnResultDto
+                    {
+                        Success = isSettledPaid,
+                        Message = isSettledPaid ? "Payment completed successfully." : "Payment method setup was not completed.",
+                        InvoiceId = existingAfterLock.InvoiceId,
+                        PaymentId = existingAfterLock.Id,
+                        RedirectUrl = existingRedirectUrl,
+                        HasPostPurchaseOffers = IsPostPurchaseRedirect(existingRedirectUrl)
+                    };
+                }
+
+                var setupInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
+                if (setupInvoice == null || !await guardService.ValidateReturnOwnershipAsync(setupInvoice, cancellationToken))
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "Unable to verify payment ownership.",
+                        InvoiceId = query.InvoiceId
+                    };
+                }
+
+                var setupPayableErr = guardService.ValidateInvoicePayable(setupInvoice);
+                if (setupPayableErr != null)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = setupPayableErr,
+                        InvoiceId = setupInvoice.Id
+                    };
+                }
+
+                var setupPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = setupInvoice.Payments ?? [],
+                    InvoiceTotal = setupInvoice.Total,
+                    CurrencyCode = setupInvoice.CurrencyCode,
+                    StoreCurrencyCode = setupInvoice.StoreCurrencyCode
+                });
+                var setupBalanceDue = Math.Max(0m, setupPaymentStatus.BalanceDue);
+
+                if (!guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                        null,
+                        setupInvoice,
+                        hasVaultedPaymentMethod: true,
+                        remainingBalanceDue: setupBalanceDue))
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "This order is not eligible for a $0 subscription setup.",
+                        InvoiceId = setupInvoice.Id
+                    };
+                }
+
+                var setupReturnHash = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(
+                        System.Text.Encoding.UTF8.GetBytes($"{setupInvoice.Id:N}:{transactionId}")))[..24].ToLowerInvariant();
+                var setupProcessResult = await paymentService.ProcessPaymentAsync(
+                    new ProcessPaymentRequest
+                    {
+                        InvoiceId = setupInvoice.Id,
+                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.Stripe,
+                        MethodAlias = "cards",
+                        PaymentMethodToken = transactionId,
+                        Amount = 0m,
+                        CurrencyCode = setupInvoice.CurrencyCode,
+                        CustomerId = setupInvoice.CustomerId,
+                        CustomerEmail = setupInvoice.BillingAddress?.Email,
+                        CustomerName = setupInvoice.BillingAddress?.Name,
+                        SavePaymentMethod = true,
+                        SetAsDefaultMethod = true,
+                        IdempotencyKey = $"stripe-setup-return:{setupReturnHash}"
+                    },
+                    cancellationToken);
+
+                if (!setupProcessResult.Success || setupProcessResult.ResultObject == null)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = setupProcessResult.Messages.FirstOrDefault()?.Message ?? "Unable to confirm Stripe payment method setup.",
+                        InvoiceId = setupInvoice.Id
+                    };
+                }
+
+                var postSetupCt = CancellationToken.None;
+                Guid? savedStripeMethodId = null;
+                if (setupProcessResult.ResultObject.PaymentResult?.VaultedMethodDetails is { Success: true } stripeVault &&
+                    !string.IsNullOrWhiteSpace(stripeVault.ProviderMethodId))
+                {
+                    var saveStripeRes = await savedPaymentMethodService.SaveFromCheckoutAsync(
+                        new SavePaymentMethodFromCheckoutParameters
+                        {
+                            CustomerId = setupInvoice.CustomerId,
+                            ProviderAlias = Core.Constants.PaymentProviders.Aliases.Stripe,
+                            ProviderMethodId = stripeVault.ProviderMethodId,
+                            ProviderCustomerId = stripeVault.ProviderCustomerId,
+                            MethodType = stripeVault.MethodType,
+                            CardBrand = stripeVault.CardBrand,
+                            Last4 = stripeVault.Last4,
+                            ExpiryMonth = stripeVault.ExpiryMonth,
+                            ExpiryYear = stripeVault.ExpiryYear,
+                            BillingName = setupInvoice.BillingAddress?.Name,
+                            BillingEmail = setupInvoice.BillingAddress?.Email,
+                            SetAsDefault = true,
+                            IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString(),
+                            ExtendedData = stripeVault.ExtendedData
+                        },
+                        postSetupCt);
+                    if (saveStripeRes.Success)
+                    {
+                        savedStripeMethodId = saveStripeRes.ResultObject?.Id;
+                        if (savedStripeMethodId.HasValue && subscriptionService != null)
+                        {
+                            await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                                setupInvoice.Id,
+                                savedStripeMethodId.Value,
+                                stripeVault.ProviderCustomerId,
+                                postSetupCt);
+                        }
+                    }
+                }
+
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(setupInvoice.Id, postSetupCt);
+                guardService.SetConfirmationToken(setupInvoice.Id);
+                guardService.ClearBasketCookieAndSession();
+                var stripeRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                    setupInvoice.Id,
+                    Core.Constants.PaymentProviders.Aliases.Stripe,
+                    savedStripeMethodId,
+                    postSetupCt);
+
+                return new PaymentReturnResultDto
+                {
+                    Success = true,
+                    Message = "Payment method saved and subscription started successfully.",
+                    InvoiceId = setupInvoice.Id,
+                    PaymentId = setupProcessResult.ResultObject.Id,
+                    RedirectUrl = stripeRedirectUrl,
+                    HasPostPurchaseOffers = IsPostPurchaseRedirect(stripeRedirectUrl)
+                };
+            }
+            finally
+            {
+                setupInvoiceLock.Release();
+            }
+        }
+
+        // PayPal $0 trial / subscription vault setup return (locked & idempotent across reloads/concurrent returns)
         if (string.Equals(providerAlias, Core.Constants.PaymentProviders.Aliases.PayPal, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(CurrentHttpContext.Request.Query["vaultSetup"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase))
         {
@@ -431,131 +637,183 @@ public class CheckoutPaymentsOrchestrationService(
                 };
             }
 
-            var paypalInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
-            if (paypalInvoice == null || !await guardService.ValidateReturnOwnershipAsync(paypalInvoice, cancellationToken))
+            var paypalInvoiceLock = GetReturnInvoiceLock(query.InvoiceId.Value);
+            await paypalInvoiceLock.WaitAsync(cancellationToken);
+            try
             {
-                return new PaymentReturnResultDto
+                var paypalInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
+                if (paypalInvoice == null || !await guardService.ValidateReturnOwnershipAsync(paypalInvoice, cancellationToken))
                 {
-                    Success = false,
-                    Message = "Unable to verify payment ownership.",
-                    InvoiceId = query.InvoiceId
-                };
-            }
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "Unable to verify payment ownership.",
+                        InvoiceId = query.InvoiceId
+                    };
+                }
 
-            var paypalPayableErr = guardService.ValidateInvoicePayable(paypalInvoice);
-            if (paypalPayableErr != null)
-            {
-                return new PaymentReturnResultDto
+                // Idempotent replay: if a $0 PayPal vault payment was already recorded for this invoice, return confirmation cleanly
+                var existingPaypalVaultPayment = (paypalInvoice.Payments ?? [])
+                    .FirstOrDefault(p =>
+                        p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        string.Equals(p.PaymentProviderAlias, Core.Constants.PaymentProviders.Aliases.PayPal, StringComparison.OrdinalIgnoreCase) &&
+                        (p.TransactionId?.StartsWith("pp_vault_", StringComparison.Ordinal) == true || p.Amount == 0m));
+                if (existingPaypalVaultPayment != null)
                 {
-                    Success = false,
-                    Message = paypalPayableErr,
-                    InvoiceId = paypalInvoice.Id
-                };
-            }
+                    var replayCt = CancellationToken.None;
+                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, replayCt);
+                    guardService.SetConfirmationToken(paypalInvoice.Id);
+                    guardService.ClearBasketCookieAndSession();
+                    var replayRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                        paypalInvoice.Id,
+                        Core.Constants.PaymentProviders.Aliases.PayPal,
+                        null,
+                        replayCt);
 
-            if (!guardService.IsEligibleForZeroTotalTrialCheckout(null, paypalInvoice, hasVaultedPaymentMethod: true))
-            {
-                return new PaymentReturnResultDto
-                {
-                    Success = false,
-                    Message = "This order is not eligible for a $0 free-trial setup.",
-                    InvoiceId = paypalInvoice.Id
-                };
-            }
-
-            var confirmVaultRes = await savedPaymentMethodService.ConfirmSetupAsync(
-                new ConfirmVaultSetupParameters
-                {
-                    CustomerId = paypalInvoice.CustomerId,
-                    ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
-                    SetupSessionId = approvalTokenId,
-                    SetAsDefault = true,
-                    IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString()
-                },
-                cancellationToken);
-            if (!confirmVaultRes.Success || confirmVaultRes.ResultObject == null)
-            {
-                return new PaymentReturnResultDto
-                {
-                    Success = false,
-                    Message = confirmVaultRes.Messages.FirstOrDefault()?.Message ?? "Unable to save PayPal payment method.",
-                    InvoiceId = paypalInvoice.Id
-                };
-            }
-
-            var savedPaypal = confirmVaultRes.ResultObject;
-            var postVaultCt = CancellationToken.None;
-            var vaultTxId = $"pp_vault_{savedPaypal.ProviderMethodId}";
-            var tokenHash = Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes($"{paypalInvoice.Id:N}:{approvalTokenId}")))[..24].ToLowerInvariant();
-            var boundedIdempotencyKey = $"pp-vault-trial:{tokenHash}";
-            var recordTrialRes = await paymentService.RecordPaymentAsync(
-                new RecordPaymentParameters
-                {
-                    InvoiceId = paypalInvoice.Id,
-                    ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
-                    MethodDisplayName = savedPaypal.DisplayLabel,
-                    TransactionId = vaultTxId,
-                    IdempotencyKey = boundedIdempotencyKey,
-                    Amount = 0m,
-                    Description = $"$0 free trial checkout (payment method on file: {savedPaypal.DisplayLabel})",
-                    CaptureStatus = PaymentCaptureStatus.Captured,
-                    PaymentResult = new PaymentResult
+                    return new PaymentReturnResultDto
                     {
                         Success = true,
+                        Message = "Free trial started successfully.",
+                        InvoiceId = paypalInvoice.Id,
+                        PaymentId = existingPaypalVaultPayment.Id,
+                        RedirectUrl = replayRedirectUrl,
+                        HasPostPurchaseOffers = IsPostPurchaseRedirect(replayRedirectUrl)
+                    };
+                }
+
+                var paypalPayableErr = guardService.ValidateInvoicePayable(paypalInvoice);
+                if (paypalPayableErr != null)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = paypalPayableErr,
+                        InvoiceId = paypalInvoice.Id
+                    };
+                }
+
+                var paypalPaymentStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                {
+                    Payments = paypalInvoice.Payments ?? [],
+                    InvoiceTotal = paypalInvoice.Total,
+                    CurrencyCode = paypalInvoice.CurrencyCode,
+                    StoreCurrencyCode = paypalInvoice.StoreCurrencyCode
+                });
+                var paypalBalanceDue = Math.Max(0m, paypalPaymentStatus.BalanceDue);
+
+                if (!guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                        null,
+                        paypalInvoice,
+                        hasVaultedPaymentMethod: true,
+                        remainingBalanceDue: paypalBalanceDue))
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = "This order is not eligible for a $0 subscription setup.",
+                        InvoiceId = paypalInvoice.Id
+                    };
+                }
+
+                var confirmVaultRes = await savedPaymentMethodService.ConfirmSetupAsync(
+                    new ConfirmVaultSetupParameters
+                    {
+                        CustomerId = paypalInvoice.CustomerId,
+                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
+                        SetupSessionId = approvalTokenId,
+                        SetAsDefault = true,
+                        IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString()
+                    },
+                    cancellationToken);
+                if (!confirmVaultRes.Success || confirmVaultRes.ResultObject == null)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = confirmVaultRes.Messages.FirstOrDefault()?.Message ?? "Unable to save PayPal payment method.",
+                        InvoiceId = paypalInvoice.Id
+                    };
+                }
+
+                var savedPaypal = confirmVaultRes.ResultObject;
+                var postVaultCt = CancellationToken.None;
+                var vaultTxId = $"pp_vault_{savedPaypal.ProviderMethodId}";
+                var tokenHash = Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(
+                        System.Text.Encoding.UTF8.GetBytes($"{paypalInvoice.Id:N}:{approvalTokenId}")))[..24].ToLowerInvariant();
+                var boundedIdempotencyKey = $"pp-vault-trial:{tokenHash}";
+                var recordTrialRes = await paymentService.RecordPaymentAsync(
+                    new RecordPaymentParameters
+                    {
+                        InvoiceId = paypalInvoice.Id,
+                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
+                        MethodDisplayName = savedPaypal.DisplayLabel,
                         TransactionId = vaultTxId,
+                        IdempotencyKey = boundedIdempotencyKey,
                         Amount = 0m,
-                        Status = PaymentResultStatus.Completed,
-                        VaultedMethodDetails = new VaultConfirmResult
+                        Description = $"$0 subscription checkout (payment method on file: {savedPaypal.DisplayLabel})",
+                        CaptureStatus = PaymentCaptureStatus.Captured,
+                        PaymentResult = new PaymentResult
                         {
                             Success = true,
-                            ProviderMethodId = savedPaypal.ProviderMethodId,
-                            ProviderCustomerId = savedPaypal.ProviderCustomerId,
-                            MethodType = savedPaypal.MethodType,
-                            DisplayLabel = savedPaypal.DisplayLabel
+                            TransactionId = vaultTxId,
+                            Amount = 0m,
+                            Status = PaymentResultStatus.Completed,
+                            VaultedMethodDetails = new VaultConfirmResult
+                            {
+                                Success = true,
+                                ProviderMethodId = savedPaypal.ProviderMethodId,
+                                ProviderCustomerId = savedPaypal.ProviderCustomerId,
+                                MethodType = savedPaypal.MethodType,
+                                DisplayLabel = savedPaypal.DisplayLabel
+                            }
                         }
-                    }
-                },
-                postVaultCt);
+                    },
+                    postVaultCt);
 
-            if (!recordTrialRes.Success || recordTrialRes.ResultObject == null)
-            {
+                if (!recordTrialRes.Success || recordTrialRes.ResultObject == null)
+                {
+                    return new PaymentReturnResultDto
+                    {
+                        Success = false,
+                        Message = recordTrialRes.Messages.FirstOrDefault()?.Message ?? "Unable to finalize free trial checkout.",
+                        InvoiceId = paypalInvoice.Id
+                    };
+                }
+
+                if (subscriptionService != null)
+                {
+                    await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                        paypalInvoice.Id,
+                        savedPaypal.Id,
+                        savedPaypal.ProviderCustomerId,
+                        postVaultCt);
+                }
+
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, postVaultCt);
+                guardService.SetConfirmationToken(paypalInvoice.Id);
+                guardService.ClearBasketCookieAndSession();
+                var ppRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                    paypalInvoice.Id,
+                    Core.Constants.PaymentProviders.Aliases.PayPal,
+                    savedPaypal.Id,
+                    postVaultCt);
+
                 return new PaymentReturnResultDto
                 {
-                    Success = false,
-                    Message = recordTrialRes.Messages.FirstOrDefault()?.Message ?? "Unable to finalize free trial checkout.",
-                    InvoiceId = paypalInvoice.Id
+                    Success = true,
+                    Message = "Free trial started successfully.",
+                    InvoiceId = paypalInvoice.Id,
+                    PaymentId = recordTrialRes.ResultObject.Id,
+                    RedirectUrl = ppRedirectUrl,
+                    HasPostPurchaseOffers = IsPostPurchaseRedirect(ppRedirectUrl)
                 };
             }
-
-            if (subscriptionService != null)
+            finally
             {
-                await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
-                    paypalInvoice.Id,
-                    savedPaypal.Id,
-                    savedPaypal.ProviderCustomerId,
-                    postVaultCt);
+                paypalInvoiceLock.Release();
             }
-
-            await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, postVaultCt);
-            guardService.SetConfirmationToken(paypalInvoice.Id);
-            guardService.ClearBasketCookieAndSession();
-            var ppRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
-                paypalInvoice.Id,
-                Core.Constants.PaymentProviders.Aliases.PayPal,
-                savedPaypal.Id,
-                postVaultCt);
-
-            return new PaymentReturnResultDto
-            {
-                Success = true,
-                Message = "Free trial started successfully.",
-                InvoiceId = paypalInvoice.Id,
-                PaymentId = recordTrialRes.ResultObject.Id,
-                RedirectUrl = ppRedirectUrl,
-                HasPostPurchaseOffers = IsPostPurchaseRedirect(ppRedirectUrl)
-            };
         }
 
         if (string.Equals(providerAlias, "amazonpay", StringComparison.OrdinalIgnoreCase))
@@ -1306,6 +1564,7 @@ public class CheckoutPaymentsOrchestrationService(
         var redirectRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
         if (invoice != null && !deferInvoiceForDirectForm && giftCardService != null && session.AppliedGiftCards.Count > 0)
         {
+            var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
             if (methodDefinition.IntegrationType == PaymentIntegrationType.Redirect)
             {
                 var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
@@ -1314,6 +1573,7 @@ public class CheckoutPaymentsOrchestrationService(
                     invoice,
                     session,
                     redirectRedeemedGiftCards,
+                    authCustomerId,
                     cancellationToken);
                 if (!gcOutcome.Success)
                 {
@@ -1336,38 +1596,51 @@ public class CheckoutPaymentsOrchestrationService(
                 {
                     if (isInitiateSubscriptionOrder)
                     {
-                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                            giftCardService,
-                            paymentService,
-                            logger,
-                            invoice.Id,
-                            redirectRedeemedGiftCards,
-                            CancellationToken.None);
-                        return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                        if (shouldSavePaymentMethod && provider.Metadata.SupportsVaultedPayments)
                         {
-                            Success = false,
+                            // Allow $0 redirect vault setup (Stripe mode="setup" / PayPal Vault Setup)
+                            // so gift-card-covered subscription orders still capture a recurring payment method.
+                            sessionAmountOverride = 0m;
+                        }
+                        else
+                        {
+                            await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                                giftCardService,
+                                paymentService,
+                                logger,
+                                invoice.Id,
+                                redirectRedeemedGiftCards,
+                                CancellationToken.None);
+                            return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                            {
+                                Success = false,
+                                InvoiceId = invoice.Id,
+                                ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
+                            });
+                        }
+                    }
+                    else
+                    {
+                        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
+                        guardService.SetConfirmationToken(invoice.Id);
+                        guardService.ClearBasketCookieAndSession();
+
+                        return CheckoutApiResult.Ok(new PaymentSessionResultDto
+                        {
+                            Success = true,
                             InvoiceId = invoice.Id,
-                            ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
+                            SessionId = $"gc-full-{invoice.Id:N}",
+                            IntegrationType = PaymentIntegrationType.Redirect,
+                            RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
+                            ProviderAlias = Core.Constants.PaymentProviders.Aliases.GiftCard,
+                            MethodAlias = Core.Constants.PaymentProviders.Aliases.GiftCard
                         });
                     }
-
-                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
-                    guardService.SetConfirmationToken(invoice.Id);
-                    guardService.ClearBasketCookieAndSession();
-
-                    return CheckoutApiResult.Ok(new PaymentSessionResultDto
-                    {
-                        Success = true,
-                        InvoiceId = invoice.Id,
-                        SessionId = $"gc-full-{invoice.Id:N}",
-                        IntegrationType = PaymentIntegrationType.Redirect,
-                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
-                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.GiftCard,
-                        MethodAlias = Core.Constants.PaymentProviders.Aliases.GiftCard
-                    });
                 }
-
-                sessionAmountOverride = gcOutcome.RemainingBalanceDue;
+                else
+                {
+                    sessionAmountOverride = gcOutcome.RemainingBalanceDue;
+                }
             }
             else
             {
@@ -1375,33 +1648,58 @@ public class CheckoutPaymentsOrchestrationService(
                     giftCardService,
                     invoice,
                     session,
+                    authCustomerId,
                     cancellationToken);
                 if (verifiedCoverage > 0m)
                 {
                     var remainingAfterGc = Math.Max(0m, invoice.Total - verifiedCoverage);
                     if (remainingAfterGc <= 0m)
                     {
-                        return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                        if (isInitiateSubscriptionOrder && shouldSavePaymentMethod && provider.Metadata.SupportsVaultedPayments)
                         {
-                            Success = false,
-                            InvoiceId = invoice.Id,
-                            ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
-                        });
+                            sessionAmountOverride = 0m;
+                        }
+                        else
+                        {
+                            return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                            {
+                                Success = false,
+                                InvoiceId = invoice.Id,
+                                ErrorMessage = "Your order is fully covered by gift cards. Complete the order directly without a payment gateway."
+                            });
+                        }
                     }
-
-                    sessionAmountOverride = remainingAfterGc;
+                    else
+                    {
+                        sessionAmountOverride = remainingAfterGc;
+                    }
                 }
             }
         }
 
         if (invoice != null && (sessionAmountOverride ?? invoice.Total) <= 0m &&
-            !guardService.IsEligibleForZeroTotalTrialCheckout(basket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+            !guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                basket,
+                invoice,
+                hasVaultedPaymentMethod: shouldSavePaymentMethod,
+                remainingBalanceDue: sessionAmountOverride ?? invoice.Total))
         {
+            if (giftCardService != null && redirectRedeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoice.Id,
+                    redirectRedeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
             {
                 Success = false,
                 InvoiceId = invoice.Id,
-                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial."
+                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for recurring billing."
             });
         }
 
@@ -1789,12 +2087,14 @@ public class CheckoutPaymentsOrchestrationService(
             : null;
         if (giftCardService != null && gcSession != null && gcSession.AppliedGiftCards.Count > 0)
         {
+            var authCustomerId = customerId ?? await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
             var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                 giftCardService,
                 paymentService,
                 invoice,
                 gcSession,
                 redeemedGiftCards,
+                authCustomerId,
                 cancellationToken);
             if (!gcOutcome.Success)
             {
@@ -1818,34 +2118,40 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 if (isProcessSubscription)
                 {
-                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                        giftCardService,
-                        paymentService,
-                        logger,
-                        invoice.Id,
-                        redeemedGiftCards,
-                        CancellationToken.None);
-                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    if (!shouldSavePaymentMethod)
                     {
-                        Success = false,
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoice.Id,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                        return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                        {
+                            Success = false,
+                            InvoiceId = invoice.Id,
+                            ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
+                        });
+                    }
+                    // Fall through to process the $0 vaulted setup (e.g. Stripe SetupIntent) while keeping gift cards applied.
+                }
+                else
+                {
+                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
+                    guardService.SetConfirmationToken(invoice.Id);
+                    guardService.ClearBasketCookieAndSession();
+
+                    return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                    {
+                        Success = true,
                         InvoiceId = invoice.Id,
-                        ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
+                        PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
+                        TransactionId = $"gc-full-{invoice.Id:N}",
+                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
+                        HasPostPurchaseOffers = false
                     });
                 }
-
-                await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
-                guardService.SetConfirmationToken(invoice.Id);
-                guardService.ClearBasketCookieAndSession();
-
-                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
-                {
-                    Success = true,
-                    InvoiceId = invoice.Id,
-                    PaymentId = redeemedGiftCards.FirstOrDefault()?.PaymentId,
-                    TransactionId = $"gc-full-{invoice.Id:N}",
-                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
-                    HasPostPurchaseOffers = false
-                });
             }
         }
         else if (invoice.Payments is { Count: > 0 })
@@ -1861,13 +2167,28 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         if (chargeAmount <= 0m &&
-            !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+            !guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                currentBasket,
+                invoice,
+                hasVaultedPaymentMethod: shouldSavePaymentMethod,
+                remainingBalanceDue: chargeAmount))
         {
+            if (giftCardService != null && redeemedGiftCards.Count > 0)
+            {
+                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                    giftCardService,
+                    paymentService,
+                    logger,
+                    invoice.Id,
+                    redeemedGiftCards,
+                    CancellationToken.None);
+            }
+
             return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
             {
                 Success = false,
                 InvoiceId = request.InvoiceId,
-                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial."
+                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for recurring billing."
             });
         }
 
@@ -2653,12 +2974,14 @@ public class CheckoutPaymentsOrchestrationService(
         var directChargeAmount = invoice.Total;
         if (giftCardService != null && session.AppliedGiftCards.Count > 0)
         {
+            var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
             var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                 giftCardService,
                 paymentService,
                 invoice,
                 session,
                 directRedeemedGiftCards,
+                authCustomerId,
                 cancellationToken);
             if (!gcOutcome.Success)
             {
@@ -3306,6 +3629,7 @@ public class CheckoutPaymentsOrchestrationService(
         // Belt-and-suspenders check against finalized invoice total (zero-total OR 100%-gift-card-covered)
         if (invoice.Total != 0m && hasGiftCardsCoveringTotal && giftCardService != null)
         {
+            var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
             var redeemed = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
             var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                 giftCardService,
@@ -3313,6 +3637,7 @@ public class CheckoutPaymentsOrchestrationService(
                 invoice,
                 session,
                 redeemed,
+                authCustomerId,
                 cancellationToken);
             if (!gcOutcome.Success || gcOutcome.RemainingBalanceDue > 0m)
             {

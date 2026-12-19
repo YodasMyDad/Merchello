@@ -294,6 +294,16 @@ merchello-express-checkout {
     padding-inline-end: 2.5rem;
     cursor: pointer;
     text-overflow: ellipsis;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: none;
+  }
+
+  select.checkout-field-input::picker-icon,
+  .checkout-select > select::picker-icon {
+    display: none;
+    content: none;
   }
 
   .checkout-field-label {

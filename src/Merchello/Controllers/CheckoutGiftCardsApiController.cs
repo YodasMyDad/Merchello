@@ -301,7 +301,7 @@ public class CheckoutGiftCardsApiController(
         var (customer, isGuestOnly, hasSubscriptions) = await ResolveAuthenticatedCustomerContextAsync(basket, ct);
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
         var updated = session.AppliedGiftCards
-            .Where(g => g.CardType != GiftCardType.StoreCredit)
+            .Where(g => !(g.CardType == GiftCardType.StoreCredit && g.OwnerCustomerId.HasValue))
             .ToList();
         await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, updated, ct);
 

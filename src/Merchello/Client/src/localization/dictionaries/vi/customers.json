@@ -636,6 +636,14 @@
     "sendActivationInvite": "Gửi lời mời kích hoạt",
     "sendActivationInvites": "Gửi lời mời kích hoạt",
     "sendingActivationInvites": "Đang gửi lời mời...",
-    "sendNextWave": "Gửi đợt tiếp theo"
+    "sendNextWave": "Gửi đợt tiếp theo",
+    "activationConfirmAllWave": "Gửi email kích hoạt tài khoản cho tối đa 500 khách hàng đủ điều kiện chưa liên kết trong cửa hàng này?",
+    "activationConfirmBulkHeadline": "Xác nhận đợt kích hoạt hàng loạt",
+    "activationConfirmSegmentWave": "Gửi email kích hoạt tài khoản cho tối đa 500 khách hàng đủ điều kiện trong \"%0%\"?",
+    "confirmModalUnavailable": "Hộp thoại xác nhận hiện không khả dụng. Vui lòng tải lại và thử lại.",
+    "invitePendingBadge": "Đang chờ lời mời",
+    "memberLinkedBadge": "Tài khoản",
+    "openStoreSettingsGeneral": "Mở Cài đặt cửa hàng",
+    "sendingActivationInvite": "Đang gửi lời mời..."
   }
 }

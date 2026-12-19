@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -50,6 +51,12 @@ public class OrderDataSyncProcessor(
     IMerchelloMultiStoreService? multiStoreService = null) : IDataSyncEntityProcessor
 {
     private const int BatchSize = 50;
+    internal const string ExternalFulfillmentIdExtendedDataKey = "DataSync:ExternalFulfillmentId";
+    private static readonly JsonSerializerOptions ExportFulfillmentsJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = false
+    };
 
     public DataSyncEntityType EntityType => DataSyncEntityType.Orders;
 
@@ -934,8 +941,10 @@ public class OrderDataSyncProcessor(
     private static string[] BuildExportHeaders() =>
     [
         "Name", "Email", "Created at", "Financial Status", "Fulfillment Status", "Cancelled at",
-        "Currency", "Subtotal", "Shipping", "Taxes", "Total", "Discount Amount", "Refunded Amount",
-        "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company",
+        "Currency", "Exchange Rate", "Shop Currency", "Shop Total",
+        "Subtotal", "Shipping", "Taxes", "Total", "Discount Amount", "Refunded Amount",
+        "Payment Method", "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL",
+        "Merchello:FulfillmentsJson",
         "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
         "Billing Name", "Billing Address1", "Billing City", "Billing Province", "Billing Country", "Billing Zip",
         "Shipping Name", "Shipping Address1", "Shipping City", "Shipping Province", "Shipping Country", "Shipping Zip",
@@ -1036,9 +1045,37 @@ public class OrderDataSyncProcessor(
             _ => "unfulfilled"
         };
 
-        var firstShipment = primaryOrder?.Shipments?.FirstOrDefault();
+        var allShipments = inv.Orders?.SelectMany(o => o.Shipments ?? []).ToList() ?? [];
+        var firstShipment = allShipments.FirstOrDefault();
         var firstPayment = inv.Payments?.FirstOrDefault(p => p.PaymentSuccess && p.Amount > 0);
         var shippingTotal = inv.Orders?.Sum(o => o.ShippingCost) ?? 0m;
+        string? exportedFulfillmentsJson = null;
+        if (allShipments.Count > 0)
+        {
+            var exportedEntries = allShipments.Select(s => new DataSyncFulfillmentEntry
+            {
+                ExternalId = s.ExtendedData.TryGetValue(ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
+                    ? extIdObj.UnwrapJsonElement()?.ToString()
+                    : null,
+                FulfilledAtUtc = s.ShippedDate ?? s.DateCreated,
+                DeliveredAtUtc = s.ActualDeliveryDate,
+                Status = s.Status.ToString(),
+                TrackingNumber = s.TrackingNumber,
+                TrackingCompany = s.Carrier,
+                TrackingUrl = s.TrackingUrl,
+                Items = (s.LineItems ?? [])
+                    .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+                    .Select(li => new DataSyncFulfillmentLineItem
+                    {
+                        Sku = li.Sku,
+                        Name = li.Name,
+                        Quantity = Math.Max(1, li.Quantity)
+                    })
+                    .ToList()
+            }).ToList();
+            exportedFulfillmentsJson = JsonSerializer.Serialize(exportedEntries, ExportFulfillmentsJsonOptions);
+        }
+
         var rowCount = Math.Max(1, productLines.Count);
 
         for (var i = 0; i < rowCount; i++)
@@ -1056,6 +1093,9 @@ public class OrderDataSyncProcessor(
                 row["Fulfillment Status"] = fulfillmentStatus;
                 row["Cancelled at"] = inv.DateCancelled?.ToString("O", CultureInfo.InvariantCulture);
                 row["Currency"] = inv.CurrencyCode;
+                row["Exchange Rate"] = inv.PricingExchangeRate?.ToString("0.########", CultureInfo.InvariantCulture);
+                row["Shop Currency"] = inv.StoreCurrencyCode;
+                row["Shop Total"] = inv.TotalInStoreCurrency?.ToString("0.00", CultureInfo.InvariantCulture);
                 row["Subtotal"] = inv.AdjustedSubTotal.ToString("0.00", CultureInfo.InvariantCulture);
                 row["Shipping"] = shippingTotal.ToString("0.00", CultureInfo.InvariantCulture);
                 row["Taxes"] = inv.Tax.ToString("0.00", CultureInfo.InvariantCulture);
@@ -1066,6 +1106,8 @@ public class OrderDataSyncProcessor(
                 row["Shipping Method"] = primaryOrder?.ShippingServiceName;
                 row["Tracking Number"] = firstShipment?.TrackingNumber;
                 row["Tracking Company"] = firstShipment?.Carrier;
+                row["Tracking URL"] = firstShipment?.TrackingUrl;
+                row["Merchello:FulfillmentsJson"] = exportedFulfillmentsJson;
                 row["Billing Name"] = inv.BillingAddress?.Name;
                 row["Billing Address1"] = inv.BillingAddress?.AddressOne;
                 row["Billing City"] = inv.BillingAddress?.TownCity;
@@ -1294,7 +1336,16 @@ public class OrderDataSyncProcessor(
                 foreach (var entry in incomingFulfillments)
                 {
                     Shipment? matched = null;
-                    if (!string.IsNullOrWhiteSpace(entry.TrackingNumber))
+                    if (!string.IsNullOrWhiteSpace(entry.ExternalId))
+                    {
+                        var extId = entry.ExternalId.Trim();
+                        matched = existingShipments.FirstOrDefault(s =>
+                            !matchedExistingIds.Contains(s.Id) &&
+                            s.ExtendedData.TryGetValue(ExternalFulfillmentIdExtendedDataKey, out var storedIdObj) &&
+                            string.Equals(storedIdObj.UnwrapJsonElement()?.ToString()?.Trim(), extId, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    if (matched == null && !string.IsNullOrWhiteSpace(entry.TrackingNumber))
                     {
                         matched = existingShipments.FirstOrDefault(s =>
                             !matchedExistingIds.Contains(s.Id) &&
@@ -1309,6 +1360,12 @@ public class OrderDataSyncProcessor(
                     {
                         matchedExistingIds.Add(matched.Id);
                         var shipmentModified = false;
+                        if (!string.IsNullOrWhiteSpace(entry.ExternalId) &&
+                            !matched.ExtendedData.ContainsKey(ExternalFulfillmentIdExtendedDataKey))
+                        {
+                            matched.ExtendedData[ExternalFulfillmentIdExtendedDataKey] = entry.ExternalId.Trim();
+                            shipmentModified = true;
+                        }
                         var isEntryDelivered = targetStatus == OrderStatus.Completed ||
                                                entry.DeliveredAtUtc.HasValue ||
                                                IsDeliveredFulfillmentStatus(entry.Status);
@@ -1416,6 +1473,18 @@ public class OrderDataSyncProcessor(
                 {
                     primaryShipment.RowVersion = Guid.NewGuid().ToByteArray();
                     changed = true;
+                }
+
+                if (targetStatus == OrderStatus.Completed)
+                {
+                    foreach (var extraShipment in existingShipments.Skip(1).Where(s => s.Status != ShipmentStatus.Delivered))
+                    {
+                        extraShipment.Status = ShipmentStatus.Delivered;
+                        extraShipment.ShippedDate ??= shipDate;
+                        extraShipment.ActualDeliveryDate ??= shipDate;
+                        extraShipment.RowVersion = Guid.NewGuid().ToByteArray();
+                        changed = true;
+                    }
                 }
             }
         }
@@ -1570,7 +1639,7 @@ public class OrderDataSyncProcessor(
 
             if (sourceStoreTotal is > 0m && orderTotal > 0m)
             {
-                var derivedRate = Math.Round(sourceStoreTotal.Value / orderTotal, 6, MidpointRounding.AwayFromZero);
+                var derivedRate = Math.Round(sourceStoreTotal.Value / orderTotal, 8, MidpointRounding.AwayFromZero);
                 if (derivedRate > 0m)
                 {
                     return (derivedRate, "historical-import", sourceStoreTotal.Value, true);
@@ -1584,12 +1653,12 @@ public class OrderDataSyncProcessor(
             decimal? historicalToSourceShop = explicitExchangeRate is > 0m
                 ? explicitExchangeRate.Value
                 : (sourceStoreTotal is > 0m && orderTotal > 0m
-                    ? Math.Round(sourceStoreTotal.Value / orderTotal, 6, MidpointRounding.AwayFromZero)
+                    ? Math.Round(sourceStoreTotal.Value / orderTotal, 8, MidpointRounding.AwayFromZero)
                     : null);
 
             if (historicalToSourceShop is > 0m)
             {
-                var crossRate = Math.Round(historicalToSourceShop.Value * crossQuote.Rate.Value, 6, MidpointRounding.AwayFromZero);
+                var crossRate = Math.Round(historicalToSourceShop.Value * crossQuote.Rate.Value, 8, MidpointRounding.AwayFromZero);
                 if (crossRate > 0m)
                 {
                     return (crossRate, "historical-import-cross-rate", null, true);
@@ -1733,6 +1802,11 @@ public class OrderDataSyncProcessor(
         if (isDelivered)
         {
             shipment.ActualDeliveryDate = entry.DeliveredAtUtc ?? shipDate;
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.ExternalId))
+        {
+            shipment.ExtendedData[ExternalFulfillmentIdExtendedDataKey] = entry.ExternalId.Trim();
         }
 
         return shipment;

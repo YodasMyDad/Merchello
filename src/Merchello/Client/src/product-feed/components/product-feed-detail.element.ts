@@ -1639,11 +1639,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     const channelDisplayName = channelDescriptor?.displayName || this._feed.channelLabel || this._getFallbackChannelLabel(activeChannel);
     const options = this._feed.options;
     const formatExtension = this._feed.format || this._getDefaultFormatForChannel(activeChannel);
-    const productsPath = this._feed.endpointPath || `/api/merchello/feeds/${this._feed.slug}.${formatExtension}`;
-    const gzipPath = this._feed.gzipEndpointPath || `${productsPath}.gz`;
+    const liveSlug = (this._feed.slug || "").trim();
+    const expectedLiveProductsPath = liveSlug ? `/api/merchello/feeds/${liveSlug}.${formatExtension}` : "";
+    const productsPath = expectedLiveProductsPath || this._feed.endpointPath || `/api/merchello/feeds/feed.${formatExtension}`;
+    const gzipPath = expectedLiveProductsPath ? `${expectedLiveProductsPath}.gz` : (this._feed.gzipEndpointPath || `${productsPath}.gz`);
     const productsUrl = `${baseUrl}${productsPath}`;
     const gzipUrl = `${baseUrl}${gzipPath}`;
-    const promotionsUrl = `${baseUrl}${this._feed.promotionsEndpointPath || `/api/merchello/feeds/${this._feed.slug}/promotions.xml`}`;
+    const promotionsUrl = `${baseUrl}${liveSlug ? `/api/merchello/feeds/${liveSlug}/promotions.xml` : (this._feed.promotionsEndpointPath || "/api/merchello/feeds/feed/promotions.xml")}`;
 
     const productsSnapshotStatus = this._feed.hasProductSnapshot
       ? { label: localizeTerm(this, "merchelloFeeds_snapshotReady", "Ready"), color: "positive" as const }

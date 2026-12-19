@@ -336,12 +336,16 @@ public class DiscountsApiController(
             return NotFound();
         }
 
-        var safeName = new string(
+        var rawSlug = new string(
             (discount.Name ?? "discount")
                 .ToLowerInvariant()
-                .Select(ch => char.IsLetterOrDigit(ch) ? ch : '-')
-                .ToArray())
-            .Trim('-');
+                .Select(ch => char.IsAsciiLetterOrDigit(ch) ? ch : '-')
+                .ToArray());
+        var safeName = System.Text.RegularExpressions.Regex.Replace(rawSlug, "-{2,}", "-").Trim('-');
+        if (safeName.Length > 60)
+        {
+            safeName = safeName[..60].TrimEnd('-');
+        }
         if (string.IsNullOrWhiteSpace(safeName))
         {
             safeName = "discount";

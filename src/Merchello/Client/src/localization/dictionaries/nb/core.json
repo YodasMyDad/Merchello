@@ -364,7 +364,9 @@
     "other": "Annet",
     "unsavedChangesHeadline": "Ulagrede endringer",
     "clearFilter": "Tøm filter",
-    "product": "Produkt"
+    "product": "Produkt",
+    "copyFailed": "Kunne ikke kopiere til utklippstavlen.",
+    "error": "Feil"
   },
   "merchelloStatus": {
     "paid": "Betalt",

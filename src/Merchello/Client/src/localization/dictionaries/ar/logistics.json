@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "عندما يطلب المتسوقون تنبيهات توفر المنتجات غير المتوفرة، ستظهر طلباتهم هنا.",
     "availableStock": "المخزون المتاح",
     "waitlistRequestedAt": "تاريخ الطلب",
-    "waitlistNotifiedAt": "تاريخ الإشعار"
+    "waitlistNotifiedAt": "تاريخ الإشعار",
+    "deleteConfirmUnavailable": "تأكيد الحذف غير متوفر حاليًا. يرجى التحديث والمحاولة مجددًا.",
+    "openStoreSettings": "إعدادات المتجر",
+    "waitlistAttempts": "%0% محاولة",
+    "waitlistDisabledHeadline": "قائمة انتظار توفر المخزون معطّلة لهذا المتجر",
+    "waitlistDisabledMessage": "فعّلها في إعدادات المتجر ليتمكن المتسوقون من الاشتراك على المنتجات غير المتوفرة وتلقي تنبيهات إعادة التوفر.",
+    "waitlistFilteredEmptyHeadline": "لا توجد اشتراكات قائمة انتظار مطابقة",
+    "waitlistFilteredEmptyMessage": "جرّب مسح أو تعديل فلاتر الحالة أو المنتج أو البحث.",
+    "waitlistNoEmailTemplateHeadline": "قالب بريد التوفر في المخزون غير مفعّل",
+    "waitlistNoEmailTemplateMessage": "سيبقى المشتركون المنتظرون نشطين حتى يتوفر قالب بريد إلكتروني مفعّل لموضوع توفر المخزون (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "المورد",

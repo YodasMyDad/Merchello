@@ -29,4 +29,10 @@ export const manifests: Array<UmbExtensionManifest> = [
       },
     ],
   },
+  {
+    type: "modal",
+    alias: "Merchello.Subscriptions.SellingPlanGroup.Modal",
+    name: "Merchello Selling Plan Group Modal",
+    element: () => import("@subscriptions/modals/selling-plan-group-modal.element.js"),
+  },
 ];

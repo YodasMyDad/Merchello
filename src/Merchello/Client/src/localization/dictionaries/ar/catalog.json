@@ -718,7 +718,10 @@
     "saleEndUtc": "تاريخ ووقت انتهاء التخفيض",
     "saleEndUtcDescription": "تاريخ ووقت اختياري لعودة السعر تلقائياً إلى السعر السابق.",
     "saleEndAfterStart": "يجب أن يكون تاريخ انتهاء التخفيض بعد تاريخ البدء",
-    "scheduledSalePreviousPriceRequired": "تتطلب التخفيضات المجدولة سعراً سابقاً (عادياً) أعلى من سعر التخفيض"
+    "scheduledSalePreviousPriceRequired": "تتطلب التخفيضات المجدولة سعراً سابقاً (عادياً) أعلى من سعر التخفيض",
+    "localTimeHint": "يستخدم المنطقة الزمنية المحلية للمتصفح؛ ويُحفظ بتوقيت UTC.",
+    "saleStatusEndedSimple": "انتهى",
+    "saleStatusInvalidRange": "جدول غير صالح"
   },
   "merchelloCollections": {
     "addCollection": "إضافة مجموعة",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "تضمين تكاليف الشحن بسعر ثابت للدولة المستهدفة (XML منظم أو CSV/TSV مفصول بنقطتين).",
     "descIncludeShippingLabelSocial": "تضمين shipping_label من خيار الشحن المؤهل الأعلى أولوية.",
     "socialCatalogNote": "تُخرج موجزات %0% تلقائياً أوصافاً نصية عادية وقيم توفر مفصولة بمسافات (\"in stock\" / \"out of stock\") بما يتوافق مع مواصفات كتالوج المنصة.",
-    "tikTokSkuIdNote": "تُخرج موجزات كتالوج TikTok معرّفات العناصر في الحقل المطلوب sku_id."
+    "tikTokSkuIdNote": "تُخرج موجزات كتالوج TikTok معرّفات العناصر في الحقل المطلوب sku_id.",
+    "allChannels": "جميع القنوات",
+    "filterByChannel": "تصفية حسب القناة"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "اكتشاف تلقائي (موصى به)",

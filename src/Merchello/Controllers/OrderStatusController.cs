@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Web;
 
 namespace Merchello.Controllers;
 
@@ -26,7 +27,8 @@ public class OrderStatusController(
     ILogger<OrderStatusController> logger,
     IOptions<MerchelloSettings>? merchelloSettings = null,
     ICheckoutLocalizationService? checkoutLocalizationService = null,
-    IStoreContext? storeContext = null) : Controller
+    IStoreContext? storeContext = null,
+    IUmbracoContextAccessor? umbracoContextAccessor = null) : Controller
 {
     private const int MaxStatusViewRequestsPerMinute = 60;
     private const int MaxLookupRequestsPerWindowPerIp = 15;
@@ -37,9 +39,14 @@ public class OrderStatusController(
     [HttpGet("checkout/order-lookup")]
     [HttpGet("{storePrefix}/checkout/order-lookup")]
     [HttpGet("{storePrefix1}/{storePrefix2}/checkout/order-lookup")]
-    public async Task<IActionResult> LookupForm(CancellationToken ct = default)
+    public async Task<IActionResult> LookupForm(
+        [FromRoute] string? storePrefix = null,
+        [FromRoute] string? storePrefix1 = null,
+        [FromRoute] string? storePrefix2 = null,
+        CancellationToken ct = default)
     {
-        if (merchelloSettings?.Value.EnableCheckout == false)
+        if (merchelloSettings?.Value.EnableCheckout == false ||
+            !MatchesActiveStorePrefix(storePrefix, storePrefix1, storePrefix2))
         {
             return NotFound();
         }
@@ -56,9 +63,13 @@ public class OrderStatusController(
     public async Task<IActionResult> LookupSubmit(
         [FromForm] string? orderNumber,
         [FromForm] string? email,
+        [FromRoute] string? storePrefix = null,
+        [FromRoute] string? storePrefix1 = null,
+        [FromRoute] string? storePrefix2 = null,
         CancellationToken ct = default)
     {
-        if (merchelloSettings?.Value.EnableCheckout == false)
+        if (merchelloSettings?.Value.EnableCheckout == false ||
+            !MatchesActiveStorePrefix(storePrefix, storePrefix1, storePrefix2))
         {
             return NotFound();
         }
@@ -129,9 +140,15 @@ public class OrderStatusController(
     [HttpGet("checkout/order-status/{token}")]
     [HttpGet("{storePrefix}/checkout/order-status/{token}")]
     [HttpGet("{storePrefix1}/{storePrefix2}/checkout/order-status/{token}")]
-    public async Task<IActionResult> Status(string token, CancellationToken ct = default)
+    public async Task<IActionResult> Status(
+        string token,
+        [FromRoute] string? storePrefix = null,
+        [FromRoute] string? storePrefix1 = null,
+        [FromRoute] string? storePrefix2 = null,
+        CancellationToken ct = default)
     {
-        if (merchelloSettings?.Value.EnableCheckout == false)
+        if (merchelloSettings?.Value.EnableCheckout == false ||
+            !MatchesActiveStorePrefix(storePrefix, storePrefix1, storePrefix2))
         {
             return NotFound();
         }
@@ -214,7 +231,7 @@ public class OrderStatusController(
             IsRightToLeft = isRtl,
             LocalizedStrings = localizedStrings,
             CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext),
-            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext)
+            StoreHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor)
         };
     }
 
@@ -237,8 +254,26 @@ public class OrderStatusController(
             LocalizedStrings = localizedStrings,
             CheckoutBaseUrl = checkoutBase,
             OrderLookupUrl = $"{checkoutBase.TrimEnd('/')}/order-lookup",
-            StoreHomeUrl = StoreRoutingHelper.BuildStoreHomeUrl(HttpContext)
+            StoreHomeUrl = StoreRoutingHelper.ResolveSafeStoreHomeUrl(HttpContext, umbracoContextAccessor)
         };
+    }
+
+    private bool MatchesActiveStorePrefix(string? storePrefix, string? storePrefix1, string? storePrefix2)
+    {
+        var rawPrefix = !string.IsNullOrEmpty(storePrefix1) && !string.IsNullOrEmpty(storePrefix2)
+            ? $"/{storePrefix1}/{storePrefix2}"
+            : !string.IsNullOrEmpty(storePrefix)
+                ? $"/{storePrefix}"
+                : string.Empty;
+
+        var routePrefix = StoreRoutingHelper.NormalizePathPrefix(rawPrefix);
+        if (string.IsNullOrEmpty(routePrefix))
+        {
+            return true;
+        }
+
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        return string.Equals(routePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<(

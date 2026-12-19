@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% op verzending",
     "summaryValueWithCap": "%0% (max. %1%)",
     "firstOrderOnlySummaryLabel": "Voorwaarden",
-    "marketsCountSummary": "%0% markt(en)"
+    "marketsCountSummary": "%0% markt(en)",
+    "bulkCodeExpired": "Verlopen",
+    "bulkExpiresColumn": "Verloopt",
+    "expiresAtLocalLabel": "Verloopt (optioneel, lokale tijd)",
+    "maxDiscountCapSummaryLabel": "Max. kortingsplafond",
+    "modalUnavailable": "Bevestigingsdialoog is momenteel niet beschikbaar. Vernieuw de pagina en probeer opnieuw.",
+    "noMatchingBulkCodes": "Geen bulkcouponcodes komen overeen met de actieve filters.",
+    "ruleProviderLabel": "Regelvoorwaarde",
+    "tierValueTypeLabel": "Type staffelkorting"
   },
   "merchelloGiftCards": {
     "searchLabel": "Cadeaubonnen zoeken",

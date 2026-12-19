@@ -944,7 +944,8 @@
     "attributionClickId": "معرّف النقرة",
     "attributionCopyClickId": "نسخ معرّف النقرة",
     "attributionReferringSite": "الموقع المُحيل",
-    "attributionLandingPage": "صفحة الهبوط"
+    "attributionLandingPage": "صفحة الهبوط",
+    "deleteConfirmUnavailable": "نافذة التأكيد غير متوفرة. يرجى التحديث والمحاولة مجددًا."
   },
   "merchelloDraftOrders": {
     "headline": "مسودات الطلبات وعروض الأسعار",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "تعذّر حفظ خطط البيع.",
     "unableToSkip": "تعذّر تخطي التسليم القادم.",
     "unableToUpdateAddress": "تعذّر تحديث عنوان الشحن.",
-    "zeroUpfrontTrialToggle": "تجربة مجانية بدفعة أولى 0$ (حفظ طريقة الدفع اليوم وتحصيل السعر المتكرر بعد انتهاء التجربة)"
+    "zeroUpfrontTrialToggle": "تجربة مجانية بدفعة أولى 0$ (حفظ طريقة الدفع اليوم وتحصيل السعر المتكرر بعد انتهاء التجربة)",
+    "defaultPlanName": "التوصيل كل شهر (وفّر 10%)",
+    "fixedAmountOffSummary": "خصم %0%",
+    "fixedPriceSummary": "ثابت %0%",
+    "groupDescPlaceholder": "وفّر مع التوصيل التلقائي. يمكنك التخطي أو الإلغاء في أي وقت.",
+    "groupDetailsHeading": "تفاصيل المجموعة",
+    "groupNamePlaceholder": "اشترك ووفّر",
+    "loadSellingPlansError": "فشل تحميل مجموعات خطط البيع.",
+    "manageSellingPlans": "إدارة خطط البيع",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "مدير النوافذ غير متوفر. يرجى التحديث والمحاولة مجددًا.",
+    "noSellingPlanGroupsHeadline": "لا توجد مجموعات خطط بيع بعد",
+    "percentOffSummary": "خصم %0%%",
+    "planDescPlaceholder": "ملاحظة اختيارية تظهر للمتسوق",
+    "planIntervalCountRangeError": "يجب أن يكون عدد الفترات في الخطة #%0% بين 1 و365.",
+    "planNameRequired": "تتطلب الخطة #%0% تسمية.",
+    "planPercentageRangeError": "يجب أن تكون نسبة الخصم في الخطة #%0% بين 0 و100.",
+    "planTrialDaysRangeError": "يجب أن تكون أيام التجربة في الخطة #%0% بين 0 و365.",
+    "sellingPlanGroupsDescFormatted": "حدّد تكرارات الاشتراك والتوفير والخصومات المتكررة والتجارب المجانية بقيمة %0% القابلة لإعادة الاستخدام، ثم اربط المجموعات بأي منتج.",
+    "trialDaysSummary": "تجربة %0% يومًا",
+    "zeroUpfrontTrialSummary": "%0% اليوم (تجربة %1% يومًا)",
+    "zeroUpfrontTrialToggleFormatted": "تجربة مجانية بمقدم %0% (حفظ وسيلة الدفع اليوم، وتحصيل السعر المتكرر بعد انتهاء التجربة)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "تم تحديد %0% فاتورة كمدفوعة مع وجود تحذيرات",

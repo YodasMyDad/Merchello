@@ -364,7 +364,9 @@
     "other": "אחר",
     "unsavedChangesHeadline": "שינויים שלא נשמרו",
     "clearFilter": "נקה מסנן",
-    "product": "מוצר"
+    "product": "מוצר",
+    "copyFailed": "לא ניתן להעתיק ללוח.",
+    "error": "שגיאה"
   },
   "merchelloStatus": {
     "paid": "שולם",

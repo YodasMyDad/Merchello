@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "Kargoda %0% indirim",
     "summaryValueWithCap": "%0% (maks. %1%)",
     "firstOrderOnlySummaryLabel": "Uygunluk",
-    "marketsCountSummary": "%0% pazar"
+    "marketsCountSummary": "%0% pazar",
+    "bulkCodeExpired": "Süresi Doldu",
+    "bulkExpiresColumn": "Bitiş",
+    "expiresAtLocalLabel": "Bitiş (isteğe bağlı, yerel saat)",
+    "maxDiscountCapSummaryLabel": "Maks. İndirim Limiti",
+    "modalUnavailable": "Onay penceresi şu anda kullanılamıyor. Yenileyip tekrar deneyin.",
+    "noMatchingBulkCodes": "Etkin filtrelerle eşleşen toplu kupon kodu yok.",
+    "ruleProviderLabel": "Kural koşulu",
+    "tierValueTypeLabel": "Kademe indirim türü"
   },
   "merchelloGiftCards": {
     "searchLabel": "Hediye kartlarını ara",

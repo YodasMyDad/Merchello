@@ -364,7 +364,9 @@
     "other": "Ostalo",
     "unsavedChangesHeadline": "Nespremljene izmjene",
     "clearFilter": "Očisti filter",
-    "product": "Proizvod"
+    "product": "Proizvod",
+    "copyFailed": "Kopiranje u međuspremnik nije uspjelo.",
+    "error": "Greška"
   },
   "merchelloStatus": {
     "paid": "Plaćeno",

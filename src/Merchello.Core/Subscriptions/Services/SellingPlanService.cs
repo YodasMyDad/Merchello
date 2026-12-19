@@ -1,3 +1,7 @@
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
+using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Models;
@@ -17,7 +21,10 @@ namespace Merchello.Core.Subscriptions.Services;
 public class SellingPlanService(
     IEFCoreScopeProvider<MerchelloDbContext> efCoreScopeProvider,
     SellingPlanFactory sellingPlanFactory,
-    IStoreContext? storeContext = null) : ISellingPlanService
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICacheService? cacheService = null,
+    IAuditTrailService? auditTrailService = null) : ISellingPlanService
 {
     public async Task<List<SellingPlanGroupDto>> GetGroupsAsync(bool includeInactive = true, CancellationToken ct = default)
     {
@@ -87,59 +94,69 @@ public class SellingPlanService(
         try
         {
             SellingPlanGroup? created = null;
-            using var scope = efCoreScopeProvider.CreateScope();
-            created = await scope.ExecuteWriteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                if (!string.IsNullOrWhiteSpace(normalizedCode))
+                created = await scope.ExecuteWriteWithContextAsync(async db =>
                 {
-                    var codeExists = await db.SellingPlanGroups
-                        .AsNoTracking()
-                        .AnyAsync(g => g.StoreId == stampStoreId && g.MerchantCode == normalizedCode, ct);
-                    if (codeExists)
+                    if (!string.IsNullOrWhiteSpace(normalizedCode))
                     {
-                        result.AddErrorMessage($"A selling plan group with merchant code '{normalizedCode}' already exists.");
-                        return null;
+                        var codeExists = await db.SellingPlanGroups
+                            .AsNoTracking()
+                            .AnyAsync(g => g.StoreId == stampStoreId && g.MerchantCode == normalizedCode, ct);
+                        if (codeExists)
+                        {
+                            result.AddErrorMessage($"A selling plan group with merchant code '{normalizedCode}' already exists.");
+                            return null;
+                        }
                     }
-                }
 
-                var group = sellingPlanFactory.CreateGroup(
-                    name: dto.Name,
-                    storeId: stampStoreId,
-                    merchantCode: normalizedCode,
-                    description: dto.Description,
-                    allowOneTimePurchase: dto.AllowOneTimePurchase,
-                    isActive: dto.IsActive,
-                    sortOrder: dto.SortOrder);
+                    var group = sellingPlanFactory.CreateGroup(
+                        name: dto.Name,
+                        storeId: stampStoreId,
+                        merchantCode: normalizedCode,
+                        description: dto.Description,
+                        allowOneTimePurchase: dto.AllowOneTimePurchase,
+                        isActive: dto.IsActive,
+                        sortOrder: dto.SortOrder);
 
-                for (var i = 0; i < dto.SellingPlans.Count; i++)
-                {
-                    var p = dto.SellingPlans[i];
-                    var plan = sellingPlanFactory.CreatePlan(
-                        sellingPlanGroupId: group.Id,
-                        name: p.Name,
-                        billingInterval: p.BillingInterval,
-                        billingIntervalCount: p.BillingIntervalCount,
-                        pricingAdjustmentType: p.PricingAdjustmentType,
-                        pricingAdjustmentValue: p.PricingAdjustmentValue,
-                        trialDays: p.TrialDays,
-                        isZeroUpfrontTrial: p.IsZeroUpfrontTrial,
-                        description: p.Description,
-                        stripePriceId: p.StripePriceId,
-                        payPalPlanId: p.PayPalPlanId,
-                        braintreePlanId: p.BraintreePlanId,
-                        isActive: p.IsActive,
-                        sortOrder: p.SortOrder != 0 ? p.SortOrder : i);
-                    group.SellingPlans.Add(plan);
-                }
+                    for (var i = 0; i < dto.SellingPlans.Count; i++)
+                    {
+                        var p = dto.SellingPlans[i];
+                        var plan = sellingPlanFactory.CreatePlan(
+                            sellingPlanGroupId: group.Id,
+                            name: p.Name,
+                            billingInterval: p.BillingInterval,
+                            billingIntervalCount: p.BillingIntervalCount,
+                            pricingAdjustmentType: p.PricingAdjustmentType,
+                            pricingAdjustmentValue: p.PricingAdjustmentValue,
+                            trialDays: p.TrialDays,
+                            isZeroUpfrontTrial: p.IsZeroUpfrontTrial,
+                            description: p.Description,
+                            stripePriceId: p.StripePriceId,
+                            payPalPlanId: p.PayPalPlanId,
+                            braintreePlanId: p.BraintreePlanId,
+                            isActive: p.IsActive,
+                            sortOrder: p.SortOrder != 0 ? p.SortOrder : i);
+                        group.SellingPlans.Add(plan);
+                    }
 
-                db.SellingPlanGroups.Add(group);
-                await db.SaveChangesAsync(ct);
-                return group;
-            });
-            scope.Complete();
+                    db.SellingPlanGroups.Add(group);
+                    await db.SaveChangesAsync(ct);
+                    return group;
+                });
+                scope.Complete();
+            }
 
             if (created != null)
             {
+                await InvalidateCatalogCacheAsync(ct);
+                await TryAuditAsync(
+                    created.StoreId,
+                    created.Id,
+                    created.Name,
+                    AuditAction.Created,
+                    $"Created selling plan group '{created.Name}' ({created.SellingPlans.Count} plans).",
+                    ct);
                 result.ResultObject = MapGroup(created, activePlansOnly: false);
             }
         }
@@ -179,15 +196,16 @@ public class SellingPlanService(
         try
         {
             SellingPlanGroup? updated = null;
-            using var scope = efCoreScopeProvider.CreateScope();
-            updated = await scope.ExecuteWriteWithContextAsync(async db =>
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                var group = await db.SellingPlanGroups
-                    .ApplyStoreScope(storeContext, g => g.StoreId)
-                    .Include(g => g.SellingPlans)
-                    .Include(g => g.ProductRootLinks)
-                    .AsSplitQuery()
-                    .FirstOrDefaultAsync(g => g.Id == id, ct);
+                updated = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var group = await db.SellingPlanGroups
+                        .ApplyStoreScope(storeContext, g => g.StoreId)
+                        .Include(g => g.SellingPlans)
+                        .Include(g => g.ProductRootLinks)
+                        .AsSplitQuery()
+                        .FirstOrDefaultAsync(g => g.Id == id, ct);
 
                 if (group == null)
                 {
@@ -273,11 +291,20 @@ public class SellingPlanService(
 
                 await db.SaveChangesAsync(ct);
                 return group;
-            });
-            scope.Complete();
+                });
+                scope.Complete();
+            }
 
             if (updated != null)
             {
+                await InvalidateCatalogCacheAsync(ct);
+                await TryAuditAsync(
+                    updated.StoreId,
+                    updated.Id,
+                    updated.Name,
+                    AuditAction.Updated,
+                    $"Updated selling plan group '{updated.Name}' ({updated.SellingPlans.Count} plans).",
+                    ct);
                 result.ResultObject = MapGroup(updated, activePlansOnly: false);
             }
         }
@@ -304,28 +331,40 @@ public class SellingPlanService(
             return result;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var deleted = await scope.ExecuteWriteWithContextAsync(async db =>
+        bool deleted;
+        using (var scope = efCoreScopeProvider.CreateScope())
         {
-            var group = await db.SellingPlanGroups
-                .ApplyStoreScope(storeContext, g => g.StoreId)
-                .FirstOrDefaultAsync(g => g.Id == id, ct);
-            if (group == null)
+            deleted = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                return false;
-            }
+                var group = await db.SellingPlanGroups
+                    .ApplyStoreScope(storeContext, g => g.StoreId)
+                    .FirstOrDefaultAsync(g => g.Id == id, ct);
+                if (group == null)
+                {
+                    return false;
+                }
 
-            db.SellingPlanGroups.Remove(group);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        scope.Complete();
+                db.SellingPlanGroups.Remove(group);
+                await db.SaveChangesAsync(ct);
+                return true;
+            });
+            scope.Complete();
+        }
 
         if (!deleted)
         {
             result.AddErrorMessage("Selling plan group not found.");
             return result;
         }
+
+        await InvalidateCatalogCacheAsync(ct);
+        await TryAuditAsync(
+            storeContext?.GetStampStoreId(),
+            id,
+            id.ToString("N")[..8],
+            AuditAction.Deleted,
+            "Deleted selling plan group.",
+            ct);
 
         result.ResultObject = true;
         return result;
@@ -336,6 +375,18 @@ public class SellingPlanService(
         bool activeOnly = false,
         CancellationToken ct = default)
     {
+        if (productRootId == Guid.Empty)
+        {
+            return new ProductSellingPlansDto { ProductRootId = productRootId, AllowOneTimePurchase = true };
+        }
+
+        // Enforce multi-store catalog isolation so Store A cannot inspect selling plan assignments on Store B-only products.
+        var allowedProductRoots = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRoots != null && !allowedProductRoots.Contains(productRootId))
+        {
+            return new ProductSellingPlansDto { ProductRootId = productRootId, AllowOneTimePurchase = true };
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (assignedGroups, availableGroups) = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -485,6 +536,14 @@ public class SellingPlanService(
             return result;
         }
 
+        // Enforce multi-store catalog isolation so Store A cannot mutate selling plan assignments on Store B-only products.
+        var allowedProductRoots = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+        if (allowedProductRoots != null && !allowedProductRoots.Contains(productRootId))
+        {
+            result.AddErrorMessage("Product not found in the active store catalog.");
+            return result;
+        }
+
         var distinctGroupIds = (sellingPlanGroupIds ?? [])
             .Where(id => id != Guid.Empty)
             .Distinct()
@@ -555,8 +614,65 @@ public class SellingPlanService(
             }
         }
 
+        await InvalidateCatalogCacheAsync(ct);
+        await TryAuditAsync(
+            storeContext?.GetStampStoreId(),
+            productRootId,
+            productRootId.ToString("N")[..8],
+            AuditAction.Updated,
+            $"Updated product selling plan group assignments ({distinctGroupIds.Count} group(s)).",
+            ct);
+
         result.ResultObject = await GetForProductRootAsync(productRootId, activeOnly: false, ct);
         return result;
+    }
+
+    private async Task InvalidateCatalogCacheAsync(CancellationToken ct)
+    {
+        if (cacheService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Catalog, ct);
+        }
+        catch
+        {
+            // Non-fatal cache invalidation failure
+        }
+    }
+
+    private async Task TryAuditAsync(
+        Guid? storeId,
+        Guid entityId,
+        string? reference,
+        AuditAction action,
+        string description,
+        CancellationToken ct)
+    {
+        if (auditTrailService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = storeId ?? storeContext?.GetStampStoreId(),
+                EntityType = "SellingPlanGroup",
+                EntityId = entityId,
+                EntityReference = reference,
+                Action = action,
+                ActionDescription = description
+            }, ct);
+        }
+        catch
+        {
+            // Non-fatal audit logging failure
+        }
     }
 
     public async Task<SellingPlan?> GetActivePlanByIdAsync(Guid sellingPlanId, CancellationToken ct = default)

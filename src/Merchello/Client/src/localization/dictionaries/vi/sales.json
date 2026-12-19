@@ -944,7 +944,8 @@
     "attributionClickId": "ID lượt nhấp",
     "attributionCopyClickId": "Sao chép ID lượt nhấp",
     "attributionReferringSite": "Trang giới thiệu",
-    "attributionLandingPage": "Trang đích"
+    "attributionLandingPage": "Trang đích",
+    "deleteConfirmUnavailable": "Hộp thoại xác nhận không khả dụng. Vui lòng tải lại và thử lại."
   },
   "merchelloDraftOrders": {
     "headline": "Đơn hàng nháp & Báo giá",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Không thể lưu gói bán hàng.",
     "unableToSkip": "Không thể bỏ qua lần giao tiếp theo.",
     "unableToUpdateAddress": "Không thể cập nhật địa chỉ giao hàng.",
-    "zeroUpfrontTrialToggle": "Dùng thử miễn phí $0 trả trước (lưu phương thức thanh toán hôm nay, thu giá định kỳ sau khi kết thúc dùng thử)"
+    "zeroUpfrontTrialToggle": "Dùng thử miễn phí $0 trả trước (lưu phương thức thanh toán hôm nay, thu giá định kỳ sau khi kết thúc dùng thử)",
+    "defaultPlanName": "Giao hàng hàng tháng (Tiết kiệm 10%)",
+    "fixedAmountOffSummary": "Giảm %0%",
+    "fixedPriceSummary": "Cố định %0%",
+    "groupDescPlaceholder": "Tiết kiệm với giao hàng định kỳ tự động. Bỏ qua hoặc hủy bất cứ lúc nào.",
+    "groupDetailsHeading": "Chi tiết nhóm",
+    "groupNamePlaceholder": "Đăng ký định kỳ & tiết kiệm",
+    "loadSellingPlansError": "Không thể tải các nhóm gói bán hàng.",
+    "manageSellingPlans": "Quản lý gói bán hàng",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Trình quản lý hộp thoại không khả dụng. Vui lòng tải lại và thử lại.",
+    "noSellingPlanGroupsHeadline": "Chưa có nhóm gói bán hàng nào",
+    "percentOffSummary": "Giảm %0%%",
+    "planDescPlaceholder": "Ghi chú tùy chọn hiển thị cho người mua",
+    "planIntervalCountRangeError": "Số khoảng thời gian của gói #%0% phải từ 1 đến 365.",
+    "planNameRequired": "Gói #%0% yêu cầu nhãn tên.",
+    "planPercentageRangeError": "Phần trăm giảm giá của gói #%0% phải từ 0 đến 100.",
+    "planTrialDaysRangeError": "Số ngày dùng thử của gói #%0% phải từ 0 đến 365.",
+    "sellingPlanGroupsDescFormatted": "Xác định tần suất đăng ký định kỳ tái sử dụng, mức giảm giá định kỳ và bản dùng thử miễn phí %0%, sau đó gắn nhóm vào bất kỳ sản phẩm nào.",
+    "trialDaysSummary": "Dùng thử %0% ngày",
+    "zeroUpfrontTrialSummary": "%0% hôm nay (dùng thử %1% ngày)",
+    "zeroUpfrontTrialToggleFormatted": "Dùng thử miễn phí trả trước %0% (lưu phương thức thanh toán hôm nay, tính phí định kỳ sau khi hết hạn dùng thử)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Đã đánh dấu %0% hóa đơn là đã thanh toán kèm cảnh báo",

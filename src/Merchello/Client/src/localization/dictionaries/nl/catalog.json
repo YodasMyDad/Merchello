@@ -718,7 +718,10 @@
     "saleEndUtc": "Einddatum en -tijd aanbieding",
     "saleEndUtcDescription": "Optionele datum/tijd waarop de prijs automatisch terugkeert naar de vorige prijs.",
     "saleEndAfterStart": "De einddatum moet na de startdatum liggen",
-    "scheduledSalePreviousPriceRequired": "Geplande aanbiedingen vereisen een vorige (normale) prijs hoger dan de actieprijs"
+    "scheduledSalePreviousPriceRequired": "Geplande aanbiedingen vereisen een vorige (normale) prijs hoger dan de actieprijs",
+    "localTimeHint": "Gebruikt de lokale tijdzone van je browser; opgeslagen in UTC.",
+    "saleStatusEndedSimple": "Beëindigd",
+    "saleStatusInvalidRange": "Ongeldige planning"
   },
   "merchelloCollections": {
     "addCollection": "Collectie toevoegen",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Geef vaste verzendkosten door voor het doelland (gestructureerde XML of met dubbele punt gescheiden CSV/TSV).",
     "descIncludeShippingLabelSocial": "Geef shipping_label door vanuit de hoogst geprioriteerde geschikte verzendoptie.",
     "socialCatalogNote": "%0%-feeds geven automatisch platte-tekstbeschrijvingen en met spaties gescheiden beschikbaarheidswaarden (\"in stock\" / \"out of stock\") uit volgens de catalogusspecificatie van het platform.",
-    "tikTokSkuIdNote": "TikTok-catalogusfeeds geven artikel-ID's uit in het verplichte veld sku_id."
+    "tikTokSkuIdNote": "TikTok-catalogusfeeds geven artikel-ID's uit in het verplichte veld sku_id.",
+    "allChannels": "Alle kanalen",
+    "filterByChannel": "Filteren op kanaal"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Automatisch detecteren (Aanbevolen)",

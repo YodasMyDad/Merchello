@@ -85,11 +85,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentFailedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, AuditTrailHandler>();
-        // Returns (RMA)
+        // Returns (RMA) — StatusChanged covers Approved/Rejected/Received without duplicating rows
         builder.AddNotificationAsyncHandler<ReturnRequestedNotification, AuditTrailHandler>();
-        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, AuditTrailHandler>();
-        builder.AddNotificationAsyncHandler<ReturnRejectedNotification, AuditTrailHandler>();
-        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<ReturnRefundedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, AuditTrailHandler>();
         // Shipments & Inventory
@@ -130,7 +127,6 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, AuditTrailHandler>();
-        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewApprovedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewStatusChangedNotification, AuditTrailHandler>();
         builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewDeletedNotification, AuditTrailHandler>();
 

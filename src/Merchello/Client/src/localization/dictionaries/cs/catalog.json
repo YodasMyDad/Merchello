@@ -718,7 +718,10 @@
     "saleEndUtc": "Datum a čas konce akce",
     "saleEndUtcDescription": "Volitelné datum/čas automatického návratu na původní cenu.",
     "saleEndAfterStart": "Datum ukončení akce musí být po datu začátku",
-    "scheduledSalePreviousPriceRequired": "Naplánované akce vyžadují původní (běžnou) cenu vyšší než akční cenu"
+    "scheduledSalePreviousPriceRequired": "Naplánované akce vyžadují původní (běžnou) cenu vyšší než akční cenu",
+    "localTimeHint": "Používá místní časové pásmo prohlížeče; ukládá se v UTC.",
+    "saleStatusEndedSimple": "Ukončeno",
+    "saleStatusInvalidRange": "Neplatný rozvrh"
   },
   "merchelloCollections": {
     "addCollection": "Přidat kolekci",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Uvádět paušální ceny dopravy pro cílovou zemi (strukturované XML nebo CSV/TSV oddělené dvojtečkou).",
     "descIncludeShippingLabelSocial": "Uvádět shipping_label z nejvýše prioritní způsobilé možnosti dopravy.",
     "socialCatalogNote": "Feedy %0% automaticky generují popisy v prostém textu a hodnoty dostupnosti oddělené mezerou (\"in stock\" / \"out of stock\") dle specifikace katalogu platformy.",
-    "tikTokSkuIdNote": "Feedy TikTok katalogu uvádějí identifikátory položek v povinném poli sku_id."
+    "tikTokSkuIdNote": "Feedy TikTok katalogu uvádějí identifikátory položek v povinném poli sku_id.",
+    "allChannels": "Všechny kanály",
+    "filterByChannel": "Filtrovat podle kanálu"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Automatická detekce (doporučeno)",

@@ -347,6 +347,11 @@ export class MerchelloBackInStockElement extends LitElement {
       font-size: 0.9rem;
     }
 
+    .input:focus-visible {
+      outline: 2px solid var(--merchello-focus, var(--merchello-primary, #111827));
+      outline-offset: 2px;
+    }
+
     .button {
       padding: 0.6rem 1.1rem;
       border: 0;
@@ -357,6 +362,16 @@ export class MerchelloBackInStockElement extends LitElement {
       font-size: 0.9rem;
       font-weight: 600;
       cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .button:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    .button:focus-visible {
+      outline: 2px solid var(--merchello-focus, var(--merchello-primary, #111827));
+      outline-offset: 2px;
     }
 
     .button:disabled {
@@ -372,15 +387,15 @@ export class MerchelloBackInStockElement extends LitElement {
     }
 
     .notice.success {
-      background: #ecfdf5;
-      border: 1px solid #a7f3d0;
-      color: #065f46;
+      background: var(--merchello-success-bg, color-mix(in srgb, #10b981 12%, var(--merchello-surface, #ffffff)));
+      border: 1px solid var(--merchello-success-border, color-mix(in srgb, #10b981 40%, var(--merchello-border, #a7f3d0)));
+      color: var(--merchello-success-text, var(--merchello-text, #065f46));
     }
 
     .notice.error {
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #991b1b;
+      background: var(--merchello-error-bg, color-mix(in srgb, #ef4444 12%, var(--merchello-surface, #ffffff)));
+      border: 1px solid var(--merchello-error-border, color-mix(in srgb, #ef4444 40%, var(--merchello-border, #fecaca)));
+      color: var(--merchello-error-text, var(--merchello-text, #991b1b));
     }
 
     .hp,

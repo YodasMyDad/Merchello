@@ -16,4 +16,6 @@ public class CustomerGiftCardSummaryDto
     public string CardTypeLabel { get; set; } = "Digital";
     public bool IsStoreCredit => CardType == GiftCardType.StoreCredit;
     public bool IsReloadable { get; set; }
+    public bool HasPin { get; set; }
+    public bool EligibleForOneClickCheckout { get; set; }
 }

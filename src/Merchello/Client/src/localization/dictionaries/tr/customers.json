@@ -636,6 +636,14 @@
     "sendActivationInvite": "Etkinleştirme daveti gönder",
     "sendActivationInvites": "Etkinleştirme davetleri gönder",
     "sendingActivationInvites": "Davetler gönderiliyor...",
-    "sendNextWave": "Sonraki dalgayı gönder"
+    "sendNextWave": "Sonraki dalgayı gönder",
+    "activationConfirmAllWave": "Bu mağazadaki en fazla 500 uygun bağlantısız müşteriye hesap etkinleştirme e-postası gönderilsin mi?",
+    "activationConfirmBulkHeadline": "Toplu etkinleştirme dalgasını onayla",
+    "activationConfirmSegmentWave": "\"%0%\" segmentindeki en fazla 500 uygun müşteriye hesap etkinleştirme e-postası gönderilsin mi?",
+    "confirmModalUnavailable": "Onay penceresi şu anda kullanılamıyor. Yenileyip tekrar deneyin.",
+    "invitePendingBadge": "Davet bekleniyor",
+    "memberLinkedBadge": "Hesap",
+    "openStoreSettingsGeneral": "Mağaza Ayarlarını Aç",
+    "sendingActivationInvite": "Davet gönderiliyor..."
   }
 }

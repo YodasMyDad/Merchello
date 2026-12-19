@@ -944,7 +944,8 @@
     "attributionClickId": "Klik-ID",
     "attributionCopyClickId": "Klik-ID kopiëren",
     "attributionReferringSite": "Verwijzende site",
-    "attributionLandingPage": "Landingspagina"
+    "attributionLandingPage": "Landingspagina",
+    "deleteConfirmUnavailable": "Bevestigingsvenster is niet beschikbaar. Vernieuw en probeer opnieuw."
   },
   "merchelloDraftOrders": {
     "headline": "Conceptbestellingen & offertes",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Kan verkoopplannen niet opslaan.",
     "unableToSkip": "Kan volgende bezorging niet overslaan.",
     "unableToUpdateAddress": "Kan verzendadres niet bijwerken.",
-    "zeroUpfrontTrialToggle": "Gratis proefperiode van $0 vooraf (vandaag betaalmethode opslaan, periodieke prijs belasten na proefperiode)"
+    "zeroUpfrontTrialToggle": "Gratis proefperiode van $0 vooraf (vandaag betaalmethode opslaan, periodieke prijs belasten na proefperiode)",
+    "defaultPlanName": "Elke maand bezorgd (Bespaar 10%)",
+    "fixedAmountOffSummary": "%0% korting",
+    "fixedPriceSummary": "Vast %0%",
+    "groupDescPlaceholder": "Bespaar op automatische leveringen. Sla over of zeg op wanneer je wilt.",
+    "groupDetailsHeading": "Groepsdetails",
+    "groupNamePlaceholder": "Abonneer en bespaar",
+    "loadSellingPlansError": "Laden van verkoopplangroepen mislukt.",
+    "manageSellingPlans": "Verkoopplannen beheren",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Modalbeheer is niet beschikbaar. Vernieuw en probeer opnieuw.",
+    "noSellingPlanGroupsHeadline": "Nog geen verkoopplangroepen",
+    "percentOffSummary": "%0%% korting",
+    "planDescPlaceholder": "Optionele toelichting voor klanten",
+    "planIntervalCountRangeError": "Intervalaantal van plan #%0% moet tussen 1 en 365 liggen.",
+    "planNameRequired": "Plan #%0% vereist een label.",
+    "planPercentageRangeError": "Kortingspercentage van plan #%0% moet tussen 0 en 100 liggen.",
+    "planTrialDaysRangeError": "Proefdagen van plan #%0% moeten tussen 0 en 365 liggen.",
+    "sellingPlanGroupsDescFormatted": "Definieer herbruikbare abonnementsfrequenties, terugkerende kortingen en gratis proefperiodes van %0% en koppel groepen aan elk product.",
+    "trialDaysSummary": "%0% dagen proef",
+    "zeroUpfrontTrialSummary": "%0% vandaag (%1% dagen proef)",
+    "zeroUpfrontTrialToggleFormatted": "Gratis proefperiode voor %0% vooraf (sla betaalmethode vandaag op, incasseer periodieke prijs na de proefperiode)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factuur gemarkeerd als betaald met waarschuwingen",

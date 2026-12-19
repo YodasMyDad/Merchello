@@ -364,7 +364,9 @@
     "other": "Інше",
     "unsavedChangesHeadline": "Незбережені зміни",
     "clearFilter": "Очистити фільтр",
-    "product": "Товар"
+    "product": "Товар",
+    "copyFailed": "Не вдалося скопіювати до буфера обміну.",
+    "error": "Помилка"
   },
   "merchelloStatus": {
     "paid": "Оплачено",

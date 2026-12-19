@@ -364,7 +364,9 @@
     "other": "Andet",
     "unsavedChangesHeadline": "Ikke-gemte ændringer",
     "clearFilter": "Ryd filter",
-    "product": "Produkt"
+    "product": "Produkt",
+    "copyFailed": "Kunne ikke kopiere til udklipsholder.",
+    "error": "Fejl"
   },
   "merchelloStatus": {
     "paid": "Betalt",

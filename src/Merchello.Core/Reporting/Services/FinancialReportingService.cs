@@ -3164,7 +3164,7 @@ public class FinancialReportingService(
                 var source = inv.UtmSource?.Trim();
                 if (string.IsNullOrWhiteSpace(source))
                 {
-                    return ("direct", "Direct / Unattributed", null, null, null);
+                    return ("\0__direct__", "Direct / Unattributed", null, null, null);
                 }
 
                 return (source.ToLowerInvariant(), source, null, null, null);
@@ -3175,7 +3175,7 @@ public class FinancialReportingService(
                 var medium = inv.UtmMedium?.Trim();
                 if (string.IsNullOrWhiteSpace(source) && string.IsNullOrWhiteSpace(medium))
                 {
-                    return ("direct", "Direct / None", null, null, null);
+                    return ("\0__direct__", "Direct / None", null, null, null);
                 }
 
                 var effectiveSource = string.IsNullOrWhiteSpace(source) ? "(not set)" : source;
@@ -3189,7 +3189,7 @@ public class FinancialReportingService(
                 var campaign = inv.UtmCampaign?.Trim();
                 if (string.IsNullOrWhiteSpace(campaign))
                 {
-                    return ("unattributed", "Direct / No Campaign", null, null, null);
+                    return ("\0__unattributed__", "Direct / No Campaign", null, null, null);
                 }
 
                 return (campaign.ToLowerInvariant(), campaign, null, null, null);
@@ -3199,7 +3199,7 @@ public class FinancialReportingService(
                 var host = ExtractReferrerHost(inv.ReferringSite);
                 if (string.IsNullOrWhiteSpace(host))
                 {
-                    return ("direct", "Direct / None", null, null, null);
+                    return ("\0__direct__", "Direct / None", null, null, null);
                 }
 
                 return (host.ToLowerInvariant(), host, null, null, null);

@@ -636,6 +636,14 @@
     "sendActivationInvite": "Отправить приглашение к активации",
     "sendActivationInvites": "Отправить приглашения к активации",
     "sendingActivationInvites": "Отправка приглашений...",
-    "sendNextWave": "Отправить следующую волну"
+    "sendNextWave": "Отправить следующую волну",
+    "activationConfirmAllWave": "Отправить письма активации учётной записи до 500 подходящим несвязанным клиентам этого магазина?",
+    "activationConfirmBulkHeadline": "Подтвердить массовую волну активации",
+    "activationConfirmSegmentWave": "Отправить письма активации учётной записи до 500 подходящим клиентам в «%0%»?",
+    "confirmModalUnavailable": "Окно подтверждения сейчас недоступно. Обновите страницу и повторите попытку.",
+    "invitePendingBadge": "Ожидает активации",
+    "memberLinkedBadge": "Аккаунт",
+    "openStoreSettingsGeneral": "Открыть настройки магазина",
+    "sendingActivationInvite": "Отправка приглашения..."
   }
 }

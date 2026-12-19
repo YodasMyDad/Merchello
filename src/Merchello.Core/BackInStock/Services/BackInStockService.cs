@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Mail;
 using System.Text.Json;
 using Merchello.Core.BackInStock.Dtos;
@@ -43,6 +44,11 @@ public class BackInStockService(
 {
     private const string UnsubscribeProtectorPurpose = "Merchello.BackInStock.Unsubscribe.v1";
     private const int MaxNotificationAttempts = 3;
+    private const string EmailsQueuedStateKey = "EmailsQueued";
+    private const string WebhooksQueuedStateKey = "WebhooksQueued";
+    private const string BackInStockHandledStateKey = "BackInStockHandled";
+
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> StoreProcessLocks = new();
 
     private readonly IDataProtector _unsubscribeProtector = dataProtectionProvider.CreateProtector(UnsubscribeProtectorPurpose);
 
@@ -114,7 +120,7 @@ public class BackInStockService(
             return result;
         }
 
-        if (!product.CanPurchase)
+        if (!product.AvailableForPurchase || !product.CanPurchase)
         {
             result.AddErrorMessage("This product is not available for restock notifications.");
             return result;
@@ -190,7 +196,7 @@ public class BackInStockService(
                 return false;
             }
 
-            if (sub.Status == BackInStockSubscriptionStatus.Active)
+            if (sub.Status is BackInStockSubscriptionStatus.Active or BackInStockSubscriptionStatus.Notified)
             {
                 sub.Status = BackInStockSubscriptionStatus.Unsubscribed;
                 sub.UnsubscribedAtUtc = DateTime.UtcNow;
@@ -297,18 +303,44 @@ public class BackInStockService(
             ProductId = productId,
             IsWaitlistEnabled = true,
             IsInStock = isInStock,
-            CanSubscribe = product.CanPurchase && !isInStock
+            CanSubscribe = product.AvailableForPurchase && product.CanPurchase && !isInStock
         };
     }
 
     /// <inheritdoc />
     public async Task<int> ProcessRestockNotificationsAsync(CancellationToken ct = default)
     {
+        var lockKey = storeContext?.CurrentStoreId ?? Guid.Empty;
+        var storeLock = StoreProcessLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+        await storeLock.WaitAsync(ct);
+        try
+        {
+            return await ProcessRestockNotificationsCoreAsync(ct);
+        }
+        finally
+        {
+            storeLock.Release();
+        }
+    }
+
+    private async Task<int> ProcessRestockNotificationsCoreAsync(CancellationToken ct)
+    {
         var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
         var backInStockSettings = runtimeSettings.BackInStock;
         if (!backInStockSettings.Enabled)
         {
             return 0;
+        }
+
+        bool hasEnabledEmailTemplate;
+        using (var tplScope = efCoreScopeProvider.CreateScope())
+        {
+            hasEnabledEmailTemplate = await tplScope.ExecuteWithContextAsync(async db =>
+                await db.EmailConfigurations
+                    .AsNoTracking()
+                    .ApplyStoreScope(storeContext, e => e.StoreId)
+                    .AnyAsync(e => e.Enabled && e.Topic == Constants.EmailTopics.InventoryBackInStock, ct));
+            tplScope.Complete();
         }
 
         var nowUtc = DateTime.UtcNow;
@@ -463,7 +495,7 @@ public class BackInStockService(
             var variantName = string.Equals(product.Name, productName, StringComparison.OrdinalIgnoreCase)
                 ? null
                 : product.Name;
-            var productUrl = BuildPublicProductUrl(baseUrl, storePathPrefix, product.ProductRoot.RootUrl, product.Url);
+            var productUrl = BuildPublicProductUrl(baseUrl, storePathPrefix, product.ProductRoot.RootUrl, product.Url, product.Default);
             var imageRef = product.Images.FirstOrDefault() ?? product.ProductRoot.RootImages.FirstOrDefault();
             var imageUrl = ResolveAbsoluteImageUrl(baseUrl, imageRef);
 
@@ -496,6 +528,41 @@ public class BackInStockService(
                 {
                     // Publish strictly outside any EFCoreScope
                     await notificationPublisher.PublishAsync(notification, CancellationToken.None);
+
+                    var emailsQueued = notification.State.TryGetValue(EmailsQueuedStateKey, out var eq) && eq is int eqCount ? eqCount : 0;
+                    var webhooksQueued = notification.State.TryGetValue(WebhooksQueuedStateKey, out var wq) && wq is int wqCount ? wqCount : 0;
+                    var customHandled = notification.State.TryGetValue(BackInStockHandledStateKey, out var bh) && bh is bool handled && handled;
+
+                    if (emailsQueued <= 0 && webhooksQueued <= 0 && !customHandled)
+                    {
+                        if (!hasEnabledEmailTemplate)
+                        {
+                            logger.LogWarning(
+                                "Skipping marking BackInStockSubscription {SubscriptionId} as Notified because no enabled '{Topic}' email configuration or notification handler dispatched a message. Enable the Back in Stock email template under Merchello > Emails.",
+                                subscription.Id,
+                                Constants.EmailTopics.InventoryBackInStock);
+                            // Do not burn NotificationAttempts or mark Notified when template is disabled
+                            break;
+                        }
+
+                        // Template is enabled but failed to queue an email -> record attempt so retries happen cleanly
+                        using var failScope = efCoreScopeProvider.CreateScope();
+                        await failScope.ExecuteWriteWithContextAsync(async db =>
+                        {
+                            var tracked = await db.BackInStockSubscriptions
+                                .FirstOrDefaultAsync(s => s.Id == subscription.Id && s.Status == BackInStockSubscriptionStatus.Active, CancellationToken.None);
+                            if (tracked != null)
+                            {
+                                tracked.NotificationAttempts += 1;
+                                tracked.LastError = "No email delivery was queued for the configured back-in-stock template.";
+                                await db.SaveChangesAsync(CancellationToken.None);
+                            }
+
+                            return true;
+                        });
+                        failScope.Complete();
+                        continue;
+                    }
 
                     using var markScope = efCoreScopeProvider.CreateScope();
                     await markScope.ExecuteWriteWithContextAsync(async db =>
@@ -688,9 +755,15 @@ public class BackInStockService(
                 };
             }).ToList();
 
+            var hasEnabledTemplate = await db.EmailConfigurations
+                .AsNoTracking()
+                .ApplyStoreScope(storeContext, e => e.StoreId)
+                .AnyAsync(e => e.Enabled && e.Topic == Constants.EmailTopics.InventoryBackInStock, ct);
+
             return new BackInStockSummaryDto
             {
                 IsEnabled = runtimeSettings.BackInStock.Enabled,
+                HasEnabledEmailTemplate = hasEnabledTemplate,
                 ActiveCount = activeRows.Count,
                 NotifiedLast30DaysCount = notifiedLast30Days,
                 UniqueProductsWaitingCount = grouped.Count,
@@ -931,8 +1004,8 @@ public class BackInStockService(
         var pathPrefix = string.Empty;
 
         if (storeContext?.CurrentStoreId is Guid currentStoreId &&
-            multiStoreService != null &&
-            !storeContext.IsDefaultStore)
+            currentStoreId != Guid.Empty &&
+            multiStoreService != null)
         {
             var store = await multiStoreService.GetStoreByIdAsync(currentStoreId, ct);
             var primaryDomain = store?.Domains?
@@ -941,7 +1014,7 @@ public class BackInStockService(
 
             if (primaryDomain != null)
             {
-                if (!string.IsNullOrWhiteSpace(primaryDomain.PathPrefix))
+                if (!storeContext.IsDefaultStore && !string.IsNullOrWhiteSpace(primaryDomain.PathPrefix))
                 {
                     pathPrefix = "/" + primaryDomain.PathPrefix.Trim().Trim('/');
                 }
@@ -958,18 +1031,48 @@ public class BackInStockService(
         return (baseUrl, pathPrefix);
     }
 
-    private static string BuildPublicProductUrl(string baseUrl, string storePathPrefix, string? rootUrl, string? variantUrl)
+    private static string BuildPublicProductUrl(
+        string baseUrl,
+        string storePathPrefix,
+        string? rootUrl,
+        string? variantUrl,
+        bool isDefaultVariant = false)
     {
-        var slug = !string.IsNullOrWhiteSpace(variantUrl)
-            ? variantUrl.Trim()
-            : (rootUrl ?? string.Empty).Trim();
+        var cleanRoot = (rootUrl ?? string.Empty).Trim();
+        var cleanVariant = (variantUrl ?? string.Empty).Trim();
 
-        if (Uri.TryCreate(slug, UriKind.Absolute, out _))
+        if (!string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanVariant, UriKind.Absolute, out _))
         {
-            return slug;
+            return cleanVariant;
         }
 
-        var normalizedSlug = "/" + slug.TrimStart('/');
+        if (string.IsNullOrEmpty(cleanVariant) && Uri.TryCreate(cleanRoot, UriKind.Absolute, out _))
+        {
+            return cleanRoot;
+        }
+
+        var trimmedRoot = cleanRoot.Trim('/');
+        var trimmedVariant = cleanVariant.Trim('/');
+        string normalizedSlug;
+        if (!string.IsNullOrEmpty(trimmedRoot))
+        {
+            if (!isDefaultVariant && !string.IsNullOrEmpty(trimmedVariant))
+            {
+                normalizedSlug = trimmedVariant.StartsWith(trimmedRoot + "/", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(trimmedVariant, trimmedRoot, StringComparison.OrdinalIgnoreCase)
+                    ? "/" + trimmedVariant
+                    : $"/{trimmedRoot}/{trimmedVariant}";
+            }
+            else
+            {
+                normalizedSlug = "/" + trimmedRoot;
+            }
+        }
+        else
+        {
+            normalizedSlug = "/" + trimmedVariant;
+        }
+
         var path = string.IsNullOrEmpty(storePathPrefix) ||
                    normalizedSlug.StartsWith(storePathPrefix + "/", StringComparison.OrdinalIgnoreCase)
             ? normalizedSlug

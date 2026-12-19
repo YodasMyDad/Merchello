@@ -364,7 +364,9 @@
     "other": "其他",
     "unsavedChangesHeadline": "有未保存的更改",
     "clearFilter": "清除筛选",
-    "product": "商品"
+    "product": "商品",
+    "copyFailed": "无法复制到剪贴板。",
+    "error": "错误"
   },
   "merchelloStatus": {
     "paid": "已付款",

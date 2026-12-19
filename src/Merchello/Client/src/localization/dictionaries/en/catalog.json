@@ -718,7 +718,10 @@
     "saleEndUtc": "Sale End Date & Time",
     "saleEndUtcDescription": "Optional date/time when the sale price automatically reverts to Previous Price.",
     "saleEndAfterStart": "Sale end date must be after sale start date",
-    "scheduledSalePreviousPriceRequired": "Scheduled sales require a previous (regular) price higher than the sale price"
+    "scheduledSalePreviousPriceRequired": "Scheduled sales require a previous (regular) price higher than the sale price",
+    "localTimeHint": "Uses your local browser time zone; stored in UTC.",
+    "saleStatusEndedSimple": "Ended",
+    "saleStatusInvalidRange": "Invalid schedule"
   },
   "merchelloCollections": {
     "addCollection": "Add collection",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Emit flat-rate shipping costs for the target country (structured XML or colon-delimited CSV/TSV).",
     "descIncludeShippingLabelSocial": "Emit shipping_label from the highest-priority eligible shipping option.",
     "socialCatalogNote": "%0% feeds automatically emit plain-text descriptions and space-separated availability values (\"in stock\" / \"out of stock\") matching the platform catalogue specification.",
-    "tikTokSkuIdNote": "TikTok Catalog feeds emit item identifiers in the required sku_id field."
+    "tikTokSkuIdNote": "TikTok Catalog feeds emit item identifiers in the required sku_id field.",
+    "allChannels": "All channels",
+    "filterByChannel": "Filter by channel"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Auto-detect (Recommended)",

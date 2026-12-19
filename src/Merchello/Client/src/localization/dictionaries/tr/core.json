@@ -364,7 +364,9 @@
     "other": "Diğer",
     "unsavedChangesHeadline": "Kaydedilmemiş değişiklikler",
     "clearFilter": "Filtreyi temizle",
-    "product": "Ürün"
+    "product": "Ürün",
+    "copyFailed": "Panoya kopyalanamadı.",
+    "error": "Hata"
   },
   "merchelloStatus": {
     "paid": "Ödendi",

@@ -10,6 +10,7 @@ using Merchello.Core.Discounts.Services;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -707,6 +708,25 @@ public class GoogleProductFeedGenerator(
                 continue;
             }
 
+            // Exclude first-order-only, non-web-channel, and market-restricted promotions from public Google Merchant Center feeds
+            if (discount.FirstOrderOnly)
+            {
+                continue;
+            }
+
+            var allowedChannels = discount.AllowedChannels;
+            if (allowedChannels.Count > 0 &&
+                !allowedChannels.Any(c => string.Equals(c, Constants.InvoiceSources.Web, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var allowedMarkets = discount.AllowedMarketIds;
+            if (allowedMarkets.Count > 0)
+            {
+                continue;
+            }
+
             if (discount.Category is not (DiscountCategory.AmountOffProducts or DiscountCategory.AmountOffOrder))
             {
                 continue;
@@ -832,6 +852,7 @@ public class GoogleProductFeedGenerator(
             .OrderBy(x => x.PriorityOrder)
             .FirstOrDefault();
 
+        var effectiveUnitPrice = product.GetEffectiveSalePricing().EffectivePrice;
         return new DiscountContextLineItem
         {
             LineItemId = product.Id,
@@ -844,8 +865,8 @@ public class GoogleProductFeedGenerator(
             WarehouseId = prioritizedWarehouse?.WarehouseId,
             Sku = product.Sku ?? string.Empty,
             Quantity = 1,
-            UnitPrice = product.Price,
-            LineTotal = product.Price,
+            UnitPrice = effectiveUnitPrice,
+            LineTotal = effectiveUnitPrice,
             IsTaxable = true,
             TaxRate = 0m,
             IsAddon = false,
@@ -887,12 +908,13 @@ public class GoogleProductFeedGenerator(
             return false;
         }
 
-        if (filterConfig.MinPrice.HasValue && product.Price < filterConfig.MinPrice.Value)
+        var effectiveFilterPrice = product.GetEffectiveSalePricing().EffectivePrice;
+        if (filterConfig.MinPrice.HasValue && effectiveFilterPrice < filterConfig.MinPrice.Value)
         {
             return false;
         }
 
-        if (filterConfig.MaxPrice.HasValue && product.Price > filterConfig.MaxPrice.Value)
+        if (filterConfig.MaxPrice.HasValue && effectiveFilterPrice > filterConfig.MaxPrice.Value)
         {
             return false;
         }

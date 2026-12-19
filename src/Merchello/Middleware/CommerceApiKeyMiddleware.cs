@@ -22,6 +22,8 @@ public class CommerceApiKeyMiddleware(
     RequestDelegate next,
     IRuntimeState? runtimeState = null)
 {
+    private const int MaxInvalidAttemptsPerMinutePerIp = 30;
+
     public Task InvokeAsync(HttpContext context)
     {
         if (runtimeState is not null && runtimeState.Level != RuntimeLevel.Run)
@@ -46,6 +48,17 @@ public class CommerceApiKeyMiddleware(
         ICommerceApiKeyService? apiKeyService,
         IRateLimiter? rateLimiter)
     {
+        // Reject ambiguous dual-credential requests combining X-Merchello-Api-Key with a non-mk_ Bearer token.
+        if (HasConflictingBearerAuthorizationHeader(context.Request))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync(
+                """{"error":"Cannot combine X-Merchello-Api-Key with a separate Bearer authorization token."}""",
+                context.RequestAborted);
+            return;
+        }
+
         if (apiKeyService == null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -57,9 +70,43 @@ public class CommerceApiKeyMiddleware(
         }
 
         var remoteIp = context.Connection.RemoteIpAddress?.ToString();
+        var ipRateLimitBucket = $"commerce-api-key-auth-fail:{(string.IsNullOrWhiteSpace(remoteIp) ? "unknown" : remoteIp.Trim().ToLowerInvariant())}";
+
+        // Pre-check brute-force throttle before hitting the database when this IP has already exceeded invalid-auth limits.
+        if (rateLimiter != null)
+        {
+            var currentFailures = rateLimiter.GetCurrentCount(ipRateLimitBucket);
+            if (currentFailures >= MaxInvalidAttemptsPerMinutePerIp)
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                context.Response.Headers.RetryAfter = "60";
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(
+                    """{"error":"Too many invalid API key attempts. Retry after 60 seconds."}""",
+                    context.RequestAborted);
+                return;
+            }
+        }
+
         var authenticatedKey = await apiKeyService.AuthenticateAsync(rawKey, remoteIp, context.RequestAborted);
         if (authenticatedKey == null)
         {
+            if (rateLimiter != null)
+            {
+                var failCheck = rateLimiter.TryAcquire(ipRateLimitBucket, MaxInvalidAttemptsPerMinutePerIp, TimeSpan.FromMinutes(1));
+                if (!failCheck.IsAllowed)
+                {
+                    var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling((failCheck.RetryAfter ?? TimeSpan.FromMinutes(1)).TotalSeconds));
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    context.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(
+                        """{"error":"Too many invalid API key attempts. Retry after the indicated window."}""",
+                        context.RequestAborted);
+                    return;
+                }
+            }
+
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.ContentType = "application/json";
             await context.Response.WriteAsync(
@@ -93,5 +140,29 @@ public class CommerceApiKeyMiddleware(
 
         context.Items[CommerceApiKeyAuthenticationDefaults.AuthenticatedKeyItemKey] = authenticatedKey;
         await next(context);
+    }
+
+    private static bool HasConflictingBearerAuthorizationHeader(HttpRequest request)
+    {
+        if (!request.Headers.TryGetValue(CommerceApiKeyAuthenticationDefaults.HeaderName, out var apiKeyValues) ||
+            string.IsNullOrWhiteSpace(apiKeyValues.FirstOrDefault()))
+        {
+            return false;
+        }
+
+        if (!request.Headers.TryGetValue("Authorization", out var authValues))
+        {
+            return false;
+        }
+
+        var auth = authValues.FirstOrDefault()?.Trim();
+        if (string.IsNullOrEmpty(auth) || !auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var bearerToken = auth["Bearer ".Length..].Trim();
+        return !string.IsNullOrEmpty(bearerToken) &&
+               !bearerToken.StartsWith(CommerceApiKeyAuthenticationDefaults.AnyKeyPrefix, StringComparison.Ordinal);
     }
 }

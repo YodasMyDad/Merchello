@@ -78,6 +78,14 @@ export function validateProductRoot(
  * @param data - Partial variant data to validate
  * @returns Validation result with field-level errors
  */
+export function parseUtcTimestamp(isoString: string | null | undefined): number {
+  if (!isoString) return Number.NaN;
+  const trimmed = isoString.trim();
+  if (!trimmed) return Number.NaN;
+  const normalized = /Z$|[+-]\d{2}:\d{2}$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+  return Date.parse(normalized);
+}
+
 export function validateVariant(data: Partial<ProductVariantDto>): ValidationResult {
   const errors: Record<string, string> = {};
 
@@ -107,8 +115,8 @@ export function validateVariant(data: Partial<ProductVariantDto>): ValidationRes
     const hasStart = Boolean(data.saleStartUtc);
     const hasEnd = Boolean(data.saleEndUtc);
     if (hasStart && hasEnd) {
-      const startMs = Date.parse(data.saleStartUtc!);
-      const endMs = Date.parse(data.saleEndUtc!);
+      const startMs = parseUtcTimestamp(data.saleStartUtc);
+      const endMs = parseUtcTimestamp(data.saleEndUtc);
       if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs) {
         errors.saleEndUtc =
           lookupLocalizedTerm("merchelloProducts_saleEndAfterStart") ??

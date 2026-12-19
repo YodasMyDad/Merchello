@@ -718,7 +718,10 @@
     "saleEndUtc": "Sluttdato og -tid for salg",
     "saleEndUtcDescription": "Valgfri dato/tid når prisen automatisk går tilbake til tidligere pris.",
     "saleEndAfterStart": "Sluttdato for salget må være etter startdatoen",
-    "scheduledSalePreviousPriceRequired": "Planlagte salg krever en tidligere (ordinær) pris som er høyere enn salgsprisen"
+    "scheduledSalePreviousPriceRequired": "Planlagte salg krever en tidligere (ordinær) pris som er høyere enn salgsprisen",
+    "localTimeHint": "Bruker nettleserens lokale tidssone; lagres i UTC.",
+    "saleStatusEndedSimple": "Avsluttet",
+    "saleStatusInvalidRange": "Ugyldig tidsplan"
   },
   "merchelloCollections": {
     "addCollection": "Legg til samling",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Send ut faste fraktkostnader for mållandet (strukturert XML eller kolonseparert CSV/TSV).",
     "descIncludeShippingLabelSocial": "Send ut shipping_label fra det høyest prioriterte kvalifiserte fraktalternativet.",
     "socialCatalogNote": "%0%-feeder sender automatisk ut beskrivelser i ren tekst og mellomromseparerte tilgjengelighetsverdier (\"in stock\" / \"out of stock\") i tråd med plattformens katalogspesifikasjon.",
-    "tikTokSkuIdNote": "TikTok-katalogfeeder sender ut vareidentifikatorer i det påkrevde feltet sku_id."
+    "tikTokSkuIdNote": "TikTok-katalogfeeder sender ut vareidentifikatorer i det påkrevde feltet sku_id.",
+    "allChannels": "Alle kanaler",
+    "filterByChannel": "Filtrer etter kanal"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Automatisk gjenkjenning (anbefalt)",

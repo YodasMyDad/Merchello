@@ -352,6 +352,24 @@ public class SubscriptionCheckoutHandler(
                    ?? line.OriginalAmount
                    ?? 0m);
 
+            var effectiveLineTaxRate = line.TaxRate;
+            if (line.IsTaxable &&
+                !isTaxExempt &&
+                line.Amount == 0m &&
+                effectiveLineTaxRate <= 0m &&
+                line.TaxGroupId.HasValue &&
+                taxService != null &&
+                !string.IsNullOrWhiteSpace(invoice.ShippingAddress?.CountryCode))
+            {
+                // External tax providers (Stripe Tax, Avalara, TaxJar) return 0% tax on $0 upfront trial lines;
+                // fall back to catalog destination tax rate so future recurring charges collect accurate tax.
+                effectiveLineTaxRate = await taxService.GetApplicableRateAsync(
+                    line.TaxGroupId.Value,
+                    invoice.ShippingAddress.CountryCode,
+                    invoice.ShippingAddress.CountyState?.RegionCode,
+                    ct);
+            }
+
             var recurringUnitAmount = baseRecurringUnitAmount;
             var taxIncludedInRenewalAmount = false;
             if (line.IsTaxable && baseRecurringUnitAmount > 0m)
@@ -363,7 +381,7 @@ public class SubscriptionCheckoutHandler(
                                            homeTaxRatesByGroup.TryGetValue(line.TaxGroupId.Value, out var resolvedHomeRate) &&
                                            resolvedHomeRate > 0m
                         ? resolvedHomeRate
-                        : (line.TaxRate > 0m ? line.TaxRate : 0m);
+                        : (effectiveLineTaxRate > 0m ? effectiveLineTaxRate : 0m);
 
                     if (isTaxExempt)
                     {
@@ -380,9 +398,9 @@ public class SubscriptionCheckoutHandler(
                         var baseNet = embeddedHomeRate > 0m
                             ? baseRecurringUnitAmount / (1m + (embeddedHomeRate / 100m))
                             : baseRecurringUnitAmount;
-                        if (line.TaxRate > 0m)
+                        if (effectiveLineTaxRate > 0m)
                         {
-                            recurringUnitAmount = RoundCurrency(baseNet * (1m + (line.TaxRate / 100m)), invoice.CurrencyCode);
+                            recurringUnitAmount = RoundCurrency(baseNet * (1m + (effectiveLineTaxRate / 100m)), invoice.CurrencyCode);
                             taxIncludedInRenewalAmount = true;
                         }
                         else
@@ -391,16 +409,16 @@ public class SubscriptionCheckoutHandler(
                             taxIncludedInRenewalAmount = false;
                         }
                     }
-                    else if (line.TaxRate > 0m)
+                    else if (effectiveLineTaxRate > 0m)
                     {
                         // Standard gross-priced store: catalog unit price already embeds VAT
                         taxIncludedInRenewalAmount = true;
                     }
                 }
-                else if (!isTaxExempt && line.TaxRate > 0m)
+                else if (!isTaxExempt && effectiveLineTaxRate > 0m)
                 {
                     // Net-priced store: provision net + destination tax so recurring charges collect VAT/sales tax
-                    var grossUnitAmount = baseRecurringUnitAmount * (1m + (line.TaxRate / 100m));
+                    var grossUnitAmount = baseRecurringUnitAmount * (1m + (effectiveLineTaxRate / 100m));
                     recurringUnitAmount = RoundCurrency(grossUnitAmount, invoice.CurrencyCode);
                     taxIncludedInRenewalAmount = true;
                 }

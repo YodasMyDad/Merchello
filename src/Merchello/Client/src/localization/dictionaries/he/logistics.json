@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "כאשר לקוחות יבקשו התראות חידוש מלאי למוצרים שאזלו, הבקשות שלהם יופיעו כאן.",
     "availableStock": "מלאי זמין",
     "waitlistRequestedAt": "התבקש בתאריך",
-    "waitlistNotifiedAt": "נשלחה התראה"
+    "waitlistNotifiedAt": "נשלחה התראה",
+    "deleteConfirmUnavailable": "אישור המחיקה אינו זמין כרגע. רענן ונסה שוב.",
+    "openStoreSettings": "הגדרות חנות",
+    "waitlistAttempts": "%0% ניסיונות",
+    "waitlistDisabledHeadline": "רשימת ההמתנה לחזרה למלאי מושבתת עבור חנות זו",
+    "waitlistDisabledMessage": "הפעל אותה בהגדרות החנות כדי שקונים יוכלו להירשם למוצרים שאזלו מהמלאי ולקבל התראות.",
+    "waitlistFilteredEmptyHeadline": "אין הרשמות תואמות ברשימת ההמתנה",
+    "waitlistFilteredEmptyMessage": "נסה לנקות או להתאים את מסנני הסטטוס, המוצר או החיפוש.",
+    "waitlistNoEmailTemplateHeadline": "תבנית האימייל לחזרה למלאי אינה מופעלת",
+    "waitlistNoEmailTemplateMessage": "נרשמים ממתינים יישארו פעילים עד שתופעל תבנית אימייל עבור נושא חזרה למלאי (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "ספק",

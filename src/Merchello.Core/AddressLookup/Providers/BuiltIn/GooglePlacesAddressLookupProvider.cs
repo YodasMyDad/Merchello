@@ -24,7 +24,9 @@ public class GooglePlacesAddressLookupProvider(
 
     private const string AutocompleteFieldMask =
         "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat";
-    private const string DetailsFieldMask =
+    private const string DetailsFieldMaskEssentials =
+        "id,formattedAddress,addressComponents,types";
+    private const string DetailsFieldMaskWithBusinessName =
         "id,formattedAddress,addressComponents,displayName,types";
     private const string ValidationFieldMask =
         "suggestions.placePrediction.placeId";
@@ -97,7 +99,7 @@ public class GooglePlacesAddressLookupProvider(
             {
                 Key = RestrictToAddressesField,
                 Label = "Restrict to Street Addresses Only",
-                Description = "When enabled, excludes business and landmark names and returns only street addresses and postcodes.",
+                Description = "When enabled, excludes business and landmark names, returns only street addresses and postcodes, and uses Google Places Essentials SKU pricing (omitting displayName).",
                 FieldType = ConfigurationFieldType.Checkbox,
                 IsRequired = false,
                 DefaultValue = "false"
@@ -254,9 +256,14 @@ public class GooglePlacesAddressLookupProvider(
                 url += "?" + string.Join("&", queryParts);
             }
 
+            var restrictToAddresses = GetConfigBool(RestrictToAddressesField);
+            var detailsFieldMask = restrictToAddresses
+                ? DetailsFieldMaskEssentials
+                : DetailsFieldMaskWithBusinessName;
+
             using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
             httpRequest.Headers.TryAddWithoutValidation("X-Goog-Api-Key", apiKey);
-            httpRequest.Headers.TryAddWithoutValidation("X-Goog-FieldMask", DetailsFieldMask);
+            httpRequest.Headers.TryAddWithoutValidation("X-Goog-FieldMask", detailsFieldMask);
 
             using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
             if (!response.IsSuccessStatusCode)
@@ -582,8 +589,9 @@ public class GooglePlacesAddressLookupProvider(
             return null;
         }
 
+        // Google Places API (New) enforces a strict 36-character maximum on sessionToken (UUID v4 length).
         var trimmed = sessionId.Trim();
-        return trimmed.Length <= 128 ? trimmed : trimmed[..128];
+        return trimmed.Length <= 36 ? trimmed : trimmed[..36];
     }
 
     private static bool IsValidPlaceId(string placeId)

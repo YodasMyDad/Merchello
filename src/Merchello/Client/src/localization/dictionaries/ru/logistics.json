@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Когда покупатели запросят уведомления о поступлении отсутствующих товаров, их заявки появятся здесь.",
     "availableStock": "Доступный остаток",
     "waitlistRequestedAt": "Запрошено",
-    "waitlistNotifiedAt": "Уведомлено"
+    "waitlistNotifiedAt": "Уведомлено",
+    "deleteConfirmUnavailable": "Подтверждение удаления сейчас недоступно. Обновите страницу и повторите попытку.",
+    "openStoreSettings": "Настройки магазина",
+    "waitlistAttempts": "%0% попыт.",
+    "waitlistDisabledHeadline": "Лист ожидания поступления товара отключён для этого магазина",
+    "waitlistDisabledMessage": "Включите его в Настройках магазина, чтобы покупатели могли подписываться на отсутствующие товары и получать уведомления.",
+    "waitlistFilteredEmptyHeadline": "Нет подходящих записей в листе ожидания",
+    "waitlistFilteredEmptyMessage": "Попробуйте очистить или изменить фильтры статуса, товара или поиска.",
+    "waitlistNoEmailTemplateHeadline": "Шаблон письма о поступлении товара не включён",
+    "waitlistNoEmailTemplateMessage": "Ожидающие подписчики останутся активными, пока не будет включён шаблон письма для темы Поступление на склад (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Поставщик",

@@ -1203,6 +1203,40 @@ public partial class StoreConfigSyncService(
             isValid = false;
         }
 
+        if (!string.IsNullOrWhiteSpace(dto.DiscountSelectionMode) &&
+            !Enum.TryParse<DiscountSelectionMode>(dto.DiscountSelectionMode.Trim(), ignoreCase: true, out _))
+        {
+            crud.AddErrorMessage($"Invalid discount selection mode '{dto.DiscountSelectionMode}'.");
+            isValid = false;
+        }
+
+        if (dto.BackInStock != null)
+        {
+            if (dto.BackInStock.MinimumAvailableStock is < 1 or > 10000)
+            {
+                crud.AddErrorMessage("Back-in-stock minimum available stock must be between 1 and 10,000.");
+                isValid = false;
+            }
+
+            if (dto.BackInStock.NotificationBatchSize is < 1 or > 1000)
+            {
+                crud.AddErrorMessage("Back-in-stock notification batch size must be between 1 and 1,000.");
+                isValid = false;
+            }
+
+            if (dto.BackInStock.MaxNotificationsPerRun is < 1 or > 5000)
+            {
+                crud.AddErrorMessage("Back-in-stock max notifications per run must be between 1 and 5,000.");
+                isValid = false;
+            }
+
+            if (dto.BackInStock.ExpireAfterDays is < 0 or > 3650)
+            {
+                crud.AddErrorMessage("Back-in-stock expiry days must be between 0 and 3,650.");
+                isValid = false;
+            }
+        }
+
         if (dto.Returns != null)
         {
             if (dto.Returns.ReturnWindowDays is < 0 or > 3650)

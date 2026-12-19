@@ -89,7 +89,8 @@ public class EmailService(
         Constants.EmailTopics.ReturnRefunded,
         Constants.EmailTopics.DraftOrderPaymentLink,
         Constants.EmailTopics.ReviewRequest,
-        Constants.EmailTopics.ReviewReminder
+        Constants.EmailTopics.ReviewReminder,
+        Constants.EmailTopics.InventoryBackInStock
     };
 
     internal static bool IsSensitiveBodyTopic(string? topic) =>

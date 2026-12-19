@@ -2,6 +2,7 @@ using System.Globalization;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
+using Merchello.Core.Data;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Base;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -20,8 +21,10 @@ using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Core.Events;
+using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Auditing.Handlers;
 
@@ -36,7 +39,8 @@ public class AuditTrailHandler(
     IAuditTrailService auditTrailService,
     ILogger<AuditTrailHandler> logger,
     ISeedDataInstallationState? seedDataInstallationState = null,
-    IStoreContext? storeContext = null)
+    IStoreContext? storeContext = null,
+    IEFCoreScopeProvider<MerchelloDbContext>? efCoreScopeProvider = null)
     : INotificationAsyncHandler<OrderCreatedNotification>,
       INotificationAsyncHandler<OrderStatusChangedNotification>,
       INotificationAsyncHandler<OrderCustomStatusChangedNotification>,
@@ -51,9 +55,6 @@ public class AuditTrailHandler(
       INotificationAsyncHandler<PaymentDisputeOpenedNotification>,
       INotificationAsyncHandler<PaymentDisputeResolvedNotification>,
       INotificationAsyncHandler<ReturnRequestedNotification>,
-      INotificationAsyncHandler<ReturnApprovedNotification>,
-      INotificationAsyncHandler<ReturnRejectedNotification>,
-      INotificationAsyncHandler<ReturnReceivedNotification>,
       INotificationAsyncHandler<ReturnRefundedNotification>,
       INotificationAsyncHandler<ReturnStatusChangedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
@@ -89,7 +90,6 @@ public class AuditTrailHandler(
       INotificationAsyncHandler<SubscriptionResumedNotification>,
       INotificationAsyncHandler<SubscriptionCancelledNotification>,
       INotificationAsyncHandler<SubscriptionEndedNotification>,
-      INotificationAsyncHandler<ReviewApprovedNotification>,
       INotificationAsyncHandler<ReviewStatusChangedNotification>,
       INotificationAsyncHandler<ReviewDeletedNotification>
 {
@@ -352,47 +352,6 @@ public class AuditTrailHandler(
             ActionDescription = $"Return {notification.Return.RmaNumber} requested ({notification.Return.ReturnType})."
         }, ct);
 
-    public Task HandleAsync(ReturnApprovedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
-        {
-            StoreId = notification.Return.StoreId ?? notification.Return.Invoice?.StoreId,
-            EntityType = "Return",
-            EntityId = notification.Return.Id,
-            EntityReference = notification.Return.RmaNumber,
-            ParentEntityType = "Invoice",
-            ParentEntityId = notification.Return.InvoiceId,
-            Action = AuditAction.StatusChanged,
-            ActionDescription = $"Return {notification.Return.RmaNumber} approved."
-        }, ct);
-
-    public Task HandleAsync(ReturnRejectedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
-        {
-            StoreId = notification.Return.StoreId ?? notification.Return.Invoice?.StoreId,
-            EntityType = "Return",
-            EntityId = notification.Return.Id,
-            EntityReference = notification.Return.RmaNumber,
-            ParentEntityType = "Invoice",
-            ParentEntityId = notification.Return.InvoiceId,
-            Action = AuditAction.Cancelled,
-            ActionDescription = string.IsNullOrWhiteSpace(notification.RejectionReason)
-                ? $"Return {notification.Return.RmaNumber} rejected."
-                : $"Return {notification.Return.RmaNumber} rejected: {notification.RejectionReason}"
-        }, ct);
-
-    public Task HandleAsync(ReturnReceivedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
-        {
-            StoreId = notification.Return.StoreId ?? notification.Return.Invoice?.StoreId,
-            EntityType = "Return",
-            EntityId = notification.Return.Id,
-            EntityReference = notification.Return.RmaNumber,
-            ParentEntityType = "Invoice",
-            ParentEntityId = notification.Return.InvoiceId,
-            Action = AuditAction.StatusChanged,
-            ActionDescription = $"Return {notification.Return.RmaNumber} received at warehouse."
-        }, ct);
-
     public Task HandleAsync(ReturnRefundedNotification notification, CancellationToken ct)
         => LogSafelyAsync(notification, new LogAuditEntryParameters
         {
@@ -415,8 +374,12 @@ public class AuditTrailHandler(
             EntityReference = notification.Return.RmaNumber,
             ParentEntityType = "Invoice",
             ParentEntityId = notification.Return.InvoiceId,
-            Action = AuditAction.StatusChanged,
-            ActionDescription = $"Return {notification.Return.RmaNumber} status changed from {notification.OldStatus} to {notification.NewStatus}.",
+            Action = notification.NewStatus == Returns.Models.ReturnStatus.Rejected || notification.NewStatus == Returns.Models.ReturnStatus.Cancelled
+                ? AuditAction.Cancelled
+                : AuditAction.StatusChanged,
+            ActionDescription = string.IsNullOrWhiteSpace(notification.Reason)
+                ? $"Return {notification.Return.RmaNumber} status changed from {notification.OldStatus} to {notification.NewStatus}."
+                : $"Return {notification.Return.RmaNumber} status changed from {notification.OldStatus} to {notification.NewStatus}: {notification.Reason}",
             FieldName = "Status",
             OldValue = notification.OldStatus.ToString(),
             NewValue = notification.NewStatus.ToString(),
@@ -840,19 +803,6 @@ public class AuditTrailHandler(
             ActionDescription = $"Subscription '{notification.Subscription.PlanName}' ended."
         }, ct);
 
-    public Task HandleAsync(ReviewApprovedNotification notification, CancellationToken ct)
-        => LogSafelyAsync(notification, new LogAuditEntryParameters
-        {
-            StoreId = notification.Review.StoreId,
-            EntityType = "ProductReview",
-            EntityId = notification.Review.Id,
-            EntityReference = $"{notification.Review.Rating}★",
-            ParentEntityType = "ProductRoot",
-            ParentEntityId = notification.Review.ProductRootId,
-            Action = AuditAction.Activated,
-            ActionDescription = $"Product review approved ({notification.Review.Rating}/5)."
-        }, ct);
-
     public Task HandleAsync(ReviewStatusChangedNotification notification, CancellationToken ct)
         => LogSafelyAsync(notification, new LogAuditEntryParameters
         {
@@ -862,7 +812,9 @@ public class AuditTrailHandler(
             EntityReference = $"{notification.Review.Rating}★",
             ParentEntityType = "ProductRoot",
             ParentEntityId = notification.Review.ProductRootId,
-            Action = AuditAction.StatusChanged,
+            Action = notification.NewStatus == Reviews.Models.ReviewStatus.Approved
+                ? AuditAction.Activated
+                : AuditAction.StatusChanged,
             ActionDescription = $"Product review status changed from {notification.OldStatus} to {notification.NewStatus}.",
             FieldName = "Status",
             OldValue = notification.OldStatus.ToString(),
@@ -903,14 +855,15 @@ public class AuditTrailHandler(
             }
 
             var effectiveParameters = parameters;
-            if (!effectiveParameters.StoreId.HasValue && storeContext != null)
+            if (!effectiveParameters.StoreId.HasValue)
             {
-                var ambientStoreId = storeContext.GetStampStoreId();
-                if (ambientStoreId.HasValue)
+                var resolvedStoreId = await TryResolveParentStoreIdAsync(parameters, ct)
+                    ?? storeContext?.GetStampStoreId();
+                if (resolvedStoreId.HasValue)
                 {
                     effectiveParameters = new LogAuditEntryParameters
                     {
-                        StoreId = ambientStoreId,
+                        StoreId = resolvedStoreId,
                         EntityType = parameters.EntityType,
                         EntityId = parameters.EntityId,
                         EntityReference = parameters.EntityReference,
@@ -936,7 +889,11 @@ public class AuditTrailHandler(
 
             await auditTrailService.LogAsync(effectiveParameters, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException)
+        {
+            // Fault-isolated side-effect handler: never abort downstream notification handlers on cancellation.
+        }
+        catch (Exception ex)
         {
             logger.LogWarning(
                 ex,
@@ -945,6 +902,42 @@ public class AuditTrailHandler(
                 parameters.EntityType,
                 parameters.EntityId);
         }
+    }
+
+    private async Task<Guid?> TryResolveParentStoreIdAsync(LogAuditEntryParameters parameters, CancellationToken ct)
+    {
+        if (efCoreScopeProvider == null || !parameters.ParentEntityId.HasValue || parameters.ParentEntityId.Value == Guid.Empty)
+        {
+            return null;
+        }
+
+        if (string.Equals(parameters.ParentEntityType, "Invoice", StringComparison.Ordinal))
+        {
+            var invoiceId = parameters.ParentEntityId.Value;
+            using var scope = efCoreScopeProvider.CreateScope();
+            var storeId = await scope.ExecuteWithContextAsync(async db =>
+                await db.Invoices.AsNoTracking()
+                    .Where(i => i.Id == invoiceId)
+                    .Select(i => i.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            scope.Complete();
+            return storeId;
+        }
+
+        if (string.Equals(parameters.ParentEntityType, "Order", StringComparison.Ordinal))
+        {
+            var orderId = parameters.ParentEntityId.Value;
+            using var scope = efCoreScopeProvider.CreateScope();
+            var storeId = await scope.ExecuteWithContextAsync(async db =>
+                await db.Orders.AsNoTracking()
+                    .Where(o => o.Id == orderId)
+                    .Select(o => o.StoreId ?? o.Invoice!.StoreId)
+                    .FirstOrDefaultAsync(ct));
+            scope.Complete();
+            return storeId;
+        }
+
+        return null;
     }
 
     private static string ShortId(Guid id) => id.ToString("N")[..8];

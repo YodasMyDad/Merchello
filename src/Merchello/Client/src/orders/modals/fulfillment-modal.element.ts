@@ -8,12 +8,13 @@ import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notificatio
 import { MerchelloApi } from "@api/merchello-api.js";
 import { isSimpleMode } from "@api/store-settings.js";
 import { formatCurrency, formatItemCount, formatShortDate, getSafeHttpUrl } from "@shared/utils/formatting.js";
-import type {
-  FulfillmentSummaryDto,
-  OrderFulfillmentDto,
-  FulfillmentLineItemDto,
-  CreateShipmentDto,
-  ShipmentDetailDto,
+import {
+  ShipmentStatus,
+  type FulfillmentSummaryDto,
+  type OrderFulfillmentDto,
+  type FulfillmentLineItemDto,
+  type CreateShipmentDto,
+  type ShipmentDetailDto,
 } from "@orders/types/order.types.js";
 import type { FulfillmentModalData, FulfillmentModalValue } from "@orders/modals/fulfillment-modal.token.js";
 
@@ -429,7 +430,21 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
   private async _deleteShipment(shipmentId: string): Promise<void> {
     if (this._deletingShipmentId) return;
 
-    const modalContext = this.#modalManager?.open(this, UMB_CONFIRM_MODAL, {
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(this, "merchelloCommon_error", "Error"),
+          message: localizeTerm(
+            this,
+            "merchelloOrders_deleteConfirmUnavailable",
+            "Confirmation modal is unavailable. Please refresh and try again.",
+          ),
+        },
+      });
+      return;
+    }
+
+    const modalContext = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
       data: {
         headline: localizeTerm(this, "merchelloOrders_deleteShipmentHeadline", "Delete Shipment"),
         content: localizeTerm(
@@ -855,18 +870,22 @@ export class MerchelloFulfillmentModalElement extends UmbModalBaseElement<
                               </a>
                             `
                           : nothing}
-                        <uui-button
-                          look="secondary"
-                          color="danger"
-                          compact
-                          label=${localizeTerm(this, "merchelloOrders_deleteShipmentLabel", "Delete shipment")}
-                          ?disabled=${isDeleting}
-                          @click=${() => this._deleteShipment(shipment.id)}
-                        >
-                          ${isDeleting
-                            ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
-                            : localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                        </uui-button>
+                        ${shipment.status === ShipmentStatus.Preparing || shipment.status === ShipmentStatus.Cancelled
+                          ? html`
+                              <uui-button
+                                look="secondary"
+                                color="danger"
+                                compact
+                                label=${localizeTerm(this, "merchelloOrders_deleteShipmentLabel", "Delete shipment")}
+                                ?disabled=${isDeleting}
+                                @click=${() => this._deleteShipment(shipment.id)}
+                              >
+                                ${isDeleting
+                                  ? localizeTerm(this, "merchelloCommon_deleting", "Deleting...")
+                                  : localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                              </uui-button>
+                            `
+                          : nothing}
                       </div>
                     </div>
                   `;

@@ -944,7 +944,8 @@
     "attributionClickId": "מזהה קליק",
     "attributionCopyClickId": "העתק מזהה קליק",
     "attributionReferringSite": "אתר מפנה",
-    "attributionLandingPage": "דף נחיתה"
+    "attributionLandingPage": "דף נחיתה",
+    "deleteConfirmUnavailable": "חלון האישור אינו זמין. רענן ונסה שוב."
   },
   "merchelloDraftOrders": {
     "headline": "טיוטות הזמנה והצעות מחיר",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "לא ניתן לשמור את תוכניות המכירה.",
     "unableToSkip": "לא ניתן לדלג על המשלוח הבא.",
     "unableToUpdateAddress": "לא ניתן לעדכן את כתובת המשלוח.",
-    "zeroUpfrontTrialToggle": "ניסיון חינם ללא תשלום מראש $0 (שמירת אמצעי התשלום היום וחיוב המחיר המחזורי בתום הניסיון)"
+    "zeroUpfrontTrialToggle": "ניסיון חינם ללא תשלום מראש $0 (שמירת אמצעי התשלום היום וחיוב המחיר המחזורי בתום הניסיון)",
+    "defaultPlanName": "משלוח כל חודש (חסוך 10%)",
+    "fixedAmountOffSummary": "הנחה של %0%",
+    "fixedPriceSummary": "קבוע %0%",
+    "groupDescPlaceholder": "חסכו על חידושים אוטומטיים. ניתן לדלג או לבטל בכל עת.",
+    "groupDetailsHeading": "פרטי הקבוצה",
+    "groupNamePlaceholder": "הירשמו וחסכו",
+    "loadSellingPlansError": "טעינת קבוצות תוכניות המכירה נכשלה.",
+    "manageSellingPlans": "ניהול תוכניות מכירה",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "מנהל החלונות אינו זמין. רענן ונסה שוב.",
+    "noSellingPlanGroupsHeadline": "אין עדיין קבוצות תוכניות מכירה",
+    "percentOffSummary": "%0%% הנחה",
+    "planDescPlaceholder": "הערה אופציונלית ללקוחות",
+    "planIntervalCountRangeError": "מספר המרווחים של תוכנית #%0% חייב להיות בין 1 ל-365.",
+    "planNameRequired": "תוכנית #%0% מחייבת תווית.",
+    "planPercentageRangeError": "אחוז ההנחה של תוכנית #%0% חייב להיות בין 0 ל-100.",
+    "planTrialDaysRangeError": "ימי הניסיון של תוכנית #%0% חייבים להיות בין 0 ל-365.",
+    "sellingPlanGroupsDescFormatted": "הגדר תדירויות מנוי חוזרות, הנחות קבועות ותקופות ניסיון חינם ב-%0%, ושייך קבוצות לכל מוצר.",
+    "trialDaysSummary": "ניסיון ל-%0% ימים",
+    "zeroUpfrontTrialSummary": "%0% היום (ניסיון ל-%1% ימים)",
+    "zeroUpfrontTrialToggleFormatted": "תקופת ניסיון חינם ב-%0% מראש (שמירת אמצעי תשלום היום וחיוב המחיר החוזר בסיום הניסיון)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% חשבונית סומנה כשולמה עם אזהרות",

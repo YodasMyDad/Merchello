@@ -364,7 +364,9 @@
     "other": "Otro",
     "unsavedChangesHeadline": "Cambios sin guardar",
     "clearFilter": "Limpiar filtro",
-    "product": "Producto"
+    "product": "Producto",
+    "copyFailed": "No se pudo copiar al portapapeles.",
+    "error": "Error"
   },
   "merchelloStatus": {
     "paid": "Pagado",

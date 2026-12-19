@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% sleva na dopravu",
     "summaryValueWithCap": "%0% (max. %1%)",
     "firstOrderOnlySummaryLabel": "Způsobilost",
-    "marketsCountSummary": "%0% trh(ů)"
+    "marketsCountSummary": "%0% trh(ů)",
+    "bulkCodeExpired": "Vypršelo",
+    "bulkExpiresColumn": "Vyprší",
+    "expiresAtLocalLabel": "Vyprší (volitelné, místní čas)",
+    "maxDiscountCapSummaryLabel": "Maximální strop slevy",
+    "modalUnavailable": "Potvrzovací dialog není momentálně dostupný. Obnovte stránku a zkuste to znovu.",
+    "noMatchingBulkCodes": "Aktuálním filtrům neodpovídají žádné hromadné kupónové kódy.",
+    "ruleProviderLabel": "Podmínka pravidla",
+    "tierValueTypeLabel": "Typ stupňovité slevy"
   },
   "merchelloGiftCards": {
     "searchLabel": "Hledat dárkové poukazy",

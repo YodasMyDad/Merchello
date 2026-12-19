@@ -100,7 +100,7 @@ public class ReviewInvitationTriggerHandler(
     {
         try
         {
-            if (notification.NewStatus != ShipmentStatus.Delivered)
+            if (notification.NewStatus is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
             {
                 return;
             }

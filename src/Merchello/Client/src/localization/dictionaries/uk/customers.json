@@ -636,6 +636,14 @@
     "sendActivationInvite": "Надіслати запрошення на активацію",
     "sendActivationInvites": "Надіслати запрошення на активацію",
     "sendingActivationInvites": "Надсилання запрошень...",
-    "sendNextWave": "Надіслати наступну хвилю"
+    "sendNextWave": "Надіслати наступну хвилю",
+    "activationConfirmAllWave": "Надіслати листи активації облікового запису до 500 відповідним непов'язаним клієнтам цього магазину?",
+    "activationConfirmBulkHeadline": "Підтвердити масову хвилю активації",
+    "activationConfirmSegmentWave": "Надіслати листи активації облікового запису до 500 відповідним клієнтам у «%0%»?",
+    "confirmModalUnavailable": "Діалог підтвердження наразі недоступний. Оновіть сторінку та спробуйте знову.",
+    "invitePendingBadge": "Запрошення очікує",
+    "memberLinkedBadge": "Акаунт",
+    "openStoreSettingsGeneral": "Відкрити налаштування магазину",
+    "sendingActivationInvite": "Надсилання запрошення..."
   }
 }

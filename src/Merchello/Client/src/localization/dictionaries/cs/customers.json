@@ -636,6 +636,14 @@
     "sendActivationInvite": "Odeslat aktivační pozvánku",
     "sendActivationInvites": "Odeslat aktivační pozvánky",
     "sendingActivationInvites": "Odesílání pozvánek...",
-    "sendNextWave": "Odeslat další vlnu"
+    "sendNextWave": "Odeslat další vlnu",
+    "activationConfirmAllWave": "Odeslat aktivační e-maily až 500 oprávněným nepropojeným zákazníkům v tomto obchodě?",
+    "activationConfirmBulkHeadline": "Potvrdit hromadnou aktivační vlnu",
+    "activationConfirmSegmentWave": "Odeslat aktivační e-maily až 500 oprávněným zákazníkům v \"%0%\"?",
+    "confirmModalUnavailable": "Potvrzovací dialog není momentálně dostupný. Obnovte stránku a zkuste to znovu.",
+    "invitePendingBadge": "Pozvánka čeká",
+    "memberLinkedBadge": "Účet",
+    "openStoreSettingsGeneral": "Otevřít nastavení obchodu",
+    "sendingActivationInvite": "Odesílání pozvánky..."
   }
 }

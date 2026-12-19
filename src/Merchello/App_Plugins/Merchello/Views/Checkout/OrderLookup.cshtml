@@ -130,7 +130,13 @@
                     </div>
                 }
 
-                <form method="post" action="@lookupAction" class="space-y-4" novalidate>
+                <div id="order-lookup-client-error" role="alert" class="checkout-notice checkout-notice--error mb-5 hidden">
+                    <p class="text-sm"></p>
+                </div>
+
+                <form id="order-lookup-form" method="post" action="@lookupAction" class="space-y-4" novalidate
+                      data-required-error="@T("checkout.orderLookupRequiredFields", "Please enter both your order number and the email address used at checkout.")"
+                      data-searching-label="@T("checkout.orderLookupSearching", "Looking up order...")">
                     @Html.AntiForgeryToken()
 
                     <div>
@@ -161,8 +167,9 @@
                                class="checkout-input-compact" />
                     </div>
 
-                    <button type="submit"
-                            class="w-full px-6 py-3 checkout-button-primary font-medium rounded-lg hover:opacity-90 focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all">
+                    <button id="order-lookup-submit"
+                            type="submit"
+                            class="w-full px-6 py-3 checkout-button-primary font-medium rounded-lg hover:opacity-90 focus:ring-2 focus:ring-offset-2 focus:ring-primary transition-all disabled:opacity-60 disabled:cursor-not-allowed">
                         @T("checkout.findOrderButton", "View order status")
                     </button>
                 </form>
@@ -178,5 +185,38 @@
             }
         </div>
     </footer>
+    <script>
+        (function () {
+            var form = document.getElementById("order-lookup-form");
+            if (!form) return;
+            var numberInput = document.getElementById("order-lookup-number");
+            var emailInput = document.getElementById("order-lookup-email");
+            var submitBtn = document.getElementById("order-lookup-submit");
+            var errorBox = document.getElementById("order-lookup-client-error");
+            var errorText = errorBox ? errorBox.querySelector("p") : null;
+            form.addEventListener("submit", function (event) {
+                var orderNum = numberInput ? numberInput.value.trim() : "";
+                var emailVal = emailInput ? emailInput.value.trim() : "";
+                var emailValid = emailVal.length > 0 && (!emailInput || emailInput.checkValidity());
+                if (!orderNum || !emailValid) {
+                    event.preventDefault();
+                    if (errorBox && errorText) {
+                        errorText.textContent = form.getAttribute("data-required-error") || "Please enter both your order number and email address.";
+                        errorBox.classList.remove("hidden");
+                    }
+                    if (!orderNum && numberInput) numberInput.focus();
+                    else if (emailInput) emailInput.focus();
+                    return;
+                }
+                if (errorBox) errorBox.classList.add("hidden");
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.setAttribute("aria-busy", "true");
+                    var searching = form.getAttribute("data-searching-label");
+                    if (searching) submitBtn.textContent = searching;
+                }
+            });
+        })();
+    </script>
 </body>
 </html>

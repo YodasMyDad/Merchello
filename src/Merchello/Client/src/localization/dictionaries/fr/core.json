@@ -364,7 +364,9 @@
     "other": "Autre",
     "unsavedChangesHeadline": "Modifications non enregistrées",
     "clearFilter": "Effacer le filtre",
-    "product": "Produit"
+    "product": "Produit",
+    "copyFailed": "Impossible de copier dans le presse-papiers.",
+    "error": "Erreur"
   },
   "merchelloStatus": {
     "paid": "Payé",

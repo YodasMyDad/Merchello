@@ -636,6 +636,14 @@
     "sendActivationInvite": "Envoyer une invitation d'activation",
     "sendActivationInvites": "Envoyer des invitations d'activation",
     "sendingActivationInvites": "Envoi des invitations...",
-    "sendNextWave": "Envoyer la vague suivante"
+    "sendNextWave": "Envoyer la vague suivante",
+    "activationConfirmAllWave": "Envoyer des e-mails d'activation de compte à un maximum de 500 clients éligibles non liés dans cette boutique ?",
+    "activationConfirmBulkHeadline": "Confirmer la vague d'activation groupée",
+    "activationConfirmSegmentWave": "Envoyer des e-mails d'activation de compte à un maximum de 500 clients éligibles dans « %0% » ?",
+    "confirmModalUnavailable": "La fenêtre de confirmation est indisponible pour le moment. Actualisez et réessayez.",
+    "invitePendingBadge": "Invitation en attente",
+    "memberLinkedBadge": "Compte",
+    "openStoreSettingsGeneral": "Ouvrir les paramètres de la boutique",
+    "sendingActivationInvite": "Envoi de l'invitation..."
   }
 }

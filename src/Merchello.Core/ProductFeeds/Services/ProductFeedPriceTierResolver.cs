@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.ProductFeeds.Models;
 using Merchello.Core.ProductFeeds.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 
 namespace Merchello.Core.ProductFeeds.Services;
 
@@ -20,7 +21,7 @@ public class ProductFeedPriceTierResolver : IProductFeedValueResolver, IProductF
         CancellationToken cancellationToken = default)
     {
         var rate = context.RunContext?.ConversionRate ?? 1m;
-        var price = context.Product.Price * rate;
+        var price = context.Product.GetEffectiveSalePricing().EffectivePrice * rate;
 
         var lowMax = ParseDecimal(args, "lowMax", 25m);
         var midMax = ParseDecimal(args, "midMax", 100m);

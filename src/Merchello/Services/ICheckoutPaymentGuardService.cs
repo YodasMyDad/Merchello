@@ -156,6 +156,20 @@ public interface ICheckoutPaymentGuardService
         (invoice == null || invoice.Total <= 0m);
 
     /// <summary>
+    /// Returns true when a subscription checkout has a $0 remaining balance due (free trial, 100%-off first-cycle promo,
+    /// or gift card / store credit covering upfront charges) and a verified vaulted payment method is being saved or used
+    /// for recurring billing.
+    /// </summary>
+    bool IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+        Basket? basket,
+        Invoice? invoice,
+        bool hasVaultedPaymentMethod,
+        decimal? remainingBalanceDue = null) =>
+        hasVaultedPaymentMethod &&
+        (BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice)) &&
+        (remainingBalanceDue ?? invoice?.Total ?? 0m) <= 0m;
+
+    /// <summary>
     /// Enforces authenticated member login for subscription products, recurring billing consent,
     /// and required store order terms consent. Returns an error message or null when valid.
     /// </summary>

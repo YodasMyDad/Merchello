@@ -11,6 +11,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Widgets.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -44,7 +45,8 @@ public class MerchelloProductGridViewComponent(
     IMerchelloMultiStoreService? multiStoreService = null,
     ICheckoutMemberService? checkoutMemberService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    ICustomerService? customerService = null,
+    ISellingPlanService? sellingPlanService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         IEnumerable<Product>? products = null,
@@ -105,6 +107,21 @@ public class MerchelloProductGridViewComponent(
         var pathPrefix = ResolvePathPrefix();
         var resolvedStoreKey = ResolveStoreKey();
         var normalizedHeadingTag = headingTag is "h2" or "h3" or "h4" ? headingTag : "h3";
+
+        Dictionary<Guid, List<Merchello.Core.Subscriptions.Dtos.SellingPlanGroupDto>> sellingPlansByRoot = [];
+        if (sellingPlanService != null && resolvedProducts.Count > 0)
+        {
+            var rootIds = resolvedProducts
+                .Select(p => p.ProductRootId)
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToList();
+            if (rootIds.Count > 0)
+            {
+                sellingPlansByRoot = await sellingPlanService.GetActiveGroupsForProductRootsBatchAsync(rootIds, ct);
+            }
+        }
+
         var cards = new List<MerchelloProductCardViewModel>(resolvedProducts.Count);
 
         foreach (var product in resolvedProducts)
@@ -167,6 +184,10 @@ public class MerchelloProductGridViewComponent(
 
             var isOnSale = product.GetEffectiveSalePricing().IsOnSale ||
                 (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
+            var requiresSellingPlan =
+                sellingPlansByRoot.TryGetValue(product.ProductRootId, out var rootGroups) &&
+                rootGroups.Count > 0 &&
+                rootGroups.All(g => !g.AllowOneTimePurchase);
 
             cards.Add(new MerchelloProductCardViewModel
             {
@@ -176,7 +197,8 @@ public class MerchelloProductGridViewComponent(
                 Sku = product.Sku,
                 ProductTypeName = product.ProductRoot?.ProductType?.Name,
                 IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
-                IsSubscriptionProduct = product.ProductRoot?.IsSubscriptionProduct ?? false,
+                IsSubscriptionProduct = (product.ProductRoot?.IsSubscriptionProduct ?? false) || requiresSellingPlan,
+                RequiresSellingPlan = requiresSellingPlan,
                 IsBundle = product.IsBundle,
                 OnSale = isOnSale,
                 CanPurchase = product.AvailableForPurchase && product.CanPurchase,

@@ -636,6 +636,14 @@
     "sendActivationInvite": "Trimite invitație de activare",
     "sendActivationInvites": "Trimite invitații de activare",
     "sendingActivationInvites": "Se trimit invitațiile...",
-    "sendNextWave": "Trimite următorul val"
+    "sendNextWave": "Trimite următorul val",
+    "activationConfirmAllWave": "Trimiteți e-mailuri de activare a contului pentru până la 500 de clienți eligibili neasociați din acest magazin?",
+    "activationConfirmBulkHeadline": "Confirmă valul de activare în masă",
+    "activationConfirmSegmentWave": "Trimiteți e-mailuri de activare a contului pentru până la 500 de clienți eligibili din \"%0%\"?",
+    "confirmModalUnavailable": "Dialogul de confirmare nu este disponibil momentan. Reîmprospătați și încercați din nou.",
+    "invitePendingBadge": "Invitație în așteptare",
+    "memberLinkedBadge": "Cont",
+    "openStoreSettingsGeneral": "Deschide setările magazinului",
+    "sendingActivationInvite": "Se trimite invitația..."
   }
 }

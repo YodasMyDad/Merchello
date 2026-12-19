@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% off shipping",
     "summaryValueWithCap": "%0% (max %1%)",
     "firstOrderOnlySummaryLabel": "Eligibility",
-    "marketsCountSummary": "%0% market(s)"
+    "marketsCountSummary": "%0% market(s)",
+    "bulkCodeExpired": "Expired",
+    "bulkExpiresColumn": "Expires",
+    "expiresAtLocalLabel": "Expires (optional, local time)",
+    "maxDiscountCapSummaryLabel": "Max Discount Cap",
+    "modalUnavailable": "Confirmation modal is unavailable right now. Refresh and try again.",
+    "noMatchingBulkCodes": "No bulk coupon codes match the active filters.",
+    "ruleProviderLabel": "Rule condition",
+    "tierValueTypeLabel": "Tier discount type"
   },
   "merchelloGiftCards": {
     "searchLabel": "Search gift cards",

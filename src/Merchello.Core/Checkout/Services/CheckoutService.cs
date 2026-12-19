@@ -845,16 +845,24 @@ public class CheckoutService(
 
         if (sourceHasCampaign)
         {
+            var targetHasCampaignBefore =
+                !string.IsNullOrWhiteSpace(target.UtmSource) ||
+                !string.IsNullOrWhiteSpace(target.UtmMedium) ||
+                !string.IsNullOrWhiteSpace(target.UtmCampaign) ||
+                !string.IsNullOrWhiteSpace(target.UtmTerm) ||
+                !string.IsNullOrWhiteSpace(target.UtmContent) ||
+                !string.IsNullOrWhiteSpace(target.ClickId);
+
             target.UtmSource = source.UtmSource;
             target.UtmMedium = source.UtmMedium;
             target.UtmCampaign = source.UtmCampaign;
             target.UtmTerm = source.UtmTerm;
             target.UtmContent = source.UtmContent;
             target.ClickId = source.ClickId;
-            if (!string.IsNullOrWhiteSpace(source.ReferringSite))
-            {
-                target.ReferringSite = source.ReferringSite;
-            }
+            // Match OrderAttributionService.MergeAttribution: never mix a previous campaign's ReferringSite with a new campaign's UTMs.
+            target.ReferringSite = !string.IsNullOrWhiteSpace(source.ReferringSite)
+                ? source.ReferringSite
+                : (targetHasCampaignBefore ? null : target.ReferringSite);
             if (!string.IsNullOrWhiteSpace(source.LandingPage))
             {
                 target.LandingPage = source.LandingPage;
@@ -1583,7 +1591,7 @@ public class CheckoutService(
                             cancellationToken);
                         if (prod != null)
                         {
-                            updatedLineItem.Amount = prod.Price;
+                            updatedLineItem.Amount = prod.GetEffectiveSalePricing().EffectivePrice;
                             await ApplyResolvedUnitPriceAsync(
                                 basket,
                                 updatedLineItem,
@@ -3651,27 +3659,14 @@ public class CheckoutService(
                 var previousTax = updatedBasket.Tax;
                 var previousShipping = updatedBasket.Shipping;
 
-                // Use a working session copy during the attempt so retries do not leak partial mutations
-                var workingSession = new CheckoutSession
-                {
-                    BasketId = session.BasketId,
-                    BillingAddress = session.BillingAddress,
-                    ShippingAddress = session.ShippingAddress,
-                    ShippingSameAsBilling = session.ShippingSameAsBilling,
-                    AcceptsMarketing = session.AcceptsMarketing,
-                    CurrentStep = session.CurrentStep,
-                    InvoiceId = session.InvoiceId,
-                    FulfillmentMode = session.FulfillmentMode,
-                    SelectedPickupWarehouseId = session.SelectedPickupWarehouseId,
-                    SelectedShippingOptions = new Dictionary<Guid, string>(finalSelections),
-                    SelectedDeliveryDates = deliveryDates != null
-                        ? new Dictionary<Guid, DateTime>(deliveryDates)
-                        : new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates),
-                    QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts),
-                    CreatedAt = session.CreatedAt,
-                    LastActivityAt = session.LastActivityAt,
-                    UpsellImpressions = session.UpsellImpressions
-                };
+                // Use a full working session copy during the attempt so retries do not leak partial mutations
+                // and fields like AppliedGiftCards, StashedShippingAddress, order notes, and payment selection stay intact.
+                var workingSession = CheckoutSessionService.CloneCheckoutSession(session);
+                workingSession.SelectedShippingOptions = new Dictionary<Guid, string>(finalSelections);
+                workingSession.SelectedDeliveryDates = deliveryDates != null
+                    ? new Dictionary<Guid, DateTime>(deliveryDates)
+                    : new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates);
+                workingSession.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts);
 
                 // Detect pickup selection keys so pickup location switches keep session mode, warehouse ID, and tax jurisdiction aligned
                 Guid? selectedPickupWarehouseId = null;
@@ -3840,6 +3835,20 @@ public class CheckoutService(
 
                 var deliveryDatesChanged = !DeliveryDatesEqual(session.SelectedDeliveryDates, cleanedDeliveryDates);
 
+                // Persist/clear pickup origin warehouse on basket protected metadata so every recalculation path
+                // (discount refresh, address save, express checkout) uses the exact same tax origin as invoice creation.
+                var pickupProtectedData = updatedBasket.GetProtectedExtendedData();
+                if (selectedPickupWarehouseId.HasValue)
+                {
+                    pickupProtectedData[Constants.ExtendedDataKeys.PickupOriginWarehouseId] =
+                        selectedPickupWarehouseId.Value.ToString("D");
+                    updatedBasket.SetProtectedExtendedData(pickupProtectedData);
+                }
+                else if (pickupProtectedData.Remove(Constants.ExtendedDataKeys.PickupOriginWarehouseId))
+                {
+                    updatedBasket.SetProtectedExtendedData(pickupProtectedData);
+                }
+
                 // Recalculate totals with the selected shipping amount
                 await CalculateBasketAsync(new CalculateBasketParameters
                 {
@@ -3847,7 +3856,8 @@ public class CheckoutService(
                     CountryCode = workingSession.ShippingAddress.CountryCode,
                     RegionCode = workingSession.ShippingAddress.CountyState?.RegionCode,
                     ShippingAmountOverride = totalShipping,
-                    TaxableShippingAmountOverride = taxableShipping
+                    TaxableShippingAmountOverride = taxableShipping,
+                    OriginWarehouseIdOverride = selectedPickupWarehouseId
                 }, cancellationToken);
 
                 if (selectedPickupWarehouseId.HasValue)
@@ -4473,35 +4483,23 @@ public class CheckoutService(
                     return result;
                 }
 
-                // ── Phase 2 (no scope): Resolve pickup or ship grouping, effective shipping address, and totals ──
-                var workingSession = new CheckoutSession
+                if (IsDraftLockedBasket(updatedBasket))
                 {
-                    BasketId = session.BasketId,
-                    BillingAddress = session.BillingAddress,
-                    ShippingAddress = session.ShippingAddress,
-                    ShippingSameAsBilling = session.ShippingSameAsBilling,
-                    AcceptsMarketing = session.AcceptsMarketing,
-                    HasExplicitMarketingPreference = session.HasExplicitMarketingPreference,
-                    MarketingConsentSource = session.MarketingConsentSource,
-                    CurrentStep = session.CurrentStep,
-                    InvoiceId = session.InvoiceId,
-                    FulfillmentMode = normalizedMode,
-                    SelectedPickupWarehouseId = normalizedMode == "pickup" ? parameters.PickupWarehouseId : null,
-                    SelectedShippingOptions = [],
-                    SelectedDeliveryDates = [],
-                    QuotedShippingCosts = [],
-                    CreatedAt = session.CreatedAt,
-                    LastActivityAt = session.LastActivityAt,
-                    UpsellImpressions = session.UpsellImpressions,
-                    RemovedAutoAddUpsells = session.RemovedAutoAddUpsells,
-                    SelectedPaymentProviderAlias = session.SelectedPaymentProviderAlias,
-                    SelectedPaymentMethodAlias = session.SelectedPaymentMethodAlias,
-                    AppliedGiftCards = session.AppliedGiftCards,
-                    CustomerNote = session.CustomerNote,
-                    DeliveryInstructions = session.DeliveryInstructions,
-                    IsGift = session.IsGift,
-                    GiftMessage = session.GiftMessage
-                };
+                    result.Messages.Add(new ResultMessage
+                    {
+                        Message = "This checkout session is locked to a quoted draft order. Fulfillment mode cannot be changed.",
+                        ResultMessageType = ResultMessageType.Error
+                    });
+                    return result;
+                }
+
+                // ── Phase 2 (no scope): Resolve pickup or ship grouping, effective shipping address, and totals ──
+                var workingSession = CheckoutSessionService.CloneCheckoutSession(session);
+                workingSession.FulfillmentMode = normalizedMode;
+                workingSession.SelectedPickupWarehouseId = normalizedMode == "pickup" ? parameters.PickupWarehouseId : null;
+                workingSession.SelectedShippingOptions = [];
+                workingSession.SelectedDeliveryDates = [];
+                workingSession.QuotedShippingCosts = [];
 
                 Address? nextShippingAddress = null;
                 Guid? resolvedPickupWarehouseId = null;
@@ -4689,6 +4687,18 @@ public class CheckoutService(
                         updatedBasket,
                         cancellationToken,
                         forceCountryResolution: true);
+                }
+
+                var modePickupProtectedData = updatedBasket.GetProtectedExtendedData();
+                if (normalizedMode == "pickup" && resolvedPickupWarehouseId.HasValue)
+                {
+                    modePickupProtectedData[Constants.ExtendedDataKeys.PickupOriginWarehouseId] =
+                        resolvedPickupWarehouseId.Value.ToString("D");
+                    updatedBasket.SetProtectedExtendedData(modePickupProtectedData);
+                }
+                else if (modePickupProtectedData.Remove(Constants.ExtendedDataKeys.PickupOriginWarehouseId))
+                {
+                    updatedBasket.SetProtectedExtendedData(modePickupProtectedData);
                 }
 
                 await CalculateBasketAsync(new CalculateBasketParameters
@@ -5271,8 +5281,16 @@ public class CheckoutService(
         var storeCurrency = effectiveSettings.StoreCurrencyCode;
         var targetCurrency = string.IsNullOrWhiteSpace(basket.Currency) ? storeCurrency : basket.Currency;
 
+        var effectiveSale = product?.GetEffectiveSalePricing();
+        var baseStorePrice = effectiveSale?.EffectivePrice ?? lineItem.Amount;
+
         if (priceResolutionService == null && productPricingResolver == null)
         {
+            if (effectiveSale.HasValue)
+            {
+                lineItem.Amount = effectiveSale.Value.EffectivePrice;
+            }
+
             await ApplySellingPlanPricingToLineItemAsync(
                 lineItem,
                 storeCurrency,
@@ -5287,8 +5305,6 @@ public class CheckoutService(
             : (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
                 ? basket.ShippingAddress.CountryCode
                 : effectiveSettings.DefaultShippingCountry);
-        var effectiveSale = product?.GetEffectiveSalePricing();
-        var baseStorePrice = effectiveSale?.EffectivePrice ?? lineItem.Amount;
         var customProps = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(lineItem.CustomPropertiesJson);
         var (segmentIds, memberGroupKeys, memberGroupNames) = await ResolvePricingAudienceAsync(basket.CustomerId, ct);
         var effectiveMarketId = forceCountryResolution && !string.IsNullOrWhiteSpace(resolvedCountry)
@@ -5421,6 +5437,11 @@ public class CheckoutService(
             {
                 lineItem.Amount = resolved.UnitPrice;
             }
+            else if (effectiveSale.HasValue)
+            {
+                // Ensure store-currency base Amount always reflects effective scheduled sale price even under live FX.
+                lineItem.Amount = effectiveSale.Value.EffectivePrice;
+            }
         }
 
         await ApplySellingPlanPricingToLineItemAsync(
@@ -5476,6 +5497,7 @@ public class CheckoutService(
         if (lineItem.PresentmentUnitPriceOverride.HasValue)
         {
             var storeToPresentment = 1m;
+            var fxUnavailable = false;
             if (!string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
             {
                 var rate = presentmentToStoreRate ?? await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, ct);
@@ -5483,20 +5505,36 @@ public class CheckoutService(
                 {
                     storeToPresentment = 1m / rate.Value;
                 }
+                else if (discountType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice)
+                {
+                    fxUnavailable = true;
+                }
             }
 
-            var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
-                lineItem.PresentmentUnitPriceOverride.Value,
-                discountType,
-                discountValue,
-                trialDays,
-                isZeroUpfront,
-                targetCurrency,
-                currencyService,
-                exchangeRateFromStore: storeToPresentment);
+            if (fxUnavailable)
+            {
+                // FX unavailable for store-currency FixedAmount/FixedPrice selling plan: clear foreign override
+                // rather than applying an unconverted 1:1 rate (matching S03-03).
+                lineItem.PresentmentUnitPriceOverride = null;
+                lineItem.PriceListId = null;
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+            }
+            else
+            {
+                var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
+                    lineItem.PresentmentUnitPriceOverride.Value,
+                    discountType,
+                    discountValue,
+                    trialDays,
+                    isZeroUpfront,
+                    targetCurrency,
+                    currencyService,
+                    exchangeRateFromStore: storeToPresentment);
 
-            lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
-            lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
+                lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
+                lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
+            }
         }
         else
         {
@@ -6428,8 +6466,24 @@ public class CheckoutService(
 
                 var prevAmount = li.Amount;
                 var prevOverride = li.PresentmentUnitPriceOverride;
+
+                // Re-validate active selling plans and subscription-only rules on refresh so deactivated plans cannot leak into checkout
+                if (sellingPlanService != null)
+                {
+                    var existingSellingPlanId = li.GetSellingPlanId();
+                    var spResolution = await sellingPlanService.ResolveSellingPlanForProductAsync(
+                        current.ProductRootId,
+                        existingSellingPlanId,
+                        preloadedProductRoot: current.ProductRoot,
+                        cancellationToken);
+                    if (!spResolution.IsValid)
+                    {
+                        warnings.Add($"\"{li.GetProductRootName()}\": {spResolution.ErrorMessage ?? "The selected subscription plan is no longer available."}");
+                    }
+                }
+
                 li.OriginalAmount ??= li.Amount;
-                li.Amount = current.Price;
+                li.Amount = current.GetEffectiveSalePricing().EffectivePrice;
                 li.Cost = current.CostOfGoods;
                 await ApplyResolvedUnitPriceAsync(
                     basket,

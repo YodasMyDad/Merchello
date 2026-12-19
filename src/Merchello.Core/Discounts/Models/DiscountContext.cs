@@ -64,6 +64,11 @@ public class DiscountContext
     public Guid? BasketId { get; set; }
 
     /// <summary>
+    /// Optional invoice ID currently being edited or evaluated (excluded from first-order prior-order checks).
+    /// </summary>
+    public Guid? ExcludeInvoiceId { get; set; }
+
+    /// <summary>
     /// IDs of discounts already applied to the order.
     /// </summary>
     public List<Guid>? AppliedDiscountIds { get; set; }

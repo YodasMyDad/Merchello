@@ -718,7 +718,10 @@
     "saleEndUtc": "Aktionsende (Datum & Uhrzeit)",
     "saleEndUtcDescription": "Optionaler Zeitpunkt, ab dem automatisch wieder der reguläre Preis gilt.",
     "saleEndAfterStart": "Das Aktionsende muss nach dem Aktionsstart liegen",
-    "scheduledSalePreviousPriceRequired": "Geplante Aktionen erfordern einen regulären Preis, der höher als der Aktionspreis ist"
+    "scheduledSalePreviousPriceRequired": "Geplante Aktionen erfordern einen regulären Preis, der höher als der Aktionspreis ist",
+    "localTimeHint": "Verwendet die lokale Zeitzone Ihres Browsers; wird in UTC gespeichert.",
+    "saleStatusEndedSimple": "Beendet",
+    "saleStatusInvalidRange": "Ungültiger Zeitraum"
   },
   "merchelloCollections": {
     "addCollection": "Kollektion hinzufügen",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Pauschalversandkosten für das Zielland ausgeben (strukturiertes XML oder per Doppelpunkt getrenntes CSV/TSV).",
     "descIncludeShippingLabelSocial": "shipping_label aus der höchstpriorisierten berechtigten Versandoption ausgeben.",
     "socialCatalogNote": "%0%-Feeds geben automatisch Klartextbeschreibungen und durch Leerzeichen getrennte Verfügbarkeitswerte (\"in stock\" / \"out of stock\") gemäß der Plattform-Katalogspezifikation aus.",
-    "tikTokSkuIdNote": "TikTok-Katalogfeeds geben Artikelkennungen im erforderlichen Feld sku_id aus."
+    "tikTokSkuIdNote": "TikTok-Katalogfeeds geben Artikelkennungen im erforderlichen Feld sku_id aus.",
+    "allChannels": "Alle Kanäle",
+    "filterByChannel": "Nach Kanal filtern"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Automatisch erkennen (Empfohlen)",

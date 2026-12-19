@@ -386,7 +386,7 @@ public class ProductCatalogOpsService(
                     });
                 }
 
-                // Selling plan group links (copied only for groups still present in the database)
+                // Selling plan group links (copied only for groups visible in the active store scope)
                 if (source.ProductRootSellingPlanGroups.Count > 0)
                 {
                     var candidateGroupIds = source.ProductRootSellingPlanGroups
@@ -395,6 +395,7 @@ public class ProductCatalogOpsService(
                         .ToList();
                     var validGroupIds = (await db.SellingPlanGroups
                             .AsNoTracking()
+                            .ApplyStoreScope(storeContext, g => g.StoreId)
                             .Where(g => candidateGroupIds.Contains(g.Id))
                             .Select(g => g.Id)
                             .ToListAsync(cancellationToken))
@@ -1070,11 +1071,19 @@ public class ProductCatalogOpsService(
                                 }
                             }
 
-                            // Variant-level price / compare-at adjustments
+                            // Variant-level price / compare-at adjustments:
+                            // Apply PriceAdjustment first while preserving originalPrice for SetFromCurrentPrice,
+                            // so CompareAtPriceAdjustment evaluates PreviousPrice > Price against the final Price.
                             foreach (var variant in root.Products)
                             {
                                 var originalPrice = variant.Price;
                                 var variantModified = false;
+
+                                if (request.PriceAdjustment != null)
+                                {
+                                    variant.Price = ComputeAdjustedAmount(variant.Price, request.PriceAdjustment.Mode, request.PriceAdjustment.Value, storeCurrencyCode);
+                                    variantModified = true;
+                                }
 
                                 if (request.CompareAtPriceAdjustment != null)
                                 {
@@ -1082,12 +1091,6 @@ public class ProductCatalogOpsService(
                                     {
                                         variantModified = true;
                                     }
-                                }
-
-                                if (request.PriceAdjustment != null)
-                                {
-                                    variant.Price = ComputeAdjustedAmount(variant.Price, request.PriceAdjustment.Mode, request.PriceAdjustment.Value, storeCurrencyCode);
-                                    variantModified = true;
                                 }
 
                                 if (variantModified)
@@ -1424,6 +1427,8 @@ public class ProductCatalogOpsService(
         {
             variant.PreviousPrice = null;
             variant.OnSale = adjustment.SetOnSale ?? false;
+            variant.SaleStartUtc = null;
+            variant.SaleEndUtc = null;
             return true;
         }
 
@@ -1432,7 +1437,12 @@ public class ProductCatalogOpsService(
             variant.PreviousPrice = originalPrice;
             if (adjustment.SetOnSale.HasValue)
             {
-                variant.OnSale = adjustment.SetOnSale.Value;
+                variant.OnSale = adjustment.SetOnSale.Value && variant.PreviousPrice > variant.Price;
+                if (!variant.OnSale)
+                {
+                    variant.SaleStartUtc = null;
+                    variant.SaleEndUtc = null;
+                }
             }
             return true;
         }
@@ -1443,7 +1453,18 @@ public class ProductCatalogOpsService(
             variant.PreviousPrice = ComputeAdjustedAmount(0m, BulkPriceAdjustmentMode.SetFixed, value, currencyCode);
             if (adjustment.SetOnSale.HasValue)
             {
-                variant.OnSale = adjustment.SetOnSale.Value;
+                variant.OnSale = adjustment.SetOnSale.Value && variant.PreviousPrice > variant.Price;
+                if (!variant.OnSale)
+                {
+                    variant.SaleStartUtc = null;
+                    variant.SaleEndUtc = null;
+                }
+            }
+            else if (variant.OnSale && variant.PreviousPrice <= variant.Price)
+            {
+                variant.OnSale = false;
+                variant.SaleStartUtc = null;
+                variant.SaleEndUtc = null;
             }
             return true;
         }
@@ -1467,7 +1488,18 @@ public class ProductCatalogOpsService(
         variant.PreviousPrice = ComputeAdjustedAmount(variant.PreviousPrice.Value, priceMode, value, currencyCode);
         if (adjustment.SetOnSale.HasValue)
         {
-            variant.OnSale = adjustment.SetOnSale.Value;
+            variant.OnSale = adjustment.SetOnSale.Value && variant.PreviousPrice > variant.Price;
+            if (!variant.OnSale)
+            {
+                variant.SaleStartUtc = null;
+                variant.SaleEndUtc = null;
+            }
+        }
+        else if (variant.OnSale && variant.PreviousPrice <= variant.Price)
+        {
+            variant.OnSale = false;
+            variant.SaleStartUtc = null;
+            variant.SaleEndUtc = null;
         }
 
         return true;

@@ -364,7 +364,9 @@
     "other": "Arall",
     "unsavedChangesHeadline": "Newidiadau heb eu cadw",
     "clearFilter": "Clirio hidlydd",
-    "product": "Cynnyrch"
+    "product": "Cynnyrch",
+    "copyFailed": "Methu copïo i'r clipfwrdd.",
+    "error": "Gwall"
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",

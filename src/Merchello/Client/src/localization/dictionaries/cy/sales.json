@@ -944,7 +944,8 @@
     "attributionClickId": "ID Clicio",
     "attributionCopyClickId": "Copïo ID clicio",
     "attributionReferringSite": "Safle Atgyfeirio",
-    "attributionLandingPage": "Tudalen Lanio"
+    "attributionLandingPage": "Tudalen Lanio",
+    "deleteConfirmUnavailable": "Nid yw'r ffenestr gadarnhau ar gael. Adnewyddwch a rhowch gynnig arall arni."
   },
   "merchelloDraftOrders": {
     "headline": "Archebion Drafft a Dyfynbrisiau",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Methu cadw cynlluniau gwerthu.",
     "unableToSkip": "Methu hepgor y danfoniad nesaf.",
     "unableToUpdateAddress": "Methu diweddaru'r cyfeiriad cludo.",
-    "zeroUpfrontTrialToggle": "Treial am ddim $0 ymlaen llaw (casglu dull talu ar ffeil heddiw, codi pris cylchol ar ôl i'r treial ddod i ben)"
+    "zeroUpfrontTrialToggle": "Treial am ddim $0 ymlaen llaw (casglu dull talu ar ffeil heddiw, codi pris cylchol ar ôl i'r treial ddod i ben)",
+    "defaultPlanName": "Dosbarthu bob mis (Arbed 10%)",
+    "fixedAmountOffSummary": "%0% i ffwrdd",
+    "fixedPriceSummary": "Sefydlog %0%",
+    "groupDescPlaceholder": "Arbedwch ar ail-lenwi awtomatig. Hepgorwch neu canslwch unrhyw bryd.",
+    "groupDetailsHeading": "Manylion y Grŵp",
+    "groupNamePlaceholder": "Tanysgrifio ac Arbed",
+    "loadSellingPlansError": "Methwyd llwytho grwpiau cynlluniau gwerthu.",
+    "manageSellingPlans": "Rheoli Cynlluniau Gwerthu",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Nid yw'r rheolwr ffenestri ar gael. Adnewyddwch a rhowch gynnig arall arni.",
+    "noSellingPlanGroupsHeadline": "Dim grwpiau cynlluniau gwerthu eto",
+    "percentOffSummary": "%0%% i ffwrdd",
+    "planDescPlaceholder": "Nodyn dewisol i siopwyr",
+    "planIntervalCountRangeError": "Rhaid i gyfrif cyfwng cynllun #%0% fod rhwng 1 a 365.",
+    "planNameRequired": "Mae angen label ar gynllun #%0%.",
+    "planPercentageRangeError": "Rhaid i ostyngiad canran cynllun #%0% fod rhwng 0 a 100.",
+    "planTrialDaysRangeError": "Rhaid i ddyddiau treial cynllun #%0% fod rhwng 0 a 365.",
+    "sellingPlanGroupsDescFormatted": "Diffiniwch amlderau Tanysgrifio ac Arbed ailddefnyddiadwy, gostyngiadau cylchol, a threialon am ddim o %0%, yna cysylltwch grwpiau ag unrhyw gynnyrch.",
+    "trialDaysSummary": "Treial %0% diwrnod",
+    "zeroUpfrontTrialSummary": "%0% heddiw (treial %1% diwrnod)",
+    "zeroUpfrontTrialToggleFormatted": "Treial am ddim %0% ymlaen llaw (casglu dull talu heddiw, codi'r pris cylchol ar ôl y treial)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marcio %0% anfoneb fel un wedi'i thalu gyda rhybuddion",

@@ -378,4 +378,51 @@ public class Phase21RichWebhooksAndCircuitBreakerTests : IAsyncLifetime
             recovered.AutoDisabledAtUtc.ShouldBeNull();
         }
     }
+
+    [Fact]
+    public async Task AuditHardening_DeliverAsync_AbandonsQueuedDeliveryWhenSubscriptionIsInactive()
+    {
+        var createResult = await _webhookService.CreateSubscriptionAsync(new CreateWebhookSubscriptionParameters
+        {
+            Name = "Paused Endpoint",
+            Topic = Constants.WebhookTopics.OrderCreated,
+            TargetUrl = "https://hooks.example.com/paused"
+        });
+        var sub = createResult.ResultObject!;
+
+        // Disable subscription before delivery executes
+        var disableResult = await _webhookService.UpdateSubscriptionAsync(new UpdateWebhookSubscriptionParameters
+        {
+            Id = sub.Id,
+            IsActive = false
+        });
+        disableResult.Success.ShouldBeTrue();
+
+        var deliveryId = Guid.NewGuid();
+        using (var db = _fixture.CreateDbContext())
+        {
+            db.OutboundDeliveries.Add(new OutboundDelivery
+            {
+                Id = deliveryId,
+                DeliveryType = OutboundDeliveryType.Webhook,
+                ConfigurationId = sub.Id,
+                Topic = Constants.WebhookTopics.OrderCreated,
+                TargetUrl = sub.TargetUrl,
+                RequestBody = "{}",
+                Status = OutboundDeliveryStatus.Pending,
+                DateCreated = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        _mockHttpHandler.ResponseStatusCode = HttpStatusCode.OK;
+        await _webhookService.DeliverAsync(deliveryId);
+
+        _mockHttpHandler.ReceivedRequests.Count.ShouldBe(0);
+        using (var db = _fixture.CreateDbContext())
+        {
+            var delivery = await db.OutboundDeliveries.AsNoTracking().FirstAsync(d => d.Id == deliveryId);
+            delivery.Status.ShouldBe(OutboundDeliveryStatus.Abandoned);
+        }
+    }
 }

@@ -303,6 +303,15 @@ public class DefaultOrderGroupingStrategy(
             return [];
         }
 
+        // Physical recurring subscriptions require parcel shipping addresses for automated renewals;
+        // suppress Local Pickup when any physical line item is a subscription or selling-plan item.
+        if (physicalLineItems.Any(x =>
+                x.Product?.ProductRoot?.IsSubscriptionProduct == true ||
+                Subscriptions.Extensions.SubscriptionLineItemExtensions.IsSubscriptionLine(x.LineItem)))
+        {
+            return [];
+        }
+
         IReadOnlySet<Guid>? allowedWarehouseIds = null;
         if (context.ExtendedData.TryGetValue(Constants.Shipping.AllowedWarehouseIdsContextKey, out var allowedObj) &&
             allowedObj is IReadOnlySet<Guid> allowedSet)

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Merchello.Core.Data;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Search.Dtos;
 using Merchello.Core.Search.Models;
@@ -1086,7 +1087,7 @@ public class UmbracoSearchProvider(
                         continue;
                     }
 
-                    var prices = root.Products.Select(p => p.Price).ToList();
+                    var prices = root.Products.Select(p => p.GetEffectiveSalePricing(utcNow).EffectivePrice).ToList();
                     var minPrice = prices.Count > 0 ? prices.Min() : 0m;
                     var maxPrice = prices.Count > 0 ? prices.Max() : 0m;
                     var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.FirstOrDefault();

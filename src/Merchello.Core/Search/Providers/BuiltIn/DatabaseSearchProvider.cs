@@ -613,29 +613,47 @@ public class DatabaseSearchProvider(
 
         if (query.MinPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             if (db.Database.IsSqlite())
             {
                 var minPriceDouble = (double)query.MinPrice.Value;
-                q = q.Where(pr => pr.Products.Any(p => (double)p.Price >= minPriceDouble));
+                q = q.Where(pr => pr.Products.Any(p =>
+                    (p.OnSale && p.PreviousPrice != null &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price) >= minPriceDouble));
             }
             else
             {
                 var minPrice = query.MinPrice.Value;
-                q = q.Where(pr => pr.Products.Any(p => p.Price >= minPrice));
+                q = q.Where(pr => pr.Products.Any(p =>
+                    (p.OnSale && p.PreviousPrice != null &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                        ? p.PreviousPrice.Value
+                        : p.Price) >= minPrice));
             }
         }
 
         if (query.MaxPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             if (db.Database.IsSqlite())
             {
                 var maxPriceDouble = (double)query.MaxPrice.Value;
-                q = q.Where(pr => pr.Products.Any(p => (double)p.Price <= maxPriceDouble));
+                q = q.Where(pr => pr.Products.Any(p =>
+                    (p.OnSale && p.PreviousPrice != null &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price) <= maxPriceDouble));
             }
             else
             {
                 var maxPrice = query.MaxPrice.Value;
-                q = q.Where(pr => pr.Products.Any(p => p.Price <= maxPrice));
+                q = q.Where(pr => pr.Products.Any(p =>
+                    (p.OnSale && p.PreviousPrice != null &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                        ? p.PreviousPrice.Value
+                        : p.Price) <= maxPrice));
             }
         }
 

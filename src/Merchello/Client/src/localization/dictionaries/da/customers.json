@@ -636,6 +636,14 @@
     "sendActivationInvite": "Send aktiveringsinvitation",
     "sendActivationInvites": "Send aktiveringsinvitationer",
     "sendingActivationInvites": "Sender invitationer...",
-    "sendNextWave": "Send næste bølge"
+    "sendNextWave": "Send næste bølge",
+    "activationConfirmAllWave": "Send kontoaktiveringsmails til op til 500 kvalificerede ikke-tilknyttede kunder i denne butik?",
+    "activationConfirmBulkHeadline": "Bekræft masseaktiveringsbølge",
+    "activationConfirmSegmentWave": "Send kontoaktiveringsmails til op til 500 kvalificerede kunder i \"%0%\"?",
+    "confirmModalUnavailable": "Bekræftelsesdialogen er ikke tilgængelig lige nu. Opdater siden og prøv igen.",
+    "invitePendingBadge": "Invitation afventer",
+    "memberLinkedBadge": "Konto",
+    "openStoreSettingsGeneral": "Åbn butiksindstillinger",
+    "sendingActivationInvite": "Sender invitation..."
   }
 }

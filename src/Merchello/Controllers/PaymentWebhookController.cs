@@ -28,7 +28,8 @@ public class PaymentWebhookController(
     ILogger<PaymentWebhookController> logger,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ISubscriptionService? subscriptionService = null) : ControllerBase
+    ISubscriptionService? subscriptionService = null,
+    ISavedPaymentMethodService? savedPaymentMethodService = null) : ControllerBase
 {
 
     private const long MaxWebhookPayloadBytes = 2 * 1024 * 1024;
@@ -373,6 +374,59 @@ public class PaymentWebhookController(
                         // client timeout cannot abort recording or deferred notification delivery, and allow
                         // reinstating an invoice cancelled by the automatic expiration job.
                         var postSettlementCt = CancellationToken.None;
+                        PaymentResult? webhookPaymentResult = null;
+                        Guid? vaultedSavedMethodId = null;
+                        if (result.VaultedMethodDetails is { Success: true } vaultedDetails &&
+                            !string.IsNullOrWhiteSpace(vaultedDetails.ProviderMethodId))
+                        {
+                            webhookPaymentResult = new PaymentResult
+                            {
+                                Success = true,
+                                TransactionId = result.TransactionId,
+                                Amount = result.Amount.Value,
+                                Status = result.IsAuthorizedOnly ? PaymentResultStatus.Authorized : PaymentResultStatus.Completed,
+                                VaultedMethodDetails = vaultedDetails
+                            };
+
+                            if (savedPaymentMethodService != null)
+                            {
+                                var invoiceForVault = await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
+                                if (invoiceForVault != null && invoiceForVault.CustomerId != Guid.Empty)
+                                {
+                                    var saveVaultResult = await savedPaymentMethodService.SaveFromCheckoutAsync(
+                                        new SavePaymentMethodFromCheckoutParameters
+                                        {
+                                            CustomerId = invoiceForVault.CustomerId,
+                                            ProviderAlias = providerAlias,
+                                            ProviderMethodId = vaultedDetails.ProviderMethodId,
+                                            ProviderCustomerId = vaultedDetails.ProviderCustomerId,
+                                            MethodType = vaultedDetails.MethodType,
+                                            CardBrand = vaultedDetails.CardBrand,
+                                            Last4 = vaultedDetails.Last4,
+                                            ExpiryMonth = vaultedDetails.ExpiryMonth,
+                                            ExpiryYear = vaultedDetails.ExpiryYear,
+                                            BillingName = invoiceForVault.BillingAddress?.Name,
+                                            BillingEmail = invoiceForVault.BillingAddress?.Email,
+                                            SetAsDefault = true,
+                                            ExtendedData = vaultedDetails.ExtendedData
+                                        },
+                                        postSettlementCt);
+                                    if (saveVaultResult.Success)
+                                    {
+                                        vaultedSavedMethodId = saveVaultResult.ResultObject?.Id;
+                                    }
+                                    else
+                                    {
+                                        logger.LogWarning(
+                                            "Failed to save vaulted payment method from {Provider} webhook for invoice {InvoiceId}: {Error}",
+                                            providerAlias,
+                                            targetInvoiceId.Value,
+                                            saveVaultResult.Messages.FirstOrDefault()?.Message);
+                                    }
+                                }
+                            }
+                        }
+
                         var paymentResult = await paymentService.RecordPaymentAsync(
                             new RecordPaymentParameters
                             {
@@ -393,12 +447,33 @@ public class PaymentWebhookController(
                                 RiskScore = result.RiskScore,
                                 RiskScoreSource = result.RiskScoreSource,
                                 CaptureStatus = captureStatus,
-                                AllowRecordOnExpiredInvoice = true
+                                AllowRecordOnExpiredInvoice = true,
+                                PaymentResult = webhookPaymentResult
                             },
                             postSettlementCt);
 
                         if (paymentResult.Success && paymentResult.ResultObject != null)
                         {
+                            if (vaultedSavedMethodId.HasValue && subscriptionService != null)
+                            {
+                                try
+                                {
+                                    await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                                        targetInvoiceId.Value,
+                                        vaultedSavedMethodId.Value,
+                                        result.VaultedMethodDetails?.ProviderCustomerId,
+                                        postSettlementCt);
+                                }
+                                catch (Exception linkEx)
+                                {
+                                    logger.LogWarning(
+                                        linkEx,
+                                        "Failed to link vaulted SavedPaymentMethod {SavedPaymentMethodId} to subscriptions for invoice {InvoiceId}.",
+                                        vaultedSavedMethodId.Value,
+                                        targetInvoiceId.Value);
+                                }
+                            }
+
                             // Publish deferred invoice/order notifications now that payment is confirmed
                             await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
 

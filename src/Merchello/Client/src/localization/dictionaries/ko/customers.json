@@ -636,6 +636,14 @@
     "sendActivationInvite": "활성화 초대 보내기",
     "sendActivationInvites": "활성화 초대 보내기",
     "sendingActivationInvites": "초대 보내는 중...",
-    "sendNextWave": "다음 배치 보내기"
+    "sendNextWave": "다음 배치 보내기",
+    "activationConfirmAllWave": "이 스토어의 적격 미연결 고객 최대 500명에게 계정 활성화 이메일을 보내시겠습니까?",
+    "activationConfirmBulkHeadline": "대량 활성화 발송 확인",
+    "activationConfirmSegmentWave": "\"%0%\"의 적격 고객 최대 500명에게 계정 활성화 이메일을 보내시겠습니까?",
+    "confirmModalUnavailable": "지금은 확인 대화 상자를 사용할 수 없습니다. 새로 고침 후 다시 시도하세요.",
+    "invitePendingBadge": "초대 대기 중",
+    "memberLinkedBadge": "계정",
+    "openStoreSettingsGeneral": "스토어 설정 열기",
+    "sendingActivationInvite": "초대 발송 중..."
   }
 }

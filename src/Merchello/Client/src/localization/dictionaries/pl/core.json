@@ -364,7 +364,9 @@
     "other": "Inne",
     "unsavedChangesHeadline": "Niezapisane zmiany",
     "clearFilter": "Wyczyść filtr",
-    "product": "Produkt"
+    "product": "Produkt",
+    "copyFailed": "Nie można skopiować do schowka.",
+    "error": "Błąd"
   },
   "merchelloStatus": {
     "paid": "Opłacone",

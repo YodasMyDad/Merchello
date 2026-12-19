@@ -289,7 +289,14 @@
             backInStockInvalidEmail = localizedStrings.GetValueOrDefault("widget.backInStockInvalidEmail", "Please enter a valid email address."),
             backInStockSuccess = localizedStrings.GetValueOrDefault("widget.backInStockSuccess", "You're on the list! We'll email you as soon as this item is back in stock."),
             backInStockAlreadySubscribed = localizedStrings.GetValueOrDefault("widget.backInStockAlreadySubscribed", "You're already on the waitlist — we'll email you as soon as this item is back in stock."),
-            backInStockError = localizedStrings.GetValueOrDefault("widget.backInStockError", "Unable to subscribe right now. Please try again.")
+            backInStockError = localizedStrings.GetValueOrDefault("widget.backInStockError", "Unable to subscribe right now. Please try again."),
+            subscribeAndSave = localizedStrings.GetValueOrDefault("widget.subscribeAndSave", "Subscribe & Save"),
+            startFreeTrial = localizedStrings.GetValueOrDefault("widget.startFreeTrial", "Start Free Trial"),
+            saveUpToPercent = localizedStrings.GetValueOrDefault("widget.saveUpToPercent", "Save up to {0}%"),
+            savePercent = localizedStrings.GetValueOrDefault("widget.savePercent", "Save {0}%"),
+            trialOptionSummary = localizedStrings.GetValueOrDefault("widget.trialOptionSummary", "{0} today ({1}-day trial, then {2})"),
+            trialHeroSummary = localizedStrings.GetValueOrDefault("widget.trialHeroSummary", "{0}-day free trial, then {1}"),
+            dueTodayFormat = localizedStrings.GetValueOrDefault("widget.dueTodayFormat", "{0} due today")
         },
         variants = viewModel.AllVariants.Select(v =>
         {
@@ -331,6 +338,19 @@
                 })
                 .ToList();
 
+            var sellingPlanTaxFactor = 1m;
+            if (variantTaxRate > 0m)
+            {
+                if (!displayContext.CatalogPricesIncludeTax && includesTax)
+                {
+                    sellingPlanTaxFactor = 1m + (variantTaxRate / 100m);
+                }
+                else if (displayContext.CatalogPricesIncludeTax && !includesTax)
+                {
+                    sellingPlanTaxFactor = 1m / (1m + (variantTaxRate / 100m));
+                }
+            }
+            var sellingPlanExchangeRate = displayContext.ExchangeRate * sellingPlanTaxFactor;
             var variantSellingPlanPrices = activeSellingPlansFlat.Select(p =>
             {
                 var (upfront, recurring, savingsPct) = Merchello.Core.Subscriptions.Helpers.SellingPlanPricingHelper.ComputePrices(
@@ -341,7 +361,7 @@
                     p.IsZeroUpfrontTrial,
                     variantPrice.CurrencyCode,
                     CurrencyService,
-                    exchangeRateFromStore: displayContext.ExchangeRate);
+                    exchangeRateFromStore: sellingPlanExchangeRate);
                 var fmt = $"N{variantPrice.DecimalPlaces}";
                 return new
                 {

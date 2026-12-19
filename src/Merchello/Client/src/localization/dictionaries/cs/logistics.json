@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Jakmile si zákazníci nastaví hlídání dostupnosti u vyprodaného zboží, objeví se jejich žádosti zde.",
     "availableStock": "Dostupné skladem",
     "waitlistRequestedAt": "Požádáno",
-    "waitlistNotifiedAt": "Upozorněno"
+    "waitlistNotifiedAt": "Upozorněno",
+    "deleteConfirmUnavailable": "Potvrzení smazání není momentálně dostupné. Obnovte stránku a zkuste to znovu.",
+    "openStoreSettings": "Nastavení obchodu",
+    "waitlistAttempts": "%0% pokus(ů)",
+    "waitlistDisabledHeadline": "Čekací listina pro naskladnění je pro tento obchod vypnutá",
+    "waitlistDisabledMessage": "Povolte ji v Nastavení obchodu, aby se zákazníci mohli přihlásit u vyprodaných produktů a dostávat upozornění.",
+    "waitlistFilteredEmptyHeadline": "Žádné odpovídající záznamy na čekací listině",
+    "waitlistFilteredEmptyMessage": "Zkuste vymazat nebo upravit filtry stavu, produktu nebo vyhledávání.",
+    "waitlistNoEmailTemplateHeadline": "E-mailová šablona pro naskladnění není povolena",
+    "waitlistNoEmailTemplateMessage": "Čekající odběratelé zůstanou aktivní, dokud nebude povolena e-mailová šablona pro téma Zpět skladem (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Dodavatel",

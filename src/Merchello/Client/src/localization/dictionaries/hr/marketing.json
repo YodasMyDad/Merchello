@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% popusta na dostavu",
     "summaryValueWithCap": "%0% (maks. %1%)",
     "firstOrderOnlySummaryLabel": "Prihvatljivost",
-    "marketsCountSummary": "%0% tržište(a)"
+    "marketsCountSummary": "%0% tržište(a)",
+    "bulkCodeExpired": "Isteklo",
+    "bulkExpiresColumn": "Istječe",
+    "expiresAtLocalLabel": "Istječe (neobavezno, lokalno vrijeme)",
+    "maxDiscountCapSummaryLabel": "Maksimalno ograničenje popusta",
+    "modalUnavailable": "Dijalog za potvrdu trenutačno nije dostupan. Osvježite i pokušajte ponovno.",
+    "noMatchingBulkCodes": "Nijedan masovni kupon kod ne odgovara aktivnim filtrima.",
+    "ruleProviderLabel": "Uvjet pravila",
+    "tierValueTypeLabel": "Vrsta popusta po razini"
   },
   "merchelloGiftCards": {
     "searchLabel": "Pretraži poklon kartice",

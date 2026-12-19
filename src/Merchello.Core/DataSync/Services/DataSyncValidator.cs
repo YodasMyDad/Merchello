@@ -12,6 +12,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Security;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Shipping.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -228,6 +229,15 @@ public class DataSyncValidator(
 
             handleRows.Add(row);
 
+            var rawStatus = row.Get("Status")?.Trim();
+            if (!string.IsNullOrWhiteSpace(rawStatus) &&
+                rawStatus.ToLowerInvariant() is not ("active" or "draft" or "archived" or "published" or "unpublished"))
+            {
+                AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "unrecognized_product_status",
+                    $"Unrecognized product Status '{rawStatus}' on handle '{handle}'. Expected active, draft, or archived.",
+                    rowNumber: row.RowNumber, entityKey: handle, field: "Status", rawValue: rawStatus);
+            }
+
             // Check SKU uniqueness
             var sku = row.Get("VariantSku");
             if (!string.IsNullOrWhiteSpace(sku))
@@ -316,7 +326,13 @@ public class DataSyncValidator(
                     rowNumber: handleRows[0].RowNumber, entityKey: handle, field: "VariantTaxable");
             }
 
-            if (handleRows.All(r => r.GetBool("VariantRequiresShipping") == false) &&
+            var variantHandleRows = handleRows.Where(ProductDataSyncProcessor.IsVariantRow).ToList();
+            if (variantHandleRows.Count == 0)
+            {
+                variantHandleRows = [handleRows[0]];
+            }
+
+            if (variantHandleRows.All(r => r.GetBool("VariantRequiresShipping") == false) &&
                 ProductDataSyncProcessor.HasIncomingVariantOptions(handleRows))
             {
                 AddIssue(issues, DataSyncIssueSeverity.Warning, DataSyncStage.Validation, "digital_product_with_variants_imported_as_standard",
@@ -1036,7 +1052,8 @@ public class DataSyncValidator(
                                 s.Status,
                                 s.TrackingNumber,
                                 s.TrackingUrl,
-                                s.Carrier
+                                s.Carrier,
+                                s.ExtendedData
                             }).ToList()
                         }).ToList(),
                         Payments = i.Payments!.Select(p => new
@@ -1060,6 +1077,15 @@ public class DataSyncValidator(
                     var trackingNumbers = firstOrder?.Shipments
                         .Where(s => !string.IsNullOrWhiteSpace(s.TrackingNumber))
                         .Select(s => s.TrackingNumber!.Trim())
+                        .ToList();
+                    var hasUndeliveredShipments = firstOrder?.Shipments.Any(s => s.Status != ShipmentStatus.Delivered) ?? false;
+                    var externalFulfillmentIds = firstOrder?.Shipments
+                        .Select(s => s.ExtendedData != null &&
+                                     s.ExtendedData.TryGetValue(OrderDataSyncProcessor.ExternalFulfillmentIdExtendedDataKey, out var extIdObj)
+                            ? extIdObj.UnwrapJsonElement()?.ToString()?.Trim()
+                            : null)
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Select(id => id!)
                         .ToList();
                     var paidTotal = inv.Payments
                         .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
@@ -1088,7 +1114,9 @@ public class DataSyncValidator(
                             ExistingRefundedTotal: refundedTotal,
                             HasSuccessfulPayment: hasSuccessfulPayment,
                             ExistingTrackingNumbers: trackingNumbers,
-                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0));
+                            ExistingShipmentCount: firstOrder?.Shipments.Count ?? 0,
+                            HasUndeliveredShipments: hasUndeliveredShipments,
+                            ExistingExternalFulfillmentIds: externalFulfillmentIds));
                 }
 
                 var emails = new HashSet<string>(

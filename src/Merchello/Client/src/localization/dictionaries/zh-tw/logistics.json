@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "當顧客為缺貨商品申請補貨提醒時，他們的請求會顯示在這裡。",
     "availableStock": "可用庫存",
     "waitlistRequestedAt": "申請時間",
-    "waitlistNotifiedAt": "通知時間"
+    "waitlistNotifiedAt": "通知時間",
+    "deleteConfirmUnavailable": "刪除確認目前無法使用。請重新整理後再試。",
+    "openStoreSettings": "商店設定",
+    "waitlistAttempts": "%0% 次嘗試",
+    "waitlistDisabledHeadline": "此商店已停用到貨通知候補名單",
+    "waitlistDisabledMessage": "在商店設定中啟用後，顧客即可於缺貨商品上訂閱並接收補貨提醒。",
+    "waitlistFilteredEmptyHeadline": "沒有符合的候補名單訂閱",
+    "waitlistFilteredEmptyMessage": "請嘗試清除或調整狀態、商品或搜尋篩選條件。",
+    "waitlistNoEmailTemplateHeadline": "到貨通知電子郵件範本未啟用",
+    "waitlistNoEmailTemplateMessage": "在為到貨通知主題（inventory.back_in_stock）啟用電子郵件範本前，等待中的訂閱者將維持啟用狀態。"
   },
   "merchelloSuppliers": {
     "supplier": "供應商",

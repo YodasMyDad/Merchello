@@ -125,15 +125,16 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
             ${s.availableStoreCredit && s.availableStoreCredit.totalBalance > 0
               ? html`
                   <div
-                    class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2"
+                    class="rounded-xl border border-gray-200 p-3.5 space-y-2"
+                    style="background-color: color-mix(in srgb, var(--color-primary) 5%, var(--checkout-surface)); border-color: color-mix(in srgb, var(--color-primary) 24%, var(--checkout-border));"
                     data-testid="checkout-store-credit-box"
                   >
                     <div class="flex items-center justify-between gap-3">
                       <div class="min-w-0">
-                        <div class="text-xs font-semibold uppercase tracking-wide text-emerald-800">
+                        <div class="text-xs font-semibold uppercase tracking-wide text-gray-600">
                           ${this.engine.t("checkout.storeCredit", "Store credit")}
                         </div>
-                        <div class="text-sm font-medium text-emerald-950">
+                        <div class="text-sm font-medium text-gray-900">
                           ${s.availableStoreCredit.isApplied
                             ? this.engine.t(
                                 "checkout.storeCreditAppliedSummary",
@@ -154,7 +155,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               type="button"
                               @click=${() => void this.engine.removeStoreCredit()}
                               ?disabled=${s.isApplyingStoreCredit}
-                              class="flex-shrink-0 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              class="checkout-button-secondary flex-shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                               ${s.isApplyingStoreCredit
                                 ? this.engine.t("checkout.removing", "Removing...")
@@ -166,7 +167,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                               type="button"
                               @click=${() => void this.engine.applyStoreCredit()}
                               ?disabled=${s.isApplyingStoreCredit || !s.availableStoreCredit.canApply}
-                              class="flex-shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              class="checkout-button-primary flex-shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                               ${s.isApplyingStoreCredit
                                 ? this.engine.t("checkout.applying", "Applying...")
@@ -175,7 +176,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                           `}
                     </div>
                     ${!s.availableStoreCredit.canApply && s.availableStoreCredit.unavailableReason
-                      ? html`<p class="text-xs text-amber-800">${s.availableStoreCredit.unavailableReason}</p>`
+                      ? html`<p class="text-xs text-gray-600">${s.availableStoreCredit.unavailableReason}</p>`
                       : nothing}
                     ${s.storeCreditError
                       ? html`<p role="alert" class="checkout-error">${s.storeCreditError}</p>`
@@ -588,7 +589,22 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
               ? html`<span class="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-medium text-blue-700 border border-blue-200">${this.engine.t("checkout.optionalAddOn", "Optional add-on")}</span>`
               : nothing}
             ${this._renderBackorderBadge(item)}
+            ${item.isSubscription || item.sellingPlanName
+              ? html`<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium border border-gray-200 text-gray-700" style="background-color: var(--checkout-surface-subtle);">
+                  ${item.sellingPlanName || this.engine.t("checkout.subscriptionBadge", "Subscription")}
+                </span>`
+              : nothing}
           </div>
+          ${item.isZeroUpfrontTrial && (item.subscriptionTrialDays ?? 0) > 0 && item.formattedDisplayRecurringUnitPrice
+            ? html`<p class="text-xs text-gray-600 mt-0.5">
+                ${this.engine.t(
+                  "checkout.zeroUpfrontTrialLineSummary",
+                  "{0}-day free trial, then {1}",
+                  String(item.subscriptionTrialDays),
+                  item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice,
+                )}
+              </p>`
+            : nothing}
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(
                 (opt) => html`<p class="text-xs text-gray-500 mt-0.5">${opt.optionName}: ${opt.valueName}</p>`,

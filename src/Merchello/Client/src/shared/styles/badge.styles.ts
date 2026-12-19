@@ -17,6 +17,7 @@ export const badgeStyles = css`
     border-radius: 12px;
     font-size: 0.75rem;
     font-weight: 500;
+    white-space: nowrap;
   }
 
   /* Payment status badges */

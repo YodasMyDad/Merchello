@@ -613,6 +613,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
             loadedInvoice,
             session,
             redeemedTracker,
+            authenticatedCustomerId: null,
             CancellationToken.None);
         gcOutcome.Success.ShouldBeTrue();
         gcOutcome.RemainingBalanceDue.ShouldBe(80m);
@@ -743,6 +744,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
                 ]
             },
             [],
+            authenticatedCustomerId: null,
             CancellationToken.None);
 
         // Redeem card2 ($50) covering 100% of fullyPaidByGc ($50)
@@ -767,6 +769,7 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
                 ]
             },
             [],
+            authenticatedCustomerId: null,
             CancellationToken.None);
 
         (await _giftCardService.GetGiftCardAsync(card1.Id))!.CurrentBalance.ShouldBe(0m);

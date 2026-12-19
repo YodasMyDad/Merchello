@@ -699,8 +699,8 @@ public class UpsellEngine(
     {
         return sortBy switch
         {
-            UpsellSortBy.PriceLowToHigh => products.OrderBy(p => p.Price).ToList(),
-            UpsellSortBy.PriceHighToLow => products.OrderByDescending(p => p.Price).ToList(),
+            UpsellSortBy.PriceLowToHigh => products.OrderBy(p => p.GetEffectiveSalePricing().EffectivePrice).ToList(),
+            UpsellSortBy.PriceHighToLow => products.OrderByDescending(p => p.GetEffectiveSalePricing().EffectivePrice).ToList(),
             UpsellSortBy.Name => products.OrderBy(p => p.ProductRoot?.RootName ?? p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToList(),
             UpsellSortBy.DateAdded => products.OrderByDescending(p => p.DateCreated).ToList(),
             UpsellSortBy.Random => products.OrderBy(_ => Random.Shared.Next()).ToList(),

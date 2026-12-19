@@ -636,6 +636,14 @@
     "sendActivationInvite": "Activeringsuitnodiging verzenden",
     "sendActivationInvites": "Activeringsuitnodigingen verzenden",
     "sendingActivationInvites": "Uitnodigingen verzenden...",
-    "sendNextWave": "Volgende golf verzenden"
+    "sendNextWave": "Volgende golf verzenden",
+    "activationConfirmAllWave": "Accountactivatie-e-mails verzenden naar maximaal 500 in aanmerking komende niet-gekoppelde klanten in deze winkel?",
+    "activationConfirmBulkHeadline": "Bulkactivatiegolf bevestigen",
+    "activationConfirmSegmentWave": "Accountactivatie-e-mails verzenden naar maximaal 500 in aanmerking komende klanten in \"%0%\"?",
+    "confirmModalUnavailable": "Bevestigingsdialoog is momenteel niet beschikbaar. Vernieuw de pagina en probeer opnieuw.",
+    "invitePendingBadge": "Uitnodiging in behandeling",
+    "memberLinkedBadge": "Account",
+    "openStoreSettingsGeneral": "Winkelinstellingen openen",
+    "sendingActivationInvite": "Uitnodiging verzenden..."
   }
 }

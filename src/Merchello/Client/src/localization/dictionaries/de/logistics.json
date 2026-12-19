@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Wenn Kunden Verfügbarkeitsbenachrichtigungen für vergriffene Produkte anfordern, erscheinen sie hier.",
     "availableStock": "Verfügbarer Bestand",
     "waitlistRequestedAt": "Angefordert",
-    "waitlistNotifiedAt": "Benachrichtigt"
+    "waitlistNotifiedAt": "Benachrichtigt",
+    "deleteConfirmUnavailable": "Löschbestätigung derzeit nicht verfügbar. Bitte aktualisieren und erneut versuchen.",
+    "openStoreSettings": "Shopeinstellungen",
+    "waitlistAttempts": "%0% Versuch(e)",
+    "waitlistDisabledHeadline": "Wieder-auf-Lager-Warteliste ist für diesen Shop deaktiviert",
+    "waitlistDisabledMessage": "Aktivieren Sie sie in den Shopeinstellungen, damit Kunden sich bei ausverkauften Produkten anmelden und Benachrichtigungen erhalten können.",
+    "waitlistFilteredEmptyHeadline": "Keine passenden Wartelisteneinträge",
+    "waitlistFilteredEmptyMessage": "Versuchen Sie, Ihre Status-, Produkt- oder Suchfilter zu löschen oder anzupassen.",
+    "waitlistNoEmailTemplateHeadline": "E-Mail-Vorlage für Wieder-auf-Lager ist nicht aktiviert",
+    "waitlistNoEmailTemplateMessage": "Wartende Abonnenten bleiben aktiv, bis eine aktivierte E-Mail-Vorlage für das Thema Wieder auf Lager (inventory.back_in_stock) vorhanden ist."
   },
   "merchelloSuppliers": {
     "supplier": "Lieferant",

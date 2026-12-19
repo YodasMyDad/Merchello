@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% off no frete",
     "summaryValueWithCap": "%0% (máx. %1%)",
     "firstOrderOnlySummaryLabel": "Elegibilidade",
-    "marketsCountSummary": "%0% mercado(s)"
+    "marketsCountSummary": "%0% mercado(s)",
+    "bulkCodeExpired": "Expirado",
+    "bulkExpiresColumn": "Expira em",
+    "expiresAtLocalLabel": "Expira em (opcional, horário local)",
+    "maxDiscountCapSummaryLabel": "Teto máximo de desconto",
+    "modalUnavailable": "A janela de confirmação está indisponível no momento. Atualize e tente novamente.",
+    "noMatchingBulkCodes": "Nenhum código de cupom em massa corresponde aos filtros ativos.",
+    "ruleProviderLabel": "Condição da regra",
+    "tierValueTypeLabel": "Tipo de desconto por faixa"
   },
   "merchelloGiftCards": {
     "searchLabel": "Pesquisar cartões-presente",

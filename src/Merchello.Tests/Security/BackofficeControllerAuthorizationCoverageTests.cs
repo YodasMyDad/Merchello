@@ -91,6 +91,7 @@ public class BackofficeControllerAuthorizationCoverageTests
         MerchelloAuthorizationPolicies.DiscountsReadOrReportsRead,
         MerchelloAuthorizationPolicies.SettingsReadOrCatalogReadOrOrdersRead,
         MerchelloAuthorizationPolicies.ReportsReadOrSettingsRead,
+        MerchelloAuthorizationPolicies.AuditExport,
         MerchelloAuthorizationPolicies.BackofficeGlobalSearch,
     };
 

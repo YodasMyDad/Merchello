@@ -40,6 +40,10 @@ export class MerchelloAuditTrailWorkspaceContext
         path: "",
         redirectTo: "edit/audit-trail",
       },
+      {
+        path: "**",
+        redirectTo: "edit/audit-trail",
+      },
     ]);
   }
 

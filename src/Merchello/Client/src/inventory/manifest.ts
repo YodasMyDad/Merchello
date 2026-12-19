@@ -1,3 +1,4 @@
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MERCHELLO_INVENTORY_ENTITY_TYPE } from "@tree/types/tree.types.js";
 
 export const manifests: Array<UmbExtensionManifest> = [
@@ -27,6 +28,10 @@ export const manifests: Array<UmbExtensionManifest> = [
         alias: "Umb.Condition.WorkspaceAlias",
         match: "Merchello.Inventory.Workspace",
       },
+      {
+        alias: "Merchello.Condition.Permission",
+        match: MERCHELLO_PERMISSIONS.catalogRead,
+      },
     ],
   },
   {
@@ -44,6 +49,10 @@ export const manifests: Array<UmbExtensionManifest> = [
       {
         alias: "Umb.Condition.WorkspaceAlias",
         match: "Merchello.Inventory.Workspace",
+      },
+      {
+        alias: "Merchello.Condition.Permission",
+        match: MERCHELLO_PERMISSIONS.catalogRead,
       },
     ],
   },

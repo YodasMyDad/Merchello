@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% på frakt",
     "summaryValueWithCap": "%0% (max %1%)",
     "firstOrderOnlySummaryLabel": "Behörighet",
-    "marketsCountSummary": "%0% marknad(er)"
+    "marketsCountSummary": "%0% marknad(er)",
+    "bulkCodeExpired": "Utgången",
+    "bulkExpiresColumn": "Löper ut",
+    "expiresAtLocalLabel": "Löper ut (valfritt, lokal tid)",
+    "maxDiscountCapSummaryLabel": "Max rabattak",
+    "modalUnavailable": "Bekräftelsedialogen är inte tillgänglig just nu. Ladda om sidan och försök igen.",
+    "noMatchingBulkCodes": "Inga masskupongkoder matchar de aktiva filtren.",
+    "ruleProviderLabel": "Regelvillkor",
+    "tierValueTypeLabel": "Nivårabattyp"
   },
   "merchelloGiftCards": {
     "searchLabel": "Sök presentkort",

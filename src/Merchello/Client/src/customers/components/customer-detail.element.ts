@@ -567,7 +567,20 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     const customer = this._customer;
     const isResend = Boolean(customer.accountActivationInviteSentAtUtc);
 
-    if (isResend && this.#modalManager) {
+    if (isResend) {
+      if (!this.#modalManager) {
+        this.#notificationContext?.peek("warning", {
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message: localizeTerm(
+              this,
+              "merchelloCustomers_confirmModalUnavailable",
+              "Confirmation dialog is unavailable right now. Refresh and try again.",
+            ),
+          },
+        });
+        return;
+      }
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
         data: {
           headline: localizeTerm(this, "merchelloCustomers_resendActivationInviteHeadline", "Resend activation invite"),
@@ -629,7 +642,11 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
           data.skippedAlreadyLinkedCount > 0
             ? localizeTerm(this, "merchelloCustomers_activationSkippedAlreadyLinkedReason", "This customer already has a linked member account.")
             : data.errors?.[0] ||
-              localizeTerm(this, "merchelloCustomers_activationCustomerNotEligible", "This customer is not eligible for an account activation invite.");
+              localizeTerm(
+                this,
+                "merchelloCustomers_activationCustomerNotEligible",
+                "This customer is not eligible for an account activation invite (an account may already exist for this email).",
+              );
         this.#notificationContext?.peek("warning", {
           data: {
             headline: localizeTerm(this, "merchelloCustomers_activationInviteSkippedHeadline", "Invitation not sent"),
@@ -1627,11 +1644,12 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                       label=${c.accountActivationInviteSentAtUtc
                         ? localizeTerm(this, "merchelloCustomers_resendActivationInvite", "Resend activation invite")
                         : localizeTerm(this, "merchelloCustomers_sendActivationInvite", "Send activation invite")}
+                      .state=${this._isSendingAccountActivation ? "waiting" : undefined}
                       ?disabled=${this._isSendingAccountActivation}
                       @click=${this._handleSendAccountActivation}>
                       <uui-icon name="icon-message"></uui-icon>
                       ${this._isSendingAccountActivation
-                        ? localizeTerm(this, "merchelloCustomers_sendingActivationInvites", "Sending invites...")
+                        ? localizeTerm(this, "merchelloCustomers_sendingActivationInvite", "Sending invite...")
                         : c.accountActivationInviteSentAtUtc
                           ? localizeTerm(this, "merchelloCustomers_resendActivationInvite", "Resend activation invite")
                           : localizeTerm(this, "merchelloCustomers_sendActivationInvite", "Send activation invite")}

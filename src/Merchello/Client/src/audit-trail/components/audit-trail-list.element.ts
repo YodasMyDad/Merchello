@@ -13,9 +13,18 @@ import {
   type AuditTrailQueryParams,
 } from "@audit-trail/types/audit-trail.types.js";
 import { MERCHELLO_AUDIT_ENTRY_DETAIL_MODAL } from "@audit-trail/modals/audit-entry-detail-modal.token.js";
+import {
+  AUDIT_ACTION_LIST,
+  localizeAuditAction,
+  localizeAuditEntityType,
+  localizeAuditSource,
+} from "@audit-trail/utils/audit-trail-localization.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { getStoreSettings } from "@api/store-settings.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
 import { getAuditEntityHref } from "@shared/utils/navigation.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -25,42 +34,13 @@ import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
 
-const AUDIT_ACTION_OPTIONS: ReadonlyArray<{ value: AuditAction; name: string }> = [
-  { value: AuditAction.Created, name: "Created" },
-  { value: AuditAction.Updated, name: "Updated" },
-  { value: AuditAction.Deleted, name: "Deleted" },
-  { value: AuditAction.StatusChanged, name: "Status Changed" },
-  { value: AuditAction.Activated, name: "Activated" },
-  { value: AuditAction.Deactivated, name: "Deactivated" },
-  { value: AuditAction.Cancelled, name: "Cancelled" },
-  { value: AuditAction.Completed, name: "Completed" },
-  { value: AuditAction.PaymentReceived, name: "Payment Received" },
-  { value: AuditAction.PaymentRefunded, name: "Payment Refunded" },
-  { value: AuditAction.PriceChanged, name: "Price Changed" },
-  { value: AuditAction.DiscountApplied, name: "Discount Applied" },
-  { value: AuditAction.DiscountRemoved, name: "Discount Removed" },
-  { value: AuditAction.StockReserved, name: "Stock Reserved" },
-  { value: AuditAction.StockAllocated, name: "Stock Allocated" },
-  { value: AuditAction.StockReleased, name: "Stock Released" },
-  { value: AuditAction.StockAdjusted, name: "Stock Adjusted" },
-  { value: AuditAction.ShipmentCreated, name: "Shipment Created" },
-  { value: AuditAction.ShipmentUpdated, name: "Shipment Updated" },
-  { value: AuditAction.Shipped, name: "Shipped" },
-  { value: AuditAction.Delivered, name: "Delivered" },
-  { value: AuditAction.Viewed, name: "Viewed" },
-  { value: AuditAction.Exported, name: "Exported" },
-  { value: AuditAction.AccessGranted, name: "Access Granted" },
-  { value: AuditAction.AccessRevoked, name: "Access Revoked" },
-  { value: AuditAction.Custom, name: "Custom" },
-];
-
 @customElement("merchello-audit-trail-list")
 export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) {
   @state() private _entries: AuditTrailEntryListItemDto[] = [];
   @state() private _filterOptions: AuditTrailFilterOptionsDto = { entityTypes: [], sources: [] };
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
-  @state() private _isExporting = false;
+  @state() private _exportingFormat: ExportFormat | null = null;
   @state() private _page = 1;
   @state() private _pageSize = 50;
   @state() private _totalItems = 0;
@@ -77,6 +57,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   private _searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
+  #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadRequestId = 0;
 
@@ -98,14 +79,14 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
-    window.addEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._initializeAndLoad();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
-    window.removeEventListener("merchello:store-changed", this.#handleStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
     }
@@ -123,6 +104,18 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
     }
 
     await this._loadEntries();
+  }
+
+  private static _localDateToUtcIso(dateStr: string, endOfDay: boolean): string | undefined {
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+      return undefined;
+    }
+    const [year, month, day] = parts;
+    const localDate = endOfDay
+      ? new Date(year, month - 1, day, 23, 59, 59, 999)
+      : new Date(year, month - 1, day, 0, 0, 0, 0);
+    return Number.isNaN(localDate.getTime()) ? undefined : localDate.toISOString();
   }
 
   private _buildQueryParams(): AuditTrailQueryParams {
@@ -150,10 +143,16 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
       params.correlationId = this._correlationId;
     }
     if (this._fromDate) {
-      params.fromDate = `${this._fromDate}T00:00:00Z`;
+      const fromIso = MerchelloAuditTrailListElement._localDateToUtcIso(this._fromDate, false);
+      if (fromIso) {
+        params.fromDate = fromIso;
+      }
     }
     if (this._toDate) {
-      params.toDate = `${this._toDate}T23:59:59Z`;
+      const toIso = MerchelloAuditTrailListElement._localDateToUtcIso(this._toDate, true);
+      if (toIso) {
+        params.toDate = toIso;
+      }
     }
 
     return params;
@@ -254,7 +253,17 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
     }
   }
 
+  private static _isInteractiveTarget(target: EventTarget | null): boolean {
+    return (
+      target instanceof Element &&
+      Boolean(target.closest("a, button, uui-button, input, select, textarea, uui-input, uui-select"))
+    );
+  }
+
   private _handleRowKeydown(e: KeyboardEvent, entry: AuditTrailEntryListItemDto): void {
+    if (MerchelloAuditTrailListElement._isInteractiveTarget(e.target)) {
+      return;
+    }
     if (e.key !== "Enter" && e.key !== " ") {
       return;
     }
@@ -263,8 +272,8 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   }
 
   private async _handleExport(format: ExportFormat): Promise<void> {
-    if (this._isExporting) return;
-    this._isExporting = true;
+    if (this._exportingFormat !== null) return;
+    this._exportingFormat = format;
 
     const query = this._buildQueryParams();
     try {
@@ -301,9 +310,21 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
+
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloAuditTrail_exportSuccessHeadline", "Audit export downloaded"),
+          message: localizeTerm(
+            this,
+            "merchelloAuditTrail_exportSuccessMessage",
+            "Downloaded %0%.",
+            data.filename,
+          ),
+        },
+      });
     } finally {
       if (this.#isConnected) {
-        this._isExporting = false;
+        this._exportingFormat = null;
       }
     }
   }
@@ -316,7 +337,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
         selected: this._entityType === "",
       },
       ...this._filterOptions.entityTypes.map((type) => ({
-        name: type,
+        name: localizeAuditEntityType(this, type),
         value: type,
         selected: this._entityType === type,
       })),
@@ -330,10 +351,10 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
         value: "",
         selected: this._actionFilter === "",
       },
-      ...AUDIT_ACTION_OPTIONS.map((opt) => ({
-        name: opt.name,
-        value: String(opt.value),
-        selected: this._actionFilter === String(opt.value),
+      ...AUDIT_ACTION_LIST.map((action) => ({
+        name: localizeAuditAction(this, action),
+        value: String(action),
+        selected: this._actionFilter === String(action),
       })),
     ];
   }
@@ -346,7 +367,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
         selected: this._sourceFilter === "",
       },
       ...this._filterOptions.sources.map((src) => ({
-        name: src,
+        name: localizeAuditSource(this, src),
         value: src,
         selected: this._sourceFilter === src,
       })),
@@ -358,6 +379,8 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
     const exportJsonLabel = localizeTerm(this, "merchelloAuditTrail_exportJson", "Export JSON");
     const exportPdfLabel = localizeTerm(this, "merchelloAuditTrail_exportPdf", "Export PDF");
     const clearFiltersLabel = localizeTerm(this, "merchelloAuditTrail_clearFilters", "Clear Filters");
+    const canExport = this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport);
+    const isExporting = this._exportingFormat !== null;
 
     return html`
       <div class="filters">
@@ -388,30 +411,39 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
                 : nothing}
             </uui-input>
           </div>
-          <div class="header-actions">
-            <uui-button
-              look="secondary"
-              ?disabled=${this._isExporting}
-              label=${exportCsvLabel}
-              @click=${() => this._handleExport(ExportFormat.Csv)}>
-              <uui-icon name="icon-download-alt"></uui-icon>
-              ${exportCsvLabel}
-            </uui-button>
-            <uui-button
-              look="secondary"
-              ?disabled=${this._isExporting}
-              label=${exportJsonLabel}
-              @click=${() => this._handleExport(ExportFormat.Json)}>
-              ${exportJsonLabel}
-            </uui-button>
-            <uui-button
-              look="secondary"
-              ?disabled=${this._isExporting}
-              label=${exportPdfLabel}
-              @click=${() => this._handleExport(ExportFormat.Pdf)}>
-              ${exportPdfLabel}
-            </uui-button>
-          </div>
+          ${canExport
+            ? html`
+                <div class="header-actions">
+                  <uui-button
+                    look="secondary"
+                    ?disabled=${isExporting}
+                    .state=${this._exportingFormat === ExportFormat.Csv ? "waiting" : undefined}
+                    label=${exportCsvLabel}
+                    @click=${() => this._handleExport(ExportFormat.Csv)}>
+                    <uui-icon name="icon-download-alt"></uui-icon>
+                    ${exportCsvLabel}
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    ?disabled=${isExporting}
+                    .state=${this._exportingFormat === ExportFormat.Json ? "waiting" : undefined}
+                    label=${exportJsonLabel}
+                    @click=${() => this._handleExport(ExportFormat.Json)}>
+                    <uui-icon name="icon-download-alt"></uui-icon>
+                    ${exportJsonLabel}
+                  </uui-button>
+                  <uui-button
+                    look="secondary"
+                    ?disabled=${isExporting}
+                    .state=${this._exportingFormat === ExportFormat.Pdf ? "waiting" : undefined}
+                    label=${exportPdfLabel}
+                    @click=${() => this._handleExport(ExportFormat.Pdf)}>
+                    <uui-icon name="icon-download-alt"></uui-icon>
+                    ${exportPdfLabel}
+                  </uui-button>
+                </div>
+              `
+            : nothing}
         </div>
 
         <div class="filter-controls">
@@ -451,6 +483,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
           <uui-input
             class="filter-date"
             type="date"
+            max=${this._toDate || nothing}
             .value=${this._fromDate}
             label=${localizeTerm(this, "merchelloAuditTrail_filterFromDate", "From Date")}
             @change=${(e: Event) => {
@@ -463,6 +496,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
           <uui-input
             class="filter-date"
             type="date"
+            min=${this._fromDate || nothing}
             .value=${this._toDate}
             label=${localizeTerm(this, "merchelloAuditTrail_filterToDate", "To Date")}
             @change=${(e: Event) => {
@@ -539,6 +573,10 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
       localizeTerm(this, "merchelloAuditTrail_systemActor", "System");
     const inspectLabel = localizeTerm(this, "merchelloAuditTrail_inspectEntry", "Inspect");
 
+    const actionLabel = localizeAuditAction(this, entry.action, entry.actionLabel);
+    const entityTypeLabel = localizeAuditEntityType(this, entry.entityType);
+    const sourceLabel = entry.source ? localizeAuditSource(this, entry.source) : null;
+
     return html`
       <uui-table-row
         class="clickable"
@@ -550,7 +588,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
         </uui-table-cell>
         <uui-table-cell>
           <div class="entity-cell">
-            <span class="entity-type">${entry.entityType}</span>
+            <span class="entity-type">${entityTypeLabel}</span>
             ${entry.entityReference
               ? entityHref
                 ? html`
@@ -566,11 +604,11 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
           </div>
         </uui-table-cell>
         <uui-table-cell class="nowrap-col">
-          <span class="badge ${entry.actionCssClass}">${entry.actionLabel}</span>
+          <span class="badge ${entry.actionCssClass}">${actionLabel}</span>
         </uui-table-cell>
         <uui-table-cell>
           <div class="summary-cell">
-            <span class="summary-text">${entry.actionDescription || entry.actionLabel}</span>
+            <span class="summary-text">${entry.actionDescription || actionLabel}</span>
             ${changeBadge ? html`<span class="change-pill">${changeBadge}</span>` : nothing}
           </div>
         </uui-table-cell>
@@ -580,7 +618,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
             ${entry.userEmail && entry.userEmail !== actorName
               ? html`<span class="actor-email">${entry.userEmail}</span>`
               : nothing}
-            ${entry.source ? html`<span class="source-tag">${entry.source}</span>` : nothing}
+            ${sourceLabel ? html`<span class="source-tag">${sourceLabel}</span>` : nothing}
           </div>
         </uui-table-cell>
         <uui-table-cell class="actions-col">
@@ -589,6 +627,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
               look="secondary"
               compact
               label=${inspectLabel}
+              title=${inspectLabel}
               @click=${(e: Event) => {
                 e.stopPropagation();
                 void this._handleInspectEntry(entry);

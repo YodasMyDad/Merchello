@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Merchello.Core;
 using Merchello.Core.Checkout.Models;
@@ -5,6 +6,7 @@ using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Routing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -28,7 +30,19 @@ public class OrderAttributionService(
     private const int MaxUtmLength = 200;
     private const int MaxClickIdLength = 300;
     private const int MaxUrlLength = 1000;
+    private const int MaxProtectedCookieChars = 3600;
     private static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(30);
+
+    private static readonly string[] SensitiveLandingSegments =
+    [
+        "/order-status/",
+        "/draft/",
+        "/recover/",
+        "/submit/",
+        "/activate/",
+        "/confirm/",
+        "/unsubscribe/"
+    ];
 
     private static readonly string[] ClickIdQueryParams =
     [
@@ -45,7 +59,8 @@ public class OrderAttributionService(
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     private sealed record OrderAttributionCookiePayload(
@@ -183,20 +198,8 @@ public class OrderAttributionService(
         try
         {
             var expiresUtc = DateTime.UtcNow.Add(CookieLifetime);
-            var payload = new OrderAttributionCookiePayload(
-                sanitized.UtmSource,
-                sanitized.UtmMedium,
-                sanitized.UtmCampaign,
-                sanitized.UtmTerm,
-                sanitized.UtmContent,
-                sanitized.ClickId,
-                sanitized.ReferringSite,
-                sanitized.LandingPage,
-                ResolveActiveStoreId(),
-                expiresUtc);
-
             var protector = dataProtectionProvider.CreateProtector(ResolveProtectorPurpose());
-            var encrypted = protector.Protect(JsonSerializer.Serialize(payload, JsonOptions));
+            var encrypted = ProtectWithinCookieBudget(protector, sanitized, ResolveActiveStoreId(), expiresUtc);
             var cookieName = StorefrontCookieHelper.ResolveCookieName(
                 Constants.Cookies.OrderAttribution,
                 storeContext);
@@ -424,7 +427,95 @@ public class OrderAttributionService(
             return null;
         }
 
+        // Defense-in-depth: never persist bearer capability tokens from signed links into attribution cookies/DB/webhooks.
+        foreach (var segment in SensitiveLandingSegments)
+        {
+            if (rawPath.Contains(segment, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+
+        // On shareable /discount/{code} redirect hops, omit the hop path so the destination page becomes LandingPage.
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(request.HttpContext);
+        var unprefixed = StoreRoutingHelper.StripPathPrefix(request.Path.Value ?? string.Empty, stashedPrefix).Trim('/');
+        if (unprefixed.Equals("discount", StringComparison.OrdinalIgnoreCase) ||
+            unprefixed.StartsWith("discount/", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         return SanitizeToken(rawPath, MaxUrlLength);
+    }
+
+    private static string ProtectWithinCookieBudget(
+        IDataProtector protector,
+        OrderAttributionData data,
+        Guid? storeId,
+        DateTime expiresUtc)
+    {
+        var landing = data.LandingPage;
+        var referrer = data.ReferringSite;
+        var utmContent = data.UtmContent;
+        var utmTerm = data.UtmTerm;
+        var clickId = data.ClickId;
+
+        string ProtectCurrent() => protector.Protect(JsonSerializer.Serialize(
+            new OrderAttributionCookiePayload(
+                data.UtmSource,
+                data.UtmMedium,
+                data.UtmCampaign,
+                utmTerm,
+                utmContent,
+                clickId,
+                referrer,
+                landing,
+                storeId,
+                expiresUtc),
+            JsonOptions));
+
+        var encrypted = ProtectCurrent();
+        if (encrypted.Length <= MaxProtectedCookieChars)
+        {
+            return encrypted;
+        }
+
+        // Progressively trim longest optional URL/tag fields so RFC 6265 4096-byte cookie limit is never exceeded.
+        int[] budgets = [300, 150, 80, 40, 0];
+        foreach (var cap in budgets)
+        {
+            landing = TrimToBudget(landing, cap);
+            encrypted = ProtectCurrent();
+            if (encrypted.Length <= MaxProtectedCookieChars) return encrypted;
+
+            referrer = TrimToBudget(referrer, cap);
+            encrypted = ProtectCurrent();
+            if (encrypted.Length <= MaxProtectedCookieChars) return encrypted;
+
+            utmContent = TrimToBudget(utmContent, cap);
+            utmTerm = TrimToBudget(utmTerm, cap);
+            encrypted = ProtectCurrent();
+            if (encrypted.Length <= MaxProtectedCookieChars) return encrypted;
+
+            if (cap <= 80)
+            {
+                clickId = TrimToBudget(clickId, cap);
+                encrypted = ProtectCurrent();
+                if (encrypted.Length <= MaxProtectedCookieChars) return encrypted;
+            }
+        }
+
+        return encrypted;
+    }
+
+    private static string? TrimToBudget(string? value, int cap)
+    {
+        if (string.IsNullOrEmpty(value) || cap <= 0)
+        {
+            return null;
+        }
+
+        return value.Length <= cap ? value : value[..cap];
     }
 
     private static string? GetFirstQueryValue(IQueryCollection query, string key)

@@ -944,7 +944,8 @@
     "attributionClickId": "ID do clique",
     "attributionCopyClickId": "Copiar ID do clique",
     "attributionReferringSite": "Site de referência",
-    "attributionLandingPage": "Página de destino"
+    "attributionLandingPage": "Página de destino",
+    "deleteConfirmUnavailable": "A janela de confirmação não está disponível. Atualize e tente novamente."
   },
   "merchelloDraftOrders": {
     "headline": "Rascunhos de pedidos e orçamentos",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Não foi possível salvar os planos de venda.",
     "unableToSkip": "Não foi possível pular a próxima entrega.",
     "unableToUpdateAddress": "Não foi possível atualizar o endereço de entrega.",
-    "zeroUpfrontTrialToggle": "Teste grátis de $0 inicial (salvar forma de pagamento hoje e cobrar o preço recorrente após o teste)"
+    "zeroUpfrontTrialToggle": "Teste grátis de $0 inicial (salvar forma de pagamento hoje e cobrar o preço recorrente após o teste)",
+    "defaultPlanName": "Entrega mensal (Economize 10%)",
+    "fixedAmountOffSummary": "%0% de desconto",
+    "fixedPriceSummary": "Fixo %0%",
+    "groupDescPlaceholder": "Economize nas entregas automáticas. Pule ou cancele quando quiser.",
+    "groupDetailsHeading": "Detalhes do grupo",
+    "groupNamePlaceholder": "Assinar e economizar",
+    "loadSellingPlansError": "Falha ao carregar grupos de planos de venda.",
+    "manageSellingPlans": "Gerenciar planos de venda",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "O gerenciador de janelas não está disponível. Atualize e tente novamente.",
+    "noSellingPlanGroupsHeadline": "Ainda não há grupos de planos de venda",
+    "percentOffSummary": "%0%% de desconto",
+    "planDescPlaceholder": "Nota opcional visível para clientes",
+    "planIntervalCountRangeError": "A contagem de intervalos do plano #%0% deve estar entre 1 e 365.",
+    "planNameRequired": "O plano #%0% exige um rótulo.",
+    "planPercentageRangeError": "O percentual de desconto do plano #%0% deve estar entre 0 e 100.",
+    "planTrialDaysRangeError": "Os dias de teste do plano #%0% devem estar entre 0 e 365.",
+    "sellingPlanGroupsDescFormatted": "Defina frequências reutilizáveis de assinatura, descontos recorrentes e testes grátis de %0%, e vincule grupos a qualquer produto.",
+    "trialDaysSummary": "Teste de %0% dias",
+    "zeroUpfrontTrialSummary": "%0% hoje (teste de %1% dias)",
+    "zeroUpfrontTrialToggleFormatted": "Teste grátis por %0% hoje (salvar método de pagamento hoje e cobrar o preço recorrente após o teste)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fatura marcada como paga com avisos",

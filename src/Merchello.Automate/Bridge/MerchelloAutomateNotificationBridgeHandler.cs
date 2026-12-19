@@ -23,6 +23,7 @@ using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Payments.Services.Parameters;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
@@ -925,7 +926,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var root = notification.Product;
             var origin = automationOriginAccessor?.Current;
             var variants = root.Products?.ToList() ?? [];
-            var prices = variants.Select(v => v.Price).ToList();
+            var prices = variants.Select(v => v.GetEffectiveSalePricing().EffectivePrice).ToList();
 
             var occurredAtUtc = DateTime.UtcNow;
             var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;
@@ -971,7 +972,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             var root = notification.Product;
             var origin = automationOriginAccessor?.Current;
             var variants = root.Products?.ToList() ?? [];
-            var prices = variants.Select(v => v.Price).ToList();
+            var prices = variants.Select(v => v.GetEffectiveSalePricing().EffectivePrice).ToList();
 
             var occurredAtUtc = DateTime.UtcNow;
             var primarySku = variants.FirstOrDefault(v => v.Default)?.Sku ?? variants.FirstOrDefault()?.Sku;

@@ -117,9 +117,19 @@ public class BasketCalculationService(
         basket.TaxEstimationReason = null;
 
         // Resolve warehouse ship-from origin address for external tax providers and origin-based tax calculation
+        var protectedData = basket.GetProtectedExtendedData();
+        Guid? effectiveOriginWarehouseId = parameters.OriginWarehouseIdOverride;
+        if (!effectiveOriginWarehouseId.HasValue &&
+            protectedData.TryGetValue(Constants.ExtendedDataKeys.PickupOriginWarehouseId, out var rawPickupOrigin) &&
+            Guid.TryParse(rawPickupOrigin, out var parsedPickupOrigin) &&
+            parsedPickupOrigin != Guid.Empty)
+        {
+            effectiveOriginWarehouseId = parsedPickupOrigin;
+        }
+
         var taxSource = effectiveSettings.TaxCalculationSource;
         var originAddress = await ResolveOriginTaxAddressAsync(
-            parameters.OriginWarehouseIdOverride ?? runtimeSettings?.DefaultWarehouseId,
+            effectiveOriginWarehouseId ?? runtimeSettings?.DefaultWarehouseId,
             effectiveSettings,
             cancellationToken,
             fallbackToDefaultCountry: taxSource == TaxCalculationSource.Origin);
@@ -140,7 +150,6 @@ public class BasketCalculationService(
 
         basket.Errors = basket.Errors.Where(error => !error.IsShippingError).ToList();
 
-        var protectedData = basket.GetProtectedExtendedData();
         var hasStoredRawShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var storedRawShipping);
         var hasStoredRawTaxableShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedTaxableShippingAmount, out var storedRawTaxableShipping);
         var hasStoredAdjustedShipping = TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount, out var storedAdjustedShipping);
@@ -1298,8 +1307,15 @@ public class BasketCalculationService(
                 continue;
             }
 
-            lineItem.TaxRate = lineResult.TaxRate;
-            lineItem.IsTaxable = lineResult.IsTaxable;
+            // External tax providers (Stripe Tax, Avalara, TaxJar) return TaxRate = 0 on $0 upfront trial lines;
+            // preserve the pre-resolved catalog tax rate so SubscriptionCheckoutHandler provisions recurring billing with accurate tax.
+            var isZeroUpfrontTrialLine = lineItem.Amount == 0m &&
+                Subscriptions.Extensions.SubscriptionLineItemExtensions.IsZeroUpfrontTrialLine(lineItem);
+            if (!(isZeroUpfrontTrialLine && lineResult.TaxRate <= 0m && lineItem.TaxRate > 0m))
+            {
+                lineItem.TaxRate = lineResult.TaxRate;
+                lineItem.IsTaxable = lineResult.IsTaxable;
+            }
         }
     }
 

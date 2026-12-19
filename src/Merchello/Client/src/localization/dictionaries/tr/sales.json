@@ -944,7 +944,8 @@
     "attributionClickId": "Tıklama Kimliği",
     "attributionCopyClickId": "Tıklama kimliğini kopyala",
     "attributionReferringSite": "Yönlendiren Site",
-    "attributionLandingPage": "Açılış Sayfası"
+    "attributionLandingPage": "Açılış Sayfası",
+    "deleteConfirmUnavailable": "Onay penceresi kullanılamıyor. Lütfen yenileyip tekrar deneyin."
   },
   "merchelloDraftOrders": {
     "headline": "Taslak Siparişler ve Teklifler",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Satış planları kaydedilemedi.",
     "unableToSkip": "Sonraki teslimat atlanamadı.",
     "unableToUpdateAddress": "Teslimat adresi güncellenemedi.",
-    "zeroUpfrontTrialToggle": "$0 ön ödemeli ücretsiz deneme (bugün ödeme yöntemini kaydet, deneme sonunda yinelenen fiyatı tahsil et)"
+    "zeroUpfrontTrialToggle": "$0 ön ödemeli ücretsiz deneme (bugün ödeme yöntemini kaydet, deneme sonunda yinelenen fiyatı tahsil et)",
+    "defaultPlanName": "Her ay teslimat (%10 tasarruf)",
+    "fixedAmountOffSummary": "%0% indirim",
+    "fixedPriceSummary": "Sabit %0%",
+    "groupDescPlaceholder": "Otomatik teslimatlarla tasarruf edin. İstediğiniz zaman atlayın veya iptal edin.",
+    "groupDetailsHeading": "Grup Ayrıntıları",
+    "groupNamePlaceholder": "Abone Ol ve Tasarruf Et",
+    "loadSellingPlansError": "Satış planı grupları yüklenemedi.",
+    "manageSellingPlans": "Satış Planlarını Yönet",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Pencere yöneticisi kullanılamıyor. Lütfen yenileyip tekrar deneyin.",
+    "noSellingPlanGroupsHeadline": "Henüz satış planı grubu yok",
+    "percentOffSummary": "%0%% indirim",
+    "planDescPlaceholder": "Müşterilere gösterilecek isteğe bağlı not",
+    "planIntervalCountRangeError": "Plan #%0% aralık sayısı 1 ile 365 arasında olmalıdır.",
+    "planNameRequired": "Plan #%0% için bir etiket gereklidir.",
+    "planPercentageRangeError": "Plan #%0% yüzde indirimi 0 ile 100 arasında olmalıdır.",
+    "planTrialDaysRangeError": "Plan #%0% deneme gün sayısı 0 ile 365 arasında olmalıdır.",
+    "sellingPlanGroupsDescFormatted": "Yeniden kullanılabilir abonelik sıklıkları, yinelenen indirimler ve %0% ücretsiz denemeler tanımlayın, ardından grupları herhangi bir ürüne ekleyin.",
+    "trialDaysSummary": "%0% günlük deneme",
+    "zeroUpfrontTrialSummary": "Bugün %0% (%1% günlük deneme)",
+    "zeroUpfrontTrialToggleFormatted": "Ön ödemesiz %0% ücretsiz deneme (ödeme yöntemini bugün kaydet, deneme sonrası düzenli fiyatı tahsil et)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fatura uyarılarla ödendi olarak işaretlendi",

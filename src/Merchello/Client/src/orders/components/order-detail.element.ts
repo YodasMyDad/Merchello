@@ -2127,7 +2127,7 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
         <!-- Header with order info -->
         <div id="header" slot="header">
-          <umb-icon name="icon-receipt"></umb-icon>
+          <umb-icon name="icon-receipt-dollar"></umb-icon>
           <div class="header-title">
             <div class="header-title-row">
               <h1>${order.invoiceNumber || localizeTerm(this, "merchelloOrders_orderSingular", "Order")}</h1>

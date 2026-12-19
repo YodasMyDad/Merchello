@@ -78,9 +78,11 @@ internal sealed class BulkCouponCsvExportActionResult(
             return string.Empty;
         }
 
-        // Neutralize spreadsheet formula injection (=, +, -, @, \t, \r)
+        // Neutralize spreadsheet formula injection (=, +, -, @, \t, \r, \n), including after leading whitespace
         var sanitized = value;
-        if (sanitized[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        var trimmedStart = sanitized.TrimStart(' ');
+        if (sanitized[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' ||
+            (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n'))
         {
             sanitized = "'" + sanitized;
         }

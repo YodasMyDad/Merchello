@@ -66,10 +66,10 @@ public static class MerchelloAutomateConstants
             """[{ "alias": "items", "value": [{ "name": "Pending", "value": "Pending" }, { "name": "Awaiting Stock", "value": "AwaitingStock" }, { "name": "Ready To Fulfill", "value": "ReadyToFulfill" }, { "name": "Processing", "value": "Processing" }, { "name": "Partially Shipped", "value": "PartiallyShipped" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Completed", "value": "Completed" }, { "name": "Cancelled", "value": "Cancelled" }, { "name": "On Hold", "value": "OnHold" }, { "name": "Fulfilment Failed", "value": "FulfilmentFailed" }] }]""";
 
         public const string ShipmentStatusesOptional =
-            """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
+            """[{ "alias": "placeholder", "value": "Any status" }, { "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Ready for Pickup", "value": "ReadyForPickup" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Picked Up", "value": "PickedUp" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
 
         public const string ShipmentStatusesRequired =
-            """[{ "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
+            """[{ "alias": "items", "value": [{ "name": "Preparing", "value": "Preparing" }, { "name": "Ready for Pickup", "value": "ReadyForPickup" }, { "name": "Shipped", "value": "Shipped" }, { "name": "Delivered", "value": "Delivered" }, { "name": "Picked Up", "value": "PickedUp" }, { "name": "Cancelled", "value": "Cancelled" }] }]""";
 
         public const string InvoiceSourcesOptional =
             """[{ "alias": "placeholder", "value": "Any source" }, { "alias": "items", "value": [{ "name": "Web Checkout (web)", "value": "web" }, { "name": "Universal Commerce Protocol (ucp)", "value": "ucp" }, { "name": "API (api)", "value": "api" }, { "name": "Point of Sale (pos)", "value": "pos" }, { "name": "Draft / Manual (draft)", "value": "draft" }, { "name": "Mobile (mobile)", "value": "mobile" }, { "name": "Import (import)", "value": "import" }, { "name": "Other (other)", "value": "other" }] }]""";

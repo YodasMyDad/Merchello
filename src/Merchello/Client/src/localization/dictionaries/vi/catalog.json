@@ -718,7 +718,10 @@
     "saleEndUtc": "Ngày & giờ kết thúc giảm giá",
     "saleEndUtcDescription": "Ngày/giờ tùy chọn khi giá tự động quay về giá gốc trước đó.",
     "saleEndAfterStart": "Ngày kết thúc giảm giá phải sau ngày bắt đầu",
-    "scheduledSalePreviousPriceRequired": "Giảm giá theo lịch yêu cầu giá gốc (trước đó) cao hơn giá khuyến mãi"
+    "scheduledSalePreviousPriceRequired": "Giảm giá theo lịch yêu cầu giá gốc (trước đó) cao hơn giá khuyến mãi",
+    "localTimeHint": "Sử dụng múi giờ địa phương của trình duyệt; lưu trữ theo UTC.",
+    "saleStatusEndedSimple": "Đã kết thúc",
+    "saleStatusInvalidRange": "Lịch trình không hợp lệ"
   },
   "merchelloCollections": {
     "addCollection": "Thêm bộ sưu tập",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Xuất phí vận chuyển cố định cho quốc gia đích (XML có cấu trúc hoặc CSV/TSV phân tách bằng dấu hai chấm).",
     "descIncludeShippingLabelSocial": "Xuất shipping_label từ tùy chọn vận chuyển hợp lệ có độ ưu tiên cao nhất.",
     "socialCatalogNote": "Nguồn cấp %0% tự động xuất mô tả văn bản thuần và giá trị tình trạng hàng cách nhau bằng dấu cách (\"in stock\" / \"out of stock\") khớp với quy chuẩn danh mục của nền tảng.",
-    "tikTokSkuIdNote": "Nguồn cấp Danh mục TikTok xuất mã định danh sản phẩm trong trường bắt buộc sku_id."
+    "tikTokSkuIdNote": "Nguồn cấp Danh mục TikTok xuất mã định danh sản phẩm trong trường bắt buộc sku_id.",
+    "allChannels": "Tất cả kênh",
+    "filterByChannel": "Lọc theo kênh"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Tự động phát hiện (Khuyên dùng)",

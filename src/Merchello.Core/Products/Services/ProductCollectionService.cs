@@ -4,6 +4,7 @@ using Merchello.Core.Caching.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -913,6 +914,8 @@ public class ProductCollectionService(
                             p.Price,
                             p.PreviousPrice,
                             p.OnSale,
+                            p.SaleStartUtc,
+                            p.SaleEndUtc,
                             p.AvailableForPurchase,
                             p.CanPurchase,
                             p.DateCreated,
@@ -994,9 +997,13 @@ public class ProductCollectionService(
                 {
                     var variants = variantsByRoot.GetValueOrDefault(l.ProductRootId);
                     var defaultVariant = variants?.FirstOrDefault(v => v.Default) ?? variants?.FirstOrDefault();
-                    var minPrice = variants is { Count: > 0 } ? variants.Min(v => v.Price) : 0m;
-                    var maxPrice = variants is { Count: > 0 } ? variants.Max(v => v.Price) : 0m;
-                    var onSale = variants?.Any(v => v.OnSale) ?? false;
+                    var effectiveSales = variants is { Count: > 0 }
+                        ? variants.Select(v => ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc)).ToList()
+                        : null;
+                    var minPrice = effectiveSales is { Count: > 0 } ? effectiveSales.Min(s => s.EffectivePrice) : 0m;
+                    var maxPrice = effectiveSales is { Count: > 0 } ? effectiveSales.Max(s => s.EffectivePrice) : 0m;
+                    var onSale = effectiveSales?.Any(s => s.IsOnSale) ?? false;
                     var projectedVariants = variants is { Count: > 0 }
                         ? variants.Select(v => new SearchBundleAvailabilityHelper.ProjectedVariantAvailability(
                             v.Id,

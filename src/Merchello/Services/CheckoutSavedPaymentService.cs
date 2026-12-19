@@ -659,6 +659,7 @@ public class CheckoutSavedPaymentService(
                 invoice,
                 session,
                 redeemedGiftCards,
+                customer.Id,
                 cancellationToken);
             if (!gcOutcome.Success)
             {
@@ -678,25 +679,8 @@ public class CheckoutSavedPaymentService(
             }
 
             savedChargeAmount = gcOutcome.RemainingBalanceDue;
-            if (savedChargeAmount <= 0m)
+            if (savedChargeAmount <= 0m && !isSavedSubscriptionOrder)
             {
-                if (isSavedSubscriptionOrder)
-                {
-                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
-                        giftCardService,
-                        paymentService,
-                        logger,
-                        invoiceId,
-                        redeemedGiftCards,
-                        CancellationToken.None);
-                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
-                    {
-                        Success = false,
-                        InvoiceId = invoiceId,
-                        ErrorMessage = "Subscription orders require a payment method on file for recurring billing."
-                    });
-                }
-
                 await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoiceId, CancellationToken.None);
                 guardService.SetConfirmationToken(invoiceId);
                 guardService.ClearBasketCookieAndSession();
@@ -711,6 +695,8 @@ public class CheckoutSavedPaymentService(
                     HasPostPurchaseOffers = false
                 });
             }
+            // When isSavedSubscriptionOrder && savedChargeAmount <= 0m, fall through to the
+            // $0 vaulted-method settlement block below using the customer's selected savedMethod.
         }
         else
         {
@@ -741,24 +727,51 @@ public class CheckoutSavedPaymentService(
         var primaryPaymentCommitted = false;
         try
         {
-            // $0 upfront free trial with an existing saved payment method:
-            // record a $0 settled payment referencing the vaulted method without sending a $0 charge to the gateway.
+            // $0 upfront balance on a subscription order (free trial, 100%-off promo, or gift-card-covered upfront charges)
+            // with an existing saved payment method: record a $0 settled payment referencing the vaulted method
+            // without sending a $0 charge to the gateway.
             if (savedChargeAmount <= 0m)
             {
                 if (!isSavedSubscriptionOrder ||
-                    !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: true))
+                    !guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                        currentBasket,
+                        invoice,
+                        hasVaultedPaymentMethod: true,
+                        remainingBalanceDue: savedChargeAmount))
                 {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
                     {
                         Success = false,
                         InvoiceId = invoiceId,
-                        ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a free-trial subscription."
+                        ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for recurring billing."
                     });
                 }
 
                 var freshInvoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
                 if (freshInvoice == null)
                 {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
                     {
                         Success = false,
@@ -769,6 +782,17 @@ public class CheckoutSavedPaymentService(
                 var lockPayableError = guardService.ValidateInvoicePayable(freshInvoice);
                 if (lockPayableError != null)
                 {
+                    if (giftCardService != null && redeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            invoiceId,
+                            redeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
                     {
                         Success = false,
@@ -787,7 +811,7 @@ public class CheckoutSavedPaymentService(
                         TransactionId = transactionId,
                         IdempotencyKey = effectiveIdempotencyKey,
                         Amount = 0m,
-                        Description = $"$0 free trial checkout (payment method on file: {savedMethod.DisplayLabel})",
+                        Description = $"$0 subscription checkout (payment method on file: {savedMethod.DisplayLabel})",
                         CaptureStatus = PaymentCaptureStatus.Captured,
                         PaymentResult = new PaymentResult
                         {
@@ -814,6 +838,16 @@ public class CheckoutSavedPaymentService(
                 if (recordResult.Success && recordResult.ResultObject != null)
                 {
                     primaryPaymentCommitted = true;
+                }
+                else if (giftCardService != null && redeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoiceId,
+                        redeemedGiftCards,
+                        CancellationToken.None);
                 }
             }
             else

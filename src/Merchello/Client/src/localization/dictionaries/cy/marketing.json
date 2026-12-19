@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% oddi ar gludo",
     "summaryValueWithCap": "%0% (uchafswm %1%)",
     "firstOrderOnlySummaryLabel": "Cymhwysedd",
-    "marketsCountSummary": "%0% marchnad(oedd)"
+    "marketsCountSummary": "%0% marchnad(oedd)",
+    "bulkCodeExpired": "Wedi dod i ben",
+    "bulkExpiresColumn": "Yn dod i ben",
+    "expiresAtLocalLabel": "Yn dod i ben (dewisol, amser lleol)",
+    "maxDiscountCapSummaryLabel": "Terfyn Uchaf Gostyngiad",
+    "modalUnavailable": "Nid yw'r ffenestr gadarnhau ar gael ar hyn o bryd. Adnewyddwch a rhowch gynnig arall arni.",
+    "noMatchingBulkCodes": "Nid oes unrhyw godau cwpon swmp yn cyfateb i'r hidlyddion gweithredol.",
+    "ruleProviderLabel": "Amod rheol",
+    "tierValueTypeLabel": "Math o ostyngiad haen"
   },
   "merchelloGiftCards": {
     "searchLabel": "Chwilio cardiau rhodd",

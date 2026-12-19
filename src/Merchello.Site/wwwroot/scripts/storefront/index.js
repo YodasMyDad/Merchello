@@ -1,6 +1,6 @@
 import { registerStores } from "./stores.js?v=2";
 import { registerToastContainer } from "./toast-container.js?v=2";
-import { registerProductPage } from "./product-page.js?v=2";
+import { registerProductPage } from "./product-page.js?v=3";
 import { registerBasketPage } from "./basket-page.js?v=2";
 import { registerCategoryPage } from "./category-page.js?v=2";
 

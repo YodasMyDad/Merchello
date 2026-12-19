@@ -20,6 +20,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -37,7 +38,8 @@ public class CustomerAccountService(
     IProductService? productService = null,
     ICheckoutService? checkoutService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerAccountService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ISellingPlanService? sellingPlanService = null) : ICustomerAccountService
 {
     public async Task<CustomerProfileDto?> GetProfileAsync(Guid customerId, CancellationToken ct = default)
     {
@@ -421,6 +423,20 @@ public class CustomerAccountService(
                 continue;
             }
 
+            if (sellingPlanService != null)
+            {
+                var spResolution = await sellingPlanService.ResolveSellingPlanForProductAsync(
+                    product.ProductRootId,
+                    sellingPlanId: null,
+                    preloadedProductRoot: product.ProductRoot,
+                    ct);
+                if (!spResolution.IsValid)
+                {
+                    unavailable.Add(item.Name);
+                    continue;
+                }
+            }
+
             var errorsBefore = basket.Errors.Count;
             var qtyBefore = basket.LineItems
                 .Where(li => li.ProductId == product.Id)
@@ -497,7 +513,13 @@ public class CustomerAccountService(
                     GiftCards.Models.GiftCardType.Physical => "Physical",
                     _ => "Digital"
                 },
-                IsReloadable = c.IsReloadable
+                IsReloadable = c.IsReloadable,
+                HasPin = !string.IsNullOrWhiteSpace(c.PinHash),
+                EligibleForOneClickCheckout = c.CardType == GiftCards.Models.GiftCardType.StoreCredit &&
+                    c.Status == GiftCards.Models.GiftCardStatus.Active &&
+                    c.CurrentBalance > 0m &&
+                    string.IsNullOrWhiteSpace(c.PinHash) &&
+                    (!c.ExpirationDate.HasValue || c.ExpirationDate.Value > DateTime.UtcNow)
             };
         }).ToList();
     }

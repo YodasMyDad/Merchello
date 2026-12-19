@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Quando i clienti richiedono avvisi di riassortimento per prodotti esauriti, le loro richieste appariranno qui.",
     "availableStock": "Giacenza disponibile",
     "waitlistRequestedAt": "Richiesto",
-    "waitlistNotifiedAt": "Notificato"
+    "waitlistNotifiedAt": "Notificato",
+    "deleteConfirmUnavailable": "La conferma di eliminazione non è al momento disponibile. Aggiorna e riprova.",
+    "openStoreSettings": "Impostazioni negozio",
+    "waitlistAttempts": "%0% tentativo/i",
+    "waitlistDisabledHeadline": "La lista d'attesa di riassortimento è disattivata per questo negozio",
+    "waitlistDisabledMessage": "Attivala nelle Impostazioni negozio per consentire ai clienti di iscriversi ai prodotti esauriti e ricevere avvisi.",
+    "waitlistFilteredEmptyHeadline": "Nessuna iscrizione alla lista d'attesa corrispondente",
+    "waitlistFilteredEmptyMessage": "Prova a cancellare o modificare i filtri di stato, prodotto o ricerca.",
+    "waitlistNoEmailTemplateHeadline": "Il modello email di riassortimento non è abilitato",
+    "waitlistNoEmailTemplateMessage": "Gli iscritti in attesa rimarranno attivi finché non sarà abilitato un modello email per l'argomento Torna disponibile (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Fornitore",

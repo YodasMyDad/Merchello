@@ -7,6 +7,7 @@ using Merchello.Core.BackInStock.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
 using Merchello.Core.Data;
+using Merchello.Core.Email.Models;
 using Merchello.Core.Products.Dtos;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -69,6 +70,29 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
         builder.CreateProductWarehouse(variant, warehouse, stock: stock, trackStock: true);
         await builder.SaveChangesAsync();
         return (root, variant, warehouse);
+    }
+
+    private async Task SeedEnabledBackInStockEmailTemplateAsync()
+    {
+        using var scope = _scopeProvider.CreateScope();
+        await scope.ExecuteWithContextAsync(async db =>
+        {
+            db.EmailConfigurations.Add(new EmailConfiguration
+            {
+                Id = Guid.NewGuid(),
+                Name = "Back In Stock Alert",
+                Topic = Constants.EmailTopics.InventoryBackInStock,
+                Enabled = true,
+                TemplatePath = "BackInStockNotification.cshtml",
+                ToExpression = "{{customer.email}}",
+                SubjectExpression = "{{product.name}} is back in stock!",
+                DateCreated = DateTime.UtcNow,
+                DateModified = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+            return true;
+        });
+        scope.Complete();
     }
 
     [Fact]
@@ -250,7 +274,12 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
         });
         restocked.Success.ShouldBeTrue();
 
-        // Process restock notifications -> only "first@example.com" (Active) gets notified
+        // Process restock notifications without an enabled email template -> returns 0 and preserves Active status
+        var notifiedWithoutTemplate = await _backInStockService.ProcessRestockNotificationsAsync();
+        notifiedWithoutTemplate.ShouldBe(0);
+
+        // Enable the back-in-stock email template -> only "first@example.com" (Active) gets notified
+        await SeedEnabledBackInStockEmailTemplateAsync();
         var notifiedCount = await _backInStockService.ProcessRestockNotificationsAsync();
         notifiedCount.ShouldBe(1);
 
@@ -312,7 +341,8 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
         });
         (await _backInStockService.ProcessRestockNotificationsAsync()).ShouldBe(0);
 
-        // Restock to 2 units -> bundle now has 1 available kit -> subscriber notified!
+        // Restock to 2 units -> bundle now has 1 available kit -> subscriber notified once email template is enabled!
+        await SeedEnabledBackInStockEmailTemplateAsync();
         await _productService.UpdateVariantStock(new UpdateVariantStockParameters
         {
             VariantId = compVariant.Id,
@@ -381,7 +411,7 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
             scope.Complete();
         }
 
-        // 2. DSAR Export includes BackInStockSubscriptions
+        // 2. DSAR Export includes BackInStockSubscriptions (merged onto target customer's email)
         var dsar = await _privacyService.ExportCustomerDataAsync(new ExportCustomerDataParameters
         {
             CustomerId = customerA.Id,
@@ -389,7 +419,7 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
         });
         dsar.Success.ShouldBeTrue();
         dsar.ResultObject!.BackInStockSubscriptions.Count.ShouldBe(1);
-        dsar.ResultObject.BackInStockSubscriptions[0].Email.ShouldBe(customerB.Email);
+        dsar.ResultObject.BackInStockSubscriptions[0].Email.ShouldBe(customerA.Email);
 
         // 3. GDPR Erasure deletes BackInStockSubscriptions and scrubs OutboundDelivery PII
         var erase = await _privacyService.EraseCustomerAsync(new EraseCustomerParameters

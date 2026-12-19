@@ -1,5 +1,6 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type {
   ApiKeyModalData,
@@ -7,9 +8,12 @@ import type {
   CommerceApiKeyPermissionOptionDto,
 } from "@api-keys/types/api-keys.types.js";
 import type { StoreSummaryDto } from "@stores/types/store.types.js";
+import { ALL_STORES_TOKEN, getActiveStoreId } from "@stores/services/active-store.store.js";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { localizeTerm } from "@localization/utils/localize.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 
 type ExpirationPreset = "never" | "30" | "90" | "365" | "custom";
 
@@ -24,7 +28,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   @state() private _description = "";
   @state() private _selectedStoreValue = ALL_STORES_VALUE;
   @state() private _stores: StoreSummaryDto[] = [];
-  @state() private _canViewAllStores = true;
+  @state() private _canSelectAllStores = true;
   @state() private _selectedPermissions: string[] = [];
   @state() private _rateLimitPerMinute = 120;
   @state() private _expirationPreset: ExpirationPreset = "never";
@@ -36,7 +40,11 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   #isConnected = false;
 
   private get _isEditMode(): boolean {
-    return !!this.data?.apiKey;
+    return !!this.data?.apiKey && !this._isReadOnly;
+  }
+
+  private get _isReadOnly(): boolean {
+    return Boolean(this.data?.readonly && this.data?.apiKey);
   }
 
   private get _availablePermissions(): CommerceApiKeyPermissionOptionDto[] {
@@ -76,13 +84,27 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
     if (!this.#isConnected || !data) return;
 
     this._stores = data.stores ?? [];
-    this._canViewAllStores = data.canViewAllStores;
+    this._canSelectAllStores = data.hasAccessToAllActiveStores ?? data.canViewAllStores;
 
-    if (!this._canViewAllStores && this._stores.length > 0) {
+    const activeStoreId = getActiveStoreId();
+    const matchedActiveStore =
+      activeStoreId && activeStoreId.toLowerCase() !== ALL_STORES_TOKEN
+        ? this._stores.find((s) => s.id.toLowerCase() === activeStoreId.toLowerCase())
+        : undefined;
+
+    if (matchedActiveStore) {
+      this._selectedStoreValue = matchedActiveStore.id;
+    } else if (!this._canSelectAllStores && this._stores.length > 0) {
       this._selectedStoreValue = data.defaultStoreId ?? this._stores[0].id;
     } else if (this._stores.length === 1) {
       this._selectedStoreValue = this._stores[0].id;
+    } else {
+      this._selectedStoreValue = ALL_STORES_VALUE;
     }
+  }
+
+  private _getTodayUtcDate(): string {
+    return new Date().toISOString().slice(0, 10);
   }
 
   private _getGroupedPermissions(): Array<[string, CommerceApiKeyPermissionOptionDto[]]> {
@@ -95,7 +117,13 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
     return [...groups.entries()];
   }
 
+  private _getNonAssignablePermissions(): string[] {
+    const availableVerbs = new Set(this._availablePermissions.map((opt) => opt.verb));
+    return this._selectedPermissions.filter((verb) => !availableVerbs.has(verb));
+  }
+
   private _togglePermission(verb: string): void {
+    if (this._isReadOnly) return;
     if (this._selectedPermissions.includes(verb)) {
       this._selectedPermissions = this._selectedPermissions.filter((p) => p !== verb);
     } else {
@@ -104,6 +132,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   }
 
   private _selectAllInGroup(options: CommerceApiKeyPermissionOptionDto[]): void {
+    if (this._isReadOnly) return;
     const set = new Set(this._selectedPermissions);
     for (const opt of options) {
       set.add(opt.verb);
@@ -112,6 +141,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   }
 
   private _clearGroup(options: CommerceApiKeyPermissionOptionDto[]): void {
+    if (this._isReadOnly) return;
     const toRemove = new Set(options.map((o) => o.verb));
     this._selectedPermissions = this._selectedPermissions.filter((p) => !toRemove.has(p));
   }
@@ -165,7 +195,14 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
     return { expiresInDays: days };
   }
 
+  private _handleFormSubmit(e: Event): void {
+    e.preventDefault();
+    if (this._isReadOnly || this._isSaving) return;
+    void this._handleSave();
+  }
+
   private async _handleSave(): Promise<void> {
+    if (this._isReadOnly) return;
     this._errorMessage = null;
 
     const trimmedName = this._name.trim();
@@ -213,7 +250,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
       if (this._isEditMode && this.data?.apiKey) {
         const { error } = await MerchelloApi.updateCommerceApiKey(this.data.apiKey.id, {
           name: trimmedName,
-          description: this._description.trim() || null,
+          description: this._description.trim(),
           permissions: this._selectedPermissions,
           rateLimitPerMinute: Math.round(this._rateLimitPerMinute),
           allowedIpCidrs: ipCidrs,
@@ -227,7 +264,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
           return;
         }
 
-        this.value = { saved: true };
+        this.value = { saved: true, updatedName: trimmedName };
         this.modalContext?.submit();
       } else {
         const storeId =
@@ -268,7 +305,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
 
   private _getStoreOptions(): Array<{ name: string; value: string; selected?: boolean }> {
     const options: Array<{ name: string; value: string; selected?: boolean }> = [];
-    if (this._canViewAllStores) {
+    if (this._canSelectAllStores) {
       options.push({
         name: localizeTerm(this, "merchelloApiKeys_allStoresScope", "All Stores"),
         value: ALL_STORES_VALUE,
@@ -315,22 +352,165 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
     ];
   }
 
+  private _renderReadOnlyView(): unknown {
+    const apiKey = this.data?.apiKey;
+    if (!apiKey) return nothing;
+
+    const permissionLabelMap = new Map(
+      this._availablePermissions.map((opt) => [opt.verb, opt]),
+    );
+    const storeScopeText =
+      apiKey.storeId && apiKey.storeName
+        ? apiKey.storeName
+        : localizeTerm(this, "merchelloApiKeys_allStoresScope", "All Stores");
+
+    return html`
+      <uui-box headline=${localizeTerm(this, "merchelloApiKeys_sectionGeneral", "Key Overview")}>
+        <div class="readonly-grid">
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_nameLabel", "Key Name")}</span>
+            <span class="readonly-value">${apiKey.name}</span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_colStatus", "Status")}</span>
+            <span class="readonly-value">
+              <span class="badge ${apiKey.statusCssClass}">
+                ${localizeStatusLabel(this, apiKey.statusLabel, apiKey.statusCssClass)}
+              </span>
+            </span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_keyPrefixLabel", "Key Prefix")}</span>
+            <span class="readonly-value"><code class="mono-code">${apiKey.keyPrefix}…</code></span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}</span>
+            <span class="readonly-value">
+              <span class="badge ${apiKey.storeId ? "badge-default" : "badge-info"}">${storeScopeText}</span>
+            </span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_colRateLimit", "Rate Limit")}</span>
+            <span class="readonly-value">
+              ${localizeTerm(
+                this,
+                "merchelloApiKeys_rateLimitValue",
+                "%0%/min",
+                formatNumber(apiKey.rateLimitPerMinute, 0),
+              )}
+            </span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_colExpires", "Expires")}</span>
+            <span class="readonly-value">
+              ${apiKey.expiresAtUtc
+                ? formatDateTime(apiKey.expiresAtUtc)
+                : localizeTerm(this, "merchelloApiKeys_expiresNever", "Never expires")}
+            </span>
+          </div>
+          ${apiKey.description
+            ? html`
+                <div class="readonly-item full-span">
+                  <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_descriptionLabel", "Description")}</span>
+                  <span class="readonly-value">${apiKey.description}</span>
+                </div>
+              `
+            : nothing}
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloCommon_created", "Created")}</span>
+            <span class="readonly-value">
+              ${formatDateTime(apiKey.dateCreatedUtc)}
+              ${apiKey.createdByUserName ? ` · ${apiKey.createdByUserName}` : ""}
+            </span>
+          </div>
+          <div class="readonly-item">
+            <span class="readonly-label">${localizeTerm(this, "merchelloApiKeys_colLastUsed", "Last Used")}</span>
+            <span class="readonly-value">
+              ${apiKey.lastUsedAtUtc
+                ? formatDateTime(apiKey.lastUsedAtUtc)
+                : localizeTerm(this, "merchelloCommon_never", "Never")}
+            </span>
+          </div>
+        </div>
+      </uui-box>
+
+      <uui-box headline=${localizeTerm(this, "merchelloApiKeys_permissionsLabel", "Permissions")}>
+        ${apiKey.permissions.length === 0
+          ? html`<p class="muted-hint">—</p>`
+          : html`
+              <div class="scope-pill-list">
+                ${apiKey.permissions.map((verb) => {
+                  const meta = permissionLabelMap.get(verb);
+                  return html`
+                    <div class="scope-pill-item">
+                      <strong>${meta?.label ?? verb}</strong>
+                      <code class="mono-code">${verb}</code>
+                      ${meta?.description ? html`<span class="perm-desc-inline">${meta.description}</span>` : nothing}
+                    </div>
+                  `;
+                })}
+              </div>
+            `}
+      </uui-box>
+
+      <uui-box headline=${localizeTerm(this, "merchelloApiKeys_ipAllowlistLabel", "IP / CIDR Allowlist (Optional)")}>
+        ${apiKey.allowedIpCidrs.length === 0
+          ? html`
+              <p class="muted-hint">
+                ${localizeTerm(
+                  this,
+                  "merchelloApiKeys_ipAllowlistUnrestricted",
+                  "No IP restrictions configured (all source IPs allowed).",
+                )}
+              </p>
+            `
+          : html`
+              <div class="cidr-list">
+                ${apiKey.allowedIpCidrs.map((cidr) => html`<code class="mono-code">${cidr}</code>`)}
+              </div>
+            `}
+      </uui-box>
+    `;
+  }
+
   override render() {
-    const headline = this._isEditMode && this.data?.apiKey
+    const headline = this._isReadOnly && this.data?.apiKey
       ? localizeTerm(
           this,
-          "merchelloApiKeys_modalEditHeadline",
-          "Edit API Key: %0%",
+          "merchelloApiKeys_modalInspectHeadline",
+          "API Key Details: %0%",
           this.data.apiKey.name,
         )
-      : localizeTerm(this, "merchelloApiKeys_modalCreateHeadline", "Create M2M Admin API Key");
+      : this._isEditMode && this.data?.apiKey
+        ? localizeTerm(
+            this,
+            "merchelloApiKeys_modalEditHeadline",
+            "Edit API Key: %0%",
+            this.data.apiKey.name,
+          )
+        : localizeTerm(this, "merchelloApiKeys_modalCreateHeadline", "Create M2M Admin API Key");
 
     const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
+    const closeLabel = localizeTerm(this, "merchelloCommon_close", "Close");
     const saveLabel = this._isEditMode
       ? localizeTerm(this, "merchelloCommon_save", "Save")
       : localizeTerm(this, "merchelloApiKeys_createKey", "Create API Key");
 
+    if (this._isReadOnly) {
+      return html`
+        <umb-body-layout headline=${headline}>
+          <div id="main">${this._renderReadOnlyView()}</div>
+          <div slot="actions">
+            <uui-button look="secondary" label=${closeLabel} @click=${this._handleCancel}>
+              ${closeLabel}
+            </uui-button>
+          </div>
+        </umb-body-layout>
+      `;
+    }
+
     const groupedPermissions = this._getGroupedPermissions();
+    const nonAssignablePermissions = this._getNonAssignablePermissions();
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -339,261 +519,303 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
             ? html`<div class="error-banner" role="alert">${this._errorMessage}</div>`
             : nothing}
 
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloApiKeys_nameLabel", "Key Name")}
-            description=${localizeTerm(
-              this,
-              "merchelloApiKeys_nameDescription",
-              "Friendly identifier for the integration (for example, ERP Inventory Sync).",
-            )}
-            mandatory>
-            <div slot="editor">
-              <uui-input
-                .value=${this._name}
-                placeholder=${localizeTerm(
-                  this,
-                  "merchelloApiKeys_namePlaceholder",
-                  "e.g. ERP Order Sync",
-                )}
-                label=${localizeTerm(this, "merchelloApiKeys_nameLabel", "Key Name")}
-                required
-                @input=${(e: Event) => {
-                  this._name = (e.target as HTMLInputElement).value;
-                }}>
-              </uui-input>
-            </div>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloApiKeys_descriptionLabel", "Description")}
-            description=${localizeTerm(
-              this,
-              "merchelloApiKeys_descriptionDescription",
-              "Optional notes about where this key is deployed or who owns it.",
-            )}>
-            <div slot="editor">
-              <uui-textarea
-                rows="2"
-                .value=${this._description}
-                placeholder=${localizeTerm(
-                  this,
-                  "merchelloApiKeys_descriptionPlaceholder",
-                  "Optional notes...",
-                )}
-                label=${localizeTerm(this, "merchelloApiKeys_descriptionLabel", "Description")}
-                @input=${(e: Event) => {
-                  this._description = (e.target as HTMLTextAreaElement).value;
-                }}>
-              </uui-textarea>
-            </div>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}
-            description=${this._isEditMode
-              ? localizeTerm(
-                  this,
-                  "merchelloApiKeys_storeScopeImmutableHint",
-                  "Store scope cannot be changed after creation. Create a new key to change store scope.",
-                )
-              : localizeTerm(
-                  this,
-                  "merchelloApiKeys_storeScopeDescription",
-                  "Pin this key to a single store or allow access across all stores (when permitted).",
-                )}>
-            <div slot="editor">
-              ${this._isEditMode && this.data?.apiKey
-                ? html`
-                    <span class="readonly-scope">
-                      ${this.data.apiKey.storeId && this.data.apiKey.storeName
-                        ? this.data.apiKey.storeName
-                        : localizeTerm(this, "merchelloApiKeys_allStoresScope", "All Stores")}
-                    </span>
-                  `
-                : html`
-                    <uui-select
-                      label=${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}
-                      .options=${this._getStoreOptions()}
-                      @change=${(e: Event) => {
-                        this._selectedStoreValue = (e.target as HTMLSelectElement).value;
-                      }}>
-                    </uui-select>
-                  `}
-            </div>
-          </umb-property-layout>
-
-          <umb-property-layout
-            label=${localizeTerm(this, "merchelloApiKeys_permissionsLabel", "Permissions")}
-            description=${localizeTerm(
-              this,
-              "merchelloApiKeys_permissionsDescription",
-              "Select the minimum Merchello RBAC scopes required. Refund execution is restricted to human Backoffice users.",
-            )}
-            mandatory>
-            <div slot="editor">
-              ${groupedPermissions.length === 0
-                ? html`<p class="muted-hint">${localizeTerm(
+          <uui-form>
+            <form id="api-key-form" class="form-stack" @submit=${this._handleFormSubmit}>
+              <uui-box headline=${localizeTerm(this, "merchelloApiKeys_sectionGeneral", "Key Overview")}>
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloApiKeys_nameLabel", "Key Name")}
+                  description=${localizeTerm(
                     this,
-                    "merchelloApiKeys_noAssignablePermissions",
-                    "You do not have any assignable Merchello permissions.",
-                  )}</p>`
-                : html`
-                    <div class="permission-groups">
-                      ${groupedPermissions.map(
-                        ([groupName, options]) => html`
-                          <div class="permission-group">
-                            <div class="permission-group-header">
-                              <strong>${groupName}</strong>
-                              <div class="group-actions">
-                                <uui-button
-                                  look="secondary"
-                                  compact
-                                  label=${localizeTerm(this, "merchelloApiKeys_selectAllGroup", "Select all")}
-                                  @click=${() => this._selectAllInGroup(options)}>
-                                  ${localizeTerm(this, "merchelloApiKeys_selectAllGroup", "Select all")}
-                                </uui-button>
-                                <uui-button
-                                  look="secondary"
-                                  compact
-                                  label=${localizeTerm(this, "merchelloApiKeys_clearGroup", "Clear")}
-                                  @click=${() => this._clearGroup(options)}>
-                                  ${localizeTerm(this, "merchelloApiKeys_clearGroup", "Clear")}
-                                </uui-button>
-                              </div>
-                            </div>
-                            <div class="permission-items">
-                              ${options.map(
-                                (opt) => html`
-                                  <div class="permission-item">
-                                    <uui-checkbox
-                                      label=${opt.label}
-                                      .checked=${this._selectedPermissions.includes(opt.verb)}
-                                      @change=${() => this._togglePermission(opt.verb)}>
-                                      <span class="perm-label">${opt.label}</span>
-                                    </uui-checkbox>
-                                    <span class="perm-desc">${opt.description}</span>
-                                  </div>
-                                `,
+                    "merchelloApiKeys_nameDescription",
+                    "Friendly identifier for the integration (for example, ERP Inventory Sync).",
+                  )}
+                  mandatory>
+                  <div slot="editor">
+                    <uui-input
+                      ${umbFocus()}
+                      .value=${this._name}
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloApiKeys_namePlaceholder",
+                        "e.g. ERP Order Sync",
+                      )}
+                      label=${localizeTerm(this, "merchelloApiKeys_nameLabel", "Key Name")}
+                      required
+                      @input=${(e: Event) => {
+                        this._name = (e.target as HTMLInputElement).value;
+                      }}>
+                    </uui-input>
+                  </div>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloApiKeys_descriptionLabel", "Description")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloApiKeys_descriptionDescription",
+                    "Optional notes about where this key is deployed or who owns it.",
+                  )}>
+                  <div slot="editor">
+                    <uui-textarea
+                      rows="2"
+                      .value=${this._description}
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloApiKeys_descriptionPlaceholder",
+                        "Optional notes...",
+                      )}
+                      label=${localizeTerm(this, "merchelloApiKeys_descriptionLabel", "Description")}
+                      @input=${(e: Event) => {
+                        this._description = (e.target as HTMLTextAreaElement).value;
+                      }}>
+                    </uui-textarea>
+                  </div>
+                </umb-property-layout>
+
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}
+                  description=${this._isEditMode
+                    ? localizeTerm(
+                        this,
+                        "merchelloApiKeys_storeScopeImmutableHint",
+                        "Store scope cannot be changed after creation. Create a new key to change store scope.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloApiKeys_storeScopeDescription",
+                        "Pin this key to a single store or allow access across all stores (when permitted).",
+                      )}>
+                  <div slot="editor">
+                    ${this._isEditMode && this.data?.apiKey
+                      ? html`
+                          <span class="readonly-scope">
+                            ${this.data.apiKey.storeId && this.data.apiKey.storeName
+                              ? this.data.apiKey.storeName
+                              : localizeTerm(this, "merchelloApiKeys_allStoresScope", "All Stores")}
+                          </span>
+                        `
+                      : html`
+                          <uui-select
+                            label=${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}
+                            .options=${this._getStoreOptions()}
+                            @change=${(e: Event) => {
+                              this._selectedStoreValue = (e.target as HTMLSelectElement).value;
+                            }}>
+                          </uui-select>
+                        `}
+                  </div>
+                </umb-property-layout>
+              </uui-box>
+
+              <uui-box headline=${localizeTerm(this, "merchelloApiKeys_permissionsLabel", "Permissions")}>
+                <umb-property-layout
+                  label=${localizeTerm(this, "merchelloApiKeys_permissionsLabel", "Permissions")}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloApiKeys_permissionsDescription",
+                    "Select the minimum Merchello RBAC scopes required. Refund execution is restricted to human Backoffice users.",
+                  )}
+                  mandatory>
+                  <div slot="editor">
+                    ${nonAssignablePermissions.length > 0
+                      ? html`
+                          <div class="non-assignable-box" role="note">
+                            <p class="non-assignable-title">
+                              ${localizeTerm(
+                                this,
+                                "merchelloApiKeys_nonAssignableScopesWarning",
+                                "This key also includes scopes outside your assignable permissions. Modifying this key requires an administrator who holds all of its existing scopes.",
+                              )}
+                            </p>
+                            <div class="cidr-list">
+                              ${nonAssignablePermissions.map(
+                                (verb) => html`<code class="mono-code">${verb}</code>`,
                               )}
                             </div>
                           </div>
-                        `,
-                      )}
-                    </div>
-                  `}
-            </div>
-          </umb-property-layout>
+                        `
+                      : nothing}
+                    ${groupedPermissions.length === 0
+                      ? html`<p class="muted-hint">${localizeTerm(
+                          this,
+                          "merchelloApiKeys_noAssignablePermissions",
+                          "You do not have any assignable Merchello permissions.",
+                        )}</p>`
+                      : html`
+                          <div class="permission-groups">
+                            ${groupedPermissions.map(
+                              ([groupName, options]) => html`
+                                <div class="permission-group">
+                                  <div class="permission-group-header">
+                                    <strong>${groupName}</strong>
+                                    <div class="group-actions">
+                                      <uui-button
+                                        look="secondary"
+                                        compact
+                                        label=${localizeTerm(this, "merchelloApiKeys_selectAllGroup", "Select all")}
+                                        @click=${() => this._selectAllInGroup(options)}>
+                                        ${localizeTerm(this, "merchelloApiKeys_selectAllGroup", "Select all")}
+                                      </uui-button>
+                                      <uui-button
+                                        look="secondary"
+                                        compact
+                                        label=${localizeTerm(this, "merchelloApiKeys_clearGroup", "Clear")}
+                                        @click=${() => this._clearGroup(options)}>
+                                        ${localizeTerm(this, "merchelloApiKeys_clearGroup", "Clear")}
+                                      </uui-button>
+                                    </div>
+                                  </div>
+                                  <div class="permission-items">
+                                    ${options.map(
+                                      (opt) => html`
+                                        <div class="permission-item">
+                                          <uui-checkbox
+                                            label=${opt.label}
+                                            .checked=${this._selectedPermissions.includes(opt.verb)}
+                                            @change=${() => this._togglePermission(opt.verb)}>
+                                            <span class="perm-label">${opt.label}</span>
+                                          </uui-checkbox>
+                                          <span class="perm-desc">${opt.description}</span>
+                                        </div>
+                                      `,
+                                    )}
+                                  </div>
+                                </div>
+                              `,
+                            )}
+                          </div>
+                        `}
+                  </div>
+                </umb-property-layout>
+              </uui-box>
 
-          <div class="form-row-group">
-            <umb-property-layout
-              label=${localizeTerm(
-                this,
-                "merchelloApiKeys_rateLimitLabel",
-                "Rate Limit (requests / minute)",
-              )}
-              description=${localizeTerm(
-                this,
-                "merchelloApiKeys_rateLimitDescription",
-                "Sliding-window per-key limit enforced on every Backoffice API request (1–10,000).",
-              )}>
-              <div slot="editor">
-                <uui-input
-                  type="number"
-                  min="1"
-                  max="10000"
-                  .value=${String(this._rateLimitPerMinute)}
-                  label=${localizeTerm(
-                    this,
-                    "merchelloApiKeys_rateLimitLabel",
-                    "Rate Limit (requests / minute)",
-                  )}
-                  @input=${(e: Event) => {
-                    const parsed = Number((e.target as HTMLInputElement).value);
-                    this._rateLimitPerMinute = Number.isNaN(parsed) ? 0 : parsed;
-                  }}>
-                </uui-input>
-              </div>
-            </umb-property-layout>
-
-            <umb-property-layout
-              label=${localizeTerm(this, "merchelloApiKeys_expirationLabel", "Expiration")}
-              description=${localizeTerm(
-                this,
-                "merchelloApiKeys_expirationDescription",
-                "Optional expiry date after which the key stops authenticating automatically.",
-              )}>
-              <div slot="editor" class="expiration-editor">
-                <uui-select
-                  label=${localizeTerm(this, "merchelloApiKeys_expirationLabel", "Expiration")}
-                  .options=${this._getExpirationOptions()}
-                  @change=${(e: Event) => {
-                    this._expirationPreset = (e.target as HTMLSelectElement).value as ExpirationPreset;
-                  }}>
-                </uui-select>
-                ${this._expirationPreset === "custom"
-                  ? html`
+              <uui-box headline=${localizeTerm(this, "merchelloApiKeys_sectionSecurity", "Security & Limits")}>
+                <div class="form-row-group">
+                  <umb-property-layout
+                    label=${localizeTerm(
+                      this,
+                      "merchelloApiKeys_rateLimitLabel",
+                      "Rate Limit (requests / minute)",
+                    )}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloApiKeys_rateLimitDescription",
+                      "Sliding-window per-key limit enforced on every Backoffice API request (1–10,000).",
+                    )}>
+                    <div slot="editor">
                       <uui-input
-                        type="date"
-                        .value=${this._customExpiryDate}
+                        type="number"
+                        min="1"
+                        max="10000"
+                        .value=${String(this._rateLimitPerMinute)}
                         label=${localizeTerm(
                           this,
-                          "merchelloApiKeys_customExpiryDateLabel",
-                          "Custom Expiration Date (UTC)",
+                          "merchelloApiKeys_rateLimitLabel",
+                          "Rate Limit (requests / minute)",
                         )}
                         @input=${(e: Event) => {
-                          this._customExpiryDate = (e.target as HTMLInputElement).value;
+                          const parsed = Number((e.target as HTMLInputElement).value);
+                          this._rateLimitPerMinute = Number.isNaN(parsed) ? 0 : parsed;
                         }}>
                       </uui-input>
-                    `
-                  : nothing}
-              </div>
-            </umb-property-layout>
-          </div>
+                    </div>
+                  </umb-property-layout>
 
-          <umb-property-layout
-            label=${localizeTerm(
-              this,
-              "merchelloApiKeys_ipAllowlistLabel",
-              "IP / CIDR Allowlist (Optional)",
-            )}
-            description=${localizeTerm(
-              this,
-              "merchelloApiKeys_ipAllowlistDescription",
-              "Restrict authentication to specific IPv4/IPv6 addresses or CIDR blocks (one per line or comma-separated). Leave blank to allow any IP.",
-            )}>
-            <div slot="editor">
-              <uui-textarea
-                rows="3"
-                .value=${this._ipAllowlistText}
-                placeholder=${localizeTerm(
-                  this,
-                  "merchelloApiKeys_ipAllowlistPlaceholder",
-                  "203.0.113.10\n10.0.0.0/8",
-                )}
-                label=${localizeTerm(
-                  this,
-                  "merchelloApiKeys_ipAllowlistLabel",
-                  "IP / CIDR Allowlist (Optional)",
-                )}
-                @input=${(e: Event) => {
-                  this._ipAllowlistText = (e.target as HTMLTextAreaElement).value;
-                }}>
-              </uui-textarea>
-            </div>
-          </umb-property-layout>
+                  <umb-property-layout
+                    label=${localizeTerm(this, "merchelloApiKeys_expirationLabel", "Expiration")}
+                    description=${localizeTerm(
+                      this,
+                      "merchelloApiKeys_expirationDescription",
+                      "Optional expiry date after which the key stops authenticating automatically.",
+                    )}>
+                    <div slot="editor" class="expiration-editor">
+                      <uui-select
+                        label=${localizeTerm(this, "merchelloApiKeys_expirationLabel", "Expiration")}
+                        .options=${this._getExpirationOptions()}
+                        @change=${(e: Event) => {
+                          this._expirationPreset = (e.target as HTMLSelectElement).value as ExpirationPreset;
+                        }}>
+                      </uui-select>
+                      ${this._expirationPreset === "custom"
+                        ? html`
+                            <uui-input
+                              type="date"
+                              min=${this._getTodayUtcDate()}
+                              .value=${this._customExpiryDate}
+                              label=${localizeTerm(
+                                this,
+                                "merchelloApiKeys_customExpiryDateLabel",
+                                "Custom Expiration Date (UTC)",
+                              )}
+                              @input=${(e: Event) => {
+                                this._customExpiryDate = (e.target as HTMLInputElement).value;
+                              }}>
+                            </uui-input>
+                            <span class="muted-hint">
+                              ${localizeTerm(
+                                this,
+                                "merchelloApiKeys_customExpiryUtcHint",
+                                "Evaluated in UTC (expires at 23:59:59 UTC on the selected date).",
+                              )}
+                            </span>
+                          `
+                        : nothing}
+                    </div>
+                  </umb-property-layout>
+                </div>
+
+                <umb-property-layout
+                  label=${localizeTerm(
+                    this,
+                    "merchelloApiKeys_ipAllowlistLabel",
+                    "IP / CIDR Allowlist (Optional)",
+                  )}
+                  description=${localizeTerm(
+                    this,
+                    "merchelloApiKeys_ipAllowlistDescription",
+                    "Restrict authentication to specific IPv4/IPv6 addresses or CIDR blocks (one per line or comma-separated). Leave blank to allow any IP.",
+                  )}>
+                  <div slot="editor">
+                    <uui-textarea
+                      rows="3"
+                      .value=${this._ipAllowlistText}
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloApiKeys_ipAllowlistPlaceholder",
+                        "203.0.113.10\n10.0.0.0/8",
+                      )}
+                      label=${localizeTerm(
+                        this,
+                        "merchelloApiKeys_ipAllowlistLabel",
+                        "IP / CIDR Allowlist (Optional)",
+                      )}
+                      @input=${(e: Event) => {
+                        this._ipAllowlistText = (e.target as HTMLTextAreaElement).value;
+                      }}>
+                    </uui-textarea>
+                  </div>
+                </umb-property-layout>
+              </uui-box>
+            </form>
+          </uui-form>
         </div>
 
         <div slot="actions">
-          <uui-button look="secondary" label=${cancelLabel} @click=${this._handleCancel}>
+          <uui-button
+            look="secondary"
+            ?disabled=${this._isSaving}
+            label=${cancelLabel}
+            @click=${this._handleCancel}>
             ${cancelLabel}
           </uui-button>
           <uui-button
+            type="submit"
+            form="api-key-form"
             look="primary"
             color="positive"
             ?disabled=${this._isSaving}
-            state=${this._isSaving ? "waiting" : undefined}
-            label=${saveLabel}
-            @click=${this._handleSave}>
+            .state=${this._isSaving ? "waiting" : undefined}
+            label=${saveLabel}>
             ${saveLabel}
           </uui-button>
         </div>
@@ -603,11 +825,18 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
 
   static override readonly styles = [
     modalLayoutStyles,
+    badgeStyles,
     css`
       :host {
         --merchello-modal-min-width: 0;
         min-width: 0;
         width: 100%;
+      }
+
+      .form-stack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-4);
       }
 
       .form-row-group {
@@ -629,6 +858,89 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
         background: var(--uui-color-surface-alt);
         border: 1px solid var(--uui-color-border);
         font-weight: 500;
+      }
+
+      .readonly-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--uui-size-space-3);
+      }
+
+      .readonly-item {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .readonly-item.full-span {
+        grid-column: 1 / -1;
+      }
+
+      .readonly-label {
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--uui-color-text-alt);
+      }
+
+      .readonly-value {
+        font-size: 0.88rem;
+        word-break: break-word;
+      }
+
+      .mono-code {
+        font-family: monospace;
+        font-size: 0.78rem;
+        padding: 2px 6px;
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+      }
+
+      .scope-pill-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-2);
+      }
+
+      .scope-pill-item {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-2);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+      }
+
+      .perm-desc-inline {
+        flex: 1 1 100%;
+        font-size: 0.78rem;
+        color: var(--uui-color-text-alt);
+      }
+
+      .cidr-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+
+      .non-assignable-box {
+        padding: var(--uui-size-space-3);
+        margin-bottom: var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        background: color-mix(
+          in srgb,
+          var(--merchello-color-warning-status-background, #8a6500) 12%,
+          var(--uui-color-surface)
+        );
+      }
+
+      .non-assignable-title {
+        margin: 0 0 var(--uui-size-space-2) 0;
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text);
       }
 
       .permission-groups {

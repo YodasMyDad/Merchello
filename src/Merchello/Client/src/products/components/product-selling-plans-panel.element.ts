@@ -4,7 +4,14 @@ import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getStoreSettings } from "@api/store-settings.js";
+import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getSubscriptionsListHref } from "@shared/utils/navigation.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import {
   normalizeSellingPlanDiscountType,
   type ProductSellingPlansDto,
@@ -17,17 +24,37 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
 
   @state() private _loading = false;
   @state() private _saving = false;
+  @state() private _errorMessage: string | null = null;
+  @state() private _currencyCode = "USD";
   @state() private _data: ProductSellingPlansDto | null = null;
   @state() private _selectedIds: string[] = [];
 
   #notificationContext?: UmbNotificationContext;
+  #permissions = new MerchelloPermissionsController(this);
   #lastLoadedId = "";
+  #loadSeq = 0;
+
+  private readonly _onStoreChanged = (): void => {
+    if (this.productRootId) {
+      void this._load(true);
+    }
+  };
 
   constructor() {
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
+    super.disconnectedCallback();
   }
 
   override updated(changedProps: Map<string, unknown>): void {
@@ -37,24 +64,65 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
     }
   }
 
-  private async _load(): Promise<void> {
+  private get _canWrite(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
+  }
+
+  public get hasUnsavedChanges(): boolean {
+    if (!this._data) return false;
+    return (
+      this._selectedIds.length !== this._data.assignedGroupIds.length ||
+      this._selectedIds.some((id) => !this._data!.assignedGroupIds.includes(id))
+    );
+  }
+
+  private _emitDirtyChange(): void {
+    this.dispatchEvent(
+      new CustomEvent<{ isDirty: boolean }>("selling-plans-dirty-change", {
+        detail: { isDirty: this.hasUnsavedChanges },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private async _load(forceSettings = false): Promise<void> {
     if (!this.productRootId) return;
+    const seq = ++this.#loadSeq;
     this._loading = true;
+    this._errorMessage = null;
     try {
-      const { data, error } = await MerchelloApi.getProductSellingPlans(this.productRootId);
-      if (!this.isConnected) return;
-      if (!error && data) {
-        this._data = data;
-        this._selectedIds = [...data.assignedGroupIds];
+      const [settings, res] = await Promise.all([
+        getStoreSettings(forceSettings),
+        MerchelloApi.getProductSellingPlans(this.productRootId),
+      ]);
+      if (!this.isConnected || seq !== this.#loadSeq) return;
+      this._currencyCode = settings.currencyCode || "USD";
+      if (res.error || !res.data) {
+        this._errorMessage =
+          res.error?.message ??
+          localizeTerm(this, "merchelloSubscriptions_loadSellingPlansError", "Failed to load selling plan groups.");
+        return;
+      }
+      this._data = res.data;
+      this._selectedIds = [...res.data.assignedGroupIds];
+      this._emitDirtyChange();
+    } catch (err) {
+      if (this.isConnected && seq === this.#loadSeq) {
+        this._errorMessage =
+          err instanceof Error
+            ? err.message
+            : localizeTerm(this, "merchelloSubscriptions_loadSellingPlansError", "Failed to load selling plan groups.");
       }
     } finally {
-      if (this.isConnected) {
+      if (this.isConnected && seq === this.#loadSeq) {
         this._loading = false;
       }
     }
   }
 
   private _toggleGroup(groupId: string, checked: boolean): void {
+    if (!this._canWrite) return;
     if (checked) {
       if (!this._selectedIds.includes(groupId)) {
         this._selectedIds = [...this._selectedIds, groupId];
@@ -62,37 +130,52 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
     } else {
       this._selectedIds = this._selectedIds.filter((id) => id !== groupId);
     }
+    this._emitDirtyChange();
   }
 
-  private async _save(): Promise<void> {
-    if (!this.productRootId || this._saving) return;
+  public async saveIfDirty(showToast = false): Promise<{ saved: boolean; error?: string }> {
+    if (!this.hasUnsavedChanges || !this.productRootId || !this._canWrite) {
+      return { saved: true };
+    }
+    if (this._saving) {
+      return { saved: false, error: localizeTerm(this, "merchelloCommon_saving", "Saving...") };
+    }
+
     this._saving = true;
     try {
       const { data, error } = await MerchelloApi.saveProductSellingPlans(this.productRootId, this._selectedIds);
-      if (!this.isConnected) return;
+      if (!this.isConnected) return { saved: false };
       if (error || !data) {
-        this.#notificationContext?.peek("danger", {
-          data: {
-            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
-            message:
-              error?.message ??
-              localizeTerm(this, "merchelloSubscriptions_unableToSaveProductPlans", "Unable to save selling plans."),
-          },
-        });
-        return;
+        const message =
+          error?.message ??
+          localizeTerm(this, "merchelloSubscriptions_unableToSaveProductPlans", "Unable to save selling plans.");
+        if (showToast) {
+          this.#notificationContext?.peek("danger", {
+            data: {
+              headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+              message,
+            },
+          });
+        }
+        return { saved: false, error: message };
       }
+
       this._data = data;
       this._selectedIds = [...data.assignedGroupIds];
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloSubscriptions_productPlansSavedHeadline", "Selling plans updated"),
-          message: localizeTerm(
-            this,
-            "merchelloSubscriptions_productPlansSavedMessage",
-            "Subscribe & Save options updated for this product.",
-          ),
-        },
-      });
+      this._emitDirtyChange();
+      if (showToast) {
+        this.#notificationContext?.peek("positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloSubscriptions_productPlansSavedHeadline", "Selling plans updated"),
+            message: localizeTerm(
+              this,
+              "merchelloSubscriptions_productPlansSavedMessage",
+              "Subscribe & Save options updated for this product.",
+            ),
+          },
+        });
+      }
+      return { saved: true };
     } finally {
       if (this.isConnected) {
         this._saving = false;
@@ -106,8 +189,33 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
       : localizeTerm(this, "merchelloSubscriptions_subscriptionOnly", "Subscription Only");
     const planBits = group.sellingPlans.map((p) => {
       const dt = normalizeSellingPlanDiscountType(p.pricingAdjustmentType);
-      const disc = dt === "Percentage" && p.pricingAdjustmentValue > 0 ? ` (${p.pricingAdjustmentValue}% off)` : "";
-      const trial = p.trialDays && p.trialDays > 0 ? ` [${p.isZeroUpfrontTrial ? "$0 " : ""}${p.trialDays}d trial]` : "";
+      let disc = "";
+      if (dt === "Percentage" && p.pricingAdjustmentValue > 0) {
+        disc = ` (${localizeTerm(this, "merchelloSubscriptions_percentOffSummary", "%0%% off", formatNumber(p.pricingAdjustmentValue))})`;
+      } else if (dt === "FixedAmount" && p.pricingAdjustmentValue > 0) {
+        disc = ` (${localizeTerm(this, "merchelloSubscriptions_fixedAmountOffSummary", "%0% off", formatCurrency(p.pricingAdjustmentValue, this._currencyCode))})`;
+      } else if (dt === "FixedPrice") {
+        disc = ` (${localizeTerm(this, "merchelloSubscriptions_fixedPriceSummary", "Fixed %0%", formatCurrency(p.pricingAdjustmentValue, this._currencyCode))})`;
+      }
+      const trial =
+        p.trialDays && p.trialDays > 0
+          ? ` [${
+              p.isZeroUpfrontTrial
+                ? localizeTerm(
+                    this,
+                    "merchelloSubscriptions_zeroUpfrontTrialSummary",
+                    "%0% today (%1%-day trial)",
+                    formatCurrency(0, this._currencyCode),
+                    formatNumber(p.trialDays),
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloSubscriptions_trialDaysSummary",
+                    "%0%-day trial",
+                    formatNumber(p.trialDays),
+                  )
+            }]`
+          : "";
       return `${p.name}${disc}${trial}`;
     });
     return `${mode} — ${planBits.join(", ")}`;
@@ -116,28 +224,32 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
   override render() {
     if (!this.productRootId) return nothing;
     const available = this._data?.availableGroups ?? [];
-    const hasChanges =
-      this._data != null &&
-      (this._selectedIds.length !== this._data.assignedGroupIds.length ||
-        this._selectedIds.some((id) => !this._data!.assignedGroupIds.includes(id)));
+    const hasChanges = this.hasUnsavedChanges;
+    const manageHref = getSubscriptionsListHref("selling-plans");
+    const manageLabel = localizeTerm(this, "merchelloSubscriptions_manageSellingPlans", "Manage Selling Plans");
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloSubscriptions_productSellingPlansHeadline", "Subscribe & Save Selling Plans")}>
-        ${hasChanges
-          ? html`
-              <div slot="header-actions">
+        <div slot="header-actions" class="header-actions">
+          <uui-button compact look="secondary" label=${manageLabel} href=${manageHref}>
+            ${manageLabel}
+          </uui-button>
+          ${hasChanges && this._canWrite
+            ? html`
                 <uui-button
+                  compact
                   look="primary"
                   color="positive"
+                  .state=${this._saving ? "waiting" : undefined}
                   label=${localizeTerm(this, "merchelloSubscriptions_saveSellingPlans", "Save Selling Plans")}
                   ?disabled=${this._saving}
-                  @click=${() => void this._save()}
+                  @click=${() => void this.saveIfDirty(true)}
                 >
                   ${localizeTerm(this, "merchelloSubscriptions_saveSellingPlans", "Save Selling Plans")}
                 </uui-button>
-              </div>
-            `
-          : nothing}
+              `
+            : nothing}
+        </div>
 
         <p class="desc">
           ${localizeTerm(
@@ -147,81 +259,142 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
           )}
         </p>
 
-        ${this._loading
-          ? html`<uui-loader></uui-loader>`
-          : available.length === 0
-            ? html`
-                <p class="empty">
-                  ${localizeTerm(
-                    this,
-                    "merchelloSubscriptions_noAvailableSellingPlanGroups",
-                    "No selling plan groups configured yet. Create one under Subscriptions → Selling Plans.",
-                  )}
-                </p>
-              `
-            : html`
-                <div class="group-list">
-                  ${available.map((group) => {
-                    const checked = this._selectedIds.includes(group.id);
-                    return html`
-                      <label class="group-option">
-                        <uui-checkbox
-                          aria-label=${group.name}
-                          .checked=${checked}
-                          @change=${(e: Event) => this._toggleGroup(group.id, (e.target as HTMLInputElement).checked)}
-                        ></uui-checkbox>
-                        <div class="group-meta">
-                          <div class="group-title">
-                            <strong>${group.name}</strong>
-                            ${!group.isActive
-                              ? html`<uui-tag color="default">${localizeTerm(this, "merchelloCommon_inactive", "Inactive")}</uui-tag>`
-                              : nothing}
+        ${this._errorMessage
+          ? html`
+              <div class="error-banner" role="alert">
+                <span>${this._errorMessage}</span>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  @click=${() => void this._load()}
+                >
+                  ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                </uui-button>
+              </div>
+            `
+          : this._loading
+            ? html`<div class="loading-row"><uui-loader></uui-loader></div>`
+            : available.length === 0
+              ? html`
+                  <p class="empty">
+                    ${localizeTerm(
+                      this,
+                      "merchelloSubscriptions_noAvailableSellingPlanGroups",
+                      "No selling plan groups configured yet. Create one under Subscriptions → Selling Plans.",
+                    )}
+                    <a class="manage-link" href=${manageHref}>${manageLabel}</a>
+                  </p>
+                `
+              : html`
+                  <div class="group-list">
+                    ${available.map((group) => {
+                      const checked = this._selectedIds.includes(group.id);
+                      return html`
+                        <label class="group-option ${!this._canWrite ? "readonly" : ""}">
+                          <uui-checkbox
+                            label=${group.name}
+                            .checked=${checked}
+                            ?disabled=${!this._canWrite || this._saving}
+                            @change=${(e: Event) =>
+                              this._toggleGroup(group.id, (e.target as HTMLInputElement).checked)}
+                          >
+                            <uui-visually-hidden>${group.name}</uui-visually-hidden>
+                          </uui-checkbox>
+                          <div class="group-meta">
+                            <div class="group-title">
+                              <strong>${group.name}</strong>
+                              ${!group.isActive
+                                ? html`<span class="badge default">${localizeTerm(this, "merchelloCommon_inactive", "Inactive")}</span>`
+                                : nothing}
+                            </div>
+                            <div class="group-subtext">${this._describeGroup(group)}</div>
                           </div>
-                          <div class="group-subtext">${this._describeGroup(group)}</div>
-                        </div>
-                      </label>
-                    `;
-                  })}
-                </div>
-              `}
+                        </label>
+                      `;
+                    })}
+                  </div>
+                `}
       </uui-box>
     `;
   }
 
-  static override readonly styles = css`
-    .desc,
-    .empty {
-      margin: 0 0 var(--uui-size-space-3);
-      color: var(--uui-color-text-alt);
-      font-size: var(--uui-type-small-size);
-    }
-    .group-list {
-      display: grid;
-      gap: var(--uui-size-space-3);
-    }
-    .group-option {
-      display: flex;
-      align-items: flex-start;
-      gap: var(--uui-size-space-3);
-      padding: var(--uui-size-space-3);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-      cursor: pointer;
-    }
-    .group-meta {
-      display: grid;
-      gap: 2px;
-    }
-    .group-title {
-      display: flex;
-      align-items: center;
-      gap: var(--uui-size-space-2);
-    }
-    .group-subtext {
-      font-size: var(--uui-type-small-size);
-      color: var(--uui-color-text-alt);
-    }
-  `;
+  static override readonly styles = [
+    badgeStyles,
+    css`
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .desc,
+      .empty {
+        margin: 0 0 var(--uui-size-space-3);
+        color: var(--uui-color-text-alt);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .manage-link {
+        margin-inline-start: var(--uui-size-space-2);
+        color: var(--uui-color-interactive);
+        font-weight: 600;
+      }
+
+      .loading-row {
+        display: flex;
+        justify-content: center;
+        padding: var(--uui-size-space-4);
+      }
+
+      .error-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+      }
+
+      .group-list {
+        display: grid;
+        gap: var(--uui-size-space-3);
+      }
+
+      .group-option {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        cursor: pointer;
+      }
+
+      .group-option.readonly {
+        cursor: default;
+        opacity: 0.85;
+      }
+
+      .group-meta {
+        display: grid;
+        gap: 2px;
+      }
+
+      .group-title {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .group-subtext {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+      }
+    `,
+  ];
 }
 
 declare global {

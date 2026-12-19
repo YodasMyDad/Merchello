@@ -636,6 +636,14 @@
     "sendActivationInvite": "Anfon gwahoddiad actifadu",
     "sendActivationInvites": "Anfon gwahoddiadau actifadu",
     "sendingActivationInvites": "Yn anfon gwahoddiadau...",
-    "sendNextWave": "Anfon y don nesaf"
+    "sendNextWave": "Anfon y don nesaf",
+    "activationConfirmAllWave": "Anfon e-byst ysgogi cyfrif at hyd at 500 o gwsmeriaid cymwys heb eu cysylltu yn y siop hon?",
+    "activationConfirmBulkHeadline": "Cadarnhau ton ysgogi swmp",
+    "activationConfirmSegmentWave": "Anfon e-byst ysgogi cyfrif at hyd at 500 o gwsmeriaid cymwys yn \"%0%\"?",
+    "confirmModalUnavailable": "Nid yw'r ddeialog cadarnhau ar gael ar hyn o bryd. Adnewyddwch a rhowch gynnig arall arni.",
+    "invitePendingBadge": "Gwahoddiad yn yr arfaeth",
+    "memberLinkedBadge": "Cyfrif",
+    "openStoreSettingsGeneral": "Agor Gosodiadau'r Siop",
+    "sendingActivationInvite": "Yn anfon gwahoddiad..."
   }
 }

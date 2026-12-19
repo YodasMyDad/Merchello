@@ -65,12 +65,14 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
     const needsAccountPrompt = needsDetailsPrompt && this.engine.isPaymentFormWaitingForAccount;
     const hasDirectFormFields = !isDirectForm || (s.paymentSession?.formFields?.length ?? 0) > 0;
     const isEffectiveLoggedIn = s.isLoggedIn && !this.engine.isGuestOnlyMode;
+    const hasSubscriptions = this.engine.hasSubscriptionItems;
     const canVaultSelectedMethod = Boolean(
       isEffectiveLoggedIn &&
         s.canSavePaymentMethods &&
         selectedMethod &&
         selectedMethod.supportsVaulting &&
-        !s.selectedSavedMethodId,
+        !s.selectedSavedMethodId &&
+        !hasSubscriptions,
     );
     const showCreditWarning =
       s.isCreditLimitExceeded && selectedMethod?.methodAlias?.toLowerCase() === "purchaseorder";
@@ -275,6 +277,17 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                             <!-- Asked before the card fields. Stripe's Payment Element applies a change to the
                                  session already on screen (typed card kept); providers that cannot do that get a
                                  new session, which reloads the form below, so the choice is best made first. -->
+                            ${hasSubscriptions && isEffectiveLoggedIn && selectedMethod?.supportsVaulting && !s.selectedSavedMethodId && (hasMountedProviderForm || Boolean(s.paymentSession))
+                              ? html`
+                                  <p class="mb-4 pb-3 border-b border-gray-200 text-xs text-gray-600">
+                                    ${this.engine.t(
+                                      "checkout.subscriptionAutoVaultNotice",
+                                      "Your payment method will be saved securely for recurring subscription billing.",
+                                    )}
+                                  </p>
+                                `
+                              : nothing}
+
                             ${showVaultCheckboxes
                               ? html`
                                   <div class="mb-4 pb-4 border-b border-gray-200 space-y-3" data-payment-vault-options>

@@ -944,7 +944,8 @@
     "attributionClickId": "ID kliknięcia",
     "attributionCopyClickId": "Kopiuj ID kliknięcia",
     "attributionReferringSite": "Witryna odsyłająca",
-    "attributionLandingPage": "Strona docelowa"
+    "attributionLandingPage": "Strona docelowa",
+    "deleteConfirmUnavailable": "Okno potwierdzenia jest niedostępne. Odśwież i spróbuj ponownie."
   },
   "merchelloDraftOrders": {
     "headline": "Wersje robocze zamówień i oferty",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Nie udało się zapisać planów sprzedaży.",
     "unableToSkip": "Nie udało się pominąć następnej dostawy.",
     "unableToUpdateAddress": "Nie udało się zaktualizować adresu dostawy.",
-    "zeroUpfrontTrialToggle": "Bezpłatny okres próbny $0 z góry (zapisz metodę płatności dziś, pobierz cenę cykliczną po zakończeniu okresu próbnego)"
+    "zeroUpfrontTrialToggle": "Bezpłatny okres próbny $0 z góry (zapisz metodę płatności dziś, pobierz cenę cykliczną po zakończeniu okresu próbnego)",
+    "defaultPlanName": "Dostawa co miesiąc (Oszczędź 10%)",
+    "fixedAmountOffSummary": "%0% zniżki",
+    "fixedPriceSummary": "Stała cena %0%",
+    "groupDescPlaceholder": "Oszczędzaj na automatycznych dostawach. Pomijaj lub anuluj w dowolnym momencie.",
+    "groupDetailsHeading": "Szczegóły grupy",
+    "groupNamePlaceholder": "Subskrybuj i oszczędzaj",
+    "loadSellingPlansError": "Nie udało się wczytać grup planów sprzedaży.",
+    "manageSellingPlans": "Zarządzaj planami sprzedaży",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Menedżer okien jest niedostępny. Odśwież i spróbuj ponownie.",
+    "noSellingPlanGroupsHeadline": "Brak grup planów sprzedaży",
+    "percentOffSummary": "%0%% zniżki",
+    "planDescPlaceholder": "Opcjonalna uwaga dla klientów",
+    "planIntervalCountRangeError": "Liczba interwałów planu #%0% musi mieścić się w zakresie od 1 do 365.",
+    "planNameRequired": "Plan #%0% wymaga etykiety.",
+    "planPercentageRangeError": "Procent rabatu planu #%0% musi mieścić się w zakresie od 0 do 100.",
+    "planTrialDaysRangeError": "Liczba dni próbnych planu #%0% musi mieścić się w zakresie od 0 do 365.",
+    "sellingPlanGroupsDescFormatted": "Definiuj wielokrotnego użytku częstotliwości subskrypcji, cykliczne rabaty i darmowe okresy próbne za %0%, a następnie przypisuj grupy do dowolnych produktów.",
+    "trialDaysSummary": "%0%-dniowy okres próbny",
+    "zeroUpfrontTrialSummary": "%0% dzisiaj (%1%-dniowy okres próbny)",
+    "zeroUpfrontTrialToggleFormatted": "Darmowy okres próbny za %0% z góry (zapisz metodę płatności dziś, pobierz regularną opłatę po okresie próbnym)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Oznaczono %0% fakturę jako opłaconą z ostrzeżeniami",

@@ -1,10 +1,12 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
+import { UmbModalBaseElement, UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatNumber } from "@shared/utils/formatting.js";
+import { getStoreSettingsTabHref } from "@shared/utils/navigation.js";
 import type {
   AccountActivationInviteResultDto,
   AccountActivationSummaryDto,
@@ -39,6 +41,7 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
   @state() private _totalSentInSession = 0;
 
   #notificationContext?: UmbNotificationContext;
+  #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
 
@@ -58,6 +61,9 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
     super();
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (context) => {
       this.#notificationContext = context;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
+      this.#modalManager = context;
     });
   }
 
@@ -161,7 +167,8 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
     return parsed;
   }
 
-  private async _handleSend(): Promise<void> {
+  private async _handleSend(e?: Event): Promise<void> {
+    e?.preventDefault();
     if (this._isSending) return;
 
     const expiryDays = this._parseExpiryDays();
@@ -181,6 +188,59 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
         "Select at least one customer before sending activation invites.",
       );
       return;
+    }
+
+    if (this._mode === "bulk" && this._summary && !this._summary.hasEnabledEmailTemplate) {
+      this._errorMessage = localizeTerm(
+        this,
+        "merchelloCustomers_activationMissingEmailBody",
+        "Enable the built-in Customer Account Activation email template (customer.account_activation) so invited shoppers receive their signed claim link.",
+      );
+      return;
+    }
+
+    if (this._mode === "bulk") {
+      if (!this.#modalManager) {
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloCustomers_confirmModalUnavailable",
+          "Confirmation dialog is unavailable right now. Refresh and try again.",
+        );
+        return;
+      }
+      const selectedSegmentName = this._selectedSegmentId
+        ? this._segments.find((s) => s.id === this._selectedSegmentId)?.name ?? ""
+        : "";
+      const confirmContent = selectedSegmentName
+        ? localizeTerm(
+            this,
+            "merchelloCustomers_activationConfirmSegmentWave",
+            'Send account activation emails to up to 500 eligible customers in "%0%"?',
+            selectedSegmentName,
+          )
+        : localizeTerm(
+            this,
+            "merchelloCustomers_activationConfirmAllWave",
+            "Send account activation emails to up to 500 eligible unlinked customers in this store?",
+          );
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloCustomers_activationConfirmBulkHeadline",
+            "Confirm bulk activation wave",
+          ),
+          content: confirmContent,
+          confirmLabel: localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites"),
+          color: "positive",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+      if (!this.#isConnected) return;
     }
 
     this._isSending = true;
@@ -320,6 +380,15 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
                     "Set Website URL in Store Settings > General so activation emails contain full clickable links.",
                   )}
                 </p>
+                <uui-button
+                  compact
+                  look="secondary"
+                  href=${getStoreSettingsTabHref("general")}
+                  @click=${this._handleClose}
+                  label=${localizeTerm(this, "merchelloCustomers_openStoreSettingsGeneral", "Open Store Settings")}
+                >
+                  ${localizeTerm(this, "merchelloCustomers_openStoreSettingsGeneral", "Open Store Settings")}
+                </uui-button>
               </div>
             </div>
           `
@@ -473,141 +542,156 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
                     `
                   : nothing}
 
-                <uui-box
-                  headline=${localizeTerm(
-                    this,
-                    "merchelloCustomers_activationOptionsHeadline",
-                    "Invitation options",
-                  )}>
-                  <div class="form-stack">
-                    ${isSelectedMode
-                      ? html`
-                          <div class="info-banner">
-                            <uui-icon name="icon-users"></uui-icon>
-                            <span>
+                <uui-form>
+                  <form id="account-activation-form" @submit=${this._handleSend}>
+                    <uui-box
+                      headline=${localizeTerm(
+                        this,
+                        "merchelloCustomers_activationOptionsHeadline",
+                        "Invitation options",
+                      )}>
+                      <div class="form-stack">
+                        ${isSelectedMode
+                          ? html`
+                              <div class="info-banner">
+                                <uui-icon name="icon-users"></uui-icon>
+                                <span>
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloCustomers_activationSelectedTargetInfo",
+                                    "Targeting %0% selected customer(s). Customers who already have a linked member account or placeholder email will be skipped automatically.",
+                                    formatNumber(this._selectedIds.length, 0),
+                                  )}
+                                </span>
+                              </div>
+                            `
+                          : html`
+                              <uui-form-layout-item>
+                                <uui-label slot="label" for="aa-segment">
+                                  ${localizeTerm(this, "merchelloCustomers_activationTargetLabel", "Target customers")}
+                                </uui-label>
+                                <uui-select
+                                  id="aa-segment"
+                                  label=${localizeTerm(this, "merchelloCustomers_activationTargetLabel", "Target customers")}
+                                  .options=${[
+                                    {
+                                      name: localizeTerm(
+                                        this,
+                                        "merchelloCustomers_activationAllEligible",
+                                        "All eligible unlinked customers (up to 500 per wave)",
+                                      ),
+                                      value: "",
+                                      selected: !this._selectedSegmentId,
+                                    },
+                                    ...this._segments.map((seg) => ({
+                                      name: seg.name,
+                                      value: seg.id,
+                                      selected: this._selectedSegmentId === seg.id,
+                                    })),
+                                  ]}
+                                  @change=${(e: Event) => {
+                                    this._selectedSegmentId = (e.target as HTMLSelectElement).value ?? "";
+                                    this._result = null;
+                                  }}>
+                                </uui-select>
+                              </uui-form-layout-item>
+                            `}
+
+                        <div class="toggle-row">
+                          <div>
+                            <strong>
                               ${localizeTerm(
                                 this,
-                                "merchelloCustomers_activationSelectedTargetInfo",
-                                "Targeting %0% selected customer(s). Customers who already have a linked member account or placeholder email will be skipped automatically.",
-                                formatNumber(this._selectedIds.length, 0),
+                                "merchelloCustomers_activationOnlyUninvitedLabel",
+                                "Skip customers with an active invitation",
                               )}
-                            </span>
+                            </strong>
+                            <div class="muted">
+                              ${localizeTerm(
+                                this,
+                                "merchelloCustomers_activationOnlyUninvitedHint",
+                                "Turn off to re-send invites and supersede any previously issued links.",
+                              )}
+                            </div>
                           </div>
-                        `
-                      : html`
-                          <uui-form-layout-item>
-                            <uui-label slot="label" for="aa-segment">
-                              ${localizeTerm(this, "merchelloCustomers_activationTargetLabel", "Target customers")}
-                            </uui-label>
-                            <uui-select
-                              id="aa-segment"
-                              label=${localizeTerm(this, "merchelloCustomers_activationTargetLabel", "Target customers")}
-                              .options=${[
-                                {
-                                  name: localizeTerm(
-                                    this,
-                                    "merchelloCustomers_activationAllEligible",
-                                    "All eligible unlinked customers (up to 500 per wave)",
-                                  ),
-                                  value: "",
-                                  selected: !this._selectedSegmentId,
-                                },
-                                ...this._segments.map((seg) => ({
-                                  name: seg.name,
-                                  value: seg.id,
-                                  selected: this._selectedSegmentId === seg.id,
-                                })),
-                              ]}
-                              @change=${(e: Event) => {
-                                this._selectedSegmentId = (e.target as HTMLSelectElement).value ?? "";
-                              }}>
-                            </uui-select>
-                          </uui-form-layout-item>
-                        `}
-
-                    <div class="toggle-row">
-                      <div>
-                        <strong>
-                          ${localizeTerm(
-                            this,
-                            "merchelloCustomers_activationOnlyUninvitedLabel",
-                            "Skip customers with an active invitation",
-                          )}
-                        </strong>
-                        <div class="muted">
-                          ${localizeTerm(
-                            this,
-                            "merchelloCustomers_activationOnlyUninvitedHint",
-                            "Turn off to re-send invites and supersede any previously issued links.",
-                          )}
+                          <uui-toggle
+                            label=${localizeTerm(
+                              this,
+                              "merchelloCustomers_activationOnlyUninvitedLabel",
+                              "Skip customers with an active invitation",
+                            )}
+                            .checked=${this._onlyUninvited}
+                            @change=${(e: Event) => {
+                              this._onlyUninvited = (e.target as HTMLInputElement).checked;
+                              this._result = null;
+                            }}>
+                            <uui-visually-hidden>
+                              ${localizeTerm(
+                                this,
+                                "merchelloCustomers_activationOnlyUninvitedLabel",
+                                "Skip customers with an active invitation",
+                              )}
+                            </uui-visually-hidden>
+                          </uui-toggle>
                         </div>
-                      </div>
-                      <uui-toggle
-                        label=${localizeTerm(
-                          this,
-                          "merchelloCustomers_activationOnlyUninvitedLabel",
-                          "Skip customers with an active invitation",
-                        )}
-                        .checked=${this._onlyUninvited}
-                        @change=${(e: Event) => {
-                          this._onlyUninvited = (e.target as HTMLInputElement).checked;
-                        }}>
-                      </uui-toggle>
-                    </div>
 
-                    <uui-form-layout-item>
-                      <uui-label slot="label" for="aa-expiry">
-                        ${localizeTerm(this, "merchelloCustomers_activationExpiryDaysLabel", "Link expiry (days)")}
-                      </uui-label>
-                      <uui-input
-                        id="aa-expiry"
-                        type="number"
-                        min="1"
-                        max="30"
-                        label=${localizeTerm(this, "merchelloCustomers_activationExpiryDaysLabel", "Link expiry (days)")}
-                        .value=${this._expiryDays}
-                        @input=${(e: Event) => {
-                          this._expiryDays = (e.target as HTMLInputElement).value;
-                          this._errorMessage = null;
-                        }}>
-                      </uui-input>
-                      <span slot="description">
-                        ${localizeTerm(
-                          this,
-                          "merchelloCustomers_activationExpiryDaysHint",
-                          "Each link is single-use and valid for 1 to 30 days (default 7 days).",
-                        )}
-                      </span>
-                    </uui-form-layout-item>
-                  </div>
-                </uui-box>
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="aa-expiry">
+                            ${localizeTerm(this, "merchelloCustomers_activationExpiryDaysLabel", "Link expiry (days)")}
+                          </uui-label>
+                          <uui-input
+                            id="aa-expiry"
+                            type="number"
+                            min="1"
+                            max="30"
+                            label=${localizeTerm(this, "merchelloCustomers_activationExpiryDaysLabel", "Link expiry (days)")}
+                            .value=${this._expiryDays}
+                            @input=${(e: Event) => {
+                              this._expiryDays = (e.target as HTMLInputElement).value;
+                              this._errorMessage = null;
+                            }}>
+                          </uui-input>
+                          <span slot="description">
+                            ${localizeTerm(
+                              this,
+                              "merchelloCustomers_activationExpiryDaysHint",
+                              "Each link is single-use and valid for 1 to 30 days (default 7 days).",
+                            )}
+                          </span>
+                        </uui-form-layout-item>
+                      </div>
+                    </uui-box>
+                  </form>
+                </uui-form>
 
                 ${this._result ? this._renderResultBox(this._result) : nothing}
               `}
         </div>
 
-        <uui-button
-          slot="actions"
-          look="secondary"
-          label=${this._totalSentInSession > 0
-            ? localizeTerm(this, "merchelloCommon_done", "Done")
-            : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-          @click=${this._handleClose}>
-          ${this._totalSentInSession > 0
-            ? localizeTerm(this, "merchelloCommon_done", "Done")
-            : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-        </uui-button>
-        <uui-button
-          slot="actions"
-          look="primary"
-          color="positive"
-          label=${sendButtonLabel}
-          ?disabled=${this._isLoading || this._isSending}
-          @click=${this._handleSend}>
-          ${this._isSending
-            ? localizeTerm(this, "merchelloCustomers_sendingActivationInvites", "Sending invites...")
-            : sendButtonLabel}
-        </uui-button>
+        <div slot="actions">
+          <uui-button
+            look="secondary"
+            label=${this._totalSentInSession > 0
+              ? localizeTerm(this, "merchelloCommon_done", "Done")
+              : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+            @click=${this._handleClose}>
+            ${this._totalSentInSession > 0
+              ? localizeTerm(this, "merchelloCommon_done", "Done")
+              : localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+          </uui-button>
+          <uui-button
+            type="submit"
+            form="account-activation-form"
+            look="primary"
+            color="positive"
+            .state=${this._isSending ? "waiting" : undefined}
+            label=${sendButtonLabel}
+            ?disabled=${this._isLoading || this._isSending || (!isSelectedMode && summary?.hasEnabledEmailTemplate === false)}>
+            ${this._isSending
+              ? localizeTerm(this, "merchelloCustomers_sendingActivationInvites", "Sending invites...")
+              : sendButtonLabel}
+          </uui-button>
+        </div>
       </umb-body-layout>
     `;
   }
@@ -701,9 +785,15 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
       }
 
       .warning-banner {
-        background: var(--uui-color-warning-emphasis, #fff7e6);
-        border: 1px solid var(--uui-color-warning);
+        background: color-mix(in srgb, var(--uui-color-warning) 12%, var(--uui-color-surface));
+        border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+        border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
         color: var(--uui-color-text);
+      }
+
+      .warning-banner uui-icon {
+        color: var(--merchello-color-warning-status-background, #8a6500);
+        flex-shrink: 0;
       }
 
       .compact-banner {

@@ -76,6 +76,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
   /** Copy of variant data for editing */
   @state() private _formData: Partial<ProductVariantDto> = {};
+  @state() private _fieldErrors: Record<string, string> = {};
 
   // ============================================
   // State: Filters
@@ -383,6 +384,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
     if (!this._product || !this._variant) return;
 
     const validation = validateVariant(this._formData);
+    this._fieldErrors = validation.errors;
     if (!validation.isValid) {
       const firstError =
         Object.values(validation.errors)[0] ||
@@ -533,8 +535,14 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
       <div class="tab-content">
         <merchello-variant-basic-info
           .formData=${this._formData}
+          .fieldErrors=${this._fieldErrors}
           .showVariantName=${true}
-          @variant-change=${(e: CustomEvent) => (this._formData = e.detail)}>
+          @variant-change=${(e: CustomEvent) => {
+            this._formData = e.detail;
+            if (Object.keys(this._fieldErrors).length > 0) {
+              this._fieldErrors = validateVariant(this._formData).errors;
+            }
+          }}>
         </merchello-variant-basic-info>
       </div>
     `;

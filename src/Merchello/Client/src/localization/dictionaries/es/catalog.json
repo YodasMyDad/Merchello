@@ -718,7 +718,10 @@
     "saleEndUtc": "Fecha y hora de fin de oferta",
     "saleEndUtcDescription": "Fecha/hora opcional en la que el precio vuelve automáticamente al precio anterior.",
     "saleEndAfterStart": "La fecha de fin debe ser posterior a la de inicio",
-    "scheduledSalePreviousPriceRequired": "Las ofertas programadas requieren un precio anterior (habitual) superior al precio de oferta"
+    "scheduledSalePreviousPriceRequired": "Las ofertas programadas requieren un precio anterior (habitual) superior al precio de oferta",
+    "localTimeHint": "Usa la zona horaria local de tu navegador; se guarda en UTC.",
+    "saleStatusEndedSimple": "Finalizada",
+    "saleStatusInvalidRange": "Programación no válida"
   },
   "merchelloCollections": {
     "addCollection": "Añadir colección",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Emitir tarifas planas de envío para el país de destino (XML estructurado o CSV/TSV separado por dos puntos).",
     "descIncludeShippingLabelSocial": "Emitir shipping_label desde la opción de envío elegible de mayor prioridad.",
     "socialCatalogNote": "Los feeds de %0% emiten automáticamente descripciones en texto plano y valores de disponibilidad separados por espacios (\"in stock\" / \"out of stock\") según la especificación del catálogo de la plataforma.",
-    "tikTokSkuIdNote": "Los feeds del Catálogo de TikTok emiten los identificadores de producto en el campo obligatorio sku_id."
+    "tikTokSkuIdNote": "Los feeds del Catálogo de TikTok emiten los identificadores de producto en el campo obligatorio sku_id.",
+    "allChannels": "Todos los canales",
+    "filterByChannel": "Filtrar por canal"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Detección automática (Recomendado)",

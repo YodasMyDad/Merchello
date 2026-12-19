@@ -718,7 +718,10 @@
     "saleEndUtc": "Data și ora de sfârșit a promoției",
     "saleEndUtcDescription": "Dată/oră opțională când prețul revine automat la prețul anterior.",
     "saleEndAfterStart": "Data de sfârșit trebuie să fie după data de început",
-    "scheduledSalePreviousPriceRequired": "Promoțiile programate necesită un preț anterior (normal) mai mare decât prețul promoțional"
+    "scheduledSalePreviousPriceRequired": "Promoțiile programate necesită un preț anterior (normal) mai mare decât prețul promoțional",
+    "localTimeHint": "Folosește fusul orar local al browserului; stocat în UTC.",
+    "saleStatusEndedSimple": "Încheiat",
+    "saleStatusInvalidRange": "Programare invalidă"
   },
   "merchelloCollections": {
     "addCollection": "Adaugă colecție",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Emite costuri fixe de livrare pentru țara țintă (XML structurat sau CSV/TSV separat prin două puncte).",
     "descIncludeShippingLabelSocial": "Emite shipping_label din opțiunea de livrare eligibilă cu cea mai mare prioritate.",
     "socialCatalogNote": "Feed-urile %0% emit automat descrieri în text simplu și valori de disponibilitate separate prin spațiu (\"in stock\" / \"out of stock\") conform specificației catalogului platformei.",
-    "tikTokSkuIdNote": "Feed-urile Catalogului TikTok emit identificatorii produselor în câmpul obligatoriu sku_id."
+    "tikTokSkuIdNote": "Feed-urile Catalogului TikTok emit identificatorii produselor în câmpul obligatoriu sku_id.",
+    "allChannels": "Toate canalele",
+    "filterByChannel": "Filtrează după canal"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Detectare automată (Recomandat)",

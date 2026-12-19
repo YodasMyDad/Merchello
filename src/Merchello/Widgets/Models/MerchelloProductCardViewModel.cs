@@ -14,6 +14,7 @@ public class MerchelloProductCardViewModel
     public string? ProductTypeName { get; init; }
     public bool IsDigitalProduct { get; init; }
     public bool IsSubscriptionProduct { get; init; }
+    public bool RequiresSellingPlan { get; init; }
     public bool IsBundle { get; init; }
     public bool OnSale { get; init; }
     public bool CanPurchase { get; init; }

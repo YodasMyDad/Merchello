@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% sulla spedizione",
     "summaryValueWithCap": "%0% (max %1%)",
     "firstOrderOnlySummaryLabel": "Idoneità",
-    "marketsCountSummary": "%0% mercato/i"
+    "marketsCountSummary": "%0% mercato/i",
+    "bulkCodeExpired": "Scaduto",
+    "bulkExpiresColumn": "Scadenza",
+    "expiresAtLocalLabel": "Scadenza (facoltativa, ora locale)",
+    "maxDiscountCapSummaryLabel": "Limite massimo sconto",
+    "modalUnavailable": "La finestra di conferma non è al momento disponibile. Aggiorna e riprova.",
+    "noMatchingBulkCodes": "Nessun codice coupon massivo corrisponde ai filtri attivi.",
+    "ruleProviderLabel": "Condizione regola",
+    "tierValueTypeLabel": "Tipo sconto scaglione"
   },
   "merchelloGiftCards": {
     "searchLabel": "Cerca carte regalo",

@@ -944,7 +944,8 @@
     "attributionClickId": "Click ID",
     "attributionCopyClickId": "Copy click ID",
     "attributionReferringSite": "Referring Site",
-    "attributionLandingPage": "Landing Page"
+    "attributionLandingPage": "Landing Page",
+    "deleteConfirmUnavailable": "Confirmation modal is unavailable. Please refresh and try again."
   },
   "merchelloDraftOrders": {
     "headline": "Draft Orders & Quotes",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Unable to save selling plans.",
     "unableToSkip": "Unable to skip next delivery.",
     "unableToUpdateAddress": "Unable to update shipping address.",
-    "zeroUpfrontTrialToggle": "$0 upfront free trial (collect payment method on file today, charge recurring price after trial ends)"
+    "zeroUpfrontTrialToggle": "$0 upfront free trial (collect payment method on file today, charge recurring price after trial ends)",
+    "defaultPlanName": "Deliver every month (Save 10%)",
+    "fixedAmountOffSummary": "%0% off",
+    "fixedPriceSummary": "Fixed %0%",
+    "groupDescPlaceholder": "Save on auto-delivered refills. Skip or cancel anytime.",
+    "groupDetailsHeading": "Group Details",
+    "groupNamePlaceholder": "Subscribe & Save",
+    "loadSellingPlansError": "Failed to load selling plan groups.",
+    "manageSellingPlans": "Manage Selling Plans",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Modal manager is unavailable. Please refresh and try again.",
+    "noSellingPlanGroupsHeadline": "No selling plan groups yet",
+    "percentOffSummary": "%0%% off",
+    "planDescPlaceholder": "Optional shopper-facing note",
+    "planIntervalCountRangeError": "Plan #%0% interval count must be between 1 and 365.",
+    "planNameRequired": "Plan #%0% requires a label.",
+    "planPercentageRangeError": "Plan #%0% percentage discount must be between 0 and 100.",
+    "planTrialDaysRangeError": "Plan #%0% trial days must be between 0 and 365.",
+    "sellingPlanGroupsDescFormatted": "Define reusable Subscribe & Save frequencies, recurring discounts, and %0% free trials, then attach groups to any product.",
+    "trialDaysSummary": "%0%-day trial",
+    "zeroUpfrontTrialSummary": "%0% today (%1%-day trial)",
+    "zeroUpfrontTrialToggleFormatted": "%0% upfront free trial (collect payment method on file today, charge recurring price after trial ends)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marked %0% invoice as paid with warnings",

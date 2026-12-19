@@ -28,6 +28,7 @@ using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Products.Services.Parameters;
 using Merchello.Core.Products.Models;
@@ -331,7 +332,7 @@ public class OrdersApiController(
             InvoiceId = invoiceId,
             Reason = request.Reason,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Error))
@@ -394,7 +395,7 @@ public class OrdersApiController(
         // Get current backoffice user if available
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name ?? currentUser?.Username;
+        var authorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
 
         var result = await invoiceService.AddNoteAsync(new AddInvoiceNoteParameters
         {
@@ -615,7 +616,7 @@ public class OrdersApiController(
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name ?? currentUser?.Username;
+        var authorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
 
         var result = await invoiceEditService.EditInvoiceAsync(new EditInvoiceParameters
         {
@@ -870,7 +871,7 @@ public class OrdersApiController(
         if (request.NewStatus == ShipmentStatus.PickedUp)
         {
             var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
-            parameters.PickupConfirmedByUser = currentUser?.Name ?? currentUser?.Username;
+            parameters.PickupConfirmedByUser = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
         }
 
         var result = await shipmentService.UpdateShipmentStatusAsync(parameters, ct);
@@ -928,7 +929,7 @@ public class OrdersApiController(
         // Get current backoffice user
         var currentUser = backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser;
         var authorId = currentUser?.Key;
-        var authorName = currentUser?.Name ?? currentUser?.Username;
+        var authorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name;
 
         var result = await invoiceService.CreateManualOrderAsync(
             request,
@@ -1011,7 +1012,7 @@ public class OrdersApiController(
                 RootName = x.RootName,
                 Name = x.VariantName,
                 Sku = x.Product.Sku,
-                Price = x.Product.Price,
+                Price = x.Product.GetEffectiveSalePricing().EffectivePrice,
                 Cost = x.Product.CostOfGoods,
                 TaxGroupId = x.Product.ProductRoot?.TaxGroupId,
                 IsPhysicalProduct = !(x.Product.ProductRoot?.IsDigitalProduct ?? false),
@@ -1178,7 +1179,7 @@ public class OrdersApiController(
             InvoiceId = invoiceId,
             DiscountId = request.DiscountId,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (result.Messages.Any(m => m.ResultMessageType == ResultMessageType.Error))
@@ -1566,7 +1567,7 @@ public class OrdersApiController(
             InvoiceId = invoiceId,
             Tags = request?.Tags ?? [],
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success)
@@ -1606,7 +1607,7 @@ public class OrdersApiController(
             InvoiceId = invoiceId,
             IsArchived = request?.IsArchived ?? true,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1690,7 +1691,7 @@ public class OrdersApiController(
             ShipmentId = request?.ShipmentId,
             RecipientEmail = request?.RecipientEmail,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1727,7 +1728,7 @@ public class OrdersApiController(
         {
             InvoiceId = invoiceId,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1769,7 +1770,7 @@ public class OrdersApiController(
             AddTags = request?.AddTags ?? [],
             RemoveTags = request?.RemoveTags ?? [],
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1800,7 +1801,7 @@ public class OrdersApiController(
             InvoiceIds = request?.InvoiceIds ?? [],
             IsArchived = request?.IsArchived ?? true,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1832,7 +1833,7 @@ public class OrdersApiController(
             Carrier = request?.Carrier,
             MarkAsShipped = request?.MarkAsShipped ?? true,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1862,7 +1863,7 @@ public class OrdersApiController(
         {
             InvoiceIds = request?.InvoiceIds ?? [],
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1894,7 +1895,7 @@ public class OrdersApiController(
             CustomOrderStatusId = request?.CustomOrderStatusId,
             SyncMappedOrderStatus = request?.SyncMappedOrderStatus ?? true,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)
@@ -1925,7 +1926,7 @@ public class OrdersApiController(
             InvoiceIds = request?.InvoiceIds ?? [],
             Reason = request?.Reason ?? string.Empty,
             AuthorId = currentUser?.Key,
-            AuthorName = currentUser?.Name ?? currentUser?.Username
+            AuthorName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (!result.Success || result.ResultObject == null)

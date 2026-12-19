@@ -364,7 +364,9 @@
     "other": "Sonstige",
     "unsavedChangesHeadline": "Ungespeicherte Änderungen",
     "clearFilter": "Filter löschen",
-    "product": "Produkt"
+    "product": "Produkt",
+    "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen.",
+    "error": "Fehler"
   },
   "merchelloStatus": {
     "paid": "Bezahlt",

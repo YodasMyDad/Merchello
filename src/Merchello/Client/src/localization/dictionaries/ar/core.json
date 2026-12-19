@@ -364,7 +364,9 @@
     "other": "أخرى",
     "unsavedChangesHeadline": "تغييرات غير محفوظة",
     "clearFilter": "مسح عامل التصفية",
-    "product": "المنتج"
+    "product": "المنتج",
+    "copyFailed": "تعذر النسخ إلى الحافظة.",
+    "error": "خطأ"
   },
   "merchelloStatus": {
     "paid": "مدفوع",

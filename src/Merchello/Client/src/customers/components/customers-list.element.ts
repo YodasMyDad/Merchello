@@ -1351,7 +1351,11 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                 : nothing}
               ${customer.isAnonymized
                 ? html`<span class="status-pill status-pill--warning">${localizeTerm(this, "merchelloCustomers_anonymisedBadge", "Anonymised")}</span>`
-                : nothing}
+                : customer.memberKey
+                  ? html`<span class="status-pill status-pill--positive">${localizeTerm(this, "merchelloCustomers_memberLinkedBadge", "Account")}</span>`
+                  : customer.accountActivationInviteSentAtUtc
+                    ? html`<span class="status-pill status-pill--warning">${localizeTerm(this, "merchelloCustomers_invitePendingBadge", "Invite pending")}</span>`
+                    : nothing}
             </div>
           </div>
         </uui-table-cell>

@@ -1392,6 +1392,7 @@ export interface BackInStockWaitingProductDto {
 
 export interface BackInStockSummaryDto {
   isEnabled: boolean;
+  hasEnabledEmailTemplate?: boolean;
   activeCount: number;
   notifiedLast30DaysCount: number;
   uniqueProductsWaitingCount: number;

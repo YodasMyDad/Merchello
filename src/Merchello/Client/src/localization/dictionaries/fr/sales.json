@@ -944,7 +944,8 @@
     "attributionClickId": "ID de clic",
     "attributionCopyClickId": "Copier l'ID de clic",
     "attributionReferringSite": "Site référent",
-    "attributionLandingPage": "Page de destination"
+    "attributionLandingPage": "Page de destination",
+    "deleteConfirmUnavailable": "La fenêtre de confirmation est indisponible. Actualisez et réessayez."
   },
   "merchelloDraftOrders": {
     "headline": "Commandes brouillons et devis",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Impossible d'enregistrer les plans de vente.",
     "unableToSkip": "Impossible d'ignorer la prochaine livraison.",
     "unableToUpdateAddress": "Impossible de mettre à jour l'adresse de livraison.",
-    "zeroUpfrontTrialToggle": "Essai gratuit à 0 $ à l'inscription (enregistrer le moyen de paiement aujourd'hui, débiter le tarif récurrent à la fin de l'essai)"
+    "zeroUpfrontTrialToggle": "Essai gratuit à 0 $ à l'inscription (enregistrer le moyen de paiement aujourd'hui, débiter le tarif récurrent à la fin de l'essai)",
+    "defaultPlanName": "Livraison mensuelle (Économisez 10 %)",
+    "fixedAmountOffSummary": "%0% de réduction",
+    "fixedPriceSummary": "Prix fixe %0%",
+    "groupDescPlaceholder": "Économisez sur vos livraisons automatiques. Sautez ou résiliez à tout moment.",
+    "groupDetailsHeading": "Détails du groupe",
+    "groupNamePlaceholder": "S'abonner et économiser",
+    "loadSellingPlansError": "Échec du chargement des groupes de plans de vente.",
+    "manageSellingPlans": "Gérer les plans de vente",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Le gestionnaire de fenêtres est indisponible. Actualisez et réessayez.",
+    "noSellingPlanGroupsHeadline": "Aucun groupe de plans de vente pour le moment",
+    "percentOffSummary": "%0%% de réduction",
+    "planDescPlaceholder": "Note facultative visible par le client",
+    "planIntervalCountRangeError": "Le nombre d'intervalles du plan #%0% doit être compris entre 1 et 365.",
+    "planNameRequired": "Le plan #%0% nécessite un libellé.",
+    "planPercentageRangeError": "Le pourcentage de remise du plan #%0% doit être compris entre 0 et 100.",
+    "planTrialDaysRangeError": "Le nombre de jours d'essai du plan #%0% doit être compris entre 0 et 365.",
+    "sellingPlanGroupsDescFormatted": "Définissez des fréquences d'abonnement réutilisables, des remises récurrentes et des essais gratuits à %0%, puis associez les groupes à n'importe quel produit.",
+    "trialDaysSummary": "Essai de %0% jours",
+    "zeroUpfrontTrialSummary": "%0% aujourd'hui (essai de %1% jours)",
+    "zeroUpfrontTrialToggleFormatted": "Essai gratuit à %0% aujourd'hui (enregistrer le moyen de paiement aujourd'hui, facturer le prix récurrent après l'essai)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% facture marquée comme payée avec des avertissements",

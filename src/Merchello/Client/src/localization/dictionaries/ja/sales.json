@@ -944,7 +944,8 @@
     "attributionClickId": "クリック ID",
     "attributionCopyClickId": "クリック ID をコピー",
     "attributionReferringSite": "参照元サイト",
-    "attributionLandingPage": "ランディングページ"
+    "attributionLandingPage": "ランディングページ",
+    "deleteConfirmUnavailable": "確認モーダルを利用できません。再読み込みして再試行してください。"
   },
   "merchelloDraftOrders": {
     "headline": "下書き注文・見積書",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "販売プランを保存できませんでした。",
     "unableToSkip": "次回の配送をスキップできませんでした。",
     "unableToUpdateAddress": "配送先住所を更新できませんでした。",
-    "zeroUpfrontTrialToggle": "初期費用$0の無料トライアル（本日お支払い方法を登録し、トライアル終了後に定期価格を請求）"
+    "zeroUpfrontTrialToggle": "初期費用$0の無料トライアル（本日お支払い方法を登録し、トライアル終了後に定期価格を請求）",
+    "defaultPlanName": "毎月お届け（10% オフ）",
+    "fixedAmountOffSummary": "%0% オフ",
+    "fixedPriceSummary": "固定 %0%",
+    "groupDescPlaceholder": "定期配送でお得に購入。スキップや解約はいつでも可能です。",
+    "groupDetailsHeading": "グループ詳細",
+    "groupNamePlaceholder": "定期お得便",
+    "loadSellingPlansError": "販売プラングループの読み込みに失敗しました。",
+    "manageSellingPlans": "販売プランを管理",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "モーダルマネージャーが利用できません。再読み込みして再試行してください。",
+    "noSellingPlanGroupsHeadline": "販売プラングループはまだありません",
+    "percentOffSummary": "%0%% オフ",
+    "planDescPlaceholder": "購入者向けの任意メモ",
+    "planIntervalCountRangeError": "プラン #%0% の間隔数は 1〜365 の範囲で指定してください。",
+    "planNameRequired": "プラン #%0% にはラベルが必要です。",
+    "planPercentageRangeError": "プラン #%0% の割引率は 0〜100 の範囲で指定してください。",
+    "planTrialDaysRangeError": "プラン #%0% のトライアル日数は 0〜365 の範囲で指定してください。",
+    "sellingPlanGroupsDescFormatted": "再利用可能な定期購入の配送間隔、継続割引、%0% 無料トライアルを定義し、任意の商品にグループを割り当てます。",
+    "trialDaysSummary": "%0%日間トライアル",
+    "zeroUpfrontTrialSummary": "本日 %0%（%1%日間トライアル）",
+    "zeroUpfrontTrialToggleFormatted": "初回 %0% 無料トライアル（本日は支払い方法を登録し、トライアル終了後に継続料金を課金）"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "警告付きで%0%件の請求書を支払済みにしました",

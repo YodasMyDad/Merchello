@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "運費折抵 %0%",
     "summaryValueWithCap": "%0%（上限 %1%）",
     "firstOrderOnlySummaryLabel": "適用資格",
-    "marketsCountSummary": "%0% 個市場"
+    "marketsCountSummary": "%0% 個市場",
+    "bulkCodeExpired": "已過期",
+    "bulkExpiresColumn": "到期時間",
+    "expiresAtLocalLabel": "到期時間（選填，當地時間）",
+    "maxDiscountCapSummaryLabel": "最高折扣上限",
+    "modalUnavailable": "確認對話框目前無法使用。請重新整理後再試。",
+    "noMatchingBulkCodes": "沒有符合目前篩選條件的批次優惠碼。",
+    "ruleProviderLabel": "規則條件",
+    "tierValueTypeLabel": "階梯折扣類型"
   },
   "merchelloGiftCards": {
     "searchLabel": "搜尋禮物卡",

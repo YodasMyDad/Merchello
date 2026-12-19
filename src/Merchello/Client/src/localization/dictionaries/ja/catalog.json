@@ -718,7 +718,10 @@
     "saleEndUtc": "セール終了日時",
     "saleEndUtcDescription": "通常価格へ自動的に戻る日時（任意）。",
     "saleEndAfterStart": "セール終了日時は開始日時より後である必要があります",
-    "scheduledSalePreviousPriceRequired": "予約セールではセール価格より高い通常（以前）価格が必要です"
+    "scheduledSalePreviousPriceRequired": "予約セールではセール価格より高い通常（以前）価格が必要です",
+    "localTimeHint": "ブラウザのローカルタイムゾーンを使用します（UTCで保存）。",
+    "saleStatusEndedSimple": "終了",
+    "saleStatusInvalidRange": "無効なスケジュール"
   },
   "merchelloCollections": {
     "addCollection": "コレクションを追加",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "対象国の定額配送料（構造化 XML またはコロン区切りの CSV/TSV）を出力します。",
     "descIncludeShippingLabelSocial": "最も優先度の高い利用可能な配送オプションから shipping_label を出力します。",
     "socialCatalogNote": "%0% フィードは、プラットフォームのカタログ仕様に合わせてプレーンテキストの説明文とスペース区切りの在庫状況（\"in stock\" / \"out of stock\"）を自動的に出力します。",
-    "tikTokSkuIdNote": "TikTok カタログフィードは、必須フィールド sku_id に商品識別子を出力します。"
+    "tikTokSkuIdNote": "TikTok カタログフィードは、必須フィールド sku_id に商品識別子を出力します。",
+    "allChannels": "すべてのチャネル",
+    "filterByChannel": "チャネルで絞り込み"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "自動検出（推奨）",

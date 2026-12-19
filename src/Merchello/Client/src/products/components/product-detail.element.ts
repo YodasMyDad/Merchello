@@ -31,6 +31,7 @@ import type { ElementTypeDto, ElementTypeContainerDto } from "@products/types/el
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@products/components/product-element-properties.element.js";
 import "@products/components/product-selling-plans-panel.element.js";
+import type { MerchelloProductSellingPlansPanelElement } from "@products/components/product-selling-plans-panel.element.js";
 import type { ElementPropertiesChangeDetail } from "@products/components/product-element-properties.element.js";
 import { MERCHELLO_OPTION_EDITOR_MODAL } from "@products/modals/option-editor-modal.token.js";
 import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-batch-update-modal.token.js";
@@ -174,6 +175,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _tagFeedback: string | null = null;
   @state() private _pendingUrlChangeCount: number | null = null;
   @state() private _seoHistoryRefreshToken = 0;
+  @state() private _sellingPlansDirty = false;
 
   // ============================================
   // State: Reference Data (dropdowns)
@@ -1334,6 +1336,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       }
     }
 
+    if (this._sellingPlansDirty) {
+      return true;
+    }
+
     return false;
   }
 
@@ -1628,6 +1634,25 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
     // Save option sort order if changed (sort-only, no variant regeneration)
     await this._saveOptionSortOrderIfChanged();
+
+    // Flush any unsaved Subscribe & Save selling plan group assignments
+    const sellingPlansPanel = this.shadowRoot?.querySelector<MerchelloProductSellingPlansPanelElement>(
+      "merchello-product-selling-plans-panel",
+    );
+    if (sellingPlansPanel?.hasUnsavedChanges) {
+      const spRes = await sellingPlansPanel.saveIfDirty(false);
+      if (!spRes.saved && spRes.error) {
+        this._errorMessage = spRes.error;
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloProducts_failedToSaveProduct", "Failed to save product"),
+            message: spRes.error,
+          },
+        });
+        return;
+      }
+      this._sellingPlansDirty = false;
+    }
 
     if (data) {
       // Reload to get updated variant data
@@ -2574,7 +2599,12 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         </uui-box>
 
         ${this._product?.id
-          ? html`<merchello-product-selling-plans-panel .productRootId=${this._product.id}></merchello-product-selling-plans-panel>`
+          ? html`<merchello-product-selling-plans-panel
+              .productRootId=${this._product.id}
+              @selling-plans-dirty-change=${(e: CustomEvent<{ isDirty: boolean }>) => {
+                this._sellingPlansDirty = e.detail.isDirty;
+              }}
+            ></merchello-product-selling-plans-panel>`
           : nothing}
 
         ${this._product?.id

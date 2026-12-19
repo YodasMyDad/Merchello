@@ -659,7 +659,8 @@ public class CheckoutApiController(
 
         logger.LogInformation("Addresses saved for basket {BasketId}", basket.Id);
 
-        var savedShippingAddress = result.ResultObject?.ShippingAddress;
+        var activeSavedBasket = result.ResultObject!;
+        var savedShippingAddress = activeSavedBasket.ShippingAddress;
         if (savedShippingAddress != null && !string.IsNullOrWhiteSpace(savedShippingAddress.CountryCode))
         {
             storefrontContext.SetShippingCountry(
@@ -667,11 +668,25 @@ public class CheckoutApiController(
                 savedShippingAddress.CountyState?.RegionCode);
         }
 
+        // Retry any pending shareable discount link now that email and shipping country/market are known
+        // (e.g. guest FirstOrderOnly or Market-scoped codes captured before checkout entry).
+        if (pendingDiscountCodeService != null)
+        {
+            var updatedWithPending = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                activeSavedBasket,
+                savedShippingAddress?.CountryCode,
+                ct);
+            if (updatedWithPending != null)
+            {
+                activeSavedBasket = updatedWithPending;
+            }
+        }
+
         return Ok(new SaveAddressesResponseDto
         {
             Success = true,
             Message = "Addresses saved successfully.",
-            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(result.ResultObject!, ct),
+            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(activeSavedBasket, ct),
             Warnings = result.Messages
                 .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
                 .Select(m => m.Message!)
@@ -1000,15 +1015,8 @@ public class CheckoutApiController(
             });
         }
 
-        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
-            !string.IsNullOrWhiteSpace(draftVal))
-        {
-            return BadRequest(new ApplyPromoCodeResponseDto
-            {
-                Success = false,
-                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
-            });
-        }
+        var isDraftLocked = basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftVal) &&
+            !string.IsNullOrWhiteSpace(draftVal);
 
         var runtimeCheckout = _storeSettingsService != null
             ? (await _storeSettingsService.GetRuntimeSettingsAsync(ct)).Checkout
@@ -1018,10 +1026,20 @@ public class CheckoutApiController(
                                  (giftCardService != null && await giftCardService.HasActiveGiftCardsAsync(ct));
         var allowGiftCards = giftCardService != null &&
                              (!runtimeCheckout.HideGiftCardInputWhenUnused || hasActiveGiftCards || session.AppliedGiftCards.Count > 0);
-        var allowCodeDiscounts = discountService == null || await discountService.HasActiveCodeDiscountsAsync(ct);
+        var allowCodeDiscounts = !isDraftLocked && (discountService == null || await discountService.HasActiveCodeDiscountsAsync(ct));
 
-        // If a PIN was supplied (or only gift cards are enabled), apply directly as a gift card.
-        if (allowGiftCards && (!string.IsNullOrEmpty(pin) || !allowCodeDiscounts))
+        // On draft-locked baskets, promotional discount codes remain locked, but gift card redemption is still allowed.
+        if (isDraftLocked && !allowGiftCards)
+        {
+            return BadRequest(new ApplyPromoCodeResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Discounts cannot be modified."
+            });
+        }
+
+        // If a PIN was supplied (or only gift cards are enabled / draft-locked), apply directly as a gift card.
+        if (allowGiftCards && (isDraftLocked || !string.IsNullOrEmpty(pin) || !allowCodeDiscounts))
         {
             return await TryApplyGiftCardUnifiedAsync(basket, session, code, pin, clientIp, allowCodeDiscounts, ct: ct);
         }
@@ -1209,7 +1227,18 @@ public class CheckoutApiController(
         }
 
         var displayTotal = basket.GetDisplayAmounts(displayCtx, currencyService).Total;
-        var appliedList = session.AppliedGiftCards
+        var hasSubscriptions = guardService?.BasketHasSubscriptionProducts(basket) == true;
+        var isGuestOnly = await IsGuestOnlyCheckoutAsync(basket, ct: ct);
+        var currentMember = isGuestOnly ? null : (memberManager != null ? await memberManager.GetCurrentMemberAsync() : null);
+        var signedInCustomer = currentMember != null && customerService != null
+            ? await customerService.GetByMemberKeyAsync(currentMember.Key, ct)
+            : null;
+        var validCustomer = signedInCustomer is { IsAnonymized: false } ? signedInCustomer : null;
+
+        var (ownerPrunedCards, _) = CheckoutGiftCardHelper.PruneForeignAccountStoreCredit(
+            session.AppliedGiftCards,
+            validCustomer?.Id);
+        var appliedList = ownerPrunedCards
             .Where(g => g.GiftCardId != check.GiftCardId.Value &&
                         string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -1273,6 +1302,23 @@ public class CheckoutApiController(
         }
 
         var displayRemaining = Math.Max(0m, currencyService.Round(displayTotal - displayGcTotal, presentmentCurrency));
+        AvailableStoreCreditDto? availableStoreCredit = null;
+        if (!isGuestOnly && validCustomer != null)
+        {
+            var customerStoreCredits = await giftCardService.GetAvailableStoreCreditForCustomerAsync(
+                validCustomer.Id,
+                presentmentCurrency,
+                ct);
+            availableStoreCredit = CheckoutGiftCardHelper.BuildAvailableStoreCreditSummary(
+                customerStoreCredits,
+                mapped,
+                basket,
+                displayTotal,
+                displayCtx,
+                currencyService,
+                hasSubscriptions);
+        }
+
         var gcResult = new GiftCardCheckoutResultDto
         {
             Success = true,
@@ -1281,7 +1327,8 @@ public class CheckoutApiController(
             FormattedGiftCardTotal = currencyService.FormatWithSymbol(displayGcTotal, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
             RemainingBalanceDue = displayRemaining,
             FormattedRemainingBalanceDue = currencyService.FormatWithSymbol(displayRemaining, displayCtx.CurrencySymbol, displayCtx.DecimalPlaces),
-            IsFullyCoveredByGiftCards = mapped.Count > 0 && displayRemaining <= 0m
+            IsFullyCoveredByGiftCards = mapped.Count > 0 && displayRemaining <= 0m,
+            AvailableStoreCredit = availableStoreCredit
         };
 
         return Ok(new ApplyPromoCodeResponseDto
@@ -1340,6 +1387,16 @@ public class CheckoutApiController(
             {
                 Success = false,
                 Message = "No items in basket."
+            });
+        }
+
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
+            !string.IsNullOrWhiteSpace(draftLock))
+        {
+            return BadRequest(new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Fulfillment mode cannot be changed."
             });
         }
 
@@ -1417,6 +1474,20 @@ public class CheckoutApiController(
         }
 
         var initResult = result.ResultObject!;
+        var activeInitBasket = initResult.Basket;
+
+        // Retry any pending shareable discount link now that country/market and email are initialized
+        if (pendingDiscountCodeService != null)
+        {
+            var updatedWithPending = await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                activeInitBasket,
+                request.CountryCode,
+                ct);
+            if (updatedWithPending != null)
+            {
+                activeInitBasket = updatedWithPending;
+            }
+        }
 
         // Get display context for tax-inclusive pricing
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
@@ -1426,16 +1497,16 @@ public class CheckoutApiController(
             initResult.GroupingResult,
             initResult.AutoSelectedShippingOptions,
             displayContext,
-            initResult.Basket.EffectiveShippingTaxRate);
+            activeInitBasket.EffectiveShippingTaxRate);
         var initPickupLocations = checkoutDtoMapper.MapPickupLocationsToDto(
             initResult.GroupingResult.AvailablePickupLocations,
             displayContext) ?? [];
-        var initSession = await checkoutSessionService.GetSessionAsync(initResult.Basket.Id, ct);
+        var initSession = await checkoutSessionService.GetSessionAsync(activeInitBasket.Id, ct);
 
         // Use basket's effective shipping tax rate for combined total when context rate is null (proportional mode)
         var effectiveContext = displayContext.ShippingTaxRate.HasValue
             ? displayContext
-            : displayContext with { ShippingTaxRate = initResult.Basket.EffectiveShippingTaxRate };
+            : displayContext with { ShippingTaxRate = activeInitBasket.EffectiveShippingTaxRate };
 
         // Apply same tax-inclusive logic to combined shipping total for consistency
         var displayCombinedShippingTotal = DisplayCurrencyExtensions.GetDisplayShippingOptionCost(
@@ -1446,7 +1517,7 @@ public class CheckoutApiController(
         return Ok(new InitializeCheckoutResponseDto
         {
             Success = true,
-            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(initResult.Basket, displayContext, ct),
+            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(activeInitBasket, displayContext, ct),
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
@@ -1492,6 +1563,16 @@ public class CheckoutApiController(
             {
                 Success = false,
                 Message = "No items in basket."
+            });
+        }
+
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLock) &&
+            !string.IsNullOrWhiteSpace(draftLock))
+        {
+            return BadRequest(new InitializeCheckoutResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Fulfillment mode cannot be changed."
             });
         }
 
@@ -2249,7 +2330,14 @@ public class CheckoutApiController(
                     if (customer.MemberKey == result.MemberKey)
                     {
                         // Attach or merge the current guest basket to this signed-in customer immediately
-                        await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
+                        var signedInBasket = await checkoutService.GetBasket(new GetBasketParameters { CustomerId = customer.Id }, ct);
+                        if (signedInBasket != null && pendingDiscountCodeService != null)
+                        {
+                            await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                                signedInBasket,
+                                signedInBasket.ShippingAddress?.CountryCode,
+                                ct);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -2551,6 +2639,14 @@ public class CheckoutApiController(
                 !string.Equals(previousCurrency, result.ResultObject.Currency, StringComparison.OrdinalIgnoreCase))
             {
                 storefrontContext.SetCurrency(result.ResultObject.Currency);
+            }
+
+            if (result.ResultObject != null && pendingDiscountCodeService != null)
+            {
+                await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                    result.ResultObject,
+                    result.ResultObject.ShippingAddress?.CountryCode,
+                    ct);
             }
 
             logger.LogDebug("Address captured for basket: {BasketId}", basket.Id);

@@ -198,6 +198,7 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
                   <uui-button
                     look=${this._dimension === dim ? "primary" : "secondary"}
                     compact
+                    aria-pressed=${this._dimension === dim ? "true" : "false"}
                     @click=${() => this._handleDimensionSelect(dim)}
                     label=${label}>
                     ${label}
@@ -233,7 +234,13 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
                     <div class="table-container">
                       <uui-table class="merchello-table">
                         <uui-table-head>
-                          ${this._renderSortHeader("label", localizeTerm(this, "merchelloAnalytics_colSegment", "Segment"))}
+                          ${(() => {
+                            const activeDimEntry = dimensions.find(([dim]) => dim === this._dimension);
+                            const activeDimLabel = activeDimEntry
+                              ? localizeTerm(this, activeDimEntry[1], activeDimEntry[2])
+                              : localizeTerm(this, "merchelloAnalytics_colSegment", "Segment");
+                            return this._renderSortHeader("label", activeDimLabel);
+                          })()}
                           ${this._renderSortHeader("orders", localizeTerm(this, "merchello_orders", "Orders"), true)}
                           <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAnalytics_colUnits", "Units")}</uui-table-head-cell>
                           ${this._renderSortHeader("grosssales", localizeTerm(this, "merchelloAnalytics_grossSales", "Gross sales"), true)}

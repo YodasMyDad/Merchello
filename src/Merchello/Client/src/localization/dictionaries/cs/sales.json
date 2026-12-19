@@ -944,7 +944,8 @@
     "attributionClickId": "ID kliknutí",
     "attributionCopyClickId": "Kopírovat ID kliknutí",
     "attributionReferringSite": "Odkazující web",
-    "attributionLandingPage": "Vstupní stránka"
+    "attributionLandingPage": "Vstupní stránka",
+    "deleteConfirmUnavailable": "Potvrzovací dialog není dostupný. Obnovte stránku a zkuste to znovu."
   },
   "merchelloDraftOrders": {
     "headline": "Koncepty objednávek a nabídky",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Nepodařilo se uložit prodejní plány.",
     "unableToSkip": "Nepodařilo se přeskočit další doručení.",
     "unableToUpdateAddress": "Nepodařilo se aktualizovat doručovací adresu.",
-    "zeroUpfrontTrialToggle": "Bezplatná zkušební doba za 0 $ předem (dnes uložit platební metodu, po skončení zkušební doby účtovat pravidelnou cenu)"
+    "zeroUpfrontTrialToggle": "Bezplatná zkušební doba za 0 $ předem (dnes uložit platební metodu, po skončení zkušební doby účtovat pravidelnou cenu)",
+    "defaultPlanName": "Doručení každý měsíc (Ušetřete 10 %)",
+    "fixedAmountOffSummary": "Sleva %0%",
+    "fixedPriceSummary": "Pevná cena %0%",
+    "groupDescPlaceholder": "Ušetřete na automatických dodávkách. Kdykoli přeskočte nebo zrušte.",
+    "groupDetailsHeading": "Podrobnosti skupiny",
+    "groupNamePlaceholder": "Předplatit a ušetřit",
+    "loadSellingPlansError": "Nepodařilo se načíst skupiny prodejních plánů.",
+    "manageSellingPlans": "Spravovat prodejní plány",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Správce oken není dostupný. Obnovte stránku a zkuste to znovu.",
+    "noSellingPlanGroupsHeadline": "Zatím žádné skupiny prodejních plánů",
+    "percentOffSummary": "Sleva %0%%",
+    "planDescPlaceholder": "Volitelná poznámka pro zákazníky",
+    "planIntervalCountRangeError": "Počet intervalů plánu #%0% musí být mezi 1 a 365.",
+    "planNameRequired": "Plán #%0% vyžaduje název.",
+    "planPercentageRangeError": "Procentuální sleva plánu #%0% musí být mezi 0 a 100.",
+    "planTrialDaysRangeError": "Počet dnů zkušební doby plánu #%0% musí být mezi 0 a 365.",
+    "sellingPlanGroupsDescFormatted": "Definujte opakovaně použitelné frekvence předplatného, pravidelné slevy a zkušební doby zdarma za %0%, a přiřaďte skupiny k libovolnému produktu.",
+    "trialDaysSummary": "%0%denní zkouška",
+    "zeroUpfrontTrialSummary": "%0% dnes (%1%denní zkouška)",
+    "zeroUpfrontTrialToggleFormatted": "Zkušební doba zdarma za %0% předem (uložit platební metodu dnes, účtovat pravidelnou cenu po skončení)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Označena %0% faktura jako zaplacená s upozorněními",

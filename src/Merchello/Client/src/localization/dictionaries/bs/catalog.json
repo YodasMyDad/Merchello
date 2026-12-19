@@ -718,7 +718,10 @@
     "saleEndUtc": "Datum i vrijeme završetka sniženja",
     "saleEndUtcDescription": "Opcionalni datum/vrijeme kada se cijena automatski vraća na prethodnu cijenu.",
     "saleEndAfterStart": "Datum završetka sniženja mora biti nakon datuma početka",
-    "scheduledSalePreviousPriceRequired": "Zakazana sniženja zahtijevaju prethodnu (redovnu) cijenu veću od snižene cijene"
+    "scheduledSalePreviousPriceRequired": "Zakazana sniženja zahtijevaju prethodnu (redovnu) cijenu veću od snižene cijene",
+    "localTimeHint": "Koristi lokalnu vremensku zonu preglednika; pohranjuje se u UTC.",
+    "saleStatusEndedSimple": "Završeno",
+    "saleStatusInvalidRange": "Neispravan raspored"
   },
   "merchelloCollections": {
     "addCollection": "Dodaj kolekciju",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Emituj fiksne troškove dostave za ciljnu državu (strukturirani XML ili CSV/TSV odvojen dvotačkom).",
     "descIncludeShippingLabelSocial": "Emituj shipping_label iz prihvatljive opcije dostave s najvišim prioritetom.",
     "socialCatalogNote": "%0% feedovi automatski emituju opise u čistom tekstu i vrijednosti dostupnosti odvojene razmakom (\"in stock\" / \"out of stock\") u skladu sa specifikacijom kataloga platforme.",
-    "tikTokSkuIdNote": "TikTok katalog feedovi emituju identifikatore artikala u obaveznom polju sku_id."
+    "tikTokSkuIdNote": "TikTok katalog feedovi emituju identifikatore artikala u obaveznom polju sku_id.",
+    "allChannels": "Svi kanali",
+    "filterByChannel": "Filtriraj po kanalu"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Automatsko prepoznavanje (Preporučeno)",

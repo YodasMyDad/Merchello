@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Kada kupci zatraže obavijesti o povratku na zalihu za rasprodane proizvode, njihovi zahtjevi pojavit će se ovdje.",
     "availableStock": "Dostupna zaliha",
     "waitlistRequestedAt": "Zatraženo",
-    "waitlistNotifiedAt": "Obaviješteno"
+    "waitlistNotifiedAt": "Obaviješteno",
+    "deleteConfirmUnavailable": "Potvrda brisanja trenutačno nije dostupna. Osvježite i pokušajte ponovno.",
+    "openStoreSettings": "Postavke trgovine",
+    "waitlistAttempts": "%0% pokušaj(a)",
+    "waitlistDisabledHeadline": "Lista čekanja za povratak na zalihu je onemogućena za ovu trgovinu",
+    "waitlistDisabledMessage": "Omogućite je u Postavkama trgovine kako bi se kupci mogli prijaviti za rasprodane proizvode i primati obavijesti.",
+    "waitlistFilteredEmptyHeadline": "Nema odgovarajućih prijava na listi čekanja",
+    "waitlistFilteredEmptyMessage": "Pokušajte očistiti ili prilagoditi filtre statusa, proizvoda ili pretraživanja.",
+    "waitlistNoEmailTemplateHeadline": "Predložak e-pošte za povratak na zalihu nije omogućen",
+    "waitlistNoEmailTemplateMessage": "Pretplatnici na čekanju ostat će aktivni dok ne bude omogućen predložak e-pošte za temu Povratak na zalihu (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Dobavljač",

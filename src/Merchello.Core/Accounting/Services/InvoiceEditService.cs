@@ -3000,6 +3000,12 @@ public class InvoiceEditService(
                                     }
                                 }
 
+                                var discountFirstOrderOnly = await db.Discounts
+                                    .AsNoTracking()
+                                    .Where(d => d.Id == usage.DiscountId)
+                                    .Select(d => d.FirstOrderOnly)
+                                    .FirstOrDefaultAsync(cancellationToken);
+
                                 var staged = await DiscountService.TryStageUsageInDbContextAsync(
                                     db,
                                     usage.DiscountId,
@@ -3012,7 +3018,10 @@ public class InvoiceEditService(
                                     excludedInvoiceIds: null,
                                     logger,
                                     cancellationToken,
-                                    discountCouponCodeId: redeemedCouponCodeId);
+                                    discountCouponCodeId: redeemedCouponCodeId,
+                                    firstOrderOnly: discountFirstOrderOnly,
+                                    storeId: invoice.StoreId,
+                                    basketId: invoice.BasketId);
 
                                 if (!staged)
                                 {
@@ -4137,10 +4146,18 @@ public class InvoiceEditService(
         {
             CustomerId = invoice.CustomerId,
             CustomerEmail = invoice.BillingAddress?.Email,
+            BasketId = invoice.BasketId,
+            ExcludeInvoiceId = invoice.Id,
             SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal, storeCurrency),
             ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal, storeCurrency),
             CurrencyCode = storeCurrency,
+            PresentmentCurrencyCode = invoice.CurrencyCode,
+            PresentmentToStoreRate = invoice.PricingExchangeRate ?? 1m,
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            IsTaxExempt = IsInvoiceTaxExempt(invoice),
             ShippingAddress = invoice.ShippingAddress,
+            BillingAddress = invoice.BillingAddress,
+            Channel = invoice.Source?.Type ?? Constants.InvoiceSources.Web,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
             SelectedShippingOptionIds = selectedShippingOptionIds,
             AppliedDiscountIds = appliedDiscountIds,
@@ -4259,10 +4276,18 @@ public class InvoiceEditService(
         {
             CustomerId = invoice.CustomerId,
             CustomerEmail = invoice.BillingAddress?.Email,
+            BasketId = invoice.BasketId,
+            ExcludeInvoiceId = invoice.Id,
             SubTotal = ConvertPresentmentToStoreCurrency(invoice, subTotal, storeCurrency),
             ShippingTotal = ConvertPresentmentToStoreCurrency(invoice, shippingTotal, storeCurrency),
             CurrencyCode = storeCurrency,
+            PresentmentCurrencyCode = invoice.CurrencyCode,
+            PresentmentToStoreRate = invoice.PricingExchangeRate ?? 1m,
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            IsTaxExempt = IsInvoiceTaxExempt(invoice),
             ShippingAddress = invoice.ShippingAddress,
+            BillingAddress = invoice.BillingAddress,
+            Channel = invoice.Source?.Type ?? Constants.InvoiceSources.Web,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
             SelectedShippingOptionIds = selectedShippingOptionIds,
             AppliedDiscountIds = appliedDiscountIds,
@@ -4423,10 +4448,20 @@ public class InvoiceEditService(
         {
             CustomerId = source.CustomerId,
             CustomerEmail = source.CustomerEmail,
+            BasketId = source.BasketId,
+            ExcludeInvoiceId = source.ExcludeInvoiceId,
             SubTotal = runningSubTotal,
             ShippingTotal = remainingShipping,
             CurrencyCode = source.CurrencyCode,
+            PresentmentCurrencyCode = source.PresentmentCurrencyCode,
+            PresentmentToStoreRate = source.PresentmentToStoreRate,
+            PricesIncludeTax = source.PricesIncludeTax,
+            IsTaxExempt = source.IsTaxExempt,
             ShippingAddress = source.ShippingAddress,
+            BillingAddress = source.BillingAddress,
+            Channel = source.Channel,
+            MarketId = source.MarketId,
+            SelectionMode = source.SelectionMode,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
             CustomerSegmentIds = source.CustomerSegmentIds,
@@ -5987,15 +6022,16 @@ public class InvoiceEditService(
                 continue;
             }
 
+            var effectiveProductPrice = product.GetEffectiveSalePricing().EffectivePrice;
             var virtualLineItemId = Guid.NewGuid();
             var virtualItem = LineItemFactory.CreateVirtualForPreview(
                 productId: productDto.ProductId,
                 name: product.Name ?? "Product",
                 sku: product.Sku ?? string.Empty,
                 quantity: productDto.Quantity,
-                unitPrice: product.Price);
+                unitPrice: effectiveProductPrice);
             virtualItem.Id = virtualLineItemId;
-            virtualItem.Amount = product.Price;
+            virtualItem.Amount = effectiveProductPrice;
             virtualLineItems.Add(virtualItem);
             lineItemMap[virtualLineItemId] = productDto;
 
@@ -6101,7 +6137,7 @@ public class InvoiceEditService(
         var unitPrice = precomputedAddedProductUnitPrices != null &&
             precomputedAddedProductUnitPrices.TryGetValue(product.Id, out var fixedUnitPrice)
             ? fixedUnitPrice
-            : ConvertStoreToPresentmentCurrency(invoice, product.Price, currencyCode, effectiveStoreCurrency);
+            : ConvertStoreToPresentmentCurrency(invoice, product.GetEffectiveSalePricing().EffectivePrice, currencyCode, effectiveStoreCurrency);
 
         var addProductRuntime = _storeSettingsService != null
             ? await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)

@@ -195,6 +195,42 @@ export function registerProductPage(Alpine) {
             return match.isZeroUpfrontTrial ? match.formattedUpfrontUnitPrice : match.formattedRecurringUnitPrice;
         },
 
+        get formattedSaveUpToBadge() {
+            const template = this.localizedStrings.saveUpToPercent || "Save up to {0}%";
+            return template.replace("{0}", String(this.maxSellingPlanSavingsPct));
+        },
+
+        get formattedDueTodayLabel() {
+            const amount = this.activeSellingPlanPrice?.formattedUpfrontUnitPrice || this.formatCurrencyAmount(0);
+            const template = this.localizedStrings.dueTodayFormat || "{0} due today";
+            return template.replace("{0}", amount);
+        },
+
+        get formattedTrialHeroSummary() {
+            if (!this.activeSellingPlan || !this.activeSellingPlanPrice) return "";
+            const template = this.localizedStrings.trialHeroSummary || "{0}-day free trial, then {1}";
+            return template
+                .replace("{0}", String(this.activeSellingPlan.trialDays || 0))
+                .replace("{1}", this.activeSellingPlanPrice.formattedRecurringUnitPrice || "");
+        },
+
+        get activeSellingPlanCadenceLabel() {
+            const plan = this.activeSellingPlan;
+            if (!plan) return "";
+            const interval = String(plan.billingInterval || "Monthly").toLowerCase();
+            const count = Math.max(1, Number(plan.billingIntervalCount) || 1);
+            if (interval === "daily" || interval === "1") return count === 1 ? "/ day" : `/ ${count} days`;
+            if (interval === "weekly" || interval === "7") return count === 1 ? "/ week" : `/ ${count} weeks`;
+            if (interval === "yearly" || interval === "365") return count === 1 ? "/ year" : `/ ${count} years`;
+            return count === 1 ? "/ month" : `/ ${count} months`;
+        },
+
+        get activeSellingPlanTrialBadgeLabel() {
+            const plan = this.activeSellingPlan;
+            if (!plan || !plan.trialDays) return "";
+            return `${plan.trialDays}-day free trial`;
+        },
+
         formatSellingPlanOptionLabel(plan) {
             if (!plan) return "";
             const prices = this.currentVariant?.sellingPlanPrices || [];
@@ -202,9 +238,17 @@ export function registerProductPage(Alpine) {
             const parts = [plan.name];
             if (priceInfo) {
                 if (priceInfo.isZeroUpfrontTrial && plan.trialDays > 0) {
-                    parts.push(`$0 today (${plan.trialDays}-day trial, then ${priceInfo.formattedRecurringUnitPrice})`);
-                } else if (priceInfo.savingsPercentage > 0) {
-                    parts.push(`${priceInfo.formattedRecurringUnitPrice} (Save ${priceInfo.savingsPercentage}%)`);
+                    const upfront = priceInfo.formattedUpfrontUnitPrice || this.formatCurrencyAmount(0);
+                    const template = this.localizedStrings.trialOptionSummary || "{0} today ({1}-day trial, then {2})";
+                    parts.push(
+                        template
+                            .replace("{0}", upfront)
+                            .replace("{1}", String(plan.trialDays))
+                            .replace("{2}", priceInfo.formattedRecurringUnitPrice || "")
+                    );
+                } else if (priceInfo.savingsPercentage > 0 && !String(plan.name || "").includes("%")) {
+                    const saveTpl = this.localizedStrings.savePercent || "Save {0}%";
+                    parts.push(`${priceInfo.formattedRecurringUnitPrice} (${saveTpl.replace("{0}", String(priceInfo.savingsPercentage))})`);
                 } else {
                     parts.push(priceInfo.formattedRecurringUnitPrice);
                 }
@@ -364,9 +408,9 @@ export function registerProductPage(Alpine) {
         get addToCartCtaLabel() {
             if (this.purchaseMode === "subscribe" && this.activeSellingPlanPrice) {
                 if (this.activeSellingPlanPrice.isZeroUpfrontTrial) {
-                    return "Start Free Trial";
+                    return this.localizedStrings.startFreeTrial || "Start Free Trial";
                 }
-                return "Subscribe & Save";
+                return this.localizedStrings.subscribeAndSave || "Subscribe & Save";
             }
             if (this.isPreOrder) return this.localizedStrings.preOrderCta;
             if (this.isEffectiveBackorder) return this.localizedStrings.backorderCta;

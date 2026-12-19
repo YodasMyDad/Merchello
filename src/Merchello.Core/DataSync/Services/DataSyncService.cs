@@ -1756,17 +1756,31 @@ public class DataSyncService(
                             .SelectMany(pl => pl.Entries.Select(e => e.ProductId))
                             .Distinct()
                             .ToList();
-                        var existingProductIds = allProductIds.Count > 0
-                            ? (await db.Products.AsNoTracking()
-                                .Where(p => allProductIds.Contains(p.Id))
+                        var existingProductIds = new HashSet<Guid>();
+                        foreach (var chunk in allProductIds.Chunk(500))
+                        {
+                            var chunkIds = chunk.ToList();
+                            var foundIds = await db.Products.AsNoTracking()
+                                .Where(p => chunkIds.Contains(p.Id))
                                 .Select(p => p.Id)
-                                .ToListAsync(cancellationToken)).ToHashSet()
-                            : [];
+                                .ToListAsync(cancellationToken);
+                            foreach (var id in foundIds)
+                            {
+                                existingProductIds.Add(id);
+                            }
+                        }
 
                         foreach (var pl in priceLists)
                         {
                             if (pl.Entries.Any(e => existingProductIds.Contains(e.ProductId)))
                             {
+                                // Clean up orphaned PriceListEntries belonging to products deleted during this revert
+                                var orphanedEntries = pl.Entries.Where(e => !existingProductIds.Contains(e.ProductId)).ToList();
+                                if (orphanedEntries.Count > 0)
+                                {
+                                    db.PriceListEntries.RemoveRange(orphanedEntries);
+                                }
+
                                 kept++;
                                 continue;
                             }

@@ -121,13 +121,15 @@ public class ProductPublishingScheduleJob(
 
         var nowUtc = DateTime.UtcNow;
 
-        var (publishedRoots, archivedRoots, newlyDueActiveRoots, saleTransitionedRootIds, activeStores, assignmentsByProduct) =
+        var (publishedRoots, archivedRoots, newlyDueActiveRoots, saleTransitionedRootIds, pendingObservedSaleStatuses, activeScheduledVariantIds, activeStores, assignmentsByProduct) =
             await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 List<ProductRoot> published = [];
                 List<ProductRoot> archived = [];
                 List<(Guid Id, DateTime PublishAtUtc)> dueActive = [];
                 HashSet<Guid> saleTransitionedRoots = [];
+                Dictionary<Guid, ProductSaleScheduleStatus> observedSaleSnapshots = [];
+                HashSet<Guid> scheduledVariantIdSet = [];
                 List<MerchelloStore> stores = [];
                 Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
 
@@ -207,11 +209,10 @@ public class ProductPublishingScheduleJob(
                             })
                             .ToListAsync(ct);
 
-                        var activeScheduledVariantIds = new HashSet<Guid>(scheduledSaleVariants.Count);
-                        var recentBoundaryCutoff = nowUtc.AddMinutes(-5);
+                        var recentBoundaryCutoff = nowUtc.AddMinutes(-60);
                         foreach (var sv in scheduledSaleVariants)
                         {
-                            activeScheduledVariantIds.Add(sv.Id);
+                            scheduledVariantIdSet.Add(sv.Id);
                             var currentStatus = ProductSalePricingExtensions.GetEffectiveSalePricing(
                                 sv.Price, sv.OnSale, sv.PreviousPrice, sv.SaleStartUtc, sv.SaleEndUtc, nowUtc).Status;
 
@@ -233,16 +234,7 @@ public class ProductPublishingScheduleJob(
                                 }
                             }
 
-                            _observedSaleStatuses[sv.Id] = currentStatus;
-                        }
-
-                        // Prune removed/unscheduled variants from observation dictionary
-                        foreach (var trackedId in _observedSaleStatuses.Keys)
-                        {
-                            if (!activeScheduledVariantIds.Contains(trackedId))
-                            {
-                                _observedSaleStatuses.TryRemove(trackedId, out _);
-                            }
+                            observedSaleSnapshots[sv.Id] = currentStatus;
                         }
 
                         var transitionedIds = published.Concat(archived).Select(p => p.Id).Distinct().ToList();
@@ -281,7 +273,7 @@ public class ProductPublishingScheduleJob(
                     efScope.Complete();
                 }
 
-                return (published, archived, dueActive, saleTransitionedRoots.ToList(), stores, storeIdsByProduct);
+                return (published, archived, dueActive, saleTransitionedRoots.ToList(), observedSaleSnapshots, scheduledVariantIdSet, stores, storeIdsByProduct);
             }, logger, "product publishing schedule check", ct);
 
         var changedCount = publishedRoots.Count + archivedRoots.Count;
@@ -408,6 +400,7 @@ public class ProductPublishingScheduleJob(
         }
 
         // Reindex & sync smart collections for products whose scheduled sale window just started or ended
+        var saleRefreshSucceeded = true;
         if (saleTransitionedRootIds.Count > 0)
         {
             if (searchService != null)
@@ -420,6 +413,7 @@ public class ProductPublishingScheduleJob(
                     }
                     catch (Exception ex)
                     {
+                        saleRefreshSucceeded = false;
                         logger.LogWarning(ex, "Failed to reindex product {ProductRootId} after scheduled sale transition", productRootId);
                     }
                 }
@@ -434,7 +428,25 @@ public class ProductPublishingScheduleJob(
                 }
                 catch (Exception ex)
                 {
+                    saleRefreshSucceeded = false;
                     logger.LogWarning(ex, "Failed to sync smart collections after scheduled sale transitions");
+                }
+            }
+        }
+
+        // Commit observed sale statuses ONLY after search & smart collection refresh succeed so transient errors retry next tick
+        if (saleRefreshSucceeded)
+        {
+            foreach (var (variantId, status) in pendingObservedSaleStatuses)
+            {
+                _observedSaleStatuses[variantId] = status;
+            }
+
+            foreach (var trackedId in _observedSaleStatuses.Keys)
+            {
+                if (!activeScheduledVariantIds.Contains(trackedId))
+                {
+                    _observedSaleStatuses.TryRemove(trackedId, out _);
                 }
             }
         }

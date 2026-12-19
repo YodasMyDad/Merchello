@@ -181,8 +181,11 @@ else
                             @if (!string.IsNullOrWhiteSpace(confirmation.OrderStatusUrl))
                             {
                                 <p class="text-sm text-gray-600 mt-1">
-                                    <a href="@confirmation.OrderStatusUrl" class="text-accent font-medium hover:underline">
-                                        @T("checkout.bookmarkOrderStatusLink", "View or bookmark your live order status page") &rarr;
+                                    <a href="@confirmation.OrderStatusUrl" class="inline-flex items-center gap-1 text-accent font-medium hover:underline">
+                                        @T("checkout.bookmarkOrderStatusLink", "View or bookmark your live order status page")
+                                        <svg class="w-4 h-4 rtl:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+                                        </svg>
                                     </a>
                                 </p>
                             }

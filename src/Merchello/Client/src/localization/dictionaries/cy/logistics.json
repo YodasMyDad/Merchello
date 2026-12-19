@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Pan fydd siopwyr yn gofyn am rybuddion ailstocio ar gynhyrchion allan o stoc, bydd eu ceisiadau'n ymddangos yma.",
     "availableStock": "Stoc ar Gael",
     "waitlistRequestedAt": "Gofynnwyd",
-    "waitlistNotifiedAt": "Hysbyswyd"
+    "waitlistNotifiedAt": "Hysbyswyd",
+    "deleteConfirmUnavailable": "Nid yw cadarnhad dileu ar gael ar hyn o bryd. Adnewyddwch a rhowch gynnig arall arni.",
+    "openStoreSettings": "Gosodiadau'r Siop",
+    "waitlistAttempts": "%0% cynnig",
+    "waitlistDisabledHeadline": "Mae'r rhestr aros yn ôl mewn stoc wedi'i hanalluogi ar gyfer y siop hon",
+    "waitlistDisabledMessage": "Galluogwch hi yng Ngosodiadau'r Siop fel y gall siopwyr danysgrifio ar gynhyrchion allan o stoc a derbyn rhybuddion.",
+    "waitlistFilteredEmptyHeadline": "Dim tanysgrifiadau rhestr aros sy'n cyfateb",
+    "waitlistFilteredEmptyMessage": "Rhowch gynnig ar glirio neu addasu eich hidlyddion statws, cynnyrch, neu chwilio.",
+    "waitlistNoEmailTemplateHeadline": "Nid yw'r templed e-bost yn ôl mewn stoc wedi'i alluogi",
+    "waitlistNoEmailTemplateMessage": "Bydd tanysgrifwyr sy'n aros yn aros yn weithredol nes bod templed e-bost wedi'i alluogi ar gyfer pwnc Yn ôl mewn Stoc (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Cyflenwr",

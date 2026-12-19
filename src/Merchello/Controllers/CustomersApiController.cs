@@ -552,6 +552,10 @@ public class CustomersApiController(
         }, ct);
 
         if (CrudError(result) is { } error) return error;
+        if (result.ResultObject is { SentCount: 0, SkippedOutOfScopeCount: > 0 })
+        {
+            return NotFound("Customer not found");
+        }
         return Ok(result.ResultObject);
     }
 

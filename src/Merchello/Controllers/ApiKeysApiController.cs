@@ -117,7 +117,7 @@ public class ApiKeysApiController(
             AuthorizingUser = user
         }, ct);
 
-        if (CrudError(result) is { } error)
+        if (ApiKeyCrudError(result) is { } error)
         {
             return error;
         }
@@ -163,7 +163,7 @@ public class ApiKeysApiController(
             AuthorizingUser = user
         }, ct);
 
-        if (CrudError(result) is { } error)
+        if (ApiKeyCrudError(result) is { } error)
         {
             return error;
         }
@@ -199,7 +199,7 @@ public class ApiKeysApiController(
             AuthorizingUser = user
         }, ct);
 
-        if (CrudError(result) is { } error)
+        if (ApiKeyCrudError(result) is { } error)
         {
             return error;
         }
@@ -234,7 +234,7 @@ public class ApiKeysApiController(
             AuthorizingUser = user
         }, ct);
 
-        if (CrudError(result) is { } error)
+        if (ApiKeyCrudError(result) is { } error)
         {
             return error;
         }
@@ -269,12 +269,34 @@ public class ApiKeysApiController(
             AuthorizingUser = user
         }, ct);
 
-        if (CrudError(result) is { } error)
+        if (ApiKeyCrudError(result) is { } error)
         {
             return error;
         }
 
         return NoContent();
+    }
+
+    private IActionResult? ApiKeyCrudError<T>(Merchello.Core.Shared.Models.CrudResult<T> result)
+    {
+        if (result.Success)
+        {
+            return null;
+        }
+
+        var firstError = result.Messages
+            .FirstOrDefault(m => m.ResultMessageType == Merchello.Core.Shared.Models.Enums.ResultMessageType.Error)
+            ?.Message;
+        if (!string.IsNullOrWhiteSpace(firstError) &&
+            (firstError.Contains("Cannot grant permission", StringComparison.OrdinalIgnoreCase) ||
+             firstError.Contains("You do not have permission", StringComparison.OrdinalIgnoreCase) ||
+             firstError.Contains("You do not have access", StringComparison.OrdinalIgnoreCase) ||
+             firstError.Contains("requires Administrator access", StringComparison.OrdinalIgnoreCase)))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = firstError });
+        }
+
+        return CrudError(result);
     }
 
     private IUser? ResolveBackOfficeUser() =>

@@ -636,6 +636,14 @@
     "sendActivationInvite": "Enviar convite de ativação",
     "sendActivationInvites": "Enviar convites de ativação",
     "sendingActivationInvites": "A enviar convites...",
-    "sendNextWave": "Enviar próxima vaga"
+    "sendNextWave": "Enviar próxima vaga",
+    "activationConfirmAllWave": "Enviar e-mails de ativação de conta até 500 clientes elegíveis não associados nesta loja?",
+    "activationConfirmBulkHeadline": "Confirmar vaga de ativação em massa",
+    "activationConfirmSegmentWave": "Enviar e-mails de ativação de conta até 500 clientes elegíveis em \"%0%\"?",
+    "confirmModalUnavailable": "A caixa de confirmação não está disponível neste momento. Atualize e tente novamente.",
+    "invitePendingBadge": "Convite pendente",
+    "memberLinkedBadge": "Conta",
+    "openStoreSettingsGeneral": "Abrir definições da loja",
+    "sendingActivationInvite": "A enviar convite..."
   }
 }

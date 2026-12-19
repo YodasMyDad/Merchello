@@ -9,6 +9,7 @@ interface CompleteAccountActivationResponse {
   status?: string;
   maskedEmail?: string | null;
   errorMessage?: string | null;
+  errorMessageKey?: string | null;
   validationErrors?: string[] | null;
   accountUrl?: string | null;
 }
@@ -77,6 +78,17 @@ export class MerchelloAccountActivationElement extends LightDomElement {
 
   public override connectedCallback(): void {
     super.connectedCallback();
+    // Strip the single-use activation token from the address bar so it isn't leaked via Referer or browser history.
+    if (typeof window !== "undefined" && window.location.search.includes("token=")) {
+      try {
+        const cleaned = new URL(window.location.href);
+        cleaned.searchParams.delete("token");
+        const nextUrl = `${cleaned.pathname}${cleaned.search}${cleaned.hash}`;
+        window.history.replaceState(window.history.state, document.title, nextUrl);
+      } catch {
+        // Ignore history restrictions
+      }
+    }
     if (Object.keys(this.strings).length === 0 && this.dataScriptId) {
       const scriptEl = document.getElementById(this.dataScriptId);
       if (scriptEl?.textContent) {
@@ -115,9 +127,10 @@ export class MerchelloAccountActivationElement extends LightDomElement {
   }
 
   private get _canSubmit(): boolean {
+    const validationPending = this._debounceTimer !== null || this._isValidating;
     return (
       Boolean(this.token) &&
-      this._isPasswordValid &&
+      (this._isPasswordValid || validationPending) &&
       this._newPassword.length > 0 &&
       this._confirmPassword === this._newPassword &&
       !this._isSubmitting
@@ -203,7 +216,19 @@ export class MerchelloAccountActivationElement extends LightDomElement {
 
   private async _onSubmit(event: Event): Promise<void> {
     event.preventDefault();
-    if (!this._canSubmit) return;
+    if (this._isSubmitting || !this.token) return;
+    if (!this._newPassword || this._confirmPassword !== this._newPassword) return;
+
+    // If user pasted a valid password and submitted before the 350ms debounce elapsed, flush validation now.
+    if (this._debounceTimer !== null) {
+      window.clearTimeout(this._debounceTimer);
+      this._debounceTimer = null;
+      await this._validatePassword(this._newPassword);
+    } else if (!this._isPasswordValid && !this._isValidating && this._passwordErrors.length === 0) {
+      await this._validatePassword(this._newPassword);
+    }
+
+    if (!this._isPasswordValid) return;
 
     this._isSubmitting = true;
     this._error = "";
@@ -244,9 +269,12 @@ export class MerchelloAccountActivationElement extends LightDomElement {
         this._isPasswordValid = false;
       }
 
-      this._error =
+      const fallbackErr =
         result?.errorMessage ||
         this._t("checkout.accountActivationError", "Unable to activate your account. Please try again.");
+      this._error = result?.errorMessageKey
+        ? this._t(result.errorMessageKey, fallbackErr)
+        : fallbackErr;
     } catch {
       this._error = this._t("checkout.genericTryAgainError", "An error occurred. Please try again.");
     } finally {

@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "خصم %0% على الشحن",
     "summaryValueWithCap": "%0% (بحد أقصى %1%)",
     "firstOrderOnlySummaryLabel": "الأهلية",
-    "marketsCountSummary": "%0% سوق/أسواق"
+    "marketsCountSummary": "%0% سوق/أسواق",
+    "bulkCodeExpired": "منتهي الصلاحية",
+    "bulkExpiresColumn": "تنتهي الصلاحية",
+    "expiresAtLocalLabel": "تاريخ الانتهاء (اختياري، بالتوقيت المحلي)",
+    "maxDiscountCapSummaryLabel": "الحد الأقصى للخصم",
+    "modalUnavailable": "نافذة التأكيد غير متوفرة حاليًا. يرجى التحديث والمحاولة مجددًا.",
+    "noMatchingBulkCodes": "لا توجد أكواد قسائم جماعية تطابق الفلاتر النشطة.",
+    "ruleProviderLabel": "شرط القاعدة",
+    "tierValueTypeLabel": "نوع خصم المستوى"
   },
   "merchelloGiftCards": {
     "searchLabel": "البحث في بطاقات الهدايا",

@@ -121,7 +121,7 @@
         @if (Model.ShowAddToCart)
         {
             <div class="merchello-product-card__actions">
-                @if (!Model.HasMultipleVariants && Model.CanPurchase)
+                @if (!Model.HasMultipleVariants && !Model.RequiresSellingPlan && Model.CanPurchase)
                 {
                     <merchello-add-to-cart product-id="@Model.ProductId"
                                            open-cart="@(Model.OpenCartOnAdd ? "true" : "false")"
@@ -130,7 +130,7 @@
                 else
                 {
                     <a href="@Model.ProductUrl" class="merchello-product-card__link">
-                        @(Model.HasMultipleVariants ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
+                        @((Model.HasMultipleVariants || Model.RequiresSellingPlan) ? T("widget.selectOptions", "Select Options") : T("widget.viewProduct", "View Product"))
                     </a>
                 }
             </div>

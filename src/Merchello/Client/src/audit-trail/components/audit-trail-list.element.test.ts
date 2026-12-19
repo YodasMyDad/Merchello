@@ -104,8 +104,8 @@ describe("audit trail list element", () => {
       entityType: "Order",
       action: AuditAction.StatusChanged,
       source: "ApiKey",
-      fromDate: "2026-12-01T00:00:00Z",
-      toDate: "2026-12-19T23:59:59Z",
+      fromDate: new Date(2026, 11, 1, 0, 0, 0, 0).toISOString(),
+      toDate: new Date(2026, 11, 19, 23, 59, 59, 999).toISOString(),
       correlationId: "11111111-1111-1111-1111-111111111111",
     });
   });
@@ -114,6 +114,7 @@ describe("audit trail list element", () => {
     expect(getAuditEntityHref("Invoice", "inv-1")).toContain("edit/orders/inv-1");
     expect(getAuditEntityHref("Order", "ord-1", "Invoice", "inv-1")).toContain("edit/orders/inv-1");
     expect(getAuditEntityHref("Product", "prod-1", "ProductRoot", "root-1")).toContain("edit/products/root-1");
+    expect(getAuditEntityHref("Product", "prod-1")).toBeNull();
     expect(getAuditEntityHref("Customer", "cust-1")).toContain("edit/customers/customer/cust-1");
     expect(getAuditEntityHref("CommerceApiKey", "key-1")).toContain("edit/api-keys");
     expect(getAuditEntityHref("UnknownEntity", "abc")).toBeNull();

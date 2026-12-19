@@ -364,7 +364,9 @@
     "other": "Ostatní",
     "unsavedChangesHeadline": "Neuložené změny",
     "clearFilter": "Vymazat filtr",
-    "product": "Produkt"
+    "product": "Produkt",
+    "copyFailed": "Nepodařilo se zkopírovat do schránky.",
+    "error": "Chyba"
   },
   "merchelloStatus": {
     "paid": "Zaplaceno",

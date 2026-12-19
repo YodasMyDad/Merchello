@@ -31,12 +31,17 @@ public sealed class MerchelloCurrentUserPermissionService(
 {
     public IUser? GetCurrentUser()
     {
+        var principal = httpContextAccessor?.HttpContext?.User;
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(principal))
+        {
+            return null;
+        }
+
         if (backOfficeSecurityAccessor.BackOfficeSecurity?.CurrentUser is { } currentUser)
         {
             return currentUser;
         }
 
-        var principal = httpContextAccessor?.HttpContext?.User;
         if (authorizationHelper != null &&
             principal?.Identity?.IsAuthenticated == true &&
             authorizationHelper.TryGetUmbracoUser(principal, out var authUser))

@@ -2090,12 +2090,18 @@ public class InvoiceService(
                     discount.PerCustomerUsageLimit,
                     supersededIds,
                     logger,
-                    cancellationToken);
+                    cancellationToken,
+                    firstOrderOnly: discount.FirstOrderOnly,
+                    storeId: newInvoice.StoreId,
+                    basketId: newInvoice.BasketId);
 
                 if (!staged)
                 {
                     var label = !string.IsNullOrWhiteSpace(discount.Code) ? discount.Code : discount.Name;
-                    result.AddErrorMessage($"Discount '{label}' has reached its usage limit.");
+                    var reason = discount.FirstOrderOnly
+                        ? $"Discount '{label}' is valid for first-time orders only or has reached its usage limit."
+                        : $"Discount '{label}' has reached its usage limit.";
+                    result.AddErrorMessage(reason);
                     return (null, [], []);
                 }
 
@@ -7288,7 +7294,10 @@ public class InvoiceService(
                     discount.PerCustomerUsageLimit,
                     excludedInvoiceIds: null,
                     logger,
-                    cancellationToken);
+                    cancellationToken,
+                    firstOrderOnly: discount.FirstOrderOnly,
+                    storeId: invoice.StoreId,
+                    basketId: invoice.BasketId);
 
                 if (!usageRecorded)
                 {
@@ -7540,10 +7549,18 @@ public class InvoiceService(
         {
             CustomerId = invoice.CustomerId,
             CustomerEmail = invoice.BillingAddress?.Email,
+            BasketId = invoice.BasketId,
+            ExcludeInvoiceId = invoice.Id,
             SubTotal = storeSubTotal,
             ShippingTotal = storeShippingTotal,
             CurrencyCode = storeCurrency,
+            PresentmentCurrencyCode = invoice.CurrencyCode,
+            PresentmentToStoreRate = invoice.PricingExchangeRate ?? 1m,
+            PricesIncludeTax = invoice.PricesIncludeTax,
+            IsTaxExempt = IsInvoiceTaxExempt(invoice),
             ShippingAddress = invoice.ShippingAddress,
+            BillingAddress = invoice.BillingAddress,
+            Channel = invoice.Source?.Type ?? Constants.InvoiceSources.Web,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
             SelectedShippingOptionIds = selectedShippingOptionIds,
             AppliedDiscountIds = appliedDiscountIds,
@@ -7647,10 +7664,19 @@ public class InvoiceService(
             CustomerId = source.CustomerId,
             CustomerEmail = source.CustomerEmail,
             BasketId = source.BasketId,
+            ExcludeInvoiceId = source.ExcludeInvoiceId,
             SubTotal = remainingSubTotal,
             ShippingTotal = remainingShipping,
             CurrencyCode = source.CurrencyCode,
+            PresentmentCurrencyCode = source.PresentmentCurrencyCode,
+            PresentmentToStoreRate = source.PresentmentToStoreRate,
+            PricesIncludeTax = source.PricesIncludeTax,
+            IsTaxExempt = source.IsTaxExempt,
             ShippingAddress = source.ShippingAddress,
+            BillingAddress = source.BillingAddress,
+            Channel = source.Channel,
+            MarketId = source.MarketId,
+            SelectionMode = source.SelectionMode,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
             CustomerSegmentIds = source.CustomerSegmentIds,
@@ -8107,7 +8133,7 @@ public class InvoiceService(
     {
         var cancelledShipmentIds = new List<Guid>();
         var preparingShipments = (order.Shipments ?? [])
-            .Where(s => s.Status == ShipmentStatus.Preparing)
+            .Where(s => s.Status is ShipmentStatus.Preparing or ShipmentStatus.ReadyForPickup)
             .ToList();
         if (preparingShipments.Count == 0)
         {
@@ -8117,11 +8143,12 @@ public class InvoiceService(
         var orderLineItemsById = (order.LineItems ?? []).ToDictionary(li => li.Id);
         foreach (var shipment in preparingShipments)
         {
-            // Atomically claim the Preparing -> Cancelled shipment transition in SQL so concurrent cross-node
-            // cancellations or shipping transitions cannot double-reverse allocated stock.
+            // Atomically claim the Preparing/ReadyForPickup -> Cancelled shipment transition in SQL so concurrent cross-node
+            // cancellations or shipping/pickup transitions cannot double-reverse allocated stock.
             var newRowVersion = Guid.NewGuid().ToByteArray();
             var claimedShipment = await db.Shipments
-                .Where(s => s.Id == shipment.Id && s.Status == ShipmentStatus.Preparing)
+                .Where(s => s.Id == shipment.Id &&
+                            (s.Status == ShipmentStatus.Preparing || s.Status == ShipmentStatus.ReadyForPickup))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(s => s.Status, ShipmentStatus.Cancelled)
                     .SetProperty(s => s.RowVersion, newRowVersion),

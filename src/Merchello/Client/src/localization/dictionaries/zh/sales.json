@@ -944,7 +944,8 @@
     "attributionClickId": "点击 ID",
     "attributionCopyClickId": "复制点击 ID",
     "attributionReferringSite": "引荐网站",
-    "attributionLandingPage": "着陆页"
+    "attributionLandingPage": "着陆页",
+    "deleteConfirmUnavailable": "确认弹窗不可用。请刷新后重试。"
   },
   "merchelloDraftOrders": {
     "headline": "草稿订单与报价单",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "无法保存销售方案。",
     "unableToSkip": "无法跳过下次配送。",
     "unableToUpdateAddress": "无法更新收货地址。",
-    "zeroUpfrontTrialToggle": "$0 预付免费试用（今日保存支付方式，试用结束后按续订价扣款）"
+    "zeroUpfrontTrialToggle": "$0 预付免费试用（今日保存支付方式，试用结束后按续订价扣款）",
+    "defaultPlanName": "每月配送（省 10%）",
+    "fixedAmountOffSummary": "立减 %0%",
+    "fixedPriceSummary": "固定价 %0%",
+    "groupDescPlaceholder": "自动配送立享优惠。随时可跳过或取消。",
+    "groupDetailsHeading": "分组详情",
+    "groupNamePlaceholder": "定期购享优惠",
+    "loadSellingPlansError": "加载销售计划组失败。",
+    "manageSellingPlans": "管理销售计划",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "弹窗管理器不可用。请刷新后重试。",
+    "noSellingPlanGroupsHeadline": "尚无销售计划组",
+    "percentOffSummary": "优惠 %0%%",
+    "planDescPlaceholder": "面向消费者的可选说明",
+    "planIntervalCountRangeError": "计划 #%0% 的间隔数量必须介于 1 到 365 之间。",
+    "planNameRequired": "计划 #%0% 需要填写名称。",
+    "planPercentageRangeError": "计划 #%0% 的百分比折扣必须介于 0 到 100 之间。",
+    "planTrialDaysRangeError": "计划 #%0% 的试用天数必须介于 0 到 365 之间。",
+    "sellingPlanGroupsDescFormatted": "定义可复用的定期购频率、周期折扣和 %0% 免费试用，然后将分组关联到任意商品。",
+    "trialDaysSummary": "%0% 天试用",
+    "zeroUpfrontTrialSummary": "今日 %0%（%1% 天试用）",
+    "zeroUpfrontTrialToggleFormatted": "%0% 预付免费试用（今日保存支付方式，试用结束后按周期价扣款）"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已将 %0% 张账单标记为已付款（含警告）",

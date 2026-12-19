@@ -497,9 +497,10 @@ public class ProductDataSyncProcessor(
                 row["Variant Weight Unit"] = "g";
                 row["Variant Inventory Tracker"] = tracked ? "merchello" : string.Empty;
                 row["Variant Inventory Qty"] = totalStock.ToString(CultureInfo.InvariantCulture);
-                row["Variant Price"] = v.Price.ToString("0.00", CultureInfo.InvariantCulture);
-                row["Variant Compare At Price"] = v.OnSale && v.PreviousPrice.HasValue
-                    ? v.PreviousPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
+                var exportSale = v.GetEffectiveSalePricing();
+                row["Variant Price"] = exportSale.EffectivePrice.ToString("0.00", CultureInfo.InvariantCulture);
+                row["Variant Compare At Price"] = exportSale.IsOnSale && exportSale.CompareAtPrice.HasValue
+                    ? exportSale.CompareAtPrice.Value.ToString("0.00", CultureInfo.InvariantCulture)
                     : null;
                 row["Variant Requires Shipping"] = root.IsDigitalProduct ? "false" : "true";
                 row["Variant Taxable"] = (root.TaxGroup?.TaxPercentage ?? 0m) > 0m ? "true" : "false";
@@ -687,7 +688,8 @@ public class ProductDataSyncProcessor(
         // Build default package from first variant's weight/dimensions
         var firstVariantRow = variantRows[0];
         var defaultPackage = BuildPackageDto(firstVariantRow);
-        var allNoShipping = variantRows.All(r => r.GetBool("VariantRequiresShipping") == false);
+        var hasExplicitShippingFlag = variantRows.Any(r => r.GetBool("VariantRequiresShipping").HasValue);
+        var allNoShipping = hasExplicitShippingFlag && variantRows.All(r => r.GetBool("VariantRequiresShipping") == false);
         var hasVariantOptions = HasIncomingVariantOptions(rows) ||
                                 (existingRoot != null &&
                                  (existingRoot.ProductOptions.Any(o => o.IsVariant) || existingRoot.Products.Count > 1));
@@ -799,7 +801,8 @@ public class ProductDataSyncProcessor(
             Tags = updateParsedTags,
             ShoppingFeedBrand = vendor,
             ShoppingFeedCondition = googleCondition,
-            IsDigitalProduct = isDigitalProduct,
+            // Preserve existing IsDigitalProduct on updates when CSV omits VariantRequiresShipping (never wipe digital files!)
+            IsDigitalProduct = isNew ? isDigitalProduct : (hasExplicitShippingFlag ? isDigitalProduct : null),
             Status = explicitStatus ?? (isNew ? effectiveStatus : null)
         };
 
@@ -1010,6 +1013,8 @@ public class ProductDataSyncProcessor(
                 OnSale = isOnSale,
                 PreviousPrice = isOnSale ? netCompareAt : null,
                 ClearPreviousPrice = !isOnSale,
+                ClearSaleStartUtc = true,
+                ClearSaleEndUtc = true,
                 AvailableForPurchase = available,
                 CanPurchase = available,
                 Images = variantImages,
@@ -1234,7 +1239,7 @@ public class ProductDataSyncProcessor(
                 }).ToList()
             }).ToList();
 
-    private static bool IsVariantRow(DataSyncMappedRow row) =>
+    internal static bool IsVariantRow(DataSyncMappedRow row) =>
         !string.IsNullOrWhiteSpace(row.Get("VariantSku")) ||
         row.GetDecimal("VariantPrice").HasValue ||
         !string.IsNullOrWhiteSpace(row.Get("Option1Value"));
@@ -1644,7 +1649,7 @@ public class ProductDataSyncProcessor(
             return [];
         }
 
-        var priceLists = await priceListService.GetPriceListsAsync(includeInactive: true, ct);
+        var priceLists = (await priceListService.GetPriceListsAsync(includeInactive: true, ct)).ToList();
         var markets = marketService != null
             ? await marketService.GetMarketsAsync(includeInactive: true, ct)
             : [];
@@ -1653,7 +1658,7 @@ public class ProductDataSyncProcessor(
 
         foreach (var (marketName, priceHeader, compareAtHeader) in populatedColumns)
         {
-            var normalizedName = StripTrailingCurrencySuffix(marketName);
+            var (normalizedName, explicitCurrencyCode) = ExtractTrailingCurrencySuffix(marketName);
             var slugName = ProductInputValidation.SlugifyOptionAlias(normalizedName);
 
             // 1. Direct match against existing PriceList by Name or Alias
@@ -1750,6 +1755,19 @@ public class ProductDataSyncProcessor(
                 continue;
             }
 
+            if (!string.IsNullOrWhiteSpace(explicitCurrencyCode) &&
+                !string.Equals(explicitCurrencyCode, matchedPriceList.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Issues.Add(issueFactory.Create(
+                    context.Run.Id,
+                    DataSyncIssueSeverity.Warning,
+                    DataSyncStage.Import,
+                    "market_price_list_currency_mismatch",
+                    $"Market pricing column '{priceHeader}' specifies currency '{explicitCurrencyCode}', which does not match price list '{matchedPriceList.Name}' currency '{matchedPriceList.CurrencyCode}'. Column skipped to prevent wrong-currency prices.",
+                    field: priceHeader));
+                continue;
+            }
+
             resolved.Add(new ResolvedMarketPriceColumn(
                 MarketName: marketName,
                 PriceHeader: priceHeader,
@@ -1812,7 +1830,7 @@ public class ProductDataSyncProcessor(
         }
     }
 
-    private static string StripTrailingCurrencySuffix(string marketName)
+    private static (string Name, string? CurrencyCode) ExtractTrailingCurrencySuffix(string marketName)
     {
         var trimmed = marketName.Trim();
         if (trimmed.Length > 6 && trimmed.EndsWith(')'))
@@ -1823,12 +1841,12 @@ public class ProductDataSyncProcessor(
                 var inside = trimmed[(openIdx + 1)..^1];
                 if (inside.All(char.IsAsciiLetter))
                 {
-                    return trimmed[..openIdx].Trim();
+                    return (trimmed[..openIdx].Trim(), inside.ToUpperInvariant());
                 }
             }
         }
 
-        return trimmed;
+        return (trimmed, null);
     }
 
     private sealed record ResolvedMarketPriceColumn(

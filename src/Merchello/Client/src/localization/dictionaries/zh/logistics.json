@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "当顾客为缺货商品请求到货提醒时，他们的请求会显示在这里。",
     "availableStock": "可用库存",
     "waitlistRequestedAt": "申请时间",
-    "waitlistNotifiedAt": "通知时间"
+    "waitlistNotifiedAt": "通知时间",
+    "deleteConfirmUnavailable": "删除确认当前不可用。请刷新后重试。",
+    "openStoreSettings": "商店设置",
+    "waitlistAttempts": "%0% 次尝试",
+    "waitlistDisabledHeadline": "此商店已停用到货通知候补名单",
+    "waitlistDisabledMessage": "在商店设置中启用后，顾客即可在缺货商品上订阅并接收补货提醒。",
+    "waitlistFilteredEmptyHeadline": "没有匹配的候补名单订阅",
+    "waitlistFilteredEmptyMessage": "请尝试清除或调整状态、商品或搜索筛选条件。",
+    "waitlistNoEmailTemplateHeadline": "到货通知邮件模板未启用",
+    "waitlistNoEmailTemplateMessage": "在为到货通知主题（inventory.back_in_stock）启用邮件模板之前，等待中的订阅者将保持活跃状态。"
   },
   "merchelloSuppliers": {
     "supplier": "供应商",

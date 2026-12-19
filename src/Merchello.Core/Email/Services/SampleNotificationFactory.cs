@@ -587,6 +587,26 @@ public class SampleNotificationFactory : ISampleNotificationFactory
     private Shipment CreateSampleShipment(ShipmentStatus status)
     {
         var order = CreateSampleOrder();
+        var isPickup = status is ShipmentStatus.ReadyForPickup or ShipmentStatus.PickedUp;
+        var sampleWarehouse = new Warehouses.Models.Warehouse
+        {
+            Id = order.WarehouseId,
+            Name = "Flagship Store - Downtown",
+            Code = "MAIN-01",
+            AllowLocalPickup = true,
+            ExpectedReadyTimeLabel = "Usually ready in 2 hours",
+            PickupInstructions = "Bring your order confirmation email and photo ID to the customer service desk.",
+            Address = new Address
+            {
+                Name = "Flagship Store - Downtown",
+                AddressOne = "450 Market Street",
+                TownCity = "San Francisco",
+                CountyState = new CountyState { Name = "California", RegionCode = "CA" },
+                PostalCode = "94105",
+                Country = "United States",
+                CountryCode = "US"
+            }
+        };
 
         return new Shipment
         {
@@ -594,13 +614,18 @@ public class SampleNotificationFactory : ISampleNotificationFactory
             OrderId = order.Id,
             Order = order,
             WarehouseId = order.WarehouseId,
-            Address = CreateSampleAddress(),
-            TrackingNumber = "1Z999AA10123456784",
-            TrackingUrl = "https://www.ups.com/track?tracknum=1Z999AA10123456784",
-            Carrier = "UPS",
+            Warehouse = sampleWarehouse,
+            ShipmentType = isPickup ? ShipmentType.LocalPickup : ShipmentType.Parcel,
+            Address = isPickup ? sampleWarehouse.Address : CreateSampleAddress(),
+            TrackingNumber = isPickup ? null : "1Z999AA10123456784",
+            TrackingUrl = isPickup ? null : "https://www.ups.com/track?tracknum=1Z999AA10123456784",
+            Carrier = isPickup ? null : "UPS",
             Status = status,
             ShippedDate = status is ShipmentStatus.Shipped or ShipmentStatus.Delivered ? DateTime.UtcNow : null,
             ActualDeliveryDate = status == ShipmentStatus.Delivered ? DateTime.UtcNow : null,
+            ReadyForPickupDate = isPickup ? DateTime.UtcNow.AddHours(-2) : null,
+            PickedUpDate = status == ShipmentStatus.PickedUp ? DateTime.UtcNow : null,
+            PickedUpBy = status == ShipmentStatus.PickedUp ? "Jane Doe" : null,
             LineItems =
             [
                 new LineItem

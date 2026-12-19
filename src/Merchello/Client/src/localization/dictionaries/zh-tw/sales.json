@@ -944,7 +944,8 @@
     "attributionClickId": "點擊 ID",
     "attributionCopyClickId": "複製點擊 ID",
     "attributionReferringSite": "推薦網站",
-    "attributionLandingPage": "到達頁面"
+    "attributionLandingPage": "到達頁面",
+    "deleteConfirmUnavailable": "確認視窗無法使用。請重新整理後再試。"
   },
   "merchelloDraftOrders": {
     "headline": "草稿訂單與報價單",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "無法儲存銷售方案。",
     "unableToSkip": "無法略過下次配送。",
     "unableToUpdateAddress": "無法更新收件地址。",
-    "zeroUpfrontTrialToggle": "$0 預付免費試用（今日儲存付款方式，試用結束後依定期價格扣款）"
+    "zeroUpfrontTrialToggle": "$0 預付免費試用（今日儲存付款方式，試用結束後依定期價格扣款）",
+    "defaultPlanName": "每月配送（省 10%）",
+    "fixedAmountOffSummary": "折抵 %0%",
+    "fixedPriceSummary": "固定價 %0%",
+    "groupDescPlaceholder": "自動配送享優惠。隨時可跳過或取消。",
+    "groupDetailsHeading": "群組詳細資料",
+    "groupNamePlaceholder": "定期購享優惠",
+    "loadSellingPlansError": "載入銷售方案群組失敗。",
+    "manageSellingPlans": "管理銷售方案",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "視窗管理員無法使用。請重新整理後再試。",
+    "noSellingPlanGroupsHeadline": "尚無銷售方案群組",
+    "percentOffSummary": "折扣 %0%%",
+    "planDescPlaceholder": "顯示給消費者的選填備註",
+    "planIntervalCountRangeError": "方案 #%0% 的間隔數量必須介於 1 至 365 之間。",
+    "planNameRequired": "方案 #%0% 需要填寫標籤。",
+    "planPercentageRangeError": "方案 #%0% 的百分比折扣必須介於 0 至 100 之間。",
+    "planTrialDaysRangeError": "方案 #%0% 的試用天數必須介於 0 至 365 之間。",
+    "sellingPlanGroupsDescFormatted": "定義可重複使用的定期購頻率、週期折扣與 %0% 免費試用，再將群組套用至任意商品。",
+    "trialDaysSummary": "%0% 天試用",
+    "zeroUpfrontTrialSummary": "今日 %0%（%1% 天試用）",
+    "zeroUpfrontTrialToggleFormatted": "%0% 預付免費試用（今日儲存付款方式，試用結束後按週期價扣款）"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已將 %0% 張發票標記為已付款（含警告）",

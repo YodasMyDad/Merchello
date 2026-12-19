@@ -636,6 +636,14 @@
     "sendActivationInvite": "Pošalji pozivnicu za aktivaciju",
     "sendActivationInvites": "Pošalji pozivnice za aktivaciju",
     "sendingActivationInvites": "Slanje pozivnica...",
-    "sendNextWave": "Pošalji sljedeći talas"
+    "sendNextWave": "Pošalji sljedeći talas",
+    "activationConfirmAllWave": "Poslati e-poruke za aktivaciju računa za do 500 podobnih nepovezanih kupaca u ovoj prodavnici?",
+    "activationConfirmBulkHeadline": "Potvrdi masovni talas aktivacije",
+    "activationConfirmSegmentWave": "Poslati e-poruke za aktivaciju računa za do 500 podobnih kupaca u \"%0%\"?",
+    "confirmModalUnavailable": "Dijalog za potvrdu trenutno nije dostupan. Osvježite stranicu i pokušajte ponovo.",
+    "invitePendingBadge": "Pozivnica na čekanju",
+    "memberLinkedBadge": "Račun",
+    "openStoreSettingsGeneral": "Otvori postavke prodavnice",
+    "sendingActivationInvite": "Slanje pozivnice..."
   }
 }

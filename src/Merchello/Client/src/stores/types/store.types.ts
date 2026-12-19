@@ -66,6 +66,7 @@ export interface AccessibleStoresResponseDto {
   isMultiStore: boolean;
   canSwitchStores: boolean;
   canViewAllStores: boolean;
+  hasAccessToAllActiveStores?: boolean;
   defaultStoreId: string | null;
   stores: StoreSummaryDto[];
 }

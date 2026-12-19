@@ -636,6 +636,14 @@
     "sendActivationInvite": "發送啟用邀請",
     "sendActivationInvites": "發送啟用邀請",
     "sendingActivationInvites": "正在發送邀請...",
-    "sendNextWave": "發送下一批"
+    "sendNextWave": "發送下一批",
+    "activationConfirmAllWave": "向此商店中最多 500 位符合資格的未連結客戶發送帳戶啟用郵件？",
+    "activationConfirmBulkHeadline": "確認批次啟用發送",
+    "activationConfirmSegmentWave": "向「%0%」中最多 500 位符合資格的客戶發送帳戶啟用郵件？",
+    "confirmModalUnavailable": "確認對話框目前無法使用。請重新整理後再試。",
+    "invitePendingBadge": "邀請待處理",
+    "memberLinkedBadge": "帳戶",
+    "openStoreSettingsGeneral": "開啟商店設定",
+    "sendingActivationInvite": "正在發送邀請..."
   }
 }

@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text.Json;
 using Merchello.Core.Accounting.Factories;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Customers.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
@@ -23,6 +28,7 @@ using Merchello.Core.Notifications.Subscription;
 using Merchello.Core.Payments.Factories;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
@@ -35,6 +41,7 @@ using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Factories;
+using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Providers.Interfaces;
 using Merchello.Core.Subscriptions.Providers.Models;
@@ -68,15 +75,27 @@ public class SubscriptionService(
     IFulfilmentSubmissionService? fulfilmentSubmissionService = null,
     IShippingCostResolver? shippingCostResolver = null,
     ITaxProviderManager? taxProviderManager = null,
-    ITaxCalculationService? taxCalculationService = null) : ISubscriptionService
+    ITaxCalculationService? taxCalculationService = null,
+    IAuditTrailService? auditTrailService = null) : ISubscriptionService
 {
     private const int MaxInvoiceNumberRetryAttempts = 5;
+    private const int MaxShippingAddressJsonLength = 2000;
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> InvoiceNumberLocks =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly SemaphoreSlim[] SubscriptionOperationLocks =
+        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
     private static SemaphoreSlim GetInvoiceNumberLock(string prefix) =>
         InvoiceNumberLocks.GetOrAdd(prefix ?? string.Empty, _ => new SemaphoreSlim(1, 1));
+
+    private static SemaphoreSlim GetSubscriptionLock(Guid subscriptionId) =>
+        SubscriptionOperationLocks[(subscriptionId.GetHashCode() & int.MaxValue) % SubscriptionOperationLocks.Length];
+
+    private static bool IsManualProvider(string? providerAlias) =>
+        string.IsNullOrWhiteSpace(providerAlias) ||
+        string.Equals(providerAlias.Trim(), Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase);
 
     public async Task<SubscriptionPageDto> QueryAsync(SubscriptionQueryParameters parameters, CancellationToken ct = default)
     {
@@ -421,7 +440,27 @@ public class SubscriptionService(
             customerName = string.Join(" ", new[] { snapshot.Customer.FirstName, snapshot.Customer.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
             customerTaxExempt = snapshot.Customer.TaxExempt;
             productName = parameters.PlanName ?? snapshot.Product.Name ?? snapshot.Product.ProductRoot?.RootName ?? "Subscription";
-            defaultAmount = parameters.UnitAmount ?? snapshot.Product.Price;
+            var effectiveProductPrice = snapshot.Product.GetEffectiveSalePricing().EffectivePrice;
+            if (parameters.UnitAmount.HasValue)
+            {
+                defaultAmount = parameters.UnitAmount.Value;
+            }
+            else if (snapshot.SellingPlan != null)
+            {
+                var (_, recurringUnitPrice, _) = SellingPlanPricingHelper.ComputePrices(
+                    effectiveProductPrice,
+                    snapshot.SellingPlan.PricingAdjustmentType,
+                    snapshot.SellingPlan.PricingAdjustmentValue,
+                    snapshot.SellingPlan.TrialDays,
+                    snapshot.SellingPlan.IsZeroUpfrontTrial,
+                    storeCurrency,
+                    currencyService);
+                defaultAmount = recurringUnitPrice;
+            }
+            else
+            {
+                defaultAmount = effectiveProductPrice;
+            }
             effectiveInterval = parameters.BillingInterval
                 ?? snapshot.SellingPlan?.BillingInterval
                 ?? snapshot.Product.ProductRoot?.SubscriptionBillingInterval
@@ -1042,9 +1081,9 @@ public class SubscriptionService(
     public async Task<CrudResult<Subscription>> UpdateQuantityAsync(Guid subscriptionId, int quantity, CancellationToken ct = default)
     {
         var result = new CrudResult<Subscription>();
-        if (quantity < 1)
+        if (quantity < 1 || quantity > Constants.Basket.MaxLineItemQuantity)
         {
-            result.AddErrorMessage("Quantity must be at least 1.");
+            result.AddErrorMessage($"Quantity must be between 1 and {Constants.Basket.MaxLineItemQuantity}.");
             return result;
         }
 
@@ -1055,9 +1094,15 @@ public class SubscriptionService(
             return result;
         }
 
-        if (existing.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
+        if (existing.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing or SubscriptionStatus.Paused))
         {
             result.AddErrorMessage($"Cannot update quantity on a subscription in {existing.Status} status.");
+            return result;
+        }
+
+        if (existing.Product != null && !existing.Product.AvailableForPurchase)
+        {
+            result.AddErrorMessage("This product is currently unavailable for purchase.");
             return result;
         }
 
@@ -1089,8 +1134,14 @@ public class SubscriptionService(
             pendingApprovalUrl = providerRes.ApprovalRedirectUrl;
             gatewayMutated = true;
         }
+        else if (!IsManualProvider(existing.PaymentProviderAlias))
+        {
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support subscription updates.");
+            return result;
+        }
 
         var persistCt = gatewayMutated ? CancellationToken.None : ct;
+        var previousQuantity = existing.Quantity;
 
         Subscription? updated = null;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1127,6 +1178,12 @@ public class SubscriptionService(
             result.AddErrorMessage("Subscription not found.");
             return result;
         }
+
+        await LogSubscriptionAuditAsync(
+            updated,
+            "Subscription quantity updated",
+            $"Subscription quantity changed from {previousQuantity} to {quantity}.",
+            new Dictionary<string, object> { ["previousQuantity"] = previousQuantity, ["newQuantity"] = quantity });
 
         result.ResultObject = updated;
         return result;
@@ -1181,13 +1238,19 @@ public class SubscriptionService(
             return result;
         }
 
+        var trimmedCountryCode = shippingAddress?.CountryCode?.Trim().ToUpperInvariant();
+        var isPostalCodeOptional = !string.IsNullOrWhiteSpace(trimmedCountryCode) &&
+            CheckoutValidator.PostalCodeOptionalCountries.Contains(trimmedCountryCode);
+
         if (shippingAddress == null ||
             string.IsNullOrWhiteSpace(shippingAddress.AddressOne) ||
             string.IsNullOrWhiteSpace(shippingAddress.TownCity) ||
-            string.IsNullOrWhiteSpace(shippingAddress.PostalCode) ||
-            string.IsNullOrWhiteSpace(shippingAddress.CountryCode))
+            (!isPostalCodeOptional && string.IsNullOrWhiteSpace(shippingAddress.PostalCode)) ||
+            string.IsNullOrWhiteSpace(trimmedCountryCode))
         {
-            result.AddErrorMessage("Street address, city, postal code, and country are required.");
+            result.AddErrorMessage(isPostalCodeOptional
+                ? "Street address, city, and country are required."
+                : "Street address, city, postal code, and country are required.");
             return result;
         }
 
@@ -1204,11 +1267,25 @@ public class SubscriptionService(
                 RegionCode = shippingAddress.CountyState?.RegionCode?.Trim().ToUpperInvariant()
             },
             Country = shippingAddress.Country?.Trim(),
-            CountryCode = shippingAddress.CountryCode.Trim().ToUpperInvariant(),
-            PostalCode = shippingAddress.PostalCode.Trim(),
+            CountryCode = trimmedCountryCode,
+            PostalCode = string.IsNullOrWhiteSpace(shippingAddress.PostalCode) ? string.Empty : shippingAddress.PostalCode.Trim(),
             Email = string.IsNullOrWhiteSpace(shippingAddress.Email) ? null : shippingAddress.Email.Trim(),
             Phone = string.IsNullOrWhiteSpace(shippingAddress.Phone) ? null : shippingAddress.Phone.Trim()
         };
+
+        if (normalizedAddress.AddressOne.Length > 250 ||
+            (normalizedAddress.AddressTwo?.Length ?? 0) > 250 ||
+            normalizedAddress.TownCity.Length > 150 ||
+            normalizedAddress.PostalCode.Length > 40 ||
+            (normalizedAddress.Name?.Length ?? 0) > 200 ||
+            (normalizedAddress.Company?.Length ?? 0) > 200 ||
+            (normalizedAddress.Phone?.Length ?? 0) > 50 ||
+            (normalizedAddress.Email?.Length ?? 0) > 254 ||
+            JsonSerializer.Serialize(normalizedAddress).Length > MaxShippingAddressJsonLength)
+        {
+            result.AddErrorMessage("Shipping address fields exceed the maximum allowed length.");
+            return result;
+        }
 
         Subscription? existing;
         List<ShippingOption> candidateOptions;
@@ -1233,8 +1310,24 @@ public class SubscriptionService(
                 var whId = GetExtendedGuid(sub, Constants.ExtendedDataKeys.SubscriptionWarehouseId);
                 var optId = GetExtendedGuid(sub, Constants.ExtendedDataKeys.SubscriptionShippingOptionId);
 
+                HashSet<Guid>? storeWarehouseSet = null;
+                List<Guid> storeOrderedWarehouses = [];
+                if (sub.StoreId.HasValue)
+                {
+                    storeOrderedWarehouses = await db.MerchelloStoreWarehouses
+                        .AsNoTracking()
+                        .Where(sw => sw.StoreId == sub.StoreId.Value)
+                        .OrderBy(sw => sw.SortOrder)
+                        .Select(sw => sw.WarehouseId)
+                        .ToListAsync(ct);
+                    if (storeOrderedWarehouses.Count > 0)
+                    {
+                        storeWarehouseSet = storeOrderedWarehouses.ToHashSet();
+                    }
+                }
+
                 var candidateWarehouseIds = new List<Guid>();
-                if (whId != Guid.Empty)
+                if (whId != Guid.Empty && (storeWarehouseSet == null || storeWarehouseSet.Contains(whId)))
                 {
                     candidateWarehouseIds.Add(whId);
                 }
@@ -1243,21 +1336,16 @@ public class SubscriptionService(
                 {
                     foreach (var w in rootWhs.OrderBy(x => x.PriorityOrder).Select(x => x.WarehouseId))
                     {
-                        if (!candidateWarehouseIds.Contains(w))
+                        if ((storeWarehouseSet == null || storeWarehouseSet.Contains(w)) && !candidateWarehouseIds.Contains(w))
                         {
                             candidateWarehouseIds.Add(w);
                         }
                     }
                 }
 
-                if (candidateWarehouseIds.Count == 0 && sub.StoreId.HasValue)
+                if (candidateWarehouseIds.Count == 0 && storeOrderedWarehouses.Count > 0)
                 {
-                    candidateWarehouseIds = await db.MerchelloStoreWarehouses
-                        .AsNoTracking()
-                        .Where(sw => sw.StoreId == sub.StoreId.Value)
-                        .OrderBy(sw => sw.SortOrder)
-                        .Select(sw => sw.WarehouseId)
-                        .ToListAsync(ct);
+                    candidateWarehouseIds = storeOrderedWarehouses;
                 }
 
                 var options = candidateWarehouseIds.Count > 0
@@ -1306,6 +1394,12 @@ public class SubscriptionService(
         string? resolvedServiceName = null;
         decimal? recalculatedShippingCost = null;
 
+        var effectivePackages = existing.Product?.PackageConfigurations is { Count: > 0 } variantPackages
+            ? variantPackages
+            : existing.Product?.ProductRoot?.DefaultPackageConfigurations;
+        var unitWeightKg = effectivePackages?.Sum(p => Math.Max(0m, p.Weight)) ?? 0m;
+        decimal? totalWeightKg = unitWeightKg > 0m ? unitWeightKg * Math.Max(1, existing.Quantity) : null;
+
         if (shippingCostResolver != null && candidateOptions.Count > 0)
         {
             var regionCode = normalizedAddress.CountyState?.RegionCode;
@@ -1344,7 +1438,7 @@ public class SubscriptionService(
                         opt,
                         normalizedAddress.CountryCode!,
                         regionCode,
-                        weightKg: null,
+                        weightKg: totalWeightKg,
                         postalCode: normalizedAddress.PostalCode);
                     if (cost.HasValue)
                     {
@@ -1373,9 +1467,13 @@ public class SubscriptionService(
                     else
                     {
                         var storeToSub = await exchangeRateCache.GetRateAsync(storeCurrency, existing.CurrencyCode, ct);
-                        recalculatedShippingCost = storeToSub is > 0m
-                            ? currencyService.Round(matchedStoreCost.Value * storeToSub.Value, existing.CurrencyCode)
-                            : currencyService.Round(matchedStoreCost.Value, existing.CurrencyCode);
+                        if (storeToSub is not > 0m)
+                        {
+                            result.AddErrorMessage("Unable to recalculate shipping cost in the subscription currency right now. Please try again shortly.");
+                            return result;
+                        }
+
+                        recalculatedShippingCost = currencyService.Round(matchedStoreCost.Value * storeToSub.Value, existing.CurrencyCode);
                     }
                 }
             }
@@ -1416,6 +1514,14 @@ public class SubscriptionService(
                     sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingCost] = recalculatedShippingCost.Value;
                 }
 
+                // Clear local-pickup provider metadata if migrating to a parcel shipping address
+                if (sub.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionShippingProviderKey, out var rawProviderKey) &&
+                    string.Equals(rawProviderKey.UnwrapJsonElement()?.ToString(), "local-pickup", StringComparison.OrdinalIgnoreCase))
+                {
+                    sub.ExtendedData[Constants.ExtendedDataKeys.SubscriptionShippingProviderKey] = "flat-rate";
+                    sub.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionShippingServiceCode);
+                }
+
                 sub.DateUpdated = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
                 return sub;
@@ -1429,6 +1535,11 @@ public class SubscriptionService(
             return result;
         }
 
+        await LogSubscriptionAuditAsync(
+            updated,
+            "Subscription shipping address updated",
+            $"Subscription shipping address updated ({normalizedAddress.TownCity}, {normalizedAddress.CountryCode}).");
+
         result.ResultObject = updated;
         return result;
     }
@@ -1438,100 +1549,125 @@ public class SubscriptionService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<Subscription>();
-        var existing = await GetByIdAsync(subscriptionId, ct);
-        if (existing == null)
+        var opLock = GetSubscriptionLock(subscriptionId);
+        await opLock.WaitAsync(ct);
+        try
         {
-            result.AddErrorMessage("Subscription not found.");
-            return result;
-        }
-
-        if (existing.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing) || existing.IsPaused)
-        {
-            result.AddErrorMessage($"Cannot skip the next delivery on a subscription in {existing.Status} status.");
-            return result;
-        }
-
-        if (existing.CancelAtPeriodEnd)
-        {
-            result.AddErrorMessage("Cannot skip a delivery on a subscription scheduled for cancellation.");
-            return result;
-        }
-
-        var now = DateTime.UtcNow;
-        var baseNext = existing.NextBillingDate ?? existing.CurrentPeriodEnd ?? now;
-        if (baseNext < now)
-        {
-            baseNext = now;
-        }
-
-        var targetNextBillingDate = SubscriptionFactory.ComputeNextPeriodDate(
-            baseNext,
-            existing.BillingInterval,
-            existing.BillingIntervalCount);
-
-        var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
-        using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
-
-        var gatewayMutated = false;
-        var effectiveNextBilling = targetNextBillingDate;
-        var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
-        if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
-        {
-            if (!subProvider.SubscriptionCapabilities.SupportsSkipNextBilling)
+            var existing = await GetByIdAsync(subscriptionId, ct);
+            if (existing == null)
             {
-                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support skipping the next delivery.");
+                result.AddErrorMessage("Subscription not found.");
                 return result;
             }
 
-            var providerRes = await subProvider.SkipNextBillingAsync(existing.ProviderSubscriptionId, targetNextBillingDate, ct);
-            if (!providerRes.Success)
+            if (existing.Status != SubscriptionStatus.Active || existing.IsPaused)
             {
-                result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to skip the next delivery.");
+                result.AddErrorMessage($"Only active subscriptions can skip the next delivery (current status: {existing.Status}).");
                 return result;
             }
 
-            if (providerRes.NextBillingDateUtc.HasValue)
+            if (existing.CancelAtPeriodEnd)
             {
-                effectiveNextBilling = providerRes.NextBillingDateUtc.Value;
+                result.AddErrorMessage("Cannot skip a delivery on a subscription scheduled for cancellation.");
+                return result;
             }
 
-            gatewayMutated = true;
-        }
-
-        var persistCt = gatewayMutated ? CancellationToken.None : ct;
-        Subscription? updated = null;
-        using (var writeScope = efCoreScopeProvider.CreateScope())
-        {
-            updated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+            var now = DateTime.UtcNow;
+            if (existing.NextDeliverySkippedUntilUtc.HasValue && existing.NextDeliverySkippedUntilUtc.Value > now)
             {
-                var sub = await db.Subscriptions
-                    .ApplyStoreScope(storeContext, s => s.StoreId)
-                    .Include(s => s.Customer)
-                    .Include(s => s.SellingPlan)
-                    .Include(s => s.Product)
-                        .ThenInclude(p => p!.ProductRoot)
-                    .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
-                if (sub == null) return null;
+                result.AddErrorMessage("The next delivery for this subscription has already been skipped.");
+                return result;
+            }
 
-                sub.NextBillingDate = effectiveNextBilling;
-                sub.CurrentPeriodEnd = effectiveNextBilling;
-                sub.SkippedBillingCyclesCount += 1;
-                sub.NextDeliverySkippedUntilUtc = effectiveNextBilling;
-                sub.DateUpdated = DateTime.UtcNow;
-                await db.SaveChangesAsync(persistCt);
-                return sub;
-            });
-            writeScope.Complete();
-        }
+            var baseNext = existing.NextBillingDate ?? existing.CurrentPeriodEnd ?? now;
+            if (baseNext < now)
+            {
+                baseNext = now;
+            }
 
-        if (updated == null)
-        {
-            result.AddErrorMessage("Subscription not found.");
+            var targetNextBillingDate = SubscriptionFactory.ComputeNextPeriodDate(
+                baseNext,
+                existing.BillingInterval,
+                existing.BillingIntervalCount);
+
+            var storeScopeTarget = await ResolveStoreScopeMetadataAsync(existing.StoreId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            var gatewayMutated = false;
+            var effectiveNextBilling = targetNextBillingDate;
+            var registered = await paymentProviderManager.GetProviderAsync(existing.PaymentProviderAlias, requireEnabled: false, ct);
+            if (registered?.Provider is ISubscriptionPaymentProvider subProvider)
+            {
+                if (!subProvider.SubscriptionCapabilities.SupportsSkipNextBilling)
+                {
+                    result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' does not support skipping the next delivery.");
+                    return result;
+                }
+
+                var providerRes = await subProvider.SkipNextBillingAsync(existing.ProviderSubscriptionId, targetNextBillingDate, ct);
+                if (!providerRes.Success)
+                {
+                    result.AddErrorMessage(providerRes.ErrorMessage ?? "Payment provider failed to skip the next delivery.");
+                    return result;
+                }
+
+                if (providerRes.NextBillingDateUtc.HasValue)
+                {
+                    effectiveNextBilling = providerRes.NextBillingDateUtc.Value;
+                }
+
+                gatewayMutated = true;
+            }
+            else if (!IsManualProvider(existing.PaymentProviderAlias))
+            {
+                result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support skipping deliveries.");
+                return result;
+            }
+
+            var persistCt = gatewayMutated ? CancellationToken.None : ct;
+            Subscription? updated = null;
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                updated = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var sub = await db.Subscriptions
+                        .ApplyStoreScope(storeContext, s => s.StoreId)
+                        .Include(s => s.Customer)
+                        .Include(s => s.SellingPlan)
+                        .Include(s => s.Product)
+                            .ThenInclude(p => p!.ProductRoot)
+                        .FirstOrDefaultAsync(s => s.Id == subscriptionId, persistCt);
+                    if (sub == null) return null;
+
+                    sub.NextBillingDate = effectiveNextBilling;
+                    sub.CurrentPeriodEnd = effectiveNextBilling;
+                    sub.SkippedBillingCyclesCount += 1;
+                    sub.NextDeliverySkippedUntilUtc = effectiveNextBilling;
+                    sub.DateUpdated = DateTime.UtcNow;
+                    await db.SaveChangesAsync(persistCt);
+                    return sub;
+                });
+                writeScope.Complete();
+            }
+
+            if (updated == null)
+            {
+                result.AddErrorMessage("Subscription not found.");
+                return result;
+            }
+
+            await LogSubscriptionAuditAsync(
+                updated,
+                "Subscription next delivery skipped",
+                $"Next delivery skipped until {effectiveNextBilling:O} (total skipped: {updated.SkippedBillingCyclesCount}).");
+
+            result.ResultObject = updated;
             return result;
         }
-
-        result.ResultObject = updated;
-        return result;
+        finally
+        {
+            opLock.Release();
+        }
     }
 
     public async Task<CrudResult<Subscription>> UpdatePaymentMethodAsync(
@@ -1584,9 +1720,23 @@ public class SubscriptionService(
             return result;
         }
 
+        if (existing.StoreId.HasValue && savedMethod.StoreId.HasValue && existing.StoreId.Value != savedMethod.StoreId.Value)
+        {
+            result.AddErrorMessage("Saved payment method belongs to a different store.");
+            return result;
+        }
+
         if (!string.Equals(savedMethod.ProviderAlias, existing.PaymentProviderAlias, StringComparison.OrdinalIgnoreCase))
         {
             result.AddErrorMessage($"The selected payment method must belong to payment provider '{existing.PaymentProviderAlias}'.");
+            return result;
+        }
+
+        if (!string.IsNullOrWhiteSpace(existing.ProviderCustomerId) &&
+            !string.IsNullOrWhiteSpace(savedMethod.ProviderCustomerId) &&
+            !string.Equals(existing.ProviderCustomerId, savedMethod.ProviderCustomerId, StringComparison.Ordinal))
+        {
+            result.AddErrorMessage("The selected payment method belongs to a different provider customer account.");
             return result;
         }
 
@@ -1627,6 +1777,11 @@ public class SubscriptionService(
 
             gatewayMutated = true;
         }
+        else if (!IsManualProvider(existing.PaymentProviderAlias))
+        {
+            result.AddErrorMessage($"Payment provider '{existing.PaymentProviderAlias}' is unavailable or does not support switching payment methods.");
+            return result;
+        }
 
         var persistCt = gatewayMutated ? CancellationToken.None : ct;
         Subscription? updated = null;
@@ -1661,6 +1816,11 @@ public class SubscriptionService(
             result.AddErrorMessage("Subscription not found.");
             return result;
         }
+
+        await LogSubscriptionAuditAsync(
+            updated,
+            "Subscription payment method updated",
+            $"Subscription payment method switched to {savedMethod.DisplayLabel}.");
 
         result.ResultObject = updated;
         return result;
@@ -2610,6 +2770,19 @@ public class SubscriptionService(
                 }
 
                 var now = DateTime.UtcNow;
+                // Defense-in-depth: Stripe uses TrialEnd to shift the next billing date during SkipNextDeliveryAsync.
+                // Never let a skip-shift webhook demote an Active subscription back to Trialing or overwrite TrialEndsAt.
+                var isSkipShiftWebhook =
+                    sub.Status == SubscriptionStatus.Active &&
+                    sub.NextDeliverySkippedUntilUtc.HasValue &&
+                    effectiveTargetStatus == SubscriptionStatus.Trialing &&
+                    data.TrialEndsAtUtc.HasValue &&
+                    Math.Abs((data.TrialEndsAtUtc.Value.ToUniversalTime() - sub.NextDeliverySkippedUntilUtc.Value.ToUniversalTime()).TotalMinutes) <= 5;
+                if (isSkipShiftWebhook)
+                {
+                    effectiveTargetStatus = SubscriptionStatus.Active;
+                }
+
                 sub.Status = effectiveTargetStatus;
                 sub.IsPaused = effectiveTargetStatus == SubscriptionStatus.Paused;
 
@@ -2653,7 +2826,7 @@ public class SubscriptionService(
                 if (data.CurrentPeriodStartUtc.HasValue) sub.CurrentPeriodStart = data.CurrentPeriodStartUtc;
                 if (data.CurrentPeriodEndUtc.HasValue) sub.CurrentPeriodEnd = data.CurrentPeriodEndUtc;
                 if (data.NextBillingDateUtc.HasValue) sub.NextBillingDate = data.NextBillingDateUtc;
-                if (data.TrialEndsAtUtc.HasValue) sub.TrialEndsAt = data.TrialEndsAtUtc;
+                if (data.TrialEndsAtUtc.HasValue && !isSkipShiftWebhook) sub.TrialEndsAt = data.TrialEndsAtUtc;
                 if (data.Quantity.HasValue && data.Quantity.Value > 0) sub.Quantity = data.Quantity.Value;
                 if (!string.IsNullOrWhiteSpace(data.ProviderPlanId)) sub.ProviderPlanId = data.ProviderPlanId;
 
@@ -2782,6 +2955,16 @@ public class SubscriptionService(
                 if (sub == null) return null;
 
                 if (sub.Status is SubscriptionStatus.Cancelled or SubscriptionStatus.Ended)
+                {
+                    ignoredTerminal = true;
+                    return sub;
+                }
+
+                // Suppress bogus trial-ending webhooks triggered by Stripe's TrialEnd shift during SkipNextDeliveryAsync
+                if (sub.Status != SubscriptionStatus.Trialing &&
+                    sub.NextDeliverySkippedUntilUtc.HasValue &&
+                    data.TrialEndsAtUtc.HasValue &&
+                    Math.Abs((data.TrialEndsAtUtc.Value.ToUniversalTime() - sub.NextDeliverySkippedUntilUtc.Value.ToUniversalTime()).TotalMinutes) <= 5)
                 {
                     ignoredTerminal = true;
                     return sub;
@@ -3565,5 +3748,35 @@ public class SubscriptionService(
         }
 
         return subStoreRow.StoreId.MatchesStoreScope(storeContext);
+    }
+
+    private async Task LogSubscriptionAuditAsync(
+        Subscription subscription,
+        string actionDescription,
+        string detail,
+        Dictionary<string, object>? extendedData = null)
+    {
+        if (auditTrailService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = subscription.StoreId ?? storeContext?.GetStampStoreId(),
+                EntityType = "Subscription",
+                EntityId = subscription.Id,
+                EntityReference = subscription.ProviderSubscriptionId,
+                Action = AuditAction.Updated,
+                ActionDescription = $"{actionDescription}: {detail}",
+                ExtendedData = extendedData
+            }, CancellationToken.None);
+        }
+        catch
+        {
+            // Non-fatal audit logging failure
+        }
     }
 }

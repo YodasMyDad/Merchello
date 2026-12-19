@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% reducere la transport",
     "summaryValueWithCap": "%0% (max. %1%)",
     "firstOrderOnlySummaryLabel": "Eligibilitate",
-    "marketsCountSummary": "%0% piață/piețe"
+    "marketsCountSummary": "%0% piață/piețe",
+    "bulkCodeExpired": "Expirat",
+    "bulkExpiresColumn": "Expiră",
+    "expiresAtLocalLabel": "Expiră (opțional, ora locală)",
+    "maxDiscountCapSummaryLabel": "Plafon maxim reducere",
+    "modalUnavailable": "Dialogul de confirmare nu este disponibil momentan. Reîmprospătați și încercați din nou.",
+    "noMatchingBulkCodes": "Niciun cod de cupon în masă nu corespunde filtrelor active.",
+    "ruleProviderLabel": "Condiție regulă",
+    "tierValueTypeLabel": "Tip reducere pe prag"
   },
   "merchelloGiftCards": {
     "searchLabel": "Caută carduri cadou",

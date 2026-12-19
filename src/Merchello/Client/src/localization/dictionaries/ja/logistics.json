@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "在庫切れ商品の再入荷通知を顧客が登録すると、ここに一覧表示されます。",
     "availableStock": "利用可能在庫",
     "waitlistRequestedAt": "登録日時",
-    "waitlistNotifiedAt": "通知日時"
+    "waitlistNotifiedAt": "通知日時",
+    "deleteConfirmUnavailable": "削除確認は現在利用できません。再読み込みして再試行してください。",
+    "openStoreSettings": "ストア設定",
+    "waitlistAttempts": "%0% 回試行",
+    "waitlistDisabledHeadline": "このストアでは再入荷通知リストが無効になっています",
+    "waitlistDisabledMessage": "ストア設定で有効にすると、在庫切れ商品に購入者が登録して再入荷通知を受け取れるようになります。",
+    "waitlistFilteredEmptyHeadline": "一致する再入荷通知登録はありません",
+    "waitlistFilteredEmptyMessage": "ステータス、商品、または検索フィルターをクリアまたは調整してみてください。",
+    "waitlistNoEmailTemplateHeadline": "再入荷通知メールテンプレートが有効になっていません",
+    "waitlistNoEmailTemplateMessage": "再入荷トピック（inventory.back_in_stock）の有効なメールテンプレートが設定されるまで、待機中の登録者はアクティブのままになります。"
   },
   "merchelloSuppliers": {
     "supplier": "仕入先",

@@ -22,9 +22,11 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
-type FeedFilterTab = "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai" | "enabled" | "disabled";
+type FeedStatusFilterTab = "all" | "enabled" | "disabled";
+type FeedChannelFilter = "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai";
 type FeedHealthStatus = {
   label: string;
   color: "positive" | "warning" | "danger" | "default";
@@ -37,7 +39,8 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   @state() private _isLoading = true;
   @state() private _errorMessage: string | null = null;
   @state() private _search = "";
-  @state() private _filterTab: FeedFilterTab = "all";
+  @state() private _filterTab: FeedStatusFilterTab = "all";
+  @state() private _channelFilter: FeedChannelFilter = "all";
   @state() private _page = 1;
   @state() private _pageSize = 25;
   @state() private _isRebuildingId: string | null = null;
@@ -129,8 +132,14 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     this._page = 1;
   }
 
-  private _setFilter(tab: FeedFilterTab): void {
+  private _setFilter(tab: FeedStatusFilterTab): void {
     this._filterTab = tab;
+    this._page = 1;
+  }
+
+  private _onChannelFilterChange(event: Event): void {
+    const value = ((event.target as HTMLSelectElement).value || "all") as FeedChannelFilter;
+    this._channelFilter = value;
     this._page = 1;
   }
 
@@ -144,11 +153,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     return this._feeds.filter((feed) => {
       if (this._filterTab === "enabled" && !feed.isEnabled) return false;
       if (this._filterTab === "disabled" && feed.isEnabled) return false;
-      if (this._filterTab === "google-shopping" && feed.channel !== "google-shopping") return false;
-      if (this._filterTab === "meta" && feed.channel !== "meta") return false;
-      if (this._filterTab === "tiktok" && feed.channel !== "tiktok") return false;
-      if (this._filterTab === "pinterest" && feed.channel !== "pinterest") return false;
-      if (this._filterTab === "openai" && feed.channel !== "openai") return false;
+      if (this._channelFilter !== "all" && feed.channel !== this._channelFilter) return false;
 
       if (!search) return true;
 
@@ -592,6 +597,44 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                     : nothing}
                 </uui-input>
               </div>
+              <div class="channel-filter">
+                <uui-select
+                  label=${localizeTerm(this, "merchelloFeeds_filterByChannel", "Filter by channel")}
+                  .options=${[
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_allChannels", "All channels"),
+                      value: "all",
+                      selected: this._channelFilter === "all",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping"),
+                      value: "google-shopping",
+                      selected: this._channelFilter === "google-shopping",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_channelMeta", "Meta"),
+                      value: "meta",
+                      selected: this._channelFilter === "meta",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok"),
+                      value: "tiktok",
+                      selected: this._channelFilter === "tiktok",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest"),
+                      value: "pinterest",
+                      selected: this._channelFilter === "pinterest",
+                    },
+                    {
+                      name: localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI"),
+                      value: "openai",
+                      selected: this._channelFilter === "openai",
+                    },
+                  ]}
+                  @change=${this._onChannelFilterChange}>
+                </uui-select>
+              </div>
               ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
                 ? html`
                     <div class="header-actions">
@@ -613,36 +656,6 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                 ?active=${this._filterTab === "all"}
                 @click=${() => this._setFilter("all")}>
                 ${localizeTerm(this, "merchelloCommon_all", "All")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")}
-                ?active=${this._filterTab === "google-shopping"}
-                @click=${() => this._setFilter("google-shopping")}>
-                ${localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")}
-                ?active=${this._filterTab === "meta"}
-                @click=${() => this._setFilter("meta")}>
-                ${localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")}
-                ?active=${this._filterTab === "tiktok"}
-                @click=${() => this._setFilter("tiktok")}>
-                ${localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")}
-                ?active=${this._filterTab === "pinterest"}
-                @click=${() => this._setFilter("pinterest")}>
-                ${localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")}
-                ?active=${this._filterTab === "openai"}
-                @click=${() => this._setFilter("openai")}>
-                ${localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")}
               </uui-tab>
               <uui-tab
                 label=${localizeTerm(this, "merchelloCommon_enabled", "Enabled")}
@@ -680,6 +693,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
   static override styles = [
     collectionLayoutStyles,
+    merchelloTableStyles,
     css`
     :host {
       display: block;
@@ -696,32 +710,22 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       width: 100%;
     }
 
-    .table-container {
-      background: var(--uui-color-surface);
-      border: 1px solid var(--uui-color-border);
-      border-radius: var(--uui-border-radius);
-      overflow-x: auto;
-      margin-bottom: var(--uui-size-space-4);
+    .channel-filter {
+      min-width: 190px;
     }
 
-    uui-table {
+    .channel-filter uui-select {
       width: 100%;
+    }
+
+    .table-container {
+      margin-bottom: var(--uui-size-space-4);
     }
 
     uui-table-head-cell,
     uui-table-cell {
       white-space: nowrap;
       vertical-align: middle;
-    }
-
-    uui-table-row.clickable {
-      cursor: pointer;
-    }
-
-    uui-table-row.clickable:hover,
-    uui-table-row.clickable:focus-visible {
-      background: var(--uui-color-surface-emphasis);
-      outline: none;
     }
 
     .actions-header {

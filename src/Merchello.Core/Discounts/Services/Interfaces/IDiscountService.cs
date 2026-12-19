@@ -262,4 +262,16 @@ public interface IDiscountService
         Guid? excludeBasketId = null,
         CancellationToken ct = default) =>
         Task.FromResult(false);
+
+    /// <summary>
+    /// Checks whether the customer or email address has any prior non-deleted, non-cancelled orders in the active store,
+    /// also excluding <paramref name="excludeInvoiceId"/> when re-evaluating an existing invoice.
+    /// </summary>
+    Task<bool> HasPriorOrdersAsync(
+        Guid? customerId,
+        string? email,
+        Guid? excludeBasketId,
+        Guid? excludeInvoiceId,
+        CancellationToken ct = default) =>
+        HasPriorOrdersAsync(customerId, email, excludeBasketId, ct);
 }

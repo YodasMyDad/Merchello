@@ -1039,6 +1039,23 @@ public class StorefrontCatalogService(
                     fxRateCacheByCurrency[variantCurrency.Code] = variantFxRate;
                 }
 
+                var variantTaxRate = (pricingCtx.DisplayPricesIncTax || resolved.IncludesTax)
+                    ? await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct)
+                    : 0m;
+                var taxFactor = 1m;
+                if (variantTaxRate > 0m)
+                {
+                    if (!pricingCtx.StorePricesIncludeTax && resolved.IncludesTax)
+                    {
+                        taxFactor = 1m + (variantTaxRate / 100m);
+                    }
+                    else if (pricingCtx.StorePricesIncludeTax && !resolved.IncludesTax)
+                    {
+                        taxFactor = 1m / (1m + (variantTaxRate / 100m));
+                    }
+                }
+
+                var effectiveSellingPlanExchangeRate = variantFxRate * taxFactor;
                 foreach (var plan in activeSellingPlans)
                 {
                     var (upfront, recurring, savingsPct) = SellingPlanPricingHelper.ComputePrices(
@@ -1049,7 +1066,7 @@ public class StorefrontCatalogService(
                         plan.IsZeroUpfrontTrial,
                         variantCurrency.Code,
                         currencyService,
-                        variantFxRate);
+                        effectiveSellingPlanExchangeRate);
                     variantSellingPlanPrices.Add(new CatalogVariantSellingPlanPriceDto
                     {
                         SellingPlanId = plan.Id,
@@ -1149,7 +1166,7 @@ public class StorefrontCatalogService(
             OpenGraphImage = root.OpenGraphImage,
             NoIndex = root.NoIndex,
             IsDigitalProduct = root.IsDigitalProduct,
-            IsSubscriptionProduct = root.IsSubscriptionProduct,
+            IsSubscriptionProduct = root.IsSubscriptionProduct || (productSellingPlans?.RequiresSellingPlan ?? false),
             SubscriptionBillingInterval = root.SubscriptionBillingInterval,
             SubscriptionBillingIntervalCount = root.SubscriptionBillingIntervalCount,
             SubscriptionTrialDays = root.SubscriptionTrialDays,
@@ -1794,8 +1811,12 @@ public class StorefrontCatalogService(
 
             var hitCurrency = ResolveCurrencyMetadata(hitCurrencyCode, pricingCtx);
             sellingPlansByRoot.TryGetValue(h.ProductRootId, out var hitSellingPlanGroups);
+            var storeReferencePrice = variantsByRoot.TryGetValue(h.ProductRootId, out var hitStoreVariants) && hitStoreVariants.Count > 0
+                ? hitStoreVariants.Min(v => ProductSalePricingExtensions.GetEffectiveSalePricing(
+                    v.Price, v.OnSale, v.PreviousPrice, v.SaleStartUtc, v.SaleEndUtc).EffectivePrice)
+                : h.MinPrice;
             var (hitHasSellingPlans, hitRequiresSellingPlan, hitMaxSellingPlanDiscountPct) =
-                ComputeSellingPlanSummaryFlags(hitSellingPlanGroups, minPrice);
+                ComputeSellingPlanSummaryFlags(hitSellingPlanGroups, storeReferencePrice);
             items.Add(new CatalogProductSummaryDto
             {
                 Id = h.ProductRootId,
@@ -1818,6 +1839,7 @@ public class StorefrontCatalogService(
                 CurrencySymbol = hitCurrency.Symbol,
                 PricesIncludeTax = pricesIncludeTax,
                 InStock = h.InStock,
+                IsSubscriptionProduct = hitRequiresSellingPlan,
                 HasSellingPlans = hitHasSellingPlans,
                 RequiresSellingPlan = hitRequiresSellingPlan,
                 MaxSellingPlanDiscountPercentage = hitMaxSellingPlanDiscountPct,
@@ -2016,8 +2038,9 @@ public class StorefrontCatalogService(
         var maxPrice = resolvedEntries.Max(e => e.Price);
         var pricesIncludeTax = resolvedEntries.Count > 0 && allIncludeTax;
         var (compareAtPrice, onSale, discountPercentage) = ResolveSummarySaleState(resolvedEntries, minPrice);
+        var minStorePrice = root.Products.Min(p => p.GetEffectiveSalePricing().EffectivePrice);
         var (hasSellingPlans, requiresSellingPlan, maxSellingPlanDiscountPct) =
-            ComputeSellingPlanSummaryFlags(activeSellingPlanGroups, minPrice);
+            ComputeSellingPlanSummaryFlags(activeSellingPlanGroups, minStorePrice);
 
         var displayName = !string.IsNullOrWhiteSpace(translation?.RootName)
             ? translation.RootName
@@ -2086,7 +2109,7 @@ public class StorefrontCatalogService(
             IsPreOrder = isPreOrder,
             EarliestExpectedReleaseDateUtc = earliestReleaseDateUtc,
             IsDigitalProduct = root.IsDigitalProduct,
-            IsSubscriptionProduct = root.IsSubscriptionProduct,
+            IsSubscriptionProduct = root.IsSubscriptionProduct || requiresSellingPlan,
             HasSellingPlans = hasSellingPlans,
             RequiresSellingPlan = requiresSellingPlan,
             MaxSellingPlanDiscountPercentage = maxSellingPlanDiscountPct,

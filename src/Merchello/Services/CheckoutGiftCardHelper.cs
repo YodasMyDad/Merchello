@@ -1,6 +1,7 @@
 using Merchello.Core;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Dtos;
 using Merchello.Core.GiftCards.Models;
 using Merchello.Core.GiftCards.Services.Interfaces;
@@ -14,6 +15,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Microsoft.Extensions.Logging;
+using Umbraco.Cms.Core.Security;
 
 namespace Merchello.Services;
 
@@ -111,10 +113,11 @@ internal static class CheckoutGiftCardHelper
         var remainingBeforeStoreCredit = Math.Max(0m, currencyService.Round(displayTotal - otherApplied, currency));
 
         var hasGiftCardPurchase = basket.LineItems.Any(li => li.LineItemType == LineItemType.GiftCard);
+        var hasUncoveredBalance = remainingBeforeStoreCredit > appliedStoreCreditAmount;
         var canApply = !hasGiftCardPurchase &&
                        remainingBeforeStoreCredit > 0m &&
                        remainingAvailable > 0m &&
-                       !isApplied;
+                       (!isApplied || hasUncoveredBalance);
         string? unavailableReason = null;
 
         if (hasGiftCardPurchase)
@@ -122,11 +125,12 @@ internal static class CheckoutGiftCardHelper
             canApply = false;
             unavailableReason = "Store credit cannot be used to purchase gift cards.";
         }
-        else if (hasSubscriptionProducts && !isApplied && totalBalance >= remainingBeforeStoreCredit && remainingBeforeStoreCredit > 0m)
+        else if (displayTotal <= 0m)
         {
-            // Subscription checkouts require a payment method on file for recurring billing and cannot complete at $0 via gift card/store credit.
             canApply = false;
-            unavailableReason = "Subscription orders require a payment method on file and cannot be fully covered by store credit.";
+            unavailableReason = hasSubscriptionProducts
+                ? "No upfront balance is due on this free-trial subscription."
+                : "No balance is due on this order.";
         }
 
         return new AvailableStoreCreditDto
@@ -187,11 +191,6 @@ internal static class CheckoutGiftCardHelper
             ? Math.Min(explicitBudget.Value, Math.Min(totalCreditAvailable, remainingDue))
             : Math.Min(totalCreditAvailable, remainingDue);
 
-        if (hasSubscriptions && targetToApply >= remainingDue)
-        {
-            return (false, appliedList, "Subscription orders require a payment method on file and cannot be fully covered by store credit.");
-        }
-
         var remainingBudget = explicitBudget.HasValue ? targetToApply : remainingDue;
         var useExplicitCaps = explicitBudget.HasValue;
 
@@ -228,10 +227,31 @@ internal static class CheckoutGiftCardHelper
         return (true, appliedList, null);
     }
 
+    internal static async Task<Guid?> ResolveAuthenticatedCustomerIdAsync(
+        IMemberManager? memberManager,
+        ICustomerService? customerService,
+        CancellationToken ct)
+    {
+        if (memberManager == null || customerService == null)
+        {
+            return null;
+        }
+
+        var member = await memberManager.GetCurrentMemberAsync();
+        if (member == null)
+        {
+            return null;
+        }
+
+        var customer = await customerService.GetByMemberKeyAsync(member.Key, ct);
+        return customer?.Id;
+    }
+
     internal static async Task<decimal> EstimateVerifiedCoverageAsync(
         IGiftCardService giftCardService,
         Invoice invoice,
         CheckoutSession session,
+        Guid? authenticatedCustomerId,
         CancellationToken ct)
     {
         if (session.AppliedGiftCards.Count == 0 || InvoiceContainsGiftCardPurchase(invoice))
@@ -242,6 +262,13 @@ internal static class CheckoutGiftCardHelper
         decimal verified = 0m;
         foreach (var gc in session.AppliedGiftCards)
         {
+            // Never estimate or apply 1-click account store credit unless the active authenticated member owns it
+            if (gc.OwnerCustomerId.HasValue &&
+                (!authenticatedCustomerId.HasValue || gc.OwnerCustomerId.Value != authenticatedCustomerId.Value))
+            {
+                continue;
+            }
+
             var check = await giftCardService.CheckBalanceAsync(gc.Code, gc.Pin, ct);
             if (!check.IsValid ||
                 !string.Equals(check.CurrencyCode, invoice.CurrencyCode, StringComparison.OrdinalIgnoreCase))
@@ -264,6 +291,7 @@ internal static class CheckoutGiftCardHelper
         Invoice invoice,
         CheckoutSession session,
         List<RedeemedGiftCardEntry> redeemedTracker,
+        Guid? authenticatedCustomerId,
         CancellationToken ct)
     {
         if (session.AppliedGiftCards.Count == 0)
@@ -274,6 +302,16 @@ internal static class CheckoutGiftCardHelper
         if (InvoiceContainsGiftCardPurchase(invoice))
         {
             return (false, invoice.Total, "Gift cards cannot be used to purchase other gift cards.");
+        }
+
+        // Fail closed before touching any card balance if a session carries foreign/signed-out account store credit
+        foreach (var gc in session.AppliedGiftCards)
+        {
+            if (gc.OwnerCustomerId.HasValue &&
+                (!authenticatedCustomerId.HasValue || gc.OwnerCustomerId.Value != authenticatedCustomerId.Value))
+            {
+                return (false, invoice.Total, "Applied store credit is no longer valid for the current account. Please refresh checkout and try again.");
+            }
         }
 
         return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>

@@ -718,7 +718,10 @@
     "saleEndUtc": "Slutdatum och tid för rea",
     "saleEndUtcDescription": "Valfritt datum/tid då priset automatiskt återgår till tidigare pris.",
     "saleEndAfterStart": "Reans slutdatum måste vara efter startdatumet",
-    "scheduledSalePreviousPriceRequired": "Schemalagda reor kräver ett tidigare (ordinarie) pris som är högre än reapriset"
+    "scheduledSalePreviousPriceRequired": "Schemalagda reor kräver ett tidigare (ordinarie) pris som är högre än reapriset",
+    "localTimeHint": "Använder webbläsarens lokala tidszon; sparas i UTC.",
+    "saleStatusEndedSimple": "Avslutad",
+    "saleStatusInvalidRange": "Ogiltigt schema"
   },
   "merchelloCollections": {
     "addCollection": "Lägg till samling",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Mata ut fasta fraktkostnader för mållandet (strukturerad XML eller kolonavgränsad CSV/TSV).",
     "descIncludeShippingLabelSocial": "Mata ut shipping_label från det högst prioriterade valbara fraktalternativet.",
     "socialCatalogNote": "%0%-flöden matar automatiskt ut beskrivningar i oformaterad text och blankstegsseparerade tillgänglighetsvärden (\"in stock\" / \"out of stock\") enligt plattformens katalogspecifikation.",
-    "tikTokSkuIdNote": "TikTok-katalogflöden matar ut artikel-ID:n i det obligatoriska fältet sku_id."
+    "tikTokSkuIdNote": "TikTok-katalogflöden matar ut artikel-ID:n i det obligatoriska fältet sku_id.",
+    "allChannels": "Alla kanaler",
+    "filterByChannel": "Filtrera efter kanal"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Identifiera automatiskt (rekommenderas)",

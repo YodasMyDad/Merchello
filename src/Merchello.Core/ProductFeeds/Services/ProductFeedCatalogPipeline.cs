@@ -435,29 +435,47 @@ internal sealed class ProductFeedCatalogPipeline(
 
             if (filterConfig.MinPrice.HasValue)
             {
+                var saleNow = DateTime.UtcNow;
                 if (isSqlite)
                 {
                     var minPrice = (double)filterConfig.MinPrice.Value;
-                    query = query.Where(p => (double)p.Price >= minPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? (double)p.PreviousPrice.Value
+                            : (double)p.Price) >= minPrice);
                 }
                 else
                 {
                     var minPrice = filterConfig.MinPrice.Value;
-                    query = query.Where(p => p.Price >= minPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? p.PreviousPrice.Value
+                            : p.Price) >= minPrice);
                 }
             }
 
             if (filterConfig.MaxPrice.HasValue)
             {
+                var saleNow = DateTime.UtcNow;
                 if (isSqlite)
                 {
                     var maxPrice = (double)filterConfig.MaxPrice.Value;
-                    query = query.Where(p => (double)p.Price <= maxPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? (double)p.PreviousPrice.Value
+                            : (double)p.Price) <= maxPrice);
                 }
                 else
                 {
                     var maxPrice = filterConfig.MaxPrice.Value;
-                    query = query.Where(p => p.Price <= maxPrice);
+                    query = query.Where(p =>
+                        (p.OnSale && p.PreviousPrice != null &&
+                         ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
+                            ? p.PreviousPrice.Value
+                            : p.Price) <= maxPrice);
                 }
             }
 

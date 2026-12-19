@@ -9,6 +9,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Services;
 using Merchello.Widgets.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -39,7 +40,8 @@ public class MerchelloProductCardViewComponent(
     IPriceResolutionService? priceResolutionService = null,
     ICheckoutMemberService? checkoutMemberService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    ICustomerService? customerService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
+    ICustomerService? customerService = null,
+    ISellingPlanService? sellingPlanService = null) : MerchelloWidgetViewComponentBase(viewEngine, storeContext)
 {
     public async Task<IViewComponentResult> InvokeAsync(
         Product product,
@@ -158,6 +160,13 @@ public class MerchelloProductCardViewComponent(
         var isOnSale = product.GetEffectiveSalePricing().IsOnSale ||
             (displayPrice.CompareAtAmount is decimal cmp && cmp > displayPrice.Amount);
 
+        var requiresSellingPlan = false;
+        if (sellingPlanService != null && product.ProductRootId != Guid.Empty)
+        {
+            var spInfo = await sellingPlanService.GetForProductRootAsync(product.ProductRootId, activeOnly: true, ct);
+            requiresSellingPlan = spInfo.RequiresSellingPlan;
+        }
+
         var model = new MerchelloProductCardViewModel
         {
             ProductId = product.Id,
@@ -166,7 +175,8 @@ public class MerchelloProductCardViewComponent(
             Sku = product.Sku,
             ProductTypeName = productTypeName,
             IsDigitalProduct = product.ProductRoot?.IsDigitalProduct ?? false,
-            IsSubscriptionProduct = product.ProductRoot?.IsSubscriptionProduct ?? false,
+            IsSubscriptionProduct = (product.ProductRoot?.IsSubscriptionProduct ?? false) || requiresSellingPlan,
+            RequiresSellingPlan = requiresSellingPlan,
             IsBundle = product.IsBundle,
             OnSale = isOnSale,
             CanPurchase = product.AvailableForPurchase && product.CanPurchase,

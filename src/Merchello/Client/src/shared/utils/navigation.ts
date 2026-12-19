@@ -694,9 +694,10 @@ export function getAuditEntityHref(
       return null;
     case "Return":
       return getReturnDetailHref(entityId);
-    case "Product":
     case "ProductRoot":
-      return getProductDetailHref(parentEntityType === "ProductRoot" && parentEntityId ? parentEntityId : entityId);
+      return getProductDetailHref(entityId);
+    case "Product":
+      return parentEntityType === "ProductRoot" && parentEntityId ? getProductDetailHref(parentEntityId) : null;
     case "Customer":
       return getCustomerDetailHref(entityId);
     case "Discount":
@@ -776,8 +777,14 @@ export function navigateToUpsellsList(): void {
 
 export const ROOT_ENTITY_TYPE = "merchello-root";
 export const STORES_ENTITY_TYPE = "merchello-stores";
+export const SUBSCRIPTIONS_ENTITY_TYPE = "merchello-subscriptions";
 export const SHIPPING_ENTITY_TYPE = "merchello-shipping";
 export const PROVIDERS_ENTITY_TYPE = "merchello-providers";
+
+export function getSubscriptionsListHref(tab?: "subscriptions" | "selling-plans"): string {
+  const base = getMerchelloWorkspaceHref(SUBSCRIPTIONS_ENTITY_TYPE, "edit/subscriptions");
+  return tab ? `${base}?tab=${encodeURIComponent(tab)}` : base;
+}
 
 export function getStoresListHref(): string {
   return getMerchelloWorkspaceHref(STORES_ENTITY_TYPE, "edit/stores");

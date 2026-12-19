@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Lorsque des clients demandent une alerte de retour en stock pour des produits épuisés, leurs demandes apparaissent ici.",
     "availableStock": "Stock disponible",
     "waitlistRequestedAt": "Demandé le",
-    "waitlistNotifiedAt": "Notifié le"
+    "waitlistNotifiedAt": "Notifié le",
+    "deleteConfirmUnavailable": "La confirmation de suppression est indisponible pour le moment. Actualisez et réessayez.",
+    "openStoreSettings": "Paramètres de la boutique",
+    "waitlistAttempts": "%0% tentative(s)",
+    "waitlistDisabledHeadline": "La liste d'attente de retour en stock est désactivée pour cette boutique",
+    "waitlistDisabledMessage": "Activez-la dans les Paramètres de la boutique afin que les clients puissent s'inscrire sur les produits en rupture de stock.",
+    "waitlistFilteredEmptyHeadline": "Aucune inscription sur liste d'attente correspondante",
+    "waitlistFilteredEmptyMessage": "Essayez d'effacer ou d'ajuster vos filtres de statut, de produit ou de recherche.",
+    "waitlistNoEmailTemplateHeadline": "Le modèle d'e-mail de retour en stock n'est pas activé",
+    "waitlistNoEmailTemplateMessage": "Les abonnés en attente resteront actifs jusqu'à ce qu'un modèle d'e-mail activé existe pour le sujet Retour en stock (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Fournisseur",

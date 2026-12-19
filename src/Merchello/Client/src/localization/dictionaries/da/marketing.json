@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% rabat på fragt",
     "summaryValueWithCap": "%0% (maks. %1%)",
     "firstOrderOnlySummaryLabel": "Berettigelse",
-    "marketsCountSummary": "%0% marked(er)"
+    "marketsCountSummary": "%0% marked(er)",
+    "bulkCodeExpired": "Udløbet",
+    "bulkExpiresColumn": "Udløber",
+    "expiresAtLocalLabel": "Udløber (valgfri, lokal tid)",
+    "maxDiscountCapSummaryLabel": "Maks. rabatloft",
+    "modalUnavailable": "Bekræftelsesdialogen er ikke tilgængelig lige nu. Opdater siden og prøv igen.",
+    "noMatchingBulkCodes": "Ingen massekoder matcher de aktive filtre.",
+    "ruleProviderLabel": "Regelbetingelse",
+    "tierValueTypeLabel": "Niveaurabattype"
   },
   "merchelloGiftCards": {
     "searchLabel": "Søg gavekort",

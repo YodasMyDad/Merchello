@@ -1855,6 +1855,9 @@ public class StripePaymentProvider(
             case "checkout.session.expired":
                 return HandleCheckoutSessionExpired(stripeEvent);
 
+            case "setup_intent.succeeded":
+                return await HandleSetupIntentSucceededAsync(config, stripeEvent, cancellationToken);
+
             case "payment_intent.succeeded":
                 return await HandlePaymentIntentSucceededAsync(config, stripeEvent, cancellationToken);
 
@@ -1969,19 +1972,33 @@ public class StripePaymentProvider(
         decimal? unitAmount = firstItem?.Price?.UnitAmount is long minorUnitAmount && minorUnitAmount > 0
             ? ConvertFromStripeAmount(minorUnitAmount, itemCurrency ?? "usd")
             : null;
+        var isSkipDeliveryShift = IsMerchelloSkipDeliveryShift(sub);
+        if (eventType == WebhookEventType.SubscriptionTrialEnding && isSkipDeliveryShift)
+        {
+            return WebhookProcessingResult.Successful(
+                WebhookEventType.Unknown,
+                transactionId: sub.Id,
+                eventId: stripeEvent.Id);
+        }
+
+        var resolvedStatus = sub.PauseCollection != null
+            ? SubscriptionStatus.Paused
+            : isSkipDeliveryShift && string.Equals(sub.Status, "trialing", StringComparison.OrdinalIgnoreCase)
+                ? SubscriptionStatus.Active
+                : MapStripeSubscriptionStatus(sub.Status);
         var subData = new SubscriptionWebhookData
         {
             ProviderSubscriptionId = sub.Id,
             ProviderCustomerId = sub.CustomerId,
             ProviderPlanId = firstItem?.Price?.Id,
-            Status = sub.PauseCollection != null ? SubscriptionStatus.Paused : MapStripeSubscriptionStatus(sub.Status),
+            Status = resolvedStatus,
             Amount = unitAmount,
             CurrencyCode = itemCurrency,
             Quantity = firstItem?.Quantity is > 0 ? (int)firstItem.Quantity : null,
             CurrentPeriodStartUtc = firstItem?.CurrentPeriodStart ?? sub.StartDate,
             CurrentPeriodEndUtc = firstItem?.CurrentPeriodEnd,
             NextBillingDateUtc = sub.TrialEnd ?? firstItem?.CurrentPeriodEnd,
-            TrialEndsAtUtc = sub.TrialEnd,
+            TrialEndsAtUtc = isSkipDeliveryShift ? null : sub.TrialEnd,
             CancelAtPeriodEnd = sub.CancelAtPeriodEnd,
             CancellationReason = sub.CancellationDetails?.Comment ?? sub.CancellationDetails?.Reason,
             ResumeAtUtc = sub.PauseCollection?.ResumesAt
@@ -2053,14 +2070,28 @@ public class StripePaymentProvider(
                     eventId: stripeEvent.Id);
             }
 
-            return WebhookProcessingResult.Successful(
-                eventType: WebhookEventType.PaymentCompleted,
-                transactionId: transactionId,
-                invoiceId: invoiceId,
-                amount: 0m,
-                eventId: stripeEvent.Id,
-                currencyCode: session.Currency,
-                isAuthorizedOnly: false);
+            VaultConfirmResult? setupVaultDetails = null;
+            if (!string.IsNullOrWhiteSpace(session.SetupIntentId))
+            {
+                setupVaultDetails = await TryExtractSetupIntentVaultDetailsAsync(
+                    config,
+                    session.SetupIntentId,
+                    session.CustomerId,
+                    cancellationToken);
+            }
+
+            return new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = WebhookEventType.PaymentCompleted,
+                TransactionId = transactionId,
+                InvoiceId = invoiceId,
+                Amount = 0m,
+                EventId = stripeEvent.Id,
+                CurrencyCode = session.Currency,
+                IsAuthorizedOnly = false,
+                VaultedMethodDetails = setupVaultDetails
+            };
         }
 
         // Delayed-notification payment methods (SEPA, ACH, Boleto, etc.) fire checkout.session.completed
@@ -3024,6 +3055,15 @@ public class StripePaymentProvider(
         PaymentSessionVaultUpdateRequest request,
         CancellationToken cancellationToken = default)
     {
+        // SetupIntents always save the payment method for off-session use ($0 trial / subscription setup).
+        if (!string.IsNullOrWhiteSpace(request.SessionId) &&
+            request.SessionId.StartsWith("seti_", StringComparison.Ordinal))
+        {
+            return request.SavePaymentMethod
+                ? PaymentSessionVaultUpdateResult.Succeeded()
+                : PaymentSessionVaultUpdateResult.Failed("A payment method must be saved to start a subscription trial.");
+        }
+
         // Only PaymentIntent-backed sessions (Payment Element / Card Elements) can be updated in place.
         if (string.IsNullOrWhiteSpace(request.SessionId) ||
             !request.SessionId.StartsWith("pi_", StringComparison.Ordinal))
@@ -3996,7 +4036,8 @@ public class StripePaymentProvider(
                 providerSubscriptionId,
                 new SubscriptionUpdateOptions
                 {
-                    Items = [new SubscriptionItemOptions { Id = firstItem.Id, Quantity = Math.Max(1, quantity) }]
+                    Items = [new SubscriptionItemOptions { Id = firstItem.Id, Quantity = Math.Max(1, quantity) }],
+                    ProrationBehavior = "none"
                 },
                 cancellationToken: ct);
             return ProviderSubscriptionResult.Succeeded(updated.Id, MapStripeSubscriptionStatus(updated.Status));
@@ -4032,15 +4073,22 @@ public class StripePaymentProvider(
                 new SubscriptionUpdateOptions
                 {
                     TrialEnd = targetUtc,
-                    ProrationBehavior = "none"
+                    ProrationBehavior = "none",
+                    Metadata = new Dictionary<string, string>
+                    {
+                        [StripeSkipUntilMetadataKey] = targetUtc.ToString("O")
+                    }
                 },
                 cancellationToken: ct);
 
             var firstItem = updated.Items?.Data?.FirstOrDefault();
             var effectiveNext = updated.TrialEnd ?? targetUtc;
+            var mappedStatus = string.Equals(updated.Status, "trialing", StringComparison.OrdinalIgnoreCase)
+                ? SubscriptionStatus.Active
+                : MapStripeSubscriptionStatus(updated.Status);
             return ProviderSubscriptionResult.Succeeded(
                 providerSubscriptionId: updated.Id,
-                status: MapStripeSubscriptionStatus(updated.Status),
+                status: mappedStatus,
                 providerCustomerId: updated.CustomerId,
                 providerPlanId: firstItem?.Price?.Id,
                 currentPeriodStartUtc: firstItem?.CurrentPeriodStart ?? updated.StartDate,
@@ -4094,6 +4142,188 @@ public class StripePaymentProvider(
         catch (Exception ex)
         {
             return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    private const string StripeSkipUntilMetadataKey = "merchello_skip_until_utc";
+
+    private static bool IsMerchelloSkipDeliveryShift(global::Stripe.Subscription sub)
+    {
+        if (sub.Metadata == null ||
+            !sub.Metadata.TryGetValue(StripeSkipUntilMetadataKey, out var rawSkipUntil) ||
+            string.IsNullOrWhiteSpace(rawSkipUntil) ||
+            !DateTime.TryParse(
+                rawSkipUntil,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var skipUntilUtc))
+        {
+            return false;
+        }
+
+        if (!sub.TrialEnd.HasValue)
+        {
+            return false;
+        }
+
+        return Math.Abs((sub.TrialEnd.Value.ToUniversalTime() - skipUntilUtc.ToUniversalTime()).TotalMinutes) <= 5;
+    }
+
+    private async Task<WebhookProcessingResult> HandleSetupIntentSucceededAsync(
+        StripeConfig config,
+        Event stripeEvent,
+        CancellationToken cancellationToken)
+    {
+        if (stripeEvent.Data.Object is not SetupIntent setupIntent)
+        {
+            return WebhookProcessingResult.Successful(
+                WebhookEventType.Unknown,
+                transactionId: stripeEvent.Id,
+                eventId: stripeEvent.Id);
+        }
+
+        // Only invoice-bound SetupIntents represent $0 trial/subscription checkout confirmations;
+        // standalone Account Portal "Add Payment Method" SetupIntents do not carry an invoiceId.
+        if (setupIntent.Metadata == null ||
+            !setupIntent.Metadata.TryGetValue("invoiceId", out var invoiceIdStr) ||
+            !Guid.TryParse(invoiceIdStr, out var invoiceId) ||
+            invoiceId == Guid.Empty)
+        {
+            return WebhookProcessingResult.Successful(
+                WebhookEventType.Unknown,
+                transactionId: setupIntent.Id ?? stripeEvent.Id,
+                eventId: stripeEvent.Id);
+        }
+
+        if (!string.Equals(setupIntent.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return WebhookProcessingResult.Successful(
+                WebhookEventType.Unknown,
+                transactionId: setupIntent.Id ?? stripeEvent.Id,
+                invoiceId: invoiceId,
+                eventId: stripeEvent.Id);
+        }
+
+        var vaultDetails = await TryExtractSetupIntentVaultDetailsAsync(
+            config,
+            setupIntent.Id,
+            setupIntent.CustomerId,
+            cancellationToken);
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.PaymentCompleted,
+            TransactionId = setupIntent.Id,
+            InvoiceId = invoiceId,
+            Amount = 0m,
+            EventId = stripeEvent.Id,
+            IsAuthorizedOnly = false,
+            VaultedMethodDetails = vaultDetails
+        };
+    }
+
+    private async Task<VaultConfirmResult?> TryExtractSetupIntentVaultDetailsAsync(
+        StripeConfig config,
+        string setupIntentId,
+        string? fallbackCustomerId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = CreateStripeClient(config);
+            var setupIntentService = new SetupIntentService(client);
+            var setupIntent = await setupIntentService.GetAsync(
+                setupIntentId,
+                new SetupIntentGetOptions { Expand = ["payment_method"] },
+                cancellationToken: cancellationToken);
+
+            if (!string.Equals(setupIntent.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var paymentMethodService = new PaymentMethodService(client);
+            var paymentMethod = setupIntent.PaymentMethod as PaymentMethod;
+            if (paymentMethod is null && !string.IsNullOrEmpty(setupIntent.PaymentMethodId))
+            {
+                paymentMethod = await paymentMethodService.GetAsync(
+                    setupIntent.PaymentMethodId,
+                    cancellationToken: cancellationToken);
+            }
+
+            if (paymentMethod is null)
+            {
+                return null;
+            }
+
+            var stripeCustomerId = !string.IsNullOrWhiteSpace(setupIntent.CustomerId)
+                ? setupIntent.CustomerId
+                : (!string.IsNullOrWhiteSpace(paymentMethod.CustomerId)
+                    ? paymentMethod.CustomerId
+                    : fallbackCustomerId);
+
+            if (!string.IsNullOrWhiteSpace(stripeCustomerId) && string.IsNullOrEmpty(paymentMethod.CustomerId))
+            {
+                try
+                {
+                    await paymentMethodService.AttachAsync(
+                        paymentMethod.Id,
+                        new PaymentMethodAttachOptions { Customer = stripeCustomerId },
+                        cancellationToken: cancellationToken);
+                }
+                catch (StripeException ex)
+                {
+                    logger.LogWarning(
+                        ex,
+                        "Failed to attach Stripe PaymentMethod {PaymentMethodId} from SetupIntent {SetupIntentId} to customer {StripeCustomerId}.",
+                        paymentMethod.Id,
+                        setupIntentId,
+                        stripeCustomerId);
+                    return null;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(stripeCustomerId) &&
+                     !string.IsNullOrWhiteSpace(paymentMethod.CustomerId) &&
+                     !string.Equals(paymentMethod.CustomerId, stripeCustomerId, StringComparison.Ordinal))
+            {
+                logger.LogWarning(
+                    "Stripe PaymentMethod {PaymentMethodId} on SetupIntent {SetupIntentId} belongs to customer {ActualCustomer}, expected {ExpectedCustomer}.",
+                    paymentMethod.Id,
+                    setupIntentId,
+                    paymentMethod.CustomerId,
+                    stripeCustomerId);
+                return null;
+            }
+
+            var card = paymentMethod.Card;
+            return new VaultConfirmResult
+            {
+                Success = true,
+                ProviderMethodId = paymentMethod.Id,
+                ProviderCustomerId = stripeCustomerId,
+                MethodType = card != null ? SavedPaymentMethodType.Card : SavedPaymentMethodType.Other,
+                CardBrand = card?.Brand,
+                Last4 = card?.Last4,
+                ExpiryMonth = (int?)card?.ExpMonth,
+                ExpiryYear = (int?)card?.ExpYear,
+                DisplayLabel = card != null
+                    ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                    : paymentMethod.Type ?? "Saved payment method",
+                ExtendedData = card == null
+                    ? null
+                    : new Dictionary<string, object>
+                    {
+                        ["fingerprint"] = card.Fingerprint ?? string.Empty,
+                        ["funding"] = card.Funding ?? string.Empty,
+                        ["country"] = card.Country ?? string.Empty
+                    }
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Unable to extract vaulted payment method details from Stripe SetupIntent {SetupIntentId}.", setupIntentId);
+            return null;
         }
     }
 

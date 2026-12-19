@@ -478,7 +478,7 @@ public class Phase20MigrationFixesTests : IClassFixture<ServiceTestFixture>
         head["Shop Currency"].ShouldBe("USD");
         head["Shop Total"].ShouldBe("125.00");
         decimal.Parse(head["Exchange Rate"]!, System.Globalization.CultureInfo.InvariantCulture)
-            .ShouldBe(Math.Round(125m / 115m, 6));
+            .ShouldBe(Math.Round(125m / 115m, 8));
 
         // Multi-fulfillment JSON contains 2 active fulfillments and excludes CANCELLED fulfillment
         var fulfillments = JsonSerializer.Deserialize<List<DataSyncFulfillmentEntry>>(

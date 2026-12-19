@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "When shoppers request restock alerts on out-of-stock products, their requests will appear here.",
     "availableStock": "Available Stock",
     "waitlistRequestedAt": "Requested",
-    "waitlistNotifiedAt": "Notified"
+    "waitlistNotifiedAt": "Notified",
+    "deleteConfirmUnavailable": "Delete confirmation is unavailable right now. Refresh and try again.",
+    "openStoreSettings": "Store Settings",
+    "waitlistAttempts": "%0% attempt(s)",
+    "waitlistDisabledHeadline": "Back-in-stock waitlist is disabled for this store",
+    "waitlistDisabledMessage": "Enable it in Store Settings so shoppers can subscribe on out-of-stock products and receive restock alerts.",
+    "waitlistFilteredEmptyHeadline": "No matching waitlist subscriptions",
+    "waitlistFilteredEmptyMessage": "Try clearing or adjusting your status, product, or search filters.",
+    "waitlistNoEmailTemplateHeadline": "Back-in-stock email template is not enabled",
+    "waitlistNoEmailTemplateMessage": "Waiting subscribers will remain active until an enabled email template exists for the Back-in-Stock topic (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Supplier",

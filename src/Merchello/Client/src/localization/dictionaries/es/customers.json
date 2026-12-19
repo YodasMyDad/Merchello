@@ -636,6 +636,14 @@
     "sendActivationInvite": "Enviar invitación de activación",
     "sendActivationInvites": "Enviar invitaciones de activación",
     "sendingActivationInvites": "Enviando invitaciones...",
-    "sendNextWave": "Enviar siguiente oleada"
+    "sendNextWave": "Enviar siguiente oleada",
+    "activationConfirmAllWave": "¿Enviar correos de activación de cuenta hasta a 500 clientes elegibles sin vincular en esta tienda?",
+    "activationConfirmBulkHeadline": "Confirmar ola de activación masiva",
+    "activationConfirmSegmentWave": "¿Enviar correos de activación de cuenta hasta a 500 clientes elegibles en \"%0%\"?",
+    "confirmModalUnavailable": "El diálogo de confirmación no está disponible ahora mismo. Actualiza e inténtalo de nuevo.",
+    "invitePendingBadge": "Invitación pendiente",
+    "memberLinkedBadge": "Cuenta",
+    "openStoreSettingsGeneral": "Abrir ajustes de la tienda",
+    "sendingActivationInvite": "Enviando invitación..."
   }
 }

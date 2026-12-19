@@ -42,7 +42,12 @@ public class AuditTrailOptions
         "PinHash",
         "PrivateKey",
         "AccessToken",
-        "RefreshToken"
+        "RefreshToken",
+        "Token",
+        "Nonce",
+        "AuthHeader",
+        "ConnectionString",
+        "Credential"
     ];
 
     /// <summary>

@@ -944,7 +944,8 @@
     "attributionClickId": "ID clic",
     "attributionCopyClickId": "Copiază ID clic",
     "attributionReferringSite": "Site de referință",
-    "attributionLandingPage": "Pagină de destinație"
+    "attributionLandingPage": "Pagină de destinație",
+    "deleteConfirmUnavailable": "Fereastra de confirmare nu este disponibilă. Reîmprospătați și încercați din nou."
   },
   "merchelloDraftOrders": {
     "headline": "Comenzi ciornă și oferte",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Nu s-au putut salva planurile de vânzare.",
     "unableToSkip": "Nu s-a putut omite următoarea livrare.",
     "unableToUpdateAddress": "Nu s-a putut actualiza adresa de livrare.",
-    "zeroUpfrontTrialToggle": "Perioadă de probă gratuită cu $0 avans (salvează metoda de plată astăzi, taxează prețul recurent după încheierea perioadei de probă)"
+    "zeroUpfrontTrialToggle": "Perioadă de probă gratuită cu $0 avans (salvează metoda de plată astăzi, taxează prețul recurent după încheierea perioadei de probă)",
+    "defaultPlanName": "Livrare lunară (Economisești 10%)",
+    "fixedAmountOffSummary": "%0% reducere",
+    "fixedPriceSummary": "Fix %0%",
+    "groupDescPlaceholder": "Economisește la livrări automate. Sari peste o livrare sau anulează oricând.",
+    "groupDetailsHeading": "Detalii grup",
+    "groupNamePlaceholder": "Abonează-te și economisește",
+    "loadSellingPlansError": "Nu s-au putut încărca grupurile de planuri de vânzare.",
+    "manageSellingPlans": "Gestionează planurile de vânzare",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Managerul de ferestre nu este disponibil. Reîmprospătați și încercați din nou.",
+    "noSellingPlanGroupsHeadline": "Încă nu există grupuri de planuri de vânzare",
+    "percentOffSummary": "%0%% reducere",
+    "planDescPlaceholder": "Notă opțională vizibilă clienților",
+    "planIntervalCountRangeError": "Numărul de intervale pentru planul #%0% trebuie să fie între 1 și 365.",
+    "planNameRequired": "Planul #%0% necesită o etichetă.",
+    "planPercentageRangeError": "Procentul de reducere pentru planul #%0% trebuie să fie între 0 și 100.",
+    "planTrialDaysRangeError": "Zilele de probă pentru planul #%0% trebuie să fie între 0 și 365.",
+    "sellingPlanGroupsDescFormatted": "Definește frecvențe reutilizabile de abonament, reduceri recurente și perioade de probă gratuite de %0%, apoi atașează grupurile oricărui produs.",
+    "trialDaysSummary": "Probă de %0% zile",
+    "zeroUpfrontTrialSummary": "%0% astăzi (probă de %1% zile)",
+    "zeroUpfrontTrialToggleFormatted": "Probă gratuită la %0% inițial (salvează metoda de plată azi, încasează prețul recurent după probă)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factură marcată ca plătită cu avertismente",

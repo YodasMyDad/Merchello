@@ -30,7 +30,7 @@ internal static class ProductFeedValidator
         new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> PinterestAvailabilityValues =
-        new(["in stock", "out of stock", "preorder", "back order"], StringComparer.OrdinalIgnoreCase);
+        new(["in stock", "out of stock", "preorder"], StringComparer.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> AllowedSocialConditions =
         new(["new", "refurbished", "used"], StringComparer.OrdinalIgnoreCase);
@@ -614,7 +614,7 @@ internal static class ProductFeedValidator
         var requestedLookupKeys = BuildRequestedLookupKeys(requestedPreviewProductIds, emittedIdByProductGuid);
         var rowsById = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
-        var idField = SocialProductFeedGenerator.GetIdentifierFieldName(channel);
+        var idField = SocialProductFeedGenerator.GetIdentifierFieldName(channel, format);
         var allowedAvailability = channel switch
         {
             Constants.ProductFeedChannels.Meta => MetaAvailabilityValues,
@@ -718,15 +718,17 @@ internal static class ProductFeedValidator
 
             var price = GetRowString(row, "price");
             decimal? parsedPrice = null;
+            string? parsedPriceCurrency = null;
             if (!string.IsNullOrWhiteSpace(price))
             {
-                if (!TryParseMoney(price, out var p, out _))
+                if (!TryParseMoney(price, out var p, out var priceCurrency))
                 {
                     AddIssue(issues, maxIssues, "error", "invalid_price_format", $"Price '{price}' does not match '<amount> <ISO currency>' format.", itemId, title, "price");
                 }
                 else
                 {
                     parsedPrice = p;
+                    parsedPriceCurrency = priceCurrency;
                     if (channel == Constants.ProductFeedChannels.Pinterest && p <= 0m)
                     {
                         AddIssue(issues, maxIssues, "error", "invalid_price_zero", "Pinterest Catalog requires price to be greater than zero.", itemId, title, "price");
@@ -737,14 +739,29 @@ internal static class ProductFeedValidator
             var salePrice = GetRowString(row, "sale_price");
             if (!string.IsNullOrWhiteSpace(salePrice))
             {
-                if (!TryParseMoney(salePrice, out var sp, out _))
+                if (!TryParseMoney(salePrice, out var sp, out var salePriceCurrency))
                 {
                     AddIssue(issues, maxIssues, "error", "invalid_sale_price_format", $"Sale price '{salePrice}' does not match '<amount> <ISO currency>' format.", itemId, title, "sale_price");
                 }
-                else if (parsedPrice.HasValue && sp >= parsedPrice.Value)
+                else
                 {
-                    AddIssue(issues, maxIssues, "error", "sale_price_not_lower", $"Sale price '{salePrice}' must be lower than regular price '{price}'.", itemId, title, "sale_price");
+                    if (!string.IsNullOrWhiteSpace(parsedPriceCurrency) &&
+                        !string.IsNullOrWhiteSpace(salePriceCurrency) &&
+                        !string.Equals(parsedPriceCurrency, salePriceCurrency, StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_currency_mismatch", $"Sale price currency '{salePriceCurrency}' must match regular price currency '{parsedPriceCurrency}'.", itemId, title, "sale_price");
+                    }
+                    else if (parsedPrice.HasValue && sp >= parsedPrice.Value)
+                    {
+                        AddIssue(issues, maxIssues, "error", "sale_price_not_lower", $"Sale price '{salePrice}' must be lower than regular price '{price}'.", itemId, title, "sale_price");
+                    }
                 }
+            }
+
+            var saleEffectiveDate = GetRowString(row, "sale_price_effective_date");
+            if (!string.IsNullOrWhiteSpace(saleEffectiveDate) && !IsValidIso8601Interval(saleEffectiveDate))
+            {
+                AddIssue(issues, maxIssues, "error", "invalid_sale_price_effective_date", $"Sale price effective date '{saleEffectiveDate}' must be a valid ISO 8601 'start/end' range with start earlier than end.", itemId, title, "sale_price_effective_date");
             }
 
             ValidateAbsoluteHttpUrl(GetRowString(row, "link"), "link", itemId, title, issues, maxIssues);
@@ -1487,5 +1504,22 @@ internal static class ProductFeedValidator
             ProductName = productName,
             Field = field
         });
+    }
+
+    private static bool IsValidIso8601Interval(string value)
+    {
+        var parts = value.Split('/', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+        {
+            return false;
+        }
+
+        if (!DateTimeOffset.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var start) ||
+            !DateTimeOffset.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var end))
+        {
+            return false;
+        }
+
+        return start < end;
     }
 }

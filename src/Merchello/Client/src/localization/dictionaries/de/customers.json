@@ -636,6 +636,14 @@
     "sendActivationInvite": "Aktivierungseinladung senden",
     "sendActivationInvites": "Aktivierungseinladungen senden",
     "sendingActivationInvites": "Einladungen werden gesendet...",
-    "sendNextWave": "Nächste Welle senden"
+    "sendNextWave": "Nächste Welle senden",
+    "activationConfirmAllWave": "Kontoaktivierungs-E-Mails an bis zu 500 berechtigte nicht verknüpfte Kunden in diesem Shop senden?",
+    "activationConfirmBulkHeadline": "Massenaktivierungswelle bestätigen",
+    "activationConfirmSegmentWave": "Kontoaktivierungs-E-Mails an bis zu 500 berechtigte Kunden in \"%0%\" senden?",
+    "confirmModalUnavailable": "Der Bestätigungsdialog ist derzeit nicht verfügbar. Bitte aktualisieren und erneut versuchen.",
+    "invitePendingBadge": "Einladung ausstehend",
+    "memberLinkedBadge": "Konto",
+    "openStoreSettingsGeneral": "Shopeinstellungen öffnen",
+    "sendingActivationInvite": "Einladung wird gesendet..."
   }
 }

@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "När kunder begär lageraviseringar för slutsålda produkter visas deras förfrågningar här.",
     "availableStock": "Tillgängligt lager",
     "waitlistRequestedAt": "Begärd",
-    "waitlistNotifiedAt": "Aviserad"
+    "waitlistNotifiedAt": "Aviserad",
+    "deleteConfirmUnavailable": "Borttagningsbekräftelse är inte tillgänglig just nu. Ladda om och försök igen.",
+    "openStoreSettings": "Butiksinställningar",
+    "waitlistAttempts": "%0% försök",
+    "waitlistDisabledHeadline": "Väntelistan för åter i lager är inaktiverad för den här butiken",
+    "waitlistDisabledMessage": "Aktivera den i Butiksinställningar så att kunder kan anmäla sig på slutsålda produkter och få lageraviseringar.",
+    "waitlistFilteredEmptyHeadline": "Inga matchande väntelisteanmälningar",
+    "waitlistFilteredEmptyMessage": "Försök rensa eller justera dina status-, produkt- eller sökfilter.",
+    "waitlistNoEmailTemplateHeadline": "E-postmall för åter i lager är inte aktiverad",
+    "waitlistNoEmailTemplateMessage": "Väntande prenumeranter förblir aktiva tills en aktiverad e-postmall finns för ämnet Åter i lager (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Leverantör",

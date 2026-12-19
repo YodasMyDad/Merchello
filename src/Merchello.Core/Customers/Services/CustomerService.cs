@@ -1141,6 +1141,9 @@ public class CustomerService(
                     return null;
                 }
 
+                var emailChanged = !string.Equals(existing.Email, toUpdate.Email, StringComparison.OrdinalIgnoreCase);
+                var memberLinkedNow = !toUpdate.MemberKey.HasValue && existing.MemberKey.HasValue;
+
                 // Handle email update with uniqueness check
                 if (existing.Email != toUpdate.Email)
                 {
@@ -1152,6 +1155,16 @@ public class CustomerService(
                         return null;
                     }
                     toUpdate.Email = existing.Email;
+                }
+
+                if (emailChanged || memberLinkedNow)
+                {
+                    var removedActivationNonce = toUpdate.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
+                    var removedActivationExpiry = toUpdate.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationInviteExpiresAtUtc);
+                    if (removedActivationNonce || removedActivationExpiry)
+                    {
+                        db.Entry(toUpdate).Property(c => c.ExtendedData).IsModified = true;
+                    }
                 }
 
                 var previousAcceptsMarketing = toUpdate.AcceptsMarketing;

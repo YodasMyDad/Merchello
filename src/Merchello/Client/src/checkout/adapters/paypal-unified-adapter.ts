@@ -182,9 +182,18 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     invoiceId?: string;
     orderId?: string;
     paymentIntentId?: string;
+    redirectUrl?: string;
     errorMessage?: string;
   }>(response, `Failed to create PayPal order (${response.status}).`);
   const result = parsed.data;
+  if (parsed.ok && result?.success && result.redirectUrl) {
+    if (!session.invoiceId && result.invoiceId) {
+      session.invoiceId = result.invoiceId;
+    }
+    window.location.href = result.redirectUrl;
+    // Keep the PayPal SDK promise pending while the browser navigates to the vault approval URL
+    return new Promise<string>(() => {});
+  }
   const orderId = result?.orderId || result?.paymentIntentId;
   if (!parsed.ok || !result?.success || !orderId) {
     throw new Error(parsed.errorMessage || result?.errorMessage || "Failed to create PayPal order.");

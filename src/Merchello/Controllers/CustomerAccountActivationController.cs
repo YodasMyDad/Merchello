@@ -154,7 +154,8 @@ public class CustomerAccountActivationController(
                 {
                     Success = false,
                     Status = nameof(CustomerAccountActivationStatus.Error),
-                    ErrorMessage = "Too many attempts. Please try again later."
+                    ErrorMessage = "Too many attempts. Please try again later.",
+                    ErrorMessageKey = "checkout.tooManyAttempts"
                 });
             }
         }
@@ -165,7 +166,8 @@ public class CustomerAccountActivationController(
             {
                 Success = false,
                 Status = nameof(CustomerAccountActivationStatus.MissingToken),
-                ErrorMessage = "This activation link is missing a valid token."
+                ErrorMessage = "This activation link is missing a valid token.",
+                ErrorMessageKey = ResolveMessageKey(CustomerAccountActivationStatus.MissingToken)
             });
         }
 
@@ -185,6 +187,7 @@ public class CustomerAccountActivationController(
             Status = result.Status.ToString(),
             MaskedEmail = result.MaskedEmail,
             ErrorMessage = result.ErrorMessage,
+            ErrorMessageKey = result.Success ? null : ResolveMessageKey(result.Status),
             ValidationErrors = result.ValidationErrors,
             AccountUrl = result.Success ? $"{prefix}/account" : null
         };

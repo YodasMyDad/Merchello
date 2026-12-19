@@ -98,7 +98,7 @@
 
         <div class="product-pricing">
             <span class="product-price-current" x-text="formattedDisplayTotalPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
-            @if (Model.ProductRoot.IsSubscriptionProduct)
+            @if (Model.ProductRoot.IsSubscriptionProduct && !hasSellingPlans)
             {
                 var intervalCount = Math.Max(1, Model.ProductRoot.SubscriptionBillingIntervalCount ?? 1);
                 var cadenceSuffix = (Model.ProductRoot.SubscriptionBillingInterval ?? BillingInterval.Monthly) switch
@@ -114,20 +114,31 @@
                     <span class="product-badge product-badge-trial">@Model.ProductRoot.SubscriptionTrialDays-day free trial</span>
                 }
             }
+            @if (hasSellingPlans)
+            {
+                <span class="product-subscription-cadence"
+                      x-show="purchaseMode === 'subscribe' && activeSellingPlan"
+                      x-text="activeSellingPlanCadenceLabel"
+                      x-cloak></span>
+                <span class="product-badge product-badge-trial"
+                      x-show="purchaseMode === 'subscribe' && activeSellingPlan && activeSellingPlan.trialDays > 0"
+                      x-text="activeSellingPlanTrialBadgeLabel"
+                      x-cloak></span>
+            }
             <span class="product-price-compare"
-                  x-show="(onSale && displayPreviousPrice) || hasGoogleAutoDiscount || hasVolumeDiscount"
+                  x-show="purchaseMode !== 'subscribe' && ((onSale && displayPreviousPrice) || hasGoogleAutoDiscount || hasVolumeDiscount)"
                   x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : (hasVolumeDiscount ? formattedBaseUnitPrice : formattedDisplayPreviousPrice)"
                   @((ssrIsOnSale && ssrDisplayPreviousPrice.HasValue) || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{currencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : ssrIsOnSale && ssrDisplayPreviousPrice.HasValue ? $"{currencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
             <span class="product-badge product-badge-sale"
-                  x-show="onSale && !hasGoogleAutoDiscount && !hasVolumeDiscount"
+                  x-show="purchaseMode !== 'subscribe' && onSale && !hasGoogleAutoDiscount && !hasVolumeDiscount"
                   @(ssrIsOnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
             <span class="product-badge product-badge-promo"
-                  x-show="hasGoogleAutoDiscount"
+                  x-show="purchaseMode !== 'subscribe' && hasGoogleAutoDiscount"
                   @(hasGoogleAutoDiscount ? "" : "x-cloak")>
                 <span x-text="googleAutoDiscountLabel">@(hasGoogleAutoDiscount ? $"{googleAutoDiscount!.DiscountPercentage}% off" : "")</span>
             </span>
             <span class="volume-tier-savings"
-                  x-show="hasVolumeDiscount"
+                  x-show="purchaseMode !== 'subscribe' && hasVolumeDiscount"
                   x-text="activePriceTier ? 'Save ' + activePriceTier.savingsPercentage + '%' : ''"
                   x-cloak></span>
             <span class="product-tax-note"
@@ -426,7 +437,7 @@
         @if (hasSellingPlans)
         {
             <fieldset class="product-selling-plans border rounded p-3 mb-3" data-testid="selling-plan-selector">
-                <legend class="fs-6 fw-semibold mb-2">Purchase Options</legend>
+                <legend class="product-subpanel-heading fs-6 fw-semibold mb-2">@T("widget.purchaseOptions", "Purchase Options")</legend>
 
                 @if (allowOneTimePurchase)
                 {
@@ -438,7 +449,7 @@
                                    name="purchaseMode"
                                    value="one-time"
                                    x-model="purchaseMode" />
-                            <span class="fw-medium">One-time purchase</span>
+                            <span class="fw-medium">@T("widget.oneTimePurchase", "One-time purchase")</span>
                         </span>
                         <span class="fw-semibold" x-text="formattedDisplayPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
                     </label>
@@ -452,32 +463,32 @@
                                    name="purchaseMode"
                                    value="subscribe"
                                    x-model="purchaseMode" />
-                            <span class="fw-medium">Subscribe &amp; Save</span>
-                            <span class="badge bg-success"
+                            <span class="fw-medium">@T("widget.subscribeAndSave", "Subscribe & Save")</span>
+                            <span class="volume-tier-savings"
                                   x-show="maxSellingPlanSavingsPct > 0"
-                                  x-text="'Save up to ' + maxSellingPlanSavingsPct + '%'"
+                                  x-text="formattedSaveUpToBadge"
                                   x-cloak></span>
                         </span>
                         <span class="fw-semibold" x-text="formattedSelectedSellingPlanPrice"></span>
                     </label>
 
                     <div class="mt-2 ps-4" x-show="purchaseMode === 'subscribe'" x-cloak>
-                        <label class="form-label small text-muted mb-1" for="sellingPlanSelect">Delivery frequency</label>
+                        <label class="form-label small text-muted mb-1" for="sellingPlanSelect">@T("widget.deliveryFrequency", "Delivery frequency")</label>
                         <select id="sellingPlanSelect"
                                 class="form-select form-select-sm"
-                                style="padding-right: 2.25rem; text-overflow: ellipsis;"
+                                style="max-width: 100%; padding-inline-end: 2.5rem; overflow: hidden; text-overflow: ellipsis;"
                                 x-model="selectedSellingPlanId">
                             <template x-for="plan in allSellingPlans" :key="plan.id">
                                 <option :value="plan.id" x-text="formatSellingPlanOptionLabel(plan)"></option>
                             </template>
                         </select>
                         <p class="small text-muted mt-2 mb-0" x-show="activeSellingPlanPrice && activeSellingPlanPrice.isZeroUpfrontTrial" x-cloak>
-                            <strong>$0 due today</strong> &mdash;
-                            <span x-text="activeSellingPlan ? activeSellingPlan.trialDays + '-day free trial, then ' + activeSellingPlanPrice.formattedRecurringUnitPrice : ''"></span>.
-                            Cancel or skip anytime in your account.
+                            <strong x-text="formattedDueTodayLabel"></strong> &mdash;
+                            <span x-text="formattedTrialHeroSummary"></span>.
+                            @T("widget.subscriptionCancelAnytime", "Cancel or skip anytime in your account.")
                         </p>
                         <p class="small text-muted mt-2 mb-0" x-show="!activeSellingPlanPrice || !activeSellingPlanPrice.isZeroUpfrontTrial">
-                            Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.
+                            @T("widget.subscriptionAutoRenews", "Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.")
                         </p>
                     </div>
                 </div>

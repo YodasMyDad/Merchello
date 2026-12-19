@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Коли покупці запитують сповіщення про наявність відсутніх товарів, їхні запити з'являться тут.",
     "availableStock": "Доступний залишок",
     "waitlistRequestedAt": "Запитано",
-    "waitlistNotifiedAt": "Сповіщено"
+    "waitlistNotifiedAt": "Сповіщено",
+    "deleteConfirmUnavailable": "Підтвердження видалення наразі недоступне. Оновіть сторінку та спробуйте знову.",
+    "openStoreSettings": "Налаштування магазину",
+    "waitlistAttempts": "%0% спроб(и)",
+    "waitlistDisabledHeadline": "Список очікування надходження товару вимкнено для цього магазину",
+    "waitlistDisabledMessage": "Увімкніть його в Налаштуваннях магазину, щоб покупці могли підписуватися на відсутні товари й отримувати сповіщення.",
+    "waitlistFilteredEmptyHeadline": "Немає відповідних записів у списку очікування",
+    "waitlistFilteredEmptyMessage": "Спробуйте очистити або змінити фільтри статусу, товару чи пошуку.",
+    "waitlistNoEmailTemplateHeadline": "Шаблон листа про надходження товару не ввімкнено",
+    "waitlistNoEmailTemplateMessage": "Підписники в очікуванні залишатимуться активними, доки не буде ввімкнено шаблон листа для теми Знову в наявності (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Постачальник",

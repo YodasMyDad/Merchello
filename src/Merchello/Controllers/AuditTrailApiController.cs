@@ -1,11 +1,14 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Authorization.Services.Interfaces;
 using Merchello.Core.Auditing.Dtos;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services;
 using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Auditing.Services.Parameters;
+using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -17,7 +20,9 @@ namespace Merchello.Controllers;
 /// </summary>
 [ApiVersion("1.0")]
 [ApiExplorerSettings(GroupName = "Merchello")]
-public class AuditTrailApiController(IAuditTrailService auditTrailService) : MerchelloApiControllerBase
+public partial class AuditTrailApiController(
+    IAuditTrailService auditTrailService,
+    IMerchelloCurrentUserPermissionService? currentUserPermissionService = null) : MerchelloApiControllerBase
 {
     /// <summary>
     /// Query paginated audit trail entries scoped to the active store.
@@ -57,8 +62,9 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
             PageSize = clampedPageSize
         }, ct);
 
+        var canViewCustomerPii = CanViewCustomerPii();
         return new AuditTrailPageDto(
-            result.Items.Select(MapToListItemDto),
+            result.Items.Select(e => MapToListItemDto(e, canViewCustomerPii)),
             result.TotalItems,
             result.PageIndex,
             clampedPageSize);
@@ -74,7 +80,7 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
     public async Task<IActionResult> GetEntry(Guid id, CancellationToken ct = default)
     {
         var entry = await auditTrailService.GetByIdAsync(id, ct);
-        return entry == null ? NotFound() : Ok(MapToDetailDto(entry));
+        return entry == null ? NotFound() : Ok(MapToDetailDto(entry, CanViewCustomerPii()));
     }
 
     /// <summary>
@@ -97,8 +103,9 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
         Guid entityId,
         CancellationToken ct = default)
     {
+        var canViewCustomerPii = CanViewCustomerPii();
         var entries = await auditTrailService.GetEntityHistoryAsync(entityType, entityId, ct);
-        return entries.Select(MapToDetailDto).ToList();
+        return entries.Select(e => MapToDetailDto(e, canViewCustomerPii)).ToList();
     }
 
     /// <summary>
@@ -113,8 +120,9 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
         [FromQuery] DateTime? to = null,
         CancellationToken ct = default)
     {
+        var canViewCustomerPii = CanViewCustomerPii();
         var entries = await auditTrailService.GetUserActivityAsync(userId, from, to, ct);
-        return entries.Select(MapToDetailDto).ToList();
+        return entries.Select(e => MapToDetailDto(e, canViewCustomerPii)).ToList();
     }
 
     /// <summary>
@@ -127,8 +135,9 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
         Guid correlationId,
         CancellationToken ct = default)
     {
+        var canViewCustomerPii = CanViewCustomerPii();
         var entries = await auditTrailService.GetByCorrelationIdAsync(correlationId, ct);
-        return entries.Select(MapToDetailDto).ToList();
+        return entries.Select(e => MapToDetailDto(e, canViewCustomerPii)).ToList();
     }
 
     /// <summary>
@@ -136,7 +145,7 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
     /// Read-only export endpoint (does not mutate persisted state).
     /// </summary>
     [HttpPost("audit/export")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.AuditExport)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> Export(
         [FromBody] AuditTrailExportRequestDto? request,
@@ -168,7 +177,24 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
         return File(stream, contentType, $"audit-trail-{dateStamp}.{extension}");
     }
 
-    private static AuditTrailEntryListItemDto MapToListItemDto(AuditTrailEntry entry)
+    private bool CanViewCustomerPii() =>
+        currentUserPermissionService != null &&
+        currentUserPermissionService.HasPermission(MerchelloPermissions.Customers.Read);
+
+    private static string? RedactEmailsIfNeeded(string? text, bool canViewCustomerPii)
+    {
+        if (canViewCustomerPii || string.IsNullOrWhiteSpace(text))
+        {
+            return text;
+        }
+
+        return EmailPattern().Replace(text, "[redacted-email]");
+    }
+
+    [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", RegexOptions.CultureInvariant)]
+    private static partial Regex EmailPattern();
+
+    private static AuditTrailEntryListItemDto MapToListItemDto(AuditTrailEntry entry, bool canViewCustomerPii)
     {
         var changes = AuditTrailService.ParseChanges(entry.ChangesJson);
         var changeCount = changes.Count > 0
@@ -181,16 +207,16 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
             StoreId = entry.StoreId,
             EntityType = entry.EntityType,
             EntityId = entry.EntityId,
-            EntityReference = entry.EntityReference,
+            EntityReference = RedactEmailsIfNeeded(entry.EntityReference, canViewCustomerPii),
             Action = entry.Action,
             ActionLabel = GetActionLabel(entry.Action),
             ActionCssClass = GetActionCssClass(entry.Action),
-            ActionDescription = entry.ActionDescription,
+            ActionDescription = RedactEmailsIfNeeded(entry.ActionDescription, canViewCustomerPii),
             FieldName = entry.FieldName,
             ChangeCount = changeCount,
             UserId = entry.UserId,
             UserName = entry.UserName,
-            UserEmail = entry.UserEmail,
+            UserEmail = canViewCustomerPii ? entry.UserEmail : null,
             Source = entry.Source,
             CorrelationId = entry.CorrelationId,
             ParentEntityId = entry.ParentEntityId,
@@ -199,7 +225,7 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
         };
     }
 
-    private static AuditTrailEntryDto MapToDetailDto(AuditTrailEntry entry)
+    private static AuditTrailEntryDto MapToDetailDto(AuditTrailEntry entry, bool canViewCustomerPii)
     {
         var changes = AuditTrailService.ParseChanges(entry.ChangesJson);
         if (changes.Count == 0 && !string.IsNullOrWhiteSpace(entry.FieldName))
@@ -215,27 +241,39 @@ public class AuditTrailApiController(IAuditTrailService auditTrailService) : Mer
             ];
         }
 
+        if (!canViewCustomerPii)
+        {
+            changes = changes
+                .Select(c => new FieldChangeDto
+                {
+                    FieldName = c.FieldName,
+                    OldValue = RedactEmailsIfNeeded(c.OldValue, false),
+                    NewValue = RedactEmailsIfNeeded(c.NewValue, false)
+                })
+                .ToList();
+        }
+
         return new AuditTrailEntryDto
         {
             Id = entry.Id,
             StoreId = entry.StoreId,
             EntityType = entry.EntityType,
             EntityId = entry.EntityId,
-            EntityReference = entry.EntityReference,
+            EntityReference = RedactEmailsIfNeeded(entry.EntityReference, canViewCustomerPii),
             Action = entry.Action,
             ActionLabel = GetActionLabel(entry.Action),
             ActionCssClass = GetActionCssClass(entry.Action),
-            ActionDescription = entry.ActionDescription,
+            ActionDescription = RedactEmailsIfNeeded(entry.ActionDescription, canViewCustomerPii),
             FieldName = entry.FieldName,
             ChangeCount = changes.Count,
-            OldValue = entry.OldValue,
-            NewValue = entry.NewValue,
+            OldValue = RedactEmailsIfNeeded(entry.OldValue, canViewCustomerPii),
+            NewValue = RedactEmailsIfNeeded(entry.NewValue, canViewCustomerPii),
             Changes = changes,
             UserId = entry.UserId,
             UserName = entry.UserName,
-            UserEmail = entry.UserEmail,
-            IpAddress = entry.IpAddress,
-            UserAgent = entry.UserAgent,
+            UserEmail = canViewCustomerPii ? entry.UserEmail : null,
+            IpAddress = canViewCustomerPii ? entry.IpAddress : null,
+            UserAgent = canViewCustomerPii ? entry.UserAgent : null,
             Source = entry.Source,
             CorrelationId = entry.CorrelationId,
             ParentEntityId = entry.ParentEntityId,

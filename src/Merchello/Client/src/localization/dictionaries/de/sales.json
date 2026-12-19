@@ -944,7 +944,8 @@
     "attributionClickId": "Klick-ID",
     "attributionCopyClickId": "Klick-ID kopieren",
     "attributionReferringSite": "Verweisende Website",
-    "attributionLandingPage": "Zielseite"
+    "attributionLandingPage": "Zielseite",
+    "deleteConfirmUnavailable": "Bestätigungsdialog nicht verfügbar. Bitte aktualisieren und erneut versuchen."
   },
   "merchelloDraftOrders": {
     "headline": "Bestellentwürfe & Angebote",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Verkaufspläne konnten nicht gespeichert werden.",
     "unableToSkip": "Nächste Lieferung konnte nicht übersprungen werden.",
     "unableToUpdateAddress": "Lieferadresse konnte nicht aktualisiert werden.",
-    "zeroUpfrontTrialToggle": "Kostenlose 0-$-Testphase (Zahlungsmethode heute hinterlegen, wiederkehrenden Preis nach Ende der Testphase berechnen)"
+    "zeroUpfrontTrialToggle": "Kostenlose 0-$-Testphase (Zahlungsmethode heute hinterlegen, wiederkehrenden Preis nach Ende der Testphase berechnen)",
+    "defaultPlanName": "Monatliche Lieferung (10 % sparen)",
+    "fixedAmountOffSummary": "%0% Rabatt",
+    "fixedPriceSummary": "Festpreis %0%",
+    "groupDescPlaceholder": "Sparen Sie bei automatischen Lieferungen. Jederzeit überspringen oder kündigen.",
+    "groupDetailsHeading": "Gruppendetails",
+    "groupNamePlaceholder": "Abonnieren & sparen",
+    "loadSellingPlansError": "Verkaufsplangruppen konnten nicht geladen werden.",
+    "manageSellingPlans": "Verkaufspläne verwalten",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Modal-Manager nicht verfügbar. Bitte aktualisieren und erneut versuchen.",
+    "noSellingPlanGroupsHeadline": "Noch keine Verkaufsplangruppen",
+    "percentOffSummary": "%0%% Rabatt",
+    "planDescPlaceholder": "Optionaler Hinweis für Kunden",
+    "planIntervalCountRangeError": "Die Intervallanzahl von Plan #%0% muss zwischen 1 und 365 liegen.",
+    "planNameRequired": "Plan #%0% benötigt eine Bezeichnung.",
+    "planPercentageRangeError": "Der prozentuale Rabatt von Plan #%0% muss zwischen 0 und 100 liegen.",
+    "planTrialDaysRangeError": "Die Testtage von Plan #%0% müssen zwischen 0 und 365 liegen.",
+    "sellingPlanGroupsDescFormatted": "Definieren Sie wiederverwendbare Abo-Intervalle, wiederkehrende Rabatte und kostenlose Testphasen für %0% und weisen Sie Gruppen beliebigen Produkten zu.",
+    "trialDaysSummary": "%0% Tage Testzeit",
+    "zeroUpfrontTrialSummary": "%0% heute (%1% Tage Testzeit)",
+    "zeroUpfrontTrialToggleFormatted": "Kostenlose Testphase für %0% heute (Zahlungsmethode heute hinterlegen, danach regulär abbuchen)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% Rechnung mit Warnungen als bezahlt markiert",

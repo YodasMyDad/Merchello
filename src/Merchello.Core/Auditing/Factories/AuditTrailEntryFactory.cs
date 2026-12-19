@@ -57,16 +57,11 @@ public class AuditTrailEntryFactory
             ? RedactedValue
             : Truncate(parameters.NewValue, 4000);
 
-        string? changesJson = parameters.ChangesJson;
+        string? changesJson = null;
         if (parameters.Changes is { Count: > 0 })
         {
             var sanitizedChanges = parameters.Changes
-                .Select(c => IsSensitiveFieldName(c.FieldName, opts.SensitiveFields)
-                    ? new FieldChange(
-                        c.FieldName,
-                        c.OldValue != null ? RedactedValue : null,
-                        c.NewValue != null ? RedactedValue : null)
-                    : c)
+                .Select(c => SanitizeFieldChange(c, opts.SensitiveFields))
                 .ToList();
             changesJson = JsonSerializer.Serialize(sanitizedChanges, ChangesJsonOptions);
 
@@ -76,6 +71,10 @@ public class AuditTrailEntryFactory
                 oldValue = Truncate(sanitizedChanges[0].OldValue, 4000);
                 newValue = Truncate(sanitizedChanges[0].NewValue, 4000);
             }
+        }
+        else if (!string.IsNullOrWhiteSpace(parameters.ChangesJson))
+        {
+            changesJson = SanitizePreSerializedChangesJson(parameters.ChangesJson, opts.SensitiveFields);
         }
 
         Dictionary<string, object> extendedData = [];
@@ -90,7 +89,7 @@ public class AuditTrailEntryFactory
 
                 extendedData[key] = IsSensitiveFieldName(key, opts.SensitiveFields)
                     ? RedactedValue
-                    : value;
+                    : SanitizeExtendedValue(value, opts.SensitiveFields);
             }
         }
 
@@ -144,6 +143,140 @@ public class AuditTrailEntryFactory
         }
 
         return false;
+    }
+
+    private static FieldChange SanitizeFieldChange(FieldChange change, string[]? sensitiveFields)
+    {
+        var fieldName = Truncate(change.FieldName, 100) ?? string.Empty;
+        if (IsSensitiveFieldName(fieldName, sensitiveFields))
+        {
+            return new FieldChange(
+                fieldName,
+                change.OldValue != null ? RedactedValue : null,
+                change.NewValue != null ? RedactedValue : null);
+        }
+
+        return new FieldChange(
+            fieldName,
+            Truncate(change.OldValue, 4000),
+            Truncate(change.NewValue, 4000));
+    }
+
+    private static string? SanitizePreSerializedChangesJson(string rawJson, string[]? sensitiveFields)
+    {
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<List<FieldChange>>(rawJson, ChangesJsonOptions);
+            if (parsed is { Count: > 0 })
+            {
+                var sanitized = parsed.Select(c => SanitizeFieldChange(c, sensitiveFields)).ToList();
+                return JsonSerializer.Serialize(sanitized, ChangesJsonOptions);
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through to truncated raw string if non-standard JSON
+        }
+
+        return Truncate(rawJson, 8000);
+    }
+
+    private static object SanitizeExtendedValue(object value, string[]? sensitiveFields, int depth = 0)
+    {
+        if (depth >= 4)
+        {
+            return value is string s ? Truncate(s, 2000) ?? string.Empty : value;
+        }
+
+        if (value is string str)
+        {
+            return Truncate(str, 2000) ?? string.Empty;
+        }
+
+        if (value is IDictionary<string, object> dict)
+        {
+            var sanitized = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var (k, v) in dict)
+            {
+                if (v == null)
+                {
+                    continue;
+                }
+
+                sanitized[k] = IsSensitiveFieldName(k, sensitiveFields)
+                    ? RedactedValue
+                    : SanitizeExtendedValue(v, sensitiveFields, depth + 1);
+            }
+
+            return sanitized;
+        }
+
+        if (value is JsonElement jsonElement)
+        {
+            return SanitizeJsonElement(jsonElement, sensitiveFields, depth + 1) ?? string.Empty;
+        }
+
+        return value;
+    }
+
+    private static object? SanitizeJsonElement(JsonElement element, string[]? sensitiveFields, int depth)
+    {
+        if (depth >= 5)
+        {
+            return Truncate(element.ToString(), 2000);
+        }
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var obj = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    {
+                        continue;
+                    }
+
+                    obj[prop.Name] = IsSensitiveFieldName(prop.Name, sensitiveFields)
+                        ? RedactedValue
+                        : (SanitizeJsonElement(prop.Value, sensitiveFields, depth + 1) ?? string.Empty);
+                }
+
+                return obj;
+
+            case JsonValueKind.Array:
+                var list = new List<object>();
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (item.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    {
+                        continue;
+                    }
+
+                    var sanitizedItem = SanitizeJsonElement(item, sensitiveFields, depth + 1);
+                    if (sanitizedItem != null)
+                    {
+                        list.Add(sanitizedItem);
+                    }
+                }
+
+                return list;
+
+            case JsonValueKind.String:
+                return Truncate(element.GetString(), 2000);
+
+            case JsonValueKind.Number:
+                return element.TryGetInt64(out var l) ? l : (element.TryGetDecimal(out var d) ? d : element.GetDouble());
+
+            case JsonValueKind.True:
+                return true;
+
+            case JsonValueKind.False:
+                return false;
+
+            default:
+                return null;
+        }
     }
 
     private static string? Truncate(string? value, int maxLength)

@@ -29,6 +29,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       return target;
     },
     state: () => (_proto: unknown, _key: string) => {},
+    property: () => (_proto: unknown, _key: string) => {},
   };
 });
 
@@ -43,6 +44,9 @@ vi.mock("@umbraco-cms/backoffice/element-api", () => ({
 vi.mock("@umbraco-cms/backoffice/modal", () => ({
   UMB_CONFIRM_MODAL: Symbol("UMB_CONFIRM_MODAL"),
   UMB_MODAL_MANAGER_CONTEXT: Symbol("UMB_MODAL_MANAGER_CONTEXT"),
+  UmbModalToken: class {
+    constructor(public alias: string) {}
+  },
 }));
 
 vi.mock("@umbraco-cms/backoffice/notification", () => ({
@@ -54,6 +58,7 @@ vi.mock("@api/merchello-api.js", () => ({
     getSubscriptions,
     getSubscriptionMetrics,
     getSubscription,
+    getCountries: vi.fn().mockResolvedValue({ data: [] }),
   },
 }));
 

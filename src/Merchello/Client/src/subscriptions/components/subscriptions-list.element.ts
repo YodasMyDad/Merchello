@@ -5,7 +5,7 @@ import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
-import { MerchelloApi } from "@api/merchello-api.js";
+import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { getOrderDetailHref } from "@shared/utils/navigation.js";
@@ -17,6 +17,7 @@ import {
 } from "@localization/utils/localize.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import {
   normalizeBillingInterval,
   normalizeSubscriptionStatus,
@@ -94,6 +95,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   @state() private _cancelReason = "";
   @state() private _isEditingAddress = false;
   @state() private _editAddress: SubscriptionAddressDto = {};
+  @state() private _countries: CountryDto[] = [];
   @state() private _metrics: SubscriptionMetricsDto | null = null;
   @state() private _search = "";
   @state() private _statusFilter = "all";
@@ -117,7 +119,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     this._totalItems = 0;
     this._totalPages = 1;
     this._page = 1;
-    void this._loadData();
+    if (this._canReadOrders) {
+      void this._loadData();
+    }
   };
 
   constructor() {
@@ -132,21 +136,47 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
   override connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener("merchello:store-changed", this._onStoreChanged);
-    void this._loadData();
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab") === "selling-plans" && this._canReadCatalog) {
+      this._activeTab = "selling-plans";
+    } else if (!this._canReadOrders && this._canReadCatalog) {
+      this._activeTab = "selling-plans";
+    }
+    if (this._canReadOrders) {
+      void this._loadData();
+    } else {
+      this._loading = false;
+    }
+    void this._loadCountries();
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener("merchello:store-changed", this._onStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
     if (this.#searchDebounceTimer !== null) {
       clearTimeout(this.#searchDebounceTimer);
       this.#searchDebounceTimer = null;
     }
   }
 
+  private get _canReadOrders(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead);
+  }
+
+  private get _canReadCatalog(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogRead);
+  }
+
   private get _canWrite(): boolean {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
+  }
+
+  private async _loadCountries(): Promise<void> {
+    const { data } = await MerchelloApi.getCountries();
+    if (this.isConnected && data) {
+      this._countries = data;
+    }
   }
 
   private async _loadData(): Promise<void> {
@@ -361,26 +391,38 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
   private async _handleSkipNext(sub: SubscriptionDetailDto): Promise<void> {
     if (this._busyId !== null || !this._canWrite) return;
-    if (this.#modalManager) {
-      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("warning", {
         data: {
-          headline: localizeTerm(this, "merchelloSubscriptions_skipNextHeadline", "Skip Next Delivery"),
-          content: localizeTerm(
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(
             this,
-            "merchelloSubscriptions_skipNextConfirm",
-            'Skip the next scheduled delivery for "%0%" (%1%) and push the billing date forward by one cycle?',
-            sub.planName,
-            sub.customerEmail,
+            "merchelloSubscriptions_modalUnavailable",
+            "Modal manager is unavailable. Please refresh and try again.",
           ),
-          confirmLabel: localizeTerm(this, "merchelloSubscriptions_skipNext", "Skip Next Delivery"),
-          color: "warning",
         },
       });
-      try {
-        await modal.onSubmit();
-      } catch {
-        return;
-      }
+      return;
+    }
+
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloSubscriptions_skipNextHeadline", "Skip Next Delivery"),
+        content: localizeTerm(
+          this,
+          "merchelloSubscriptions_skipNextConfirm",
+          'Skip the next scheduled delivery for "%0%" (%1%) and push the billing date forward by one cycle?',
+          sub.planName,
+          sub.customerEmail,
+        ),
+        confirmLabel: localizeTerm(this, "merchelloSubscriptions_skipNext", "Skip Next Delivery"),
+        color: "warning",
+      },
+    });
+    try {
+      await modal.onSubmit();
+    } catch {
+      return;
     }
 
     if (this._busyId !== null || !this.isConnected) return;
@@ -449,38 +491,50 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
   private async _handleCancel(sub: SubscriptionListItemDto, atPeriodEnd: boolean, reason?: string): Promise<void> {
     if (this._busyId !== null || !this._canWrite) return;
-    if (this.#modalManager) {
-      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+    if (!this.#modalManager) {
+      this.#notificationContext?.peek("warning", {
         data: {
-          headline: atPeriodEnd
-            ? localizeTerm(this, "merchelloSubscriptions_cancelAtPeriodEndHeadline", "Cancel Subscription at Period End")
-            : localizeTerm(this, "merchelloSubscriptions_cancelImmediatelyHeadline", "Cancel Subscription Immediately"),
-          content: atPeriodEnd
-            ? localizeTerm(
-                this,
-                "merchelloSubscriptions_cancelAtPeriodEndConfirm",
-                'Schedule "%0%" for %1% to cancel at the end of the current billing period?',
-                sub.planName,
-                sub.customerEmail
-              )
-            : localizeTerm(
-                this,
-                "merchelloSubscriptions_cancelImmediatelyConfirm",
-                'Immediately cancel "%0%" for %1%? Recurring billing will stop immediately.',
-                sub.planName,
-                sub.customerEmail
-              ),
-          confirmLabel: atPeriodEnd
-            ? localizeTerm(this, "merchelloSubscriptions_scheduleCancellation", "Schedule Cancellation")
-            : localizeTerm(this, "merchelloSubscriptions_cancelImmediately", "Cancel Immediately"),
-          color: "danger",
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(
+            this,
+            "merchelloSubscriptions_modalUnavailable",
+            "Modal manager is unavailable. Please refresh and try again.",
+          ),
         },
       });
-      try {
-        await modal.onSubmit();
-      } catch {
-        return;
-      }
+      return;
+    }
+
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: atPeriodEnd
+          ? localizeTerm(this, "merchelloSubscriptions_cancelAtPeriodEndHeadline", "Cancel Subscription at Period End")
+          : localizeTerm(this, "merchelloSubscriptions_cancelImmediatelyHeadline", "Cancel Subscription Immediately"),
+        content: atPeriodEnd
+          ? localizeTerm(
+              this,
+              "merchelloSubscriptions_cancelAtPeriodEndConfirm",
+              'Schedule "%0%" for %1% to cancel at the end of the current billing period?',
+              sub.planName,
+              sub.customerEmail
+            )
+          : localizeTerm(
+              this,
+              "merchelloSubscriptions_cancelImmediatelyConfirm",
+              'Immediately cancel "%0%" for %1%? Recurring billing will stop immediately.',
+              sub.planName,
+              sub.customerEmail
+            ),
+        confirmLabel: atPeriodEnd
+          ? localizeTerm(this, "merchelloSubscriptions_scheduleCancellation", "Schedule Cancellation")
+          : localizeTerm(this, "merchelloSubscriptions_cancelImmediately", "Cancel Immediately"),
+        color: "danger",
+      },
+    });
+    try {
+      await modal.onSubmit();
+    } catch {
+      return;
     }
 
     if (this._busyId !== null || !this.isConnected) return;
@@ -534,31 +588,47 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     const previousLabel = localizeTerm(this, "merchelloCommon_previous", "Previous");
     const nextLabel = localizeTerm(this, "merchelloCommon_next", "Next");
 
+    const canReadOrders = this._canReadOrders;
+    const canReadCatalog = this._canReadCatalog;
+    const effectiveTab: "subscriptions" | "selling-plans" =
+      this._activeTab === "selling-plans" && canReadCatalog
+        ? "selling-plans"
+        : canReadOrders
+          ? "subscriptions"
+          : "selling-plans";
+
     return html`
       <umb-body-layout header-transparent>
         <div class="container">
-          <uui-tab-group class="sub-tabs">
-            <uui-tab
-              label=${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
-              ?active=${this._activeTab === "subscriptions"}
-              @click=${() => {
-                this._activeTab = "subscriptions";
-              }}
-            >
-              ${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
-            </uui-tab>
-            <uui-tab
-              label=${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
-              ?active=${this._activeTab === "selling-plans"}
-              @click=${() => {
-                this._activeTab = "selling-plans";
-              }}
-            >
-              ${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
-            </uui-tab>
-          </uui-tab-group>
+          ${canReadOrders && canReadCatalog
+            ? html`
+                <uui-tab-group class="sub-tabs">
+                  <uui-tab
+                    label=${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
+                    ?active=${effectiveTab === "subscriptions"}
+                    @click=${() => {
+                      this._activeTab = "subscriptions";
+                      if (this._items.length === 0 && !this._loading) {
+                        void this._loadData();
+                      }
+                    }}
+                  >
+                    ${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
+                  </uui-tab>
+                  <uui-tab
+                    label=${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
+                    ?active=${effectiveTab === "selling-plans"}
+                    @click=${() => {
+                      this._activeTab = "selling-plans";
+                    }}
+                  >
+                    ${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
+                  </uui-tab>
+                </uui-tab-group>
+              `
+            : nothing}
 
-          ${this._activeTab === "selling-plans"
+          ${effectiveTab === "selling-plans"
             ? html`<merchello-selling-plans-list></merchello-selling-plans-list>`
             : html`
           ${this._metrics ? this._renderMetrics(this._metrics) : nothing}
@@ -1053,71 +1123,162 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                 ${this._isEditingAddress
                   ? html`
                       <div class="address-edit-grid">
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloCommon_name", "Name")}
-                          placeholder="Full name"
-                          .value=${this._editAddress.name ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, name: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloOrders_addressLine1", "Address line 1")}
-                          placeholder="Street address"
-                          .value=${this._editAddress.addressOne ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressOne: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloOrders_addressLine2", "Address line 2")}
-                          placeholder="Apt / Suite"
-                          .value=${this._editAddress.addressTwo ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressTwo: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
-                          placeholder=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
-                          .value=${this._editAddress.townCity ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, townCity: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
-                          placeholder="CA"
-                          .value=${this._editAddress.regionCode ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, regionCode: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
-                          placeholder=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
-                          .value=${this._editAddress.postalCode ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, postalCode: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
-                          placeholder="US"
-                          .value=${this._editAddress.countryCode ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, countryCode: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
-                        <uui-input
-                          label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}
-                          placeholder="Phone"
-                          .value=${this._editAddress.phone ?? ""}
-                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, phone: (e.target as HTMLInputElement).value })}
-                        ></uui-input>
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-name">
+                            ${localizeTerm(this, "merchelloCommon_name", "Name")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-name"
+                            label=${localizeTerm(this, "merchelloCommon_name", "Name")}
+                            placeholder=${localizeTerm(this, "merchelloCommon_name", "Name")}
+                            .value=${this._editAddress.name ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, name: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-line1" required>
+                            ${localizeTerm(this, "merchelloOrders_addressLine1", "Address line 1")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-line1"
+                            required
+                            label=${localizeTerm(this, "merchelloOrders_addressLine1", "Address line 1")}
+                            placeholder=${localizeTerm(this, "merchelloOrders_addressLine1", "Address line 1")}
+                            .value=${this._editAddress.addressOne ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressOne: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-line2">
+                            ${localizeTerm(this, "merchelloOrders_addressLine2", "Address line 2")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-line2"
+                            label=${localizeTerm(this, "merchelloOrders_addressLine2", "Address line 2")}
+                            placeholder=${localizeTerm(this, "merchelloOrders_addressLine2", "Address line 2")}
+                            .value=${this._editAddress.addressTwo ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressTwo: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-city" required>
+                            ${localizeTerm(this, "merchelloCommon_city", "Town / City")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-city"
+                            required
+                            label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
+                            placeholder=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
+                            .value=${this._editAddress.townCity ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, townCity: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-region">
+                            ${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-region"
+                            label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                            placeholder=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                            .value=${this._editAddress.regionCode ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, regionCode: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-postal">
+                            ${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-postal"
+                            label=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
+                            placeholder=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
+                            .value=${this._editAddress.postalCode ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, postalCode: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-country" required>
+                            ${localizeTerm(this, "merchelloCommon_country", "Country")}
+                          </uui-label>
+                          ${this._countries.length > 0
+                            ? html`
+                                <uui-select
+                                  id="sub-addr-country"
+                                  label=${localizeTerm(this, "merchelloCommon_country", "Country")}
+                                  .options=${[
+                                    {
+                                      name: localizeTerm(this, "merchelloShipping_selectCountry", "Select country..."),
+                                      value: "",
+                                      selected: !(this._editAddress.countryCode ?? ""),
+                                    },
+                                    ...this._countries.map((c) => ({
+                                      name: `${c.name} (${c.code})`,
+                                      value: c.code,
+                                      selected:
+                                        (this._editAddress.countryCode ?? "").toUpperCase() === c.code.toUpperCase(),
+                                    })),
+                                  ]}
+                                  @change=${(e: Event) =>
+                                    (this._editAddress = {
+                                      ...this._editAddress,
+                                      countryCode: (e.target as HTMLSelectElement).value,
+                                    })}
+                                ></uui-select>
+                              `
+                            : html`
+                                <uui-input
+                                  id="sub-addr-country"
+                                  required
+                                  label=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
+                                  placeholder=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
+                                  .value=${this._editAddress.countryCode ?? ""}
+                                  @input=${(e: Event) =>
+                                    (this._editAddress = {
+                                      ...this._editAddress,
+                                      countryCode: (e.target as HTMLInputElement).value,
+                                    })}
+                                ></uui-input>
+                              `}
+                        </uui-form-layout-item>
+
+                        <uui-form-layout-item>
+                          <uui-label slot="label" for="sub-addr-phone">
+                            ${localizeTerm(this, "merchelloCommon_phone", "Phone")}
+                          </uui-label>
+                          <uui-input
+                            id="sub-addr-phone"
+                            label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}
+                            placeholder=${localizeTerm(this, "merchelloCommon_phone", "Phone")}
+                            .value=${this._editAddress.phone ?? ""}
+                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, phone: (e.target as HTMLInputElement).value })}
+                          ></uui-input>
+                        </uui-form-layout-item>
                       </div>
-                      <div class="row-actions" style="margin-top: var(--uui-size-space-3);">
+                      <div class="row-actions address-edit-actions">
+                        <uui-button
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                          ?disabled=${this._busyId === sub.id}
+                          @click=${() => (this._isEditingAddress = false)}
+                        >
+                          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                        </uui-button>
                         <uui-button
                           look="primary"
                           color="positive"
+                          .state=${this._busyId === sub.id ? "waiting" : undefined}
                           label=${localizeTerm(this, "merchelloCommon_save", "Save")}
                           ?disabled=${this._busyId === sub.id}
                           @click=${() => void this._handleSaveShippingAddress()}
                         >
                           ${localizeTerm(this, "merchelloCommon_save", "Save")}
-                        </uui-button>
-                        <uui-button
-                          look="outline"
-                          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
-                          @click=${() => (this._isEditingAddress = false)}
-                        >
-                          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
                         </uui-button>
                       </div>
                     `
@@ -1353,6 +1514,10 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       display: flex;
       gap: var(--uui-size-space-2);
       flex-wrap: wrap;
+    }
+    .address-edit-actions {
+      margin-top: var(--uui-size-space-3);
+      justify-content: flex-end;
     }
     .detail-meta {
       display: flex;

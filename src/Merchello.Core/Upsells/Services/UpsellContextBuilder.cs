@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Upsells.Models;
@@ -93,7 +94,7 @@ public class UpsellContextBuilder(IProductService productService) : IUpsellConte
             return null;
         }
 
-        var resolvedUnitPrice = unitPrice <= 0 ? product.Price : unitPrice;
+        var resolvedUnitPrice = unitPrice <= 0 ? product.GetEffectiveSalePricing().EffectivePrice : unitPrice;
         return MapLineItem(product, quantity, resolvedUnitPrice, Guid.NewGuid());
     }
 

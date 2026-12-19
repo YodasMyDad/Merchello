@@ -21,6 +21,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -52,7 +53,8 @@ public class CustomerAccountActivationService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IEmailConfigurationService? emailConfigurationService = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : ICustomerAccountActivationService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    IOptions<AuditTrailOptions>? auditTrailOptions = null) : ICustomerAccountActivationService
 {
     public const string ProtectorPurpose = "Merchello.CustomerAccountActivation.v1";
     public const int MaxExplicitCustomerBatchSize = 200;
@@ -78,20 +80,33 @@ public class CustomerAccountActivationService(
         {
             rows = await scope.ExecuteWithContextAsync(async db =>
             {
-                var query = db.Customers.AsNoTracking().Where(c => !c.IsAnonymized);
-                if (scopedCustomerIds != null)
+                if (scopedCustomerIds == null)
                 {
-                    if (scopedCustomerIds.Count == 0)
-                    {
-                        return [];
-                    }
-
-                    query = query.Where(c => scopedCustomerIds.Contains(c.Id));
+                    return await db.Customers
+                        .AsNoTracking()
+                        .Where(c => !c.IsAnonymized)
+                        .Select(c => new CustomerActivationProjection(c.Id, c.Email, c.MemberKey, c.ExtendedData))
+                        .ToListAsync(ct);
                 }
 
-                return await query
-                    .Select(c => new CustomerActivationProjection(c.Id, c.Email, c.MemberKey, c.ExtendedData))
-                    .ToListAsync(ct);
+                if (scopedCustomerIds.Count == 0)
+                {
+                    return [];
+                }
+
+                var collected = new List<CustomerActivationProjection>();
+                foreach (var chunk in scopedCustomerIds.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Customers
+                        .AsNoTracking()
+                        .Where(c => !c.IsAnonymized && chunkIds.Contains(c.Id))
+                        .Select(c => new CustomerActivationProjection(c.Id, c.Email, c.MemberKey, c.ExtendedData))
+                        .ToListAsync(ct);
+                    collected.AddRange(batch);
+                }
+
+                return collected;
             });
             scope.Complete();
         }
@@ -143,6 +158,12 @@ public class CustomerAccountActivationService(
             .Distinct()
             .ToList();
 
+        if (storeContext?.IsAllStoresScope == true)
+        {
+            crudResult.AddErrorMessage("Select a specific store before sending customer account activation invitations.");
+            return crudResult;
+        }
+
         if (explicitIds.Count > MaxExplicitCustomerBatchSize)
         {
             crudResult.AddErrorMessage($"Account activation invites are limited to {MaxExplicitCustomerBatchSize} explicitly selected customers per request.");
@@ -152,6 +173,12 @@ public class CustomerAccountActivationService(
         var expiryDays = Math.Clamp(parameters.ExpiryDays <= 0 ? DefaultExpiryDays : parameters.ExpiryDays, MinExpiryDays, MaxExpiryDays);
         var waveCap = Math.Clamp(parameters.MaxBatchSize <= 0 ? MaxWaveBatchSize : parameters.MaxBatchSize, 1, MaxWaveBatchSize);
         var (websiteUrl, hasEnabledTemplate) = await ResolveStoreEmailReadinessAsync(ct);
+        if (explicitIds.Count == 0 && !hasEnabledTemplate)
+        {
+            crudResult.AddErrorMessage("Enable the Customer Account Activation email template under Merchello > Emails before sending a bulk activation wave.");
+            return crudResult;
+        }
+
         var stampStoreId = storeContext?.GetStampStoreId();
         var scopedCustomerIds = await ResolveRestrictedStoreCustomerIdsAsync(ct);
 
@@ -182,38 +209,67 @@ public class CustomerAccountActivationService(
         {
             candidateCustomers = await readScope.ExecuteWithContextAsync(async db =>
             {
-                IQueryable<Customer> query = db.Customers.AsNoTracking();
-
                 if (explicitIds.Count > 0)
                 {
-                    query = query.Where(c => explicitIds.Contains(c.Id));
+                    var loaded = new List<Customer>();
+                    foreach (var chunk in explicitIds.Chunk(500))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var batch = await db.Customers
+                            .AsNoTracking()
+                            .Where(c => chunkIds.Contains(c.Id))
+                            .ToListAsync(ct);
+                        loaded.AddRange(batch);
+                    }
+
+                    return loaded
+                        .OrderBy(c => c.DateCreated)
+                        .ThenBy(c => c.Id)
+                        .ToList();
                 }
-                else
+
+                // Compute intersected ID filter (if segment and/or store scope restrict candidates) and chunk by 500 for SQLite parameter limits
+                HashSet<Guid>? filterIds = null;
+                if (segmentCustomerIds != null && scopedCustomerIds != null)
                 {
-                    query = query.Where(c => !c.IsAnonymized && c.MemberKey == null);
-                    if (segmentCustomerIds != null)
-                    {
-                        if (segmentCustomerIds.Count == 0)
-                        {
-                            return [];
-                        }
-
-                        var segIds = segmentCustomerIds.ToList();
-                        query = query.Where(c => segIds.Contains(c.Id));
-                    }
-
-                    if (scopedCustomerIds != null)
-                    {
-                        if (scopedCustomerIds.Count == 0)
-                        {
-                            return [];
-                        }
-
-                        query = query.Where(c => scopedCustomerIds.Contains(c.Id));
-                    }
+                    filterIds = segmentCustomerIds.Intersect(scopedCustomerIds).ToHashSet();
+                }
+                else if (segmentCustomerIds != null)
+                {
+                    filterIds = segmentCustomerIds;
+                }
+                else if (scopedCustomerIds != null)
+                {
+                    filterIds = scopedCustomerIds;
                 }
 
-                return await query
+                if (filterIds != null)
+                {
+                    if (filterIds.Count == 0)
+                    {
+                        return [];
+                    }
+
+                    var loaded = new List<Customer>();
+                    foreach (var chunk in filterIds.Chunk(500))
+                    {
+                        var chunkIds = chunk.ToList();
+                        var batch = await db.Customers
+                            .AsNoTracking()
+                            .Where(c => !c.IsAnonymized && c.MemberKey == null && chunkIds.Contains(c.Id))
+                            .ToListAsync(ct);
+                        loaded.AddRange(batch);
+                    }
+
+                    return loaded
+                        .OrderBy(c => c.DateCreated)
+                        .ThenBy(c => c.Id)
+                        .ToList();
+                }
+
+                return await db.Customers
+                    .AsNoTracking()
+                    .Where(c => !c.IsAnonymized && c.MemberKey == null)
                     .OrderBy(c => c.DateCreated)
                     .ThenBy(c => c.Id)
                     .ToListAsync(ct);
@@ -287,6 +343,8 @@ public class CustomerAccountActivationService(
             else
             {
                 summary.HasMoreEligible = true;
+                // Stop scanning once we know another eligible wave exists so large catalogs avoid O(N) member lookups
+                break;
             }
         }
 
@@ -331,13 +389,20 @@ public class CustomerAccountActivationService(
 
         // Persist NonceHash + invite timestamps BEFORE publishing email notifications so links work immediately.
         var targetIds = eligibleToInvite.Select(c => c.Id).ToList();
+        var auditEnabled = auditTrailOptions?.Value.Enabled ?? true;
         using (var writeScope = efCoreScopeProvider.CreateScope())
         {
             await writeScope.ExecuteWriteWithContextAsync(async db =>
             {
-                var trackedCustomers = await db.Customers
-                    .Where(c => targetIds.Contains(c.Id) && !c.IsAnonymized && c.MemberKey == null)
-                    .ToListAsync(ct);
+                var trackedCustomers = new List<Customer>();
+                foreach (var chunk in targetIds.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.Customers
+                        .Where(c => chunkIds.Contains(c.Id) && !c.IsAnonymized && c.MemberKey == null)
+                        .ToListAsync(ct);
+                    trackedCustomers.AddRange(batch);
+                }
 
                 foreach (var tracked in trackedCustomers)
                 {
@@ -352,21 +417,25 @@ public class CustomerAccountActivationService(
                     tracked.DateUpdated = nowUtc;
                     db.Entry(tracked).Property(c => c.ExtendedData).IsModified = true;
 
-                    db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                    if (auditEnabled)
                     {
-                        EntityType = "Customer",
-                        EntityId = tracked.Id,
-                        EntityReference = tracked.Email,
-                        Action = AuditAction.Updated,
-                        ActionDescription = "Account activation invite sent",
-                        UserId = parameters.ActorUserId,
-                        UserName = parameters.ActorUserName,
-                        Source = "AccountActivation",
-                        ExtendedData = new Dictionary<string, object>
+                        db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
                         {
-                            ["expiresUtc"] = expiresUtc.ToString("O", CultureInfo.InvariantCulture)
-                        }
-                    }));
+                            StoreId = stampStoreId,
+                            EntityType = "Customer",
+                            EntityId = tracked.Id,
+                            EntityReference = tracked.Email,
+                            Action = AuditAction.Updated,
+                            ActionDescription = "Account activation invite sent",
+                            UserId = parameters.ActorUserId,
+                            UserName = parameters.ActorUserName,
+                            Source = "AccountActivation",
+                            ExtendedData = new Dictionary<string, object>
+                            {
+                                ["expiresUtc"] = expiresUtc.ToString("O", CultureInfo.InvariantCulture)
+                            }
+                        }));
+                    }
 
                     notificationsToPublish.Add(new CustomerAccountActivationRequestedNotification(
                         tracked,
@@ -540,87 +609,121 @@ public class CustomerAccountActivationService(
             if (!createMemberResult.Succeeded)
             {
                 var errors = createMemberResult.Errors.Select(e => e.Description).ToList();
+                var isDuplicateMember = createMemberResult.Errors.Any(e =>
+                    string.Equals(e.Code, "DuplicateEmail", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Code, "DuplicateUserName", StringComparison.OrdinalIgnoreCase));
                 return new CompleteAccountActivationResult
                 {
                     Success = false,
-                    Status = CustomerAccountActivationStatus.PasswordInvalid,
+                    Status = isDuplicateMember
+                        ? CustomerAccountActivationStatus.MemberAlreadyExists
+                        : CustomerAccountActivationStatus.PasswordInvalid,
                     MaskedEmail = MaskEmail(normalizedEmail),
-                    ErrorMessage = errors.FirstOrDefault() ?? "Unable to create member account.",
+                    ErrorMessage = isDuplicateMember
+                        ? "An account already exists for this email address. Please sign in or reset your password."
+                        : (errors.FirstOrDefault() ?? "Unable to create member account."),
                     ValidationErrors = errors
                 };
             }
 
-            await EnsureMemberInDefaultGroupAsync(identityUser);
-
-            // 3. Atomically re-verify & consume the single-use nonce and link Customer.MemberKey
+            // 3. Assign default group and atomically link Customer.MemberKey; delete orphan member on ANY post-create failure
             var activatedAtUtc = DateTime.UtcNow;
             Customer? activatedCustomer = null;
             var failureStatus = CustomerAccountActivationStatus.Invalid;
             string? failureMessage = "Invalid or expired activation link.";
+            var auditEnabledOnActivate = auditTrailOptions?.Value.Enabled ?? true;
+            var auditStoreId = payload.StoreId ?? storeContext?.GetStampStoreId();
 
-            bool linked;
-            using (var writeScope = efCoreScopeProvider.CreateScope())
+            var linked = false;
+            try
             {
-                linked = await writeScope.ExecuteWriteWithContextAsync(async db =>
+                await EnsureMemberInDefaultGroupAsync(identityUser);
+
+                linked = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
                 {
-                    var tracked = await db.Customers.FirstOrDefaultAsync(c => c.Id == payload.CustomerId, ct);
-                    if (tracked == null || tracked.IsAnonymized)
+                    using var writeScope = efCoreScopeProvider.CreateScope();
+                    var ok = await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
-                        failureStatus = CustomerAccountActivationStatus.Invalid;
-                        failureMessage = "Invalid or expired activation link.";
-                        return false;
-                    }
-
-                    if (!string.Equals(tracked.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
-                    {
-                        failureStatus = CustomerAccountActivationStatus.Invalid;
-                        failureMessage = "Invalid or expired activation link.";
-                        return false;
-                    }
-
-                    if (tracked.MemberKey.HasValue)
-                    {
-                        failureStatus = CustomerAccountActivationStatus.AlreadyActivated;
-                        failureMessage = "This account has already been activated. Please sign in.";
-                        return false;
-                    }
-
-                    var storedHash = GetExtendedString(tracked.ExtendedData, Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
-                    if (string.IsNullOrWhiteSpace(storedHash) || !FixedTimeHexEquals(storedHash, payload.NonceHash))
-                    {
-                        failureStatus = CustomerAccountActivationStatus.Superseded;
-                        failureMessage = "This activation link is no longer valid because a newer link was issued or it has already been used.";
-                        return false;
-                    }
-
-                    tracked.MemberKey = identityUser.Key;
-                    tracked.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
-                    tracked.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationInviteExpiresAtUtc);
-                    tracked.ExtendedData[Constants.ExtendedDataKeys.CustomerAccountActivationActivatedAtUtc] =
-                        activatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
-                    tracked.DateUpdated = activatedAtUtc;
-                    db.Entry(tracked).Property(c => c.ExtendedData).IsModified = true;
-
-                    db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
-                    {
-                        EntityType = "Customer",
-                        EntityId = tracked.Id,
-                        EntityReference = tracked.Email,
-                        Action = AuditAction.Updated,
-                        ActionDescription = "Customer account activated via signed invitation link",
-                        Source = "AccountActivation",
-                        ExtendedData = new Dictionary<string, object>
+                        var tracked = await db.Customers.FirstOrDefaultAsync(c => c.Id == payload.CustomerId, ct);
+                        if (tracked == null || tracked.IsAnonymized)
                         {
-                            ["memberKey"] = identityUser.Key.ToString("D")
+                            failureStatus = CustomerAccountActivationStatus.Invalid;
+                            failureMessage = "Invalid or expired activation link.";
+                            return false;
                         }
-                    }));
 
-                    await db.SaveChangesAsync(ct);
-                    activatedCustomer = tracked;
-                    return true;
-                });
+                        if (!string.Equals(tracked.Email.Trim(), payload.Email, StringComparison.OrdinalIgnoreCase))
+                        {
+                            failureStatus = CustomerAccountActivationStatus.Invalid;
+                            failureMessage = "Invalid or expired activation link.";
+                            return false;
+                        }
 
-                writeScope.Complete();
+                        if (tracked.MemberKey.HasValue)
+                        {
+                            failureStatus = CustomerAccountActivationStatus.AlreadyActivated;
+                            failureMessage = "This account has already been activated. Please sign in.";
+                            return false;
+                        }
+
+                        var storedHash = GetExtendedString(tracked.ExtendedData, Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
+                        if (string.IsNullOrWhiteSpace(storedHash) || !FixedTimeHexEquals(storedHash, payload.NonceHash))
+                        {
+                            failureStatus = CustomerAccountActivationStatus.Superseded;
+                            failureMessage = "This activation link is no longer valid because a newer link was issued or it has already been used.";
+                            return false;
+                        }
+
+                        tracked.MemberKey = identityUser.Key;
+                        tracked.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationNonceHash);
+                        tracked.ExtendedData.Remove(Constants.ExtendedDataKeys.CustomerAccountActivationInviteExpiresAtUtc);
+                        tracked.ExtendedData[Constants.ExtendedDataKeys.CustomerAccountActivationActivatedAtUtc] =
+                            activatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+                        tracked.DateUpdated = activatedAtUtc;
+                        db.Entry(tracked).Property(c => c.ExtendedData).IsModified = true;
+
+                        if (auditEnabledOnActivate)
+                        {
+                            db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                            {
+                                StoreId = auditStoreId,
+                                EntityType = "Customer",
+                                EntityId = tracked.Id,
+                                EntityReference = tracked.Email,
+                                Action = AuditAction.Updated,
+                                ActionDescription = "Customer account activated via signed invitation link",
+                                Source = "AccountActivation",
+                                ExtendedData = new Dictionary<string, object>
+                                {
+                                    ["memberKey"] = identityUser.Key.ToString("D")
+                                }
+                            }));
+                        }
+
+                        await db.SaveChangesAsync(ct);
+                        activatedCustomer = tracked;
+                        return true;
+                    });
+
+                    writeScope.Complete();
+                    return ok;
+                }, logger, "CustomerAccountActivationLink", ct);
+            }
+            catch
+            {
+                if (!linked)
+                {
+                    try
+                    {
+                        await memberManager.DeleteAsync(identityUser);
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        logger.LogWarning(cleanupEx, "Failed to clean up orphan member {MemberKey} after activation failure.", identityUser.Key);
+                    }
+                }
+
+                throw;
             }
 
             if (!linked)

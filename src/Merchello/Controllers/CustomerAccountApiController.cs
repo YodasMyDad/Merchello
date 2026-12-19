@@ -25,6 +25,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
+using Merchello.Services;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -60,7 +61,9 @@ public class CustomerAccountApiController(
     ICheckoutMemberService? checkoutMemberService = null,
     IReturnService? returnService = null,
     ICurrencyService? currencyService = null,
-    ILogger<CustomerAccountApiController>? logger = null) : ControllerBase
+    ILogger<CustomerAccountApiController>? logger = null,
+    ICheckoutService? checkoutService = null,
+    ICheckoutSessionService? checkoutSessionService = null) : ControllerBase
 {
     [HttpGet("profile")]
     [ProducesResponseType<CustomerProfileDto>(StatusCodes.Status200OK)]
@@ -1138,6 +1141,20 @@ public class CustomerAccountApiController(
         if (checkoutMemberService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Sign out is currently unavailable." });
+        }
+
+        if (checkoutService != null && checkoutSessionService != null)
+        {
+            var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
+            if (currentBasket != null)
+            {
+                var session = await checkoutSessionService.GetSessionAsync(currentBasket.Id, ct);
+                var (prunedCards, prunedChanged) = CheckoutGiftCardHelper.PruneForeignAccountStoreCredit(session.AppliedGiftCards, currentCustomerId: null);
+                if (prunedChanged)
+                {
+                    await checkoutSessionService.SaveAppliedGiftCardsAsync(currentBasket.Id, prunedCards, ct);
+                }
+            }
         }
 
         await checkoutMemberService.SignOutAsync(ct);

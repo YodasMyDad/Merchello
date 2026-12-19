@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "送料 %0% 引き",
     "summaryValueWithCap": "%0%（上限 %1%）",
     "firstOrderOnlySummaryLabel": "対象条件",
-    "marketsCountSummary": "%0% マーケット"
+    "marketsCountSummary": "%0% マーケット",
+    "bulkCodeExpired": "期限切れ",
+    "bulkExpiresColumn": "有効期限",
+    "expiresAtLocalLabel": "有効期限（任意・ローカル時間）",
+    "maxDiscountCapSummaryLabel": "最大割引上限",
+    "modalUnavailable": "確認ダイアログは現在利用できません。ページを再読み込みして再試行してください。",
+    "noMatchingBulkCodes": "現在のフィルターに一致する一括クーポンコードはありません。",
+    "ruleProviderLabel": "ルール条件",
+    "tierValueTypeLabel": "段階割引タイプ"
   },
   "merchelloGiftCards": {
     "searchLabel": "ギフトカードを検索",

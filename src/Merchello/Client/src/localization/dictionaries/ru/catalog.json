@@ -718,7 +718,10 @@
     "saleEndUtc": "Дата и время окончания распродажи",
     "saleEndUtcDescription": "Необязательные дата и время автоматического возврата к прежней цене.",
     "saleEndAfterStart": "Дата окончания распродажи должна быть позже даты начала",
-    "scheduledSalePreviousPriceRequired": "Для запланированной распродажи требуется прежняя (обычная) цена выше цены со скидкой"
+    "scheduledSalePreviousPriceRequired": "Для запланированной распродажи требуется прежняя (обычная) цена выше цены со скидкой",
+    "localTimeHint": "Используется местный часовой пояс браузера; сохраняется в UTC.",
+    "saleStatusEndedSimple": "Завершено",
+    "saleStatusInvalidRange": "Некорректное расписание"
   },
   "merchelloCollections": {
     "addCollection": "Добавить коллекцию",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "Передавать фиксированную стоимость доставки для целевой страны (структурированный XML или CSV/TSV с разделителем-двоеточием).",
     "descIncludeShippingLabelSocial": "Передавать shipping_label из наиболее приоритетного подходящего способа доставки.",
     "socialCatalogNote": "Фиды %0% автоматически формируют описания в виде обычного текста и значения наличия через пробел (\"in stock\" / \"out of stock\") согласно спецификации каталога платформы.",
-    "tikTokSkuIdNote": "Фиды каталога TikTok передают идентификаторы товаров в обязательном поле sku_id."
+    "tikTokSkuIdNote": "Фиды каталога TikTok передают идентификаторы товаров в обязательном поле sku_id.",
+    "allChannels": "Все каналы",
+    "filterByChannel": "Фильтр по каналу"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "Автоопределение (рекомендуется)",

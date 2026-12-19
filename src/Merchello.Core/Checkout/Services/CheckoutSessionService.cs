@@ -526,7 +526,7 @@ public class CheckoutSessionService(
             Phone = source.Phone
         };
 
-    private static CheckoutSession CloneCheckoutSession(CheckoutSession source) => new()
+    internal static CheckoutSession CloneCheckoutSession(CheckoutSession source) => new()
     {
         BasketId = source.BasketId,
         CurrentStep = source.CurrentStep,
@@ -560,6 +560,8 @@ public class CheckoutSessionService(
             Pin = g.Pin,
             MaskedCode = g.MaskedCode,
             CurrencyCode = g.CurrencyCode,
+            CardType = g.CardType,
+            OwnerCustomerId = g.OwnerCustomerId,
             AppliedAmount = g.AppliedAmount,
             AvailableBalance = g.AvailableBalance,
             MaxApplyAmount = g.MaxApplyAmount

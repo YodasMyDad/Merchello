@@ -44,6 +44,10 @@ export class MerchelloSubscriptionsWorkspaceContext
         path: "",
         redirectTo: "edit/subscriptions",
       },
+      {
+        path: "**",
+        redirectTo: "edit/subscriptions",
+      },
     ]);
   }
 

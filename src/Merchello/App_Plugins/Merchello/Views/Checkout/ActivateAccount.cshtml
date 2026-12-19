@@ -1,4 +1,5 @@
 @model Merchello.Models.AccountActivationViewModel
+@using System.Globalization
 @using System.Text.Encodings.Web
 @using System.Text.Json
 @using Merchello.Core.Checkout.Models
@@ -34,17 +35,36 @@
     var headerBgColor = !string.IsNullOrWhiteSpace(settings.HeaderBackgroundColor)
         ? CheckoutCssHelper.SanitizeColor(settings.HeaderBackgroundColor, "#FFFFFF")
         : null;
+    var headerTextColor = CheckoutCssHelper.GetContrastingTextColor(headerBgColor ?? backgroundColor, textColor);
     var headerBgImageUrl = CheckoutCssHelper.SanitizeBackgroundUrl(settings.HeaderBackgroundImageUrl);
 
+    var primaryContrastColor = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
     var primaryRgb = CheckoutCssHelper.ToRgbTriplet(primaryColor, "0 0 0");
     var accentRgb = CheckoutCssHelper.ToRgbTriplet(accentColor, "0 102 255");
     var errorRgb = CheckoutCssHelper.ToRgbTriplet(errorColor, "220 38 38");
+
+    var htmlDir = "ltr";
+    if (!string.IsNullOrWhiteSpace(Model.Culture))
+    {
+        try
+        {
+            if (CultureInfo.GetCultureInfo(Model.Culture).TextInfo.IsRightToLeft)
+            {
+                htmlDir = "rtl";
+            }
+        }
+        catch (CultureNotFoundException)
+        {
+            // Keep default LTR
+        }
+    }
 }
 <!DOCTYPE html>
-<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)">
+<html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
     <title>@T("checkout.activateAccountTitle", "Activate Your Account") - @(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.store", "Store"))</title>
 
     <script>
@@ -52,6 +72,14 @@
             checkoutBaseUrl: @Html.Raw(JsonSerializer.Serialize(Model.CheckoutBaseUrl, jsonOptions)),
             storeHomeUrl: @Html.Raw(JsonSerializer.Serialize(Model.StoreHomeUrl, jsonOptions))
         });
+        try {
+            var currentUrl = new URL(window.location.href);
+            if (currentUrl.searchParams.has("token")) {
+                currentUrl.searchParams.delete("token");
+                var cleanSearch = currentUrl.searchParams.toString();
+                window.history.replaceState(null, "", currentUrl.pathname + (cleanSearch ? "?" + cleanSearch : "") + currentUrl.hash);
+            }
+        } catch (_) { /* ignore restricted history contexts */ }
     </script>
 
     <!-- Self-hosted compiled TypeScript + Light-DOM Lit checkout app (zero external CDN) -->
@@ -64,6 +92,7 @@
         :root {
             --color-primary: @primaryColor;
             --color-primary-rgb: @primaryRgb;
+            --color-primary-contrast: @primaryContrastColor;
             --color-accent: @accentColor;
             --color-accent-rgb: @accentRgb;
             --color-error: @errorColor;
@@ -75,6 +104,7 @@
             --checkout-surface-subtle: color-mix(in srgb, @textColor 4%, @backgroundColor);
             --checkout-border: color-mix(in srgb, @textColor 16%, @backgroundColor);
             --checkout-header-bg: @(headerBgColor ?? backgroundColor);
+            --checkout-header-text: @headerTextColor;
             --font-heading: @headingFontFamily, system-ui, sans-serif;
             --font-body: @bodyFontFamily, system-ui, sans-serif;
         }
@@ -87,12 +117,19 @@
         .checkout-header {
             background-color: var(--checkout-header-bg);
             border-color: var(--checkout-border);
+            color: var(--checkout-header-text);
             @if (!string.IsNullOrEmpty(headerBgImageUrl))
             {
                 <text>background-image: url('@headerBgImageUrl');</text>
                 <text>background-size: cover;</text>
                 <text>background-position: center;</text>
             }
+        }
+
+        .checkout-footer {
+            background-color: var(--checkout-surface-subtle);
+            border-color: var(--checkout-border);
+            color: var(--checkout-text-muted);
         }
     </style>
 </head>
@@ -111,7 +148,7 @@
                 }
                 else if (!string.IsNullOrEmpty(store.Name))
                 {
-                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold text-gray-900 hover:text-gray-700">
+                    <a href="@Model.StoreHomeUrl" class="font-heading text-xl font-semibold hover:opacity-80" style="color: var(--checkout-header-text);">
                         @store.Name
                     </a>
                 }
@@ -125,15 +162,13 @@
 
             @if (!Model.TokenValid)
             {
-                <div class="bg-red-50 border border-red-200 rounded-xl p-4 my-6" role="alert">
-                    <div class="flex items-start gap-3">
-                        <svg class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                        <div>
-                            <p class="text-red-700 text-sm font-medium">@T("checkout.accountActivationUnableHeading", "Unable to activate account")</p>
-                            <p class="text-red-600 text-sm mt-1">@localizedError</p>
-                        </div>
+                <div class="checkout-notice checkout-notice--error my-6" role="alert">
+                    <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    <div>
+                        <p class="text-sm font-medium">@T("checkout.accountActivationUnableHeading", "Unable to activate account")</p>
+                        <p class="text-sm mt-1">@localizedError</p>
                     </div>
                 </div>
 
@@ -145,11 +180,11 @@
             }
             else
             {
-                <p class="text-sm text-gray-600 text-center mb-6">
+                <p class="text-sm text-center mb-6" style="color: var(--checkout-text-muted);">
                     @T("checkout.accountActivationSubtitle", "Choose a password to claim your account and access your order history.")
                     @if (!string.IsNullOrWhiteSpace(Model.MaskedEmail))
                     {
-                        <span class="block mt-1 font-medium text-gray-900">@Model.MaskedEmail</span>
+                        <span class="block mt-1 font-medium" style="color: var(--checkout-text);">@Model.MaskedEmail</span>
                     }
                 </p>
 
@@ -168,11 +203,11 @@
         </div>
     </main>
 
-    <footer class="border-t border-gray-200 bg-gray-50">
+    <footer class="checkout-footer border-t">
         <div class="max-w-md mx-auto px-4 py-6 text-center">
             @if (!string.IsNullOrEmpty(store.Name))
             {
-                <p class="text-xs text-gray-500">
+                <p class="text-xs opacity-80">
                     &copy; @DateTime.Now.Year @store.Name. @T("checkout.allRightsReserved", "All rights reserved.")
                 </p>
             }

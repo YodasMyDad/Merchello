@@ -321,8 +321,11 @@ public class PayPalPaymentProvider(
         // $0 upfront free trial: create a PayPal Vault Setup Token session instead of a $0 PayPal Order
         if (request.Amount <= 0m && request.SavePaymentMethod && request.CustomerId.HasValue && !string.IsNullOrWhiteSpace(request.CustomerEmail))
         {
-            var returnSep = request.ReturnUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-            var vaultReturnUrl = $"{request.ReturnUrl}{returnSep}invoiceId={request.InvoiceId}&provider=paypal&vaultSetup=true";
+            var vaultReturnUrl = AppendQueryParamsIfMissing(
+                request.ReturnUrl,
+                ("invoiceId", request.InvoiceId.ToString()),
+                ("provider", "paypal"),
+                ("vaultSetup", "true"));
             var vaultSetup = await CreateVaultSetupSessionAsync(
                 new VaultSetupRequest
                 {
@@ -4869,6 +4872,52 @@ public class PayPalPaymentProvider(
             _logger?.LogWarning(ex, "PayPal GetProviderSubscription failed for {SubscriptionId}.", providerSubscriptionId);
             return ProviderSubscriptionResult.Failed("Unable to retrieve PayPal subscription.");
         }
+    }
+
+    private static string AppendQueryParamsIfMissing(string url, params (string Key, string Value)[] pairs)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return url;
+        }
+
+        var hashIndex = url.IndexOf('#', StringComparison.Ordinal);
+        var fragment = hashIndex >= 0 ? url[hashIndex..] : string.Empty;
+        var baseAndQuery = hashIndex >= 0 ? url[..hashIndex] : url;
+        var qIndex = baseAndQuery.IndexOf('?', StringComparison.Ordinal);
+        var existingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (qIndex >= 0 && qIndex + 1 < baseAndQuery.Length)
+        {
+            foreach (var segment in baseAndQuery[(qIndex + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var eqIndex = segment.IndexOf('=', StringComparison.Ordinal);
+                var rawKey = eqIndex >= 0 ? segment[..eqIndex] : segment;
+                if (!string.IsNullOrWhiteSpace(rawKey))
+                {
+                    existingKeys.Add(Uri.UnescapeDataString(rawKey));
+                }
+            }
+        }
+
+        var additions = new List<string>();
+        foreach (var (key, value) in pairs)
+        {
+            if (existingKeys.Add(key))
+            {
+                additions.Add($"{Uri.EscapeDataString(key)}={Uri.EscapeDataString(value)}");
+            }
+        }
+
+        if (additions.Count == 0)
+        {
+            return url;
+        }
+
+        var separator = qIndex < 0
+            ? "?"
+            : (baseAndQuery.EndsWith('?') || baseAndQuery.EndsWith('&') ? string.Empty : "&");
+        return $"{baseAndQuery}{separator}{string.Join("&", additions)}{fragment}";
     }
 
     private static string? ExtractApproveLink(JsonElement root)

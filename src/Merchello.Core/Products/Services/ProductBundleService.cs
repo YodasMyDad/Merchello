@@ -5,6 +5,7 @@ using Merchello.Core.Data.Extensions;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Product;
 using Merchello.Core.Products.Dtos;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Factories;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
@@ -116,7 +117,7 @@ public class ProductBundleService(
                         ComponentImageUrl = componentImageUrl,
                         ComponentAvailableForPurchase = componentAvailable,
                         ComponentInStock = componentInStock,
-                        ComponentPrice = cp?.Price ?? 0m,
+                        ComponentPrice = cp?.GetEffectiveSalePricing().EffectivePrice ?? 0m,
                         ComponentCostOfGoods = cp?.CostOfGoods ?? 0m,
                         Quantity = c.Quantity,
                         IsOptional = c.IsOptional,

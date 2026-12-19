@@ -39,6 +39,7 @@ public class AuditTrailService(
 {
     private const int MaxPageSize = 200;
     private const int MaxExportRows = 10_000;
+    private const int MaxPdfExportRows = 2_000;
     private const int MaxHistoryRows = 500;
 
     private static readonly JsonSerializerOptions ExportJsonOptions = new()
@@ -222,12 +223,14 @@ public class AuditTrailService(
 
             if (from.HasValue)
             {
-                query = query.Where(e => e.DateCreated >= from.Value);
+                var fromUtc = NormalizeToUtc(from.Value);
+                query = query.Where(e => e.DateCreated >= fromUtc);
             }
 
             if (to.HasValue)
             {
-                query = query.Where(e => e.DateCreated <= to.Value);
+                var toUtc = NormalizeToUtc(to.Value);
+                query = query.Where(e => e.DateCreated <= toUtc);
             }
 
             return await query
@@ -304,7 +307,9 @@ public class AuditTrailService(
     {
         ArgumentNullException.ThrowIfNull(parameters);
 
-        var maxRows = Math.Clamp(parameters.MaxRows, 1, MaxExportRows);
+        var effectiveLimit = parameters.Format == ExportFormat.Pdf
+            ? Math.Clamp(parameters.MaxRows, 1, MaxPdfExportRows)
+            : Math.Clamp(parameters.MaxRows, 1, MaxExportRows);
         var queryParameters = new AuditTrailQueryParameters
         {
             EntityType = parameters.EntityType,
@@ -317,25 +322,32 @@ public class AuditTrailService(
             FromDate = parameters.FromDate,
             ToDate = parameters.ToDate,
             Page = 1,
-            PageSize = maxRows
+            PageSize = effectiveLimit
         };
 
         List<AuditTrailEntry> entries;
+        var wasTruncated = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             entries = await scope.ExecuteWithContextAsync(async db =>
                 await BuildFilteredQuery(db, queryParameters)
                     .OrderByDescending(e => e.DateCreated)
                     .ThenByDescending(e => e.Id)
-                    .Take(maxRows)
+                    .Take(effectiveLimit + 1)
                     .ToListAsync(ct));
             scope.Complete();
+        }
+
+        if (entries.Count > effectiveLimit)
+        {
+            wasTruncated = true;
+            entries = entries.Take(effectiveLimit).ToList();
         }
 
         return parameters.Format switch
         {
             ExportFormat.Json => BuildJsonExportStream(entries),
-            ExportFormat.Pdf => await BuildPdfExportStreamAsync(entries, parameters, ct),
+            ExportFormat.Pdf => await BuildPdfExportStreamAsync(entries, parameters, wasTruncated, ct),
             _ => BuildCsvExportStream(entries)
         };
     }
@@ -440,13 +452,13 @@ public class AuditTrailService(
 
         if (parameters.FromDate.HasValue)
         {
-            var fromUtc = DateTime.SpecifyKind(parameters.FromDate.Value, DateTimeKind.Utc);
+            var fromUtc = NormalizeToUtc(parameters.FromDate.Value);
             query = query.Where(e => e.DateCreated >= fromUtc);
         }
 
         if (parameters.ToDate.HasValue)
         {
-            var toUtc = DateTime.SpecifyKind(parameters.ToDate.Value, DateTimeKind.Utc);
+            var toUtc = NormalizeToUtc(parameters.ToDate.Value);
             query = query.Where(e => e.DateCreated <= toUtc);
         }
 
@@ -498,6 +510,7 @@ public class AuditTrailService(
                 "FieldName",
                 "OldValue",
                 "NewValue",
+                "ChangesJson",
                 "UserName",
                 "UserEmail",
                 "Source",
@@ -509,7 +522,7 @@ public class AuditTrailService(
             foreach (var e in entries)
             {
                 writer.WriteLine(string.Join(",",
-                    CsvSanitizer.EscapeCsvField(e.DateCreated.ToString("O", CultureInfo.InvariantCulture)),
+                    CsvSanitizer.EscapeCsvField(NormalizeToUtc(e.DateCreated).ToString("O", CultureInfo.InvariantCulture)),
                     CsvSanitizer.EscapeCsvField(e.Id.ToString("D")),
                     CsvSanitizer.EscapeCsvField(e.StoreId?.ToString("D")),
                     CsvSanitizer.EscapeCsvField(e.EntityType),
@@ -520,6 +533,7 @@ public class AuditTrailService(
                     CsvSanitizer.EscapeCsvField(e.FieldName),
                     CsvSanitizer.EscapeCsvField(e.OldValue),
                     CsvSanitizer.EscapeCsvField(e.NewValue),
+                    CsvSanitizer.EscapeCsvField(e.ChangesJson),
                     CsvSanitizer.EscapeCsvField(e.UserName),
                     CsvSanitizer.EscapeCsvField(e.UserEmail),
                     CsvSanitizer.EscapeCsvField(e.Source),
@@ -576,6 +590,7 @@ public class AuditTrailService(
     private async Task<MemoryStream> BuildPdfExportStreamAsync(
         List<AuditTrailEntry> entries,
         AuditTrailExportParameters parameters,
+        bool wasTruncated,
         CancellationToken ct)
     {
         var pdf = pdfService ?? new PdfService();
@@ -608,18 +623,23 @@ public class AuditTrailService(
             var filterParts = new List<string>
             {
                 $"Generated: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC",
-                $"Entries: {entries.Count}"
+                wasTruncated ? $"Entries: {entries.Count} (truncated at PDF limit; use CSV/JSON for full export)" : $"Entries: {entries.Count}"
             };
             if (!string.IsNullOrWhiteSpace(parameters.EntityType)) filterParts.Add($"Entity: {parameters.EntityType}");
             if (parameters.Action.HasValue) filterParts.Add($"Action: {parameters.Action.Value}");
             if (!string.IsNullOrWhiteSpace(parameters.Source)) filterParts.Add($"Source: {parameters.Source}");
-            if (parameters.FromDate.HasValue) filterParts.Add($"From: {parameters.FromDate.Value:yyyy-MM-dd}");
-            if (parameters.ToDate.HasValue) filterParts.Add($"To: {parameters.ToDate.Value:yyyy-MM-dd}");
-
-            graphics.DrawString(string.Join("  |  ", filterParts), pdf.Fonts.Small, XBrushes.DimGray, pdf.Margins.Left, y);
-            y += 18;
+            if (parameters.FromDate.HasValue) filterParts.Add($"From: {NormalizeToUtc(parameters.FromDate.Value):yyyy-MM-dd}");
+            if (parameters.ToDate.HasValue) filterParts.Add($"To: {NormalizeToUtc(parameters.ToDate.Value):yyyy-MM-dd}");
 
             var contentWidth = page.Width.Point - pdf.Margins.Left - pdf.Margins.Right;
+            DrawClippedText(
+                graphics,
+                string.Join("  |  ", filterParts),
+                pdf.Fonts.Small,
+                XBrushes.DimGray,
+                new XRect(pdf.Margins.Left, y - 9, contentWidth, 14));
+            y += 18;
+
             double[] colWidths = [92, 74, 96, 86, Math.Max(120, contentWidth - 348)];
             string[] headers = ["Timestamp (UTC)", "Action", "Entity", "Actor / Source", "Summary"];
 
@@ -629,7 +649,12 @@ public class AuditTrailService(
                 graphics.DrawRectangle(XBrushes.WhiteSmoke, x, y - 10, contentWidth, 16);
                 for (var i = 0; i < headers.Length; i++)
                 {
-                    graphics.DrawString(headers[i], pdf.Fonts.TableHeader, XBrushes.Black, x + 2, y);
+                    DrawClippedText(
+                        graphics,
+                        headers[i],
+                        pdf.Fonts.TableHeader,
+                        XBrushes.Black,
+                        new XRect(x + 2, y - 10, Math.Max(10, colWidths[i] - 4), 16));
                     x += colWidths[i];
                 }
                 y += 14;
@@ -652,7 +677,7 @@ public class AuditTrailService(
                 }
 
                 var x = pdf.Margins.Left;
-                var timestamp = entry.DateCreated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                var timestamp = NormalizeToUtc(entry.DateCreated).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 var action = TruncateForPdf(entry.Action.ToString(), 18);
                 var entity = TruncateForPdf(
                     string.IsNullOrWhiteSpace(entry.EntityReference)
@@ -669,7 +694,12 @@ public class AuditTrailService(
                 string[] cells = [timestamp, action, entity, actor, summary];
                 for (var i = 0; i < cells.Length; i++)
                 {
-                    graphics.DrawString(cells[i], pdf.Fonts.Small, XBrushes.Black, x + 2, y);
+                    DrawClippedText(
+                        graphics,
+                        cells[i],
+                        pdf.Fonts.Small,
+                        XBrushes.Black,
+                        new XRect(x + 2, y - 9, Math.Max(10, colWidths[i] - 4), 13));
                     x += colWidths[i];
                 }
 
@@ -687,6 +717,27 @@ public class AuditTrailService(
         document.Save(stream, closeStream: false);
         stream.Position = 0;
         return stream;
+    }
+
+    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
+    private static void DrawClippedText(XGraphics graphics, string text, XFont font, XBrush brush, XRect rect)
+    {
+        var state = graphics.Save();
+        try
+        {
+            graphics.IntersectClip(rect);
+            graphics.DrawString(text, font, brush, rect, XStringFormats.CenterLeft);
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
     }
 
     internal static List<FieldChangeDto> ParseChanges(string? changesJson)

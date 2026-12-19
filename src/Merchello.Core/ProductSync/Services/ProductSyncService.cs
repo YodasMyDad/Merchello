@@ -1311,6 +1311,8 @@ public class ProductSyncService(
                     OnSale = isOnSale,
                     PreviousPrice = isOnSale ? compareAt : null,
                     ClearPreviousPrice = !isOnSale,
+                    ClearSaleStartUtc = true,
+                    ClearSaleEndUtc = true,
                     Images = variantImageByRowNumber.TryGetValue(row.RowNumber, out var imageKeys)
                         ? imageKeys
                         : null
@@ -1646,9 +1648,10 @@ public class ProductSyncService(
                         row[ShopifyCsvSchema.Published] = variant.AvailableForPurchase ? "TRUE" : "FALSE";
                         row[ShopifyCsvSchema.Status] = variant.AvailableForPurchase ? "active" : "draft";
                         row[ShopifyCsvSchema.VariantSku] = variant.Sku;
-                        row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(variant.Price);
-                        row[ShopifyCsvSchema.VariantCompareAtPrice] = variant.OnSale && variant.PreviousPrice.HasValue
-                            ? FormatDecimal(variant.PreviousPrice.Value)
+                        var exportSale = variant.GetEffectiveSalePricing();
+                        row[ShopifyCsvSchema.VariantPrice] = FormatDecimal(exportSale.EffectivePrice);
+                        row[ShopifyCsvSchema.VariantCompareAtPrice] = exportSale.IsOnSale && exportSale.CompareAtPrice.HasValue
+                            ? FormatDecimal(exportSale.CompareAtPrice.Value)
                             : null;
                         row[ShopifyCsvSchema.VariantInventoryQty] = null;
                         row[ShopifyCsvSchema.VariantBarcode] = variant.Gtin;

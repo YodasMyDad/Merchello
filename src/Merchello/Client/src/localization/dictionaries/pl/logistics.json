@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Gdy klienci poproszą o powiadomienie o dostępności wyprzedanych produktów, ich zgłoszenia pojawią się tutaj.",
     "availableStock": "Dostępny stan",
     "waitlistRequestedAt": "Zgłoszono",
-    "waitlistNotifiedAt": "Powiadomiono"
+    "waitlistNotifiedAt": "Powiadomiono",
+    "deleteConfirmUnavailable": "Potwierdzenie usunięcia jest obecnie niedostępne. Odśwież i spróbuj ponownie.",
+    "openStoreSettings": "Ustawienia sklepu",
+    "waitlistAttempts": "%0% prób(a)",
+    "waitlistDisabledHeadline": "Lista oczekujących na powrót do magazynu jest wyłączona dla tego sklepu",
+    "waitlistDisabledMessage": "Włącz ją w Ustawieniach sklepu, aby klienci mogli zapisywać się na niedostępne produkty i otrzymywać powiadomienia.",
+    "waitlistFilteredEmptyHeadline": "Brak pasujących zapisów na liście oczekujących",
+    "waitlistFilteredEmptyMessage": "Spróbuj wyczyścić lub zmienić filtry statusu, produktu lub wyszukiwania.",
+    "waitlistNoEmailTemplateHeadline": "Szablon e-mail powiadomienia o dostępności nie jest włączony",
+    "waitlistNoEmailTemplateMessage": "Oczekujący subskrybenci pozostaną aktywni, dopóki nie zostanie włączony szablon e-mail dla tematu Powrót do magazynu (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Dostawca",

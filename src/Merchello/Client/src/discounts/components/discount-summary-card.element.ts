@@ -297,6 +297,14 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
             ? this._renderSummaryItem(localizeTerm(this, "merchelloDiscounts_ends", "Ends"), this._formatDate(this.discount.endsAt), "icon-calendar")
             : nothing}
 
+          ${this.discount.maxDiscountAmount != null && this.discount.maxDiscountAmount > 0
+            ? this._renderSummaryItem(
+                localizeTerm(this, "merchelloDiscounts_maxDiscountCapSummaryLabel", "Max Discount Cap"),
+                formatCurrency(this.discount.maxDiscountAmount, this._currencyCode),
+                "icon-coin",
+              )
+            : nothing}
+
           ${this.discount.firstOrderOnly
             ? this._renderSummaryItem(
                 localizeTerm(this, "merchelloDiscounts_firstOrderOnlySummaryLabel", "Eligibility"),
@@ -308,7 +316,17 @@ export class MerchelloDiscountSummaryCardElement extends UmbElementMixin(LitElem
           ${this.discount.allowedChannels?.length
             ? this._renderSummaryItem(
                 localizeTerm(this, "merchelloDiscounts_allowedChannelsLabel", "Allowed Sales Channels"),
-                this.discount.allowedChannels.join(", "),
+                this.discount.allowedChannels
+                  .map((ch) => {
+                    const lower = ch.trim().toLowerCase();
+                    if (lower === "web") return localizeTerm(this, "merchelloDiscounts_channelWeb", "Web Storefront");
+                    if (lower === "ucp") return localizeTerm(this, "merchelloDiscounts_channelUcp", "UCP / Agentic Commerce");
+                    if (lower === "draft") return localizeTerm(this, "merchelloDiscounts_channelDraft", "Draft Orders");
+                    if (lower === "api") return localizeTerm(this, "merchelloDiscounts_channelApi", "Admin API");
+                    if (lower === "pos") return localizeTerm(this, "merchelloDiscounts_channelPos", "Point of Sale (POS)");
+                    return ch;
+                  })
+                  .join(", "),
                 "icon-globe",
               )
             : nothing}

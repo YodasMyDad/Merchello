@@ -481,15 +481,37 @@ public class InventoryDataSyncProcessor(
             return merged;
         }
 
-        var rootDefault = rootDefaultPackages.FirstOrDefault();
+        if (rootDefaultPackages.Count > 0)
+        {
+            var merged = rootDefaultPackages
+                .Select(p => new ProductPackageDto
+                {
+                    Weight = p.Weight,
+                    LengthCm = p.LengthCm,
+                    WidthCm = p.WidthCm,
+                    HeightCm = p.HeightCm
+                })
+                .ToList();
+
+            var firstRoot = merged[0];
+            merged[0] = new ProductPackageDto
+            {
+                Weight = firstRoot.Weight,
+                LengthCm = lengthCm ?? firstRoot.LengthCm,
+                WidthCm = widthCm ?? firstRoot.WidthCm,
+                HeightCm = heightCm ?? firstRoot.HeightCm
+            };
+            return merged;
+        }
+
         return
         [
             new ProductPackageDto
             {
-                Weight = rootDefault?.Weight ?? 0m,
-                LengthCm = lengthCm ?? rootDefault?.LengthCm,
-                WidthCm = widthCm ?? rootDefault?.WidthCm,
-                HeightCm = heightCm ?? rootDefault?.HeightCm
+                Weight = 0m,
+                LengthCm = lengthCm,
+                WidthCm = widthCm,
+                HeightCm = heightCm
             }
         ];
     }

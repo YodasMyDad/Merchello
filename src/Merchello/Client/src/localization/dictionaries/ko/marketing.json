@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "배송비 %0% 할인",
     "summaryValueWithCap": "%0% (최대 %1%)",
     "firstOrderOnlySummaryLabel": "적용 대상",
-    "marketsCountSummary": "%0%개 마켓"
+    "marketsCountSummary": "%0%개 마켓",
+    "bulkCodeExpired": "만료됨",
+    "bulkExpiresColumn": "만료일",
+    "expiresAtLocalLabel": "만료일 (선택 사항, 현지 시간)",
+    "maxDiscountCapSummaryLabel": "최대 할인 한도",
+    "modalUnavailable": "지금은 확인 대화 상자를 사용할 수 없습니다. 새로 고침 후 다시 시도하세요.",
+    "noMatchingBulkCodes": "활성 필터와 일치하는 대량 쿠폰 코드가 없습니다.",
+    "ruleProviderLabel": "규칙 조건",
+    "tierValueTypeLabel": "단계별 할인 유형"
   },
   "merchelloGiftCards": {
     "searchLabel": "기프트 카드 검색",

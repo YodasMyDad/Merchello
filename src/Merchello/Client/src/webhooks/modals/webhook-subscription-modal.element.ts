@@ -1209,7 +1209,10 @@ export class MerchelloWebhookSubscriptionModalElement extends UmbModalBaseElemen
     modalLayoutStyles,
     css`
     :host {
+      --merchello-modal-min-width: 0;
       display: block;
+      min-width: 0;
+      width: 100%;
     }
 
     #main {

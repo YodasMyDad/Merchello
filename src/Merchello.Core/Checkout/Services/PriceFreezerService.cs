@@ -10,6 +10,9 @@ using Merchello.Core.Markets.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Helpers;
+using Merchello.Core.Subscriptions.Models;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -137,6 +140,7 @@ public class PriceFreezerService(
             {
                 item.Amount = live.Price;
 
+                decimal? resolvedPresentmentToStoreRate = null;
                 if (priceResolutionService != null)
                 {
                     var resolved = await priceResolutionService.ResolveProductPriceAsync(new PriceResolutionRequest
@@ -166,6 +170,7 @@ public class PriceFreezerService(
                             item.PriceListId = resolved.PriceListId;
                             item.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                             item.Amount = resolved.UnitPrice;
+                            resolvedPresentmentToStoreRate = 1m;
                         }
                         else if (exchangeRateCache != null)
                         {
@@ -179,6 +184,7 @@ public class PriceFreezerService(
                                 item.Amount = currencyService != null
                                     ? currencyService.Round(converted, storeCurrency)
                                     : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+                                resolvedPresentmentToStoreRate = presentmentToStore.Value;
                             }
                             else
                             {
@@ -202,6 +208,15 @@ public class PriceFreezerService(
                         item.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
                     }
                 }
+
+                // Re-apply Selling Plan discounts & $0 upfront free trials after thawing base catalog/PriceList prices
+                // so expired price freezes never overcharge Subscribe & Save or $0 trial shoppers full retail upfront.
+                await ReapplySellingPlanPricingAfterThawAsync(
+                    item,
+                    storeCurrency,
+                    targetCurrency,
+                    resolvedPresentmentToStoreRate,
+                    cancellationToken);
             }
 
             item.FrozenUnitPrice = null;
@@ -219,5 +234,93 @@ public class PriceFreezerService(
         }
 
         return itemsToThaw.Count;
+    }
+
+    private async Task ReapplySellingPlanPricingAfterThawAsync(
+        LineItem lineItem,
+        string storeCurrency,
+        string targetCurrency,
+        decimal? presentmentToStoreRate,
+        CancellationToken ct)
+    {
+        if (!lineItem.IsSubscriptionLine())
+        {
+            return;
+        }
+
+        var (discountType, discountValue) = lineItem.GetSellingPlanDiscount();
+        var isZeroUpfront = lineItem.IsZeroUpfrontTrialLine();
+        var hasSellingPlan = lineItem.GetSellingPlanId().HasValue;
+        if (!hasSellingPlan && !isZeroUpfront && discountType == SellingPlanDiscountType.None)
+        {
+            return;
+        }
+
+        var trialDays = lineItem.GetSubscriptionTrialDays();
+        var baseStoreUnitPrice = lineItem.Amount;
+        var (upfrontStore, recurringStore, _) = SellingPlanPricingHelper.ComputePrices(
+            baseStoreUnitPrice,
+            discountType,
+            discountValue,
+            trialDays,
+            isZeroUpfront,
+            storeCurrency,
+            currencyService,
+            exchangeRateFromStore: 1m);
+
+        if (upfrontStore < baseStoreUnitPrice)
+        {
+            lineItem.OriginalAmount = baseStoreUnitPrice;
+        }
+
+        lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringUnitAmount] = recurringStore;
+        lineItem.Amount = upfrontStore;
+
+        if (lineItem.PresentmentUnitPriceOverride.HasValue)
+        {
+            var storeToPresentment = 1m;
+            var fxUnavailable = false;
+            if (!string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                var rate = presentmentToStoreRate ?? (exchangeRateCache != null
+                    ? await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, ct)
+                    : null);
+                if (rate is > 0m)
+                {
+                    storeToPresentment = 1m / rate.Value;
+                }
+                else if (discountType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice)
+                {
+                    fxUnavailable = true;
+                }
+            }
+
+            if (fxUnavailable)
+            {
+                lineItem.PresentmentUnitPriceOverride = null;
+                lineItem.PriceListId = null;
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency);
+                lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+            }
+            else
+            {
+                var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
+                    lineItem.PresentmentUnitPriceOverride.Value,
+                    discountType,
+                    discountValue,
+                    trialDays,
+                    isZeroUpfront,
+                    targetCurrency,
+                    currencyService,
+                    exchangeRateFromStore: storeToPresentment);
+
+                lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
+                lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
+            }
+        }
+        else
+        {
+            lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+        }
     }
 }

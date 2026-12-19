@@ -944,7 +944,8 @@
     "attributionClickId": "ID кліку",
     "attributionCopyClickId": "Копіювати ID кліку",
     "attributionReferringSite": "Сайт-реферер",
-    "attributionLandingPage": "Цільова сторінка"
+    "attributionLandingPage": "Цільова сторінка",
+    "deleteConfirmUnavailable": "Вікно підтвердження недоступне. Оновіть сторінку та спробуйте знову."
   },
   "merchelloDraftOrders": {
     "headline": "Чернетки замовлень і комерційні пропозиції",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Не вдалося зберегти плани продажу.",
     "unableToSkip": "Не вдалося пропустити наступну доставку.",
     "unableToUpdateAddress": "Не вдалося оновити адресу доставки.",
-    "zeroUpfrontTrialToggle": "Безкоштовний пробний період за $0 (зберегти спосіб оплати сьогодні, списати регулярну ціну після завершення пробного періоду)"
+    "zeroUpfrontTrialToggle": "Безкоштовний пробний період за $0 (зберегти спосіб оплати сьогодні, списати регулярну ціну після завершення пробного періоду)",
+    "defaultPlanName": "Доставка щомісяця (Заощадьте 10%)",
+    "fixedAmountOffSummary": "Знижка %0%",
+    "fixedPriceSummary": "Фікс. %0%",
+    "groupDescPlaceholder": "Заощаджуйте на автоматичних доставках. Пропускайте або скасовуйте будь-коли.",
+    "groupDetailsHeading": "Деталі групи",
+    "groupNamePlaceholder": "Підписатися та заощадити",
+    "loadSellingPlansError": "Не вдалося завантажити групи планів продажу.",
+    "manageSellingPlans": "Керувати планами продажу",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Менеджер вікон недоступний. Оновіть сторінку та спробуйте знову.",
+    "noSellingPlanGroupsHeadline": "Груп планів продажу ще немає",
+    "percentOffSummary": "Знижка %0%%",
+    "planDescPlaceholder": "Необов'язкова примітка для покупців",
+    "planIntervalCountRangeError": "Кількість інтервалів плану #%0% має бути від 1 до 365.",
+    "planNameRequired": "План #%0% потребує назви.",
+    "planPercentageRangeError": "Відсоток знижки плану #%0% має бути від 0 до 100.",
+    "planTrialDaysRangeError": "Кількість пробних днів плану #%0% має бути від 0 до 365.",
+    "sellingPlanGroupsDescFormatted": "Налаштуйте багаторазову періодичність підписок, регулярні знижки та безкоштовні пробні періоди за %0%, а потім прив'яжіть групи до будь-якого товару.",
+    "trialDaysSummary": "Пробний період %0% дн.",
+    "zeroUpfrontTrialSummary": "%0% сьогодні (пробний період %1% дн.)",
+    "zeroUpfrontTrialToggleFormatted": "Безкоштовний пробний період за %0% сьогодні (зберегти спосіб оплати сьогодні, списати регулярну ціну після завершення)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Позначено %0% рахунок як оплачений із попередженнями",

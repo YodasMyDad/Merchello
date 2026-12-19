@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "Знижка %0% на доставку",
     "summaryValueWithCap": "%0% (макс. %1%)",
     "firstOrderOnlySummaryLabel": "Умови",
-    "marketsCountSummary": "%0% ринк."
+    "marketsCountSummary": "%0% ринк.",
+    "bulkCodeExpired": "Минув",
+    "bulkExpiresColumn": "Діє до",
+    "expiresAtLocalLabel": "Діє до (необов'язково, місцевий час)",
+    "maxDiscountCapSummaryLabel": "Макс. ліміт знижки",
+    "modalUnavailable": "Діалог підтвердження наразі недоступний. Оновіть сторінку та спробуйте знову.",
+    "noMatchingBulkCodes": "Жоден масовий код купона не відповідає активним фільтрам.",
+    "ruleProviderLabel": "Умова правила",
+    "tierValueTypeLabel": "Тип рівневої знижки"
   },
   "merchelloGiftCards": {
     "searchLabel": "Пошук подарункових карток",

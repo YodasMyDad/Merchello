@@ -944,7 +944,8 @@
     "attributionClickId": "클릭 ID",
     "attributionCopyClickId": "클릭 ID 복사",
     "attributionReferringSite": "유입 사이트",
-    "attributionLandingPage": "랜딩 페이지"
+    "attributionLandingPage": "랜딩 페이지",
+    "deleteConfirmUnavailable": "확인 모달을 사용할 수 없습니다. 새로 고침 후 다시 시도하세요."
   },
   "merchelloDraftOrders": {
     "headline": "임시 주문 및 견적",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "판매 플랜을 저장할 수 없습니다.",
     "unableToSkip": "다음 배송을 건너뛸 수 없습니다.",
     "unableToUpdateAddress": "배송지 주소를 업데이트할 수 없습니다.",
-    "zeroUpfrontTrialToggle": "$0 선결제 무료 체험 (오늘 결제 수단을 저장하고 체험 종료 후 정기 가격 청구)"
+    "zeroUpfrontTrialToggle": "$0 선결제 무료 체험 (오늘 결제 수단을 저장하고 체험 종료 후 정기 가격 청구)",
+    "defaultPlanName": "매월 배송 (10% 할인)",
+    "fixedAmountOffSummary": "%0% 할인",
+    "fixedPriceSummary": "고정가 %0%",
+    "groupDescPlaceholder": "자동 배송으로 할인받으세요. 언제든지 건너뛰거나 취소할 수 있습니다.",
+    "groupDetailsHeading": "그룹 세부 정보",
+    "groupNamePlaceholder": "정기 구독 할인",
+    "loadSellingPlansError": "판매 플랜 그룹을 불러오지 못했습니다.",
+    "manageSellingPlans": "판매 플랜 관리",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "모달 관리자를 사용할 수 없습니다. 새로 고침 후 다시 시도하세요.",
+    "noSellingPlanGroupsHeadline": "아직 판매 플랜 그룹이 없습니다",
+    "percentOffSummary": "%0%% 할인",
+    "planDescPlaceholder": "고객에게 표시되는 선택 메모",
+    "planIntervalCountRangeError": "플랜 #%0% 간격 수는 1~365 사이여야 합니다.",
+    "planNameRequired": "플랜 #%0%에는 레이블이 필요합니다.",
+    "planPercentageRangeError": "플랜 #%0% 할인율은 0~100 사이여야 합니다.",
+    "planTrialDaysRangeError": "플랜 #%0% 체험 일수는 0~365 사이여야 합니다.",
+    "sellingPlanGroupsDescFormatted": "재사용 가능한 정기 구독 주기, 반복 할인 및 %0% 무료 체험을 정의하고 모든 상품에 그룹을 연결하세요.",
+    "trialDaysSummary": "%0%일 체험",
+    "zeroUpfrontTrialSummary": "오늘 %0% (%1%일 체험)",
+    "zeroUpfrontTrialToggleFormatted": "선결제 %0% 무료 체험 (오늘 결제 수단 저장 후 체험 종료 시 정기 금액 청구)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0%건의 청구서를 경고와 함께 결제 완료로 표시했습니다",

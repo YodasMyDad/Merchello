@@ -718,7 +718,10 @@
     "saleEndUtc": "促銷結束日期與時間",
     "saleEndUtcDescription": "價格自動恢復為原價的選填日期/時間。",
     "saleEndAfterStart": "促銷結束時間必須晚於開始時間",
-    "scheduledSalePreviousPriceRequired": "排程促銷需要設定高於促銷價的原價（先前價格）"
+    "scheduledSalePreviousPriceRequired": "排程促銷需要設定高於促銷價的原價（先前價格）",
+    "localTimeHint": "使用瀏覽器當地時區；以 UTC 儲存。",
+    "saleStatusEndedSimple": "已結束",
+    "saleStatusInvalidRange": "排程無效"
   },
   "merchelloCollections": {
     "addCollection": "新增商品系列",
@@ -1670,7 +1673,9 @@
     "descIncludeFlatShippingSocial": "為目標國家/地區輸出固定運費（結構化 XML 或冒號分隔的 CSV/TSV）。",
     "descIncludeShippingLabelSocial": "從優先權最高的適用運送選項輸出 shipping_label。",
     "socialCatalogNote": "%0% 摘要會自動輸出純文字描述與空白分隔的庫存狀態值（\"in stock\" / \"out of stock\"），符合平台目錄規格。",
-    "tikTokSkuIdNote": "TikTok 商品目錄摘要會在必填欄位 sku_id 中輸出商品識別碼。"
+    "tikTokSkuIdNote": "TikTok 商品目錄摘要會在必填欄位 sku_id 中輸出商品識別碼。",
+    "allChannels": "所有通路",
+    "filterByChannel": "依通路篩選"
   },
   "merchelloImportExport": {
     "adapterAutoDetect": "自動偵測（建議）",

@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.DraftOrders.Dtos;
@@ -23,6 +24,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
@@ -31,6 +33,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Core.Webhooks.Models.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -54,7 +57,8 @@ public class OrderOpsService(
     IEmailService emailService,
     ILogger<OrderOpsService> logger,
     IPaymentProviderManager? paymentProviderManager = null,
-    IStoreContext? storeContext = null) : IOrderOpsService
+    IStoreContext? storeContext = null,
+    IOrderStatusLookupService? orderStatusLookupService = null) : IOrderOpsService
 {
     public const int MaxBulkBatchSize = 200;
 
@@ -566,7 +570,8 @@ public class OrderOpsService(
                     .Include(i => i.Orders)!
                         .ThenInclude(o => o.LineItems)
                     .Include(i => i.Orders)!
-                        .ThenInclude(o => o.Shipments)
+                        .ThenInclude(o => o.Shipments)!
+                            .ThenInclude(s => s.Warehouse)
                     .AsNoTracking()
                     .AsSplitQuery()
                     .Where(i => distinctIds.Contains(i.Id) && !i.IsDeleted)
@@ -1131,7 +1136,8 @@ public class OrderOpsService(
                     .Include(i => i.Orders)!
                         .ThenInclude(o => o.LineItems)
                     .Include(i => i.Orders)!
-                        .ThenInclude(o => o.Shipments)
+                        .ThenInclude(o => o.Shipments)!
+                            .ThenInclude(s => s.Warehouse)
                     .Include(i => i.Orders)!
                         .ThenInclude(o => o.CustomOrderStatus)
                     .Include(i => i.Payments)
@@ -1167,6 +1173,27 @@ public class OrderOpsService(
             ? storeContext?.BeginResolvedStoreScope(storeScopeTarget)
             : null;
 
+        string? orderStatusUrl = null;
+        if (orderStatusLookupService != null)
+        {
+            try
+            {
+                orderStatusUrl = await orderStatusLookupService.BuildOrderStatusUrlAsync(invoice, cancellationToken: ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Could not build signed OrderStatusUrl when resending email for invoice {InvoiceId}.", invoice.Id);
+            }
+        }
+
+        void EnrichStatusUrl(MerchelloNotification notif)
+        {
+            if (!string.IsNullOrWhiteSpace(orderStatusUrl))
+            {
+                notif.State[Constants.NotificationStateKeys.OrderStatusUrl] = orderStatusUrl;
+            }
+        }
+
         var queuedDeliveries = new List<OutboundDelivery>();
         var deliveredCount = 0;
         string resolvedTopic;
@@ -1183,6 +1210,7 @@ public class OrderOpsService(
                 {
                     resolvedTopic = Constants.EmailTopics.InvoiceCreated;
                     var notification = new InvoiceSavedNotification(invoice);
+                    EnrichStatusUrl(notification);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         configs, notification, invoice.Id, "Invoice", recipientOverride, ct);
                 }
@@ -1199,6 +1227,7 @@ public class OrderOpsService(
 
                     resolvedTopic = Constants.EmailTopics.OrderCreated;
                     var notification = new OrderCreatedNotification(firstOrder);
+                    EnrichStatusUrl(notification);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         orderConfigs, notification, firstOrder.Id, "Order", recipientOverride, ct);
                 }
@@ -1223,6 +1252,7 @@ public class OrderOpsService(
                     {
                         resolvedTopic = Constants.EmailTopics.InvoicePaid;
                         var notification = new PaymentCreatedNotification(latestPayment);
+                        EnrichStatusUrl(notification);
                         (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                             configs, notification, invoice.Id, "Invoice", recipientOverride, ct);
                         break;
@@ -1234,6 +1264,7 @@ public class OrderOpsService(
                     {
                         resolvedTopic = Constants.EmailTopics.PaymentCreated;
                         var notification = new PaymentCreatedNotification(latestPayment);
+                        EnrichStatusUrl(notification);
                         (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                             configs, notification, latestPayment.Id, "Payment", recipientOverride, ct);
                         break;
@@ -1250,6 +1281,7 @@ public class OrderOpsService(
 
                 resolvedTopic = Constants.EmailTopics.InvoiceCreated;
                 var fallbackNotification = new InvoiceSavedNotification(invoice);
+                EnrichStatusUrl(fallbackNotification);
                 (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                     configs, fallbackNotification, invoice.Id, "Invoice", recipientOverride, ct);
                 break;
@@ -1269,7 +1301,7 @@ public class OrderOpsService(
                 var targetShipment = parameters.ShipmentId.HasValue
                     ? dispatchedShipments.FirstOrDefault(s => s.Id == parameters.ShipmentId.Value)
                     : dispatchedShipments
-                        .OrderByDescending(s => s.ShippedDate ?? s.ActualDeliveryDate ?? s.DateCreated)
+                        .OrderByDescending(s => s.PickedUpDate ?? s.ReadyForPickupDate ?? s.ShippedDate ?? s.ActualDeliveryDate ?? s.DateCreated)
                         .FirstOrDefault();
 
                 if (targetShipment == null)
@@ -1298,6 +1330,7 @@ public class OrderOpsService(
                         targetShipment,
                         isPickedUp ? ShipmentStatus.ReadyForPickup : ShipmentStatus.Preparing,
                         targetShipment.Status);
+                    EnrichStatusUrl(pickupNotification);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         pickupConfigs, pickupNotification, targetShipment.Id, "Shipment", recipientOverride, ct);
                     break;
@@ -1312,6 +1345,7 @@ public class OrderOpsService(
                         targetShipment,
                         ShipmentStatus.Preparing,
                         targetShipment.Status);
+                    EnrichStatusUrl(notification);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         shippedConfigs, notification, targetShipment.Id, "Shipment", recipientOverride, ct);
                 }
@@ -1327,6 +1361,7 @@ public class OrderOpsService(
 
                     resolvedTopic = Constants.EmailTopics.ShipmentCreated;
                     var notification = new ShipmentCreatedNotification(targetShipment);
+                    EnrichStatusUrl(notification);
                     (queuedDeliveries, deliveredCount) = await QueueAndDeliverAsync(
                         createdConfigs, notification, targetShipment.Id, "Shipment", recipientOverride, ct);
                 }
@@ -1420,6 +1455,31 @@ public class OrderOpsService(
 
         var orders = invoice.Orders?.ToList() ?? [];
         var lineItemDtos = new List<CreateDraftOrderLineItemDto>();
+        var hadSubscriptionLines = false;
+        var hadZeroTrialLines = false;
+        var hadLocalPickupOrder = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
+
+        // Pre-load live variant prices only if any line is a $0 trial so we never duplicate a $0 trial into a $0 one-time draft.
+        var zeroTrialProductIds = orders
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.IsZeroUpfrontTrialLine() && li.ProductId.HasValue)
+            .Select(li => li.ProductId!.Value)
+            .Distinct()
+            .ToList();
+        Dictionary<Guid, decimal> liveFallbackPricesByProductId = [];
+        if (zeroTrialProductIds.Count > 0)
+        {
+            using var priceScope = efCoreScopeProvider.CreateScope();
+            var prods = await priceScope.ExecuteWithContextAsync(async db =>
+                await db.Products.AsNoTracking()
+                    .Where(p => zeroTrialProductIds.Contains(p.Id))
+                    .ToListAsync(ct));
+            priceScope.Complete();
+            foreach (var prod in prods)
+            {
+                liveFallbackPricesByProductId[prod.Id] = prod.GetEffectiveSalePricing().EffectivePrice;
+            }
+        }
 
         foreach (var order in orders)
         {
@@ -1428,6 +1488,28 @@ public class OrderOpsService(
                 if (li.LineItemType is LineItemType.Discount or LineItemType.PaymentFee || li.Quantity <= 0)
                 {
                     continue;
+                }
+
+                var isSubscription = li.IsSubscriptionLine();
+                if (isSubscription)
+                {
+                    hadSubscriptionLines = true;
+                }
+
+                var unitPrice = Math.Max(0m, li.Amount);
+                if (li.IsZeroUpfrontTrialLine() && unitPrice <= 0m)
+                {
+                    hadZeroTrialLines = true;
+                    var recurring = li.GetSubscriptionRecurringPresentmentUnitAmount()
+                        ?? li.GetSubscriptionRecurringUnitAmount();
+                    if (recurring is > 0m)
+                    {
+                        unitPrice = recurring.Value;
+                    }
+                    else if (li.ProductId.HasValue && liveFallbackPricesByProductId.TryGetValue(li.ProductId.Value, out var livePrice))
+                    {
+                        unitPrice = livePrice;
+                    }
                 }
 
                 // DraftOrderLineItem has no parent-addon link; preserve add-ons as Custom lines with ProductId = null
@@ -1440,7 +1522,7 @@ public class OrderOpsService(
                     Sku = li.Sku,
                     Name = string.IsNullOrWhiteSpace(li.Name) ? (li.Sku ?? "Item") : li.Name,
                     Quantity = li.Quantity,
-                    UnitPrice = Math.Max(0m, li.Amount),
+                    UnitPrice = unitPrice,
                     Cost = Math.Max(0m, li.Cost),
                     IsTaxable = li.IsTaxable,
                     TaxGroupId = li.TaxGroupId,
@@ -1458,15 +1540,16 @@ public class OrderOpsService(
         }
 
         var billingDto = MapAddressToDto(invoice.BillingAddress);
-        var shippingDto = MapAddressToDto(invoice.ShippingAddress);
-        var shippingSameAsBilling = AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
+        // For Local Pickup orders, invoice.ShippingAddress holds the store warehouse street address — do NOT copy it as the buyer's parcel destination.
+        var shippingDto = hadLocalPickupOrder ? billingDto : MapAddressToDto(invoice.ShippingAddress);
+        var shippingSameAsBilling = hadLocalPickupOrder || AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
 
         var isTaxExempt = invoice.ExtendedData != null &&
             invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
             taxExemptVal.UnwrapJsonElement() is bool b && b;
 
         // Resolve raw pre-VAT-adjusted shipping so gross tax-exempt / cross-border orders never double-strip VAT
-        var totalShipping = InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders).Sum();
+        var totalShipping = hadLocalPickupOrder ? 0m : InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders).Sum();
         var singleOrder = orders.Count == 1 ? orders[0] : null;
         var hadOriginalDiscounts = invoice.Discount > 0m;
 
@@ -1497,8 +1580,8 @@ public class OrderOpsService(
             ShippingSameAsBilling = shippingSameAsBilling,
             CurrencyCode = invoice.CurrencyCode,
             TaxExempt = isTaxExempt,
-            SelectedShippingOptionId = singleOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
-            ShippingName = singleOrder?.ShippingServiceName,
+            SelectedShippingOptionId = !hadLocalPickupOrder && singleOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
+            ShippingName = hadLocalPickupOrder ? null : singleOrder?.ShippingServiceName,
             ShippingAmount = Math.Max(0m, totalShipping),
             DiscountAmount = 0m,
             DiscountDescription = null,
@@ -1540,6 +1623,19 @@ public class OrderOpsService(
         {
             result.AddWarningMessage(
                 $"Original discounts on {invoice.InvoiceNumber} were not copied automatically. Re-apply any still-valid discounts on the new draft order.");
+        }
+
+        if (hadSubscriptionLines)
+        {
+            result.AddWarningMessage(hadZeroTrialLines
+                ? $"Subscription items on {invoice.InvoiceNumber} (including $0 upfront trial items) were duplicated as one-time items at standard/recurring pricing. Review unit prices before sending."
+                : $"Subscription items on {invoice.InvoiceNumber} were duplicated as one-time draft line items.");
+        }
+
+        if (hadLocalPickupOrder)
+        {
+            result.AddWarningMessage(
+                $"{invoice.InvoiceNumber} used Click & Collect local pickup. Shipping address was reset to the billing address and shipping method was cleared — select a shipping method if delivery is required.");
         }
 
         result.ResultObject = createResult.ResultObject;

@@ -636,6 +636,14 @@
     "sendActivationInvite": "Send activation invite",
     "sendActivationInvites": "Send activation invites",
     "sendingActivationInvites": "Sending invites...",
-    "sendNextWave": "Send next wave"
+    "sendNextWave": "Send next wave",
+    "activationConfirmAllWave": "Send account activation emails to up to 500 eligible unlinked customers in this store?",
+    "activationConfirmBulkHeadline": "Confirm bulk activation wave",
+    "activationConfirmSegmentWave": "Send account activation emails to up to 500 eligible customers in \"%0%\"?",
+    "confirmModalUnavailable": "Confirmation dialog is unavailable right now. Refresh and try again.",
+    "invitePendingBadge": "Invite pending",
+    "memberLinkedBadge": "Account",
+    "openStoreSettingsGeneral": "Open Store Settings",
+    "sendingActivationInvite": "Sending invite..."
   }
 }

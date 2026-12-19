@@ -644,7 +644,16 @@
     "waitlistEmptyMessage": "Quando os clientes pedirem alertas de reposição em produtos esgotados, os pedidos aparecerão aqui.",
     "availableStock": "Stock disponível",
     "waitlistRequestedAt": "Solicitado",
-    "waitlistNotifiedAt": "Notificado"
+    "waitlistNotifiedAt": "Notificado",
+    "deleteConfirmUnavailable": "A confirmação de eliminação não está disponível neste momento. Atualize e tente novamente.",
+    "openStoreSettings": "Definições da loja",
+    "waitlistAttempts": "%0% tentativa(s)",
+    "waitlistDisabledHeadline": "A lista de espera de reposição está desativada nesta loja",
+    "waitlistDisabledMessage": "Ative-a nas Definições da loja para que os clientes possam subscrever produtos esgotados e receber alertas.",
+    "waitlistFilteredEmptyHeadline": "Nenhuma subscrição da lista de espera correspondente",
+    "waitlistFilteredEmptyMessage": "Tente limpar ou ajustar os filtros de estado, produto ou pesquisa.",
+    "waitlistNoEmailTemplateHeadline": "O modelo de e-mail de reposição não está ativado",
+    "waitlistNoEmailTemplateMessage": "Os subscritores em espera permanecerão ativos até existir um modelo de e-mail ativado para o tópico Reposição de stock (inventory.back_in_stock)."
   },
   "merchelloSuppliers": {
     "supplier": "Fornecedor",

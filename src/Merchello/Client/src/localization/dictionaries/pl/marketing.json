@@ -358,7 +358,15 @@
     "summaryShippingFixedOff": "%0% zniżki na wysyłkę",
     "summaryValueWithCap": "%0% (maks. %1%)",
     "firstOrderOnlySummaryLabel": "Uprawnienia",
-    "marketsCountSummary": "%0% rynek/rynki"
+    "marketsCountSummary": "%0% rynek/rynki",
+    "bulkCodeExpired": "Wygasł",
+    "bulkExpiresColumn": "Wygasa",
+    "expiresAtLocalLabel": "Wygasa (opcjonalnie, czas lokalny)",
+    "maxDiscountCapSummaryLabel": "Maks. limit rabatu",
+    "modalUnavailable": "Okno potwierdzenia jest obecnie niedostępne. Odśwież stronę i spróbuj ponownie.",
+    "noMatchingBulkCodes": "Żadne zbiorcze kody rabatowe nie pasują do aktywnych filtrów.",
+    "ruleProviderLabel": "Warunek reguły",
+    "tierValueTypeLabel": "Typ rabatu progowego"
   },
   "merchelloGiftCards": {
     "searchLabel": "Szukaj kart podarunkowych",

@@ -364,7 +364,9 @@
     "other": "Altro",
     "unsavedChangesHeadline": "Modifiche non salvate",
     "clearFilter": "Cancella filtro",
-    "product": "Prodotto"
+    "product": "Prodotto",
+    "copyFailed": "Impossibile copiare negli appunti.",
+    "error": "Errore"
   },
   "merchelloStatus": {
     "paid": "Pagato",

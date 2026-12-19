@@ -944,7 +944,8 @@
     "attributionClickId": "ID klika",
     "attributionCopyClickId": "Kopiraj ID klika",
     "attributionReferringSite": "Preporučujuća stranica",
-    "attributionLandingPage": "Odredišna stranica"
+    "attributionLandingPage": "Odredišna stranica",
+    "deleteConfirmUnavailable": "Dijalog za potvrdu nije dostupan. Osvježite i pokušajte ponovno."
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",
@@ -1184,7 +1185,28 @@
     "unableToSaveProductPlans": "Nije moguće spremiti prodajne planove.",
     "unableToSkip": "Nije moguće preskočiti sljedeću dostavu.",
     "unableToUpdateAddress": "Nije moguće ažurirati adresu dostave.",
-    "zeroUpfrontTrialToggle": "Besplatno probno razdoblje od 0$ unaprijed (danas spremi način plaćanja, naplati ponavljajuću cijenu nakon probnog razdoblja)"
+    "zeroUpfrontTrialToggle": "Besplatno probno razdoblje od 0$ unaprijed (danas spremi način plaćanja, naplati ponavljajuću cijenu nakon probnog razdoblja)",
+    "defaultPlanName": "Dostava svaki mjesec (Uštedi 10%)",
+    "fixedAmountOffSummary": "%0% popusta",
+    "fixedPriceSummary": "Fiksno %0%",
+    "groupDescPlaceholder": "Uštedite uz automatske dostave. Preskočite ili otkažite bilo kada.",
+    "groupDetailsHeading": "Pojedinosti grupe",
+    "groupNamePlaceholder": "Pretplati se i uštedi",
+    "loadSellingPlansError": "Učitavanje grupa planova prodaje nije uspjelo.",
+    "manageSellingPlans": "Upravljaj planovima prodaje",
+    "merchantCodePlaceholder": "coffee-subscribe-save",
+    "modalUnavailable": "Upravitelj prozora nije dostupan. Osvježite i pokušajte ponovno.",
+    "noSellingPlanGroupsHeadline": "Još nema grupa planova prodaje",
+    "percentOffSummary": "%0%% popusta",
+    "planDescPlaceholder": "Neobavezna napomena za kupce",
+    "planIntervalCountRangeError": "Broj intervala za plan #%0% mora biti između 1 i 365.",
+    "planNameRequired": "Plan #%0% zahtijeva naziv.",
+    "planPercentageRangeError": "Postotak popusta za plan #%0% mora biti između 0 i 100.",
+    "planTrialDaysRangeError": "Dani probnog razdoblja za plan #%0% moraju biti između 0 i 365.",
+    "sellingPlanGroupsDescFormatted": "Definirajte višekratne učestalosti Pretplati se i uštedi, ponavljajuće popuste i besplatna probna razdoblja od %0%, a zatim pridružite grupe bilo kojem proizvodu.",
+    "trialDaysSummary": "%0%-dnevna proba",
+    "zeroUpfrontTrialSummary": "%0% danas (%1%-dnevna proba)",
+    "zeroUpfrontTrialToggleFormatted": "Besplatna proba za %0% unaprijed (spremi način plaćanja danas, naplati redovnu cijenu nakon probe)"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% račun označen je kao plaćen uz upozorenja",

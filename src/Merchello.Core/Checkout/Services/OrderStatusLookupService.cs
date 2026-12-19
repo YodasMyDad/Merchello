@@ -222,7 +222,8 @@ public class OrderStatusLookupService(
                     i.Id,
                     i.CustomerId,
                     BillingEmail = i.BillingAddress.Email,
-                    ShippingEmail = i.ShippingAddress.Email
+                    CustomerEmail = db.Customers.Where(c => c.Id == i.CustomerId).Select(c => c.Email).FirstOrDefault(),
+                    CustomerIsAnonymized = db.Customers.Where(c => c.Id == i.CustomerId).Select(c => c.IsAnonymized).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
 
@@ -231,29 +232,20 @@ public class OrderStatusLookupService(
                 return ((Invoice, Dictionary<Guid, Warehouse>, Dictionary<Guid, string>)?)null;
             }
 
-            var customerIds = candidates.Select(c => c.CustomerId).Distinct().ToList();
-            var customersById = await db.Customers
-                .AsNoTracking()
-                .Where(c => customerIds.Contains(c.Id))
-                .Select(c => new { c.Id, c.Email, c.IsAnonymized })
-                .ToDictionaryAsync(c => c.Id, cancellationToken);
-
             Guid? matchedInvoiceId = null;
             foreach (var candidate in candidates)
             {
-                if (customersById.TryGetValue(candidate.CustomerId, out var customer) && customer.IsAnonymized)
+                if (candidate.CustomerIsAnonymized)
                 {
                     continue;
                 }
 
+                // Restrict guest lookup to buyer emails (BillingAddress / Customer) — never ShippingAddress.Email,
+                // so gift recipients cannot look up the buyer's order financials/prices.
                 var billingEmail = candidate.BillingEmail?.Trim().ToLowerInvariant();
-                var shippingEmail = candidate.ShippingEmail?.Trim().ToLowerInvariant();
-                var customerEmail = customersById.TryGetValue(candidate.CustomerId, out var cInfo)
-                    ? cInfo.Email?.Trim().ToLowerInvariant()
-                    : null;
+                var customerEmail = candidate.CustomerEmail?.Trim().ToLowerInvariant();
 
                 if (string.Equals(billingEmail, normalizedEmail, StringComparison.Ordinal) ||
-                    string.Equals(shippingEmail, normalizedEmail, StringComparison.Ordinal) ||
                     string.Equals(customerEmail, normalizedEmail, StringComparison.Ordinal))
                 {
                     matchedInvoiceId = candidate.Id;
@@ -607,7 +599,8 @@ public class OrderStatusLookupService(
         });
 
         var orders = invoice.Orders?.ToList() ?? [];
-        var isLocalPickup = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var hasLocalPickup = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var isAllLocalPickup = orders.Count > 0 && orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
         var (fulfillmentLabel, fulfillmentCss) = ResolveFulfillmentStatus(orders, invoice.IsCancelled);
         var (paymentLabel, paymentCss) = ResolvePaymentStatusBadge(paymentDetails.Status, invoice.IsCancelled);
 
@@ -737,7 +730,8 @@ public class OrderStatusLookupService(
             IsCancelled = invoice.IsCancelled,
             CancellationReason = invoice.CancellationReason,
             IsRefunded = paymentDetails.Status == InvoicePaymentStatus.Refunded,
-            IsLocalPickup = isLocalPickup,
+            IsLocalPickup = isAllLocalPickup,
+            HasLocalPickup = hasLocalPickup,
             HasDigitalProducts = hasDigitalProducts,
             PaymentMethod = primaryPayment?.PaymentMethod,
             BillingAddress = MapMaskedCustomerAddress(invoice.BillingAddress),
@@ -761,7 +755,7 @@ public class OrderStatusLookupService(
             CurrencySymbol = symbol,
             PricesIncludeTax = invoice.PricesIncludeTax,
             CustomerNote = invoice.CustomerNote,
-            DeliveryInstructions = isLocalPickup ? null : invoice.DeliveryInstructions,
+            DeliveryInstructions = isAllLocalPickup ? null : invoice.DeliveryInstructions,
             IsGift = invoice.IsGift,
             GiftMessage = invoice.GiftMessage,
             OrderStatusUrl = orderStatusUrl

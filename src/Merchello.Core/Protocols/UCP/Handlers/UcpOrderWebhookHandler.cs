@@ -202,7 +202,7 @@ public class UcpOrderWebhookHandler(
         try
         {
             var shipment = notification.Shipment;
-            if (shipment.Status != ShipmentStatus.Delivered)
+            if (shipment.Status is not (ShipmentStatus.Delivered or ShipmentStatus.PickedUp))
             {
                 return;
             }

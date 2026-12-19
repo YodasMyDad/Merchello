@@ -636,6 +636,14 @@
     "sendActivationInvite": "有効化招待を送信",
     "sendActivationInvites": "有効化招待を送信",
     "sendingActivationInvites": "招待を送信中...",
-    "sendNextWave": "次のウェーブを送信"
+    "sendNextWave": "次のウェーブを送信",
+    "activationConfirmAllWave": "このストア内の対象未連携顧客（最大500件）にアカウント有効化メールを送信しますか？",
+    "activationConfirmBulkHeadline": "一括有効化送信の確認",
+    "activationConfirmSegmentWave": "「%0%」の対象顧客（最大500件）にアカウント有効化メールを送信しますか？",
+    "confirmModalUnavailable": "確認ダイアログは現在利用できません。ページを再読み込みして再試行してください。",
+    "invitePendingBadge": "招待保留中",
+    "memberLinkedBadge": "アカウント",
+    "openStoreSettingsGeneral": "ストア設定を開く",
+    "sendingActivationInvite": "招待を送信中..."
   }
 }

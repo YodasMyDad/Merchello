@@ -142,7 +142,7 @@ public class ShopifyAdminApiSourceAdapter(
         var client = httpClientFactory.CreateClient(HttpClientName);
         var payload = JsonSerializer.Serialize(new { query, variables });
 
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 4; attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
@@ -154,31 +154,68 @@ public class ShopifyAdminApiSourceAdapter(
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             var body = await ReadBoundedResponseStringAsync(resp, MaxGraphQlResponseBytes, cancellationToken);
 
-            if ((int)resp.StatusCode == 429 && attempt < 2)
+            var statusCode = (int)resp.StatusCode;
+            if ((statusCode == 429 || statusCode is 502 or 503 or 504) && attempt < 3)
             {
-                await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cancellationToken);
+                var retryDelay = ResolveRetryAfterDelay(resp, attempt);
+                await Task.Delay(retryDelay, cancellationToken);
                 continue;
             }
 
             if (!resp.IsSuccessStatusCode)
             {
                 throw new InvalidOperationException(
-                    $"Shopify Admin API returned HTTP {(int)resp.StatusCode}. Verify the store domain and Admin API token scopes.");
+                    $"Shopify Admin API returned HTTP {statusCode}. Verify the store domain and Admin API token scopes.");
             }
 
             var doc = JsonDocument.Parse(body);
 
-            // Check GraphQL-level errors
+            // Check GraphQL-level errors across ALL error entries (not only errors[0])
             if (doc.RootElement.TryGetProperty("errors", out var errorsEl) &&
                 errorsEl.ValueKind == JsonValueKind.Array &&
                 errorsEl.GetArrayLength() > 0)
             {
-                var firstMsg = errorsEl[0].TryGetProperty("message", out var msgEl) ? msgEl.GetString() : "Unknown GraphQL error";
-                var isThrottled = firstMsg?.Contains("Throttled", StringComparison.OrdinalIgnoreCase) == true;
-                if (isThrottled && attempt < 2)
+                var firstMsg = "Unknown GraphQL error";
+                var isThrottled = false;
+                var idx = 0;
+                foreach (var err in errorsEl.EnumerateArray())
                 {
+                    if (err.ValueKind != JsonValueKind.Object)
+                    {
+                        idx++;
+                        continue;
+                    }
+
+                    var msg = err.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.String
+                        ? msgEl.GetString()
+                        : null;
+                    if (idx == 0 && !string.IsNullOrWhiteSpace(msg))
+                    {
+                        firstMsg = msg;
+                    }
+
+                    if (msg?.Contains("Throttled", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        isThrottled = true;
+                    }
+
+                    if (err.TryGetProperty("extensions", out var errExt) &&
+                        errExt.ValueKind == JsonValueKind.Object &&
+                        errExt.TryGetProperty("code", out var codeEl) &&
+                        codeEl.ValueKind == JsonValueKind.String &&
+                        string.Equals(codeEl.GetString(), "THROTTLED", StringComparison.OrdinalIgnoreCase))
+                    {
+                        isThrottled = true;
+                    }
+
+                    idx++;
+                }
+
+                if (isThrottled && attempt < 3)
+                {
+                    var throttleWait = ResolveThrottleDelay(doc.RootElement, attempt);
                     doc.Dispose();
-                    await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), cancellationToken);
+                    await Task.Delay(throttleWait, cancellationToken);
                     continue;
                 }
 
@@ -188,14 +225,24 @@ public class ShopifyAdminApiSourceAdapter(
 
             // Respect GraphQL leaky-bucket cost throttle
             if (doc.RootElement.TryGetProperty("extensions", out var ext) &&
+                ext.ValueKind == JsonValueKind.Object &&
                 ext.TryGetProperty("cost", out var cost) &&
+                cost.ValueKind == JsonValueKind.Object &&
                 cost.TryGetProperty("throttleStatus", out var throttle) &&
+                throttle.ValueKind == JsonValueKind.Object &&
                 throttle.TryGetProperty("currentlyAvailable", out var availEl) &&
+                availEl.ValueKind == JsonValueKind.Number &&
                 availEl.TryGetDouble(out var available) &&
                 available < 150)
             {
-                logger.LogDebug("Shopify GraphQL throttle low ({Available}), pausing briefly", available);
-                await Task.Delay(TimeSpan.FromMilliseconds(800), cancellationToken);
+                var restoreRate = throttle.TryGetProperty("restoreRate", out var rrEl) &&
+                                  rrEl.ValueKind == JsonValueKind.Number &&
+                                  rrEl.TryGetDouble(out var rr) && rr > 0
+                    ? rr
+                    : 50d;
+                var neededMs = Math.Clamp((int)Math.Ceiling(((200d - available) / restoreRate) * 1000d), 500, 5000);
+                logger.LogDebug("Shopify GraphQL throttle low ({Available}), pausing {DelayMs}ms", available, neededMs);
+                await Task.Delay(TimeSpan.FromMilliseconds(neededMs), cancellationToken);
             }
 
             return doc;
@@ -312,7 +359,7 @@ public class ShopifyAdminApiSourceAdapter(
                 var status = statusRaw.ToLowerInvariant();
                 var published = status == "active" ? "true" : "false";
                 var tags = JoinStringArray(product, "tags");
-                var seoTitle = product.TryGetProperty("seo", out var seoEl) ? GetStr(seoEl, "title") : null;
+                var seoTitle = product.TryGetProperty("seo", out var seoEl) && seoEl.ValueKind == JsonValueKind.Object ? GetStr(seoEl, "title") : null;
                 var seoDesc = seoEl.ValueKind == JsonValueKind.Object ? GetStr(seoEl, "description") : null;
 
                 var collections = new List<string>();
@@ -689,7 +736,7 @@ public class ShopifyAdminApiSourceAdapter(
                     mEl.TryGetProperty("weight", out var wEl) &&
                     wEl.ValueKind == JsonValueKind.Object)
                 {
-                    var wVal = wEl.TryGetProperty("value", out var vEl) && vEl.TryGetDecimal(out var dec) ? dec : 0m;
+                    var wVal = TryGetJsonDecimal(wEl, "value", out var dec) ? dec : 0m;
                     var wUnit = GetStr(wEl, "unit") ?? "GRAMS";
                     grams = ConvertWeightToGrams(wVal, wUnit).ToString(CultureInfo.InvariantCulture);
                 }
@@ -704,7 +751,7 @@ public class ShopifyAdminApiSourceAdapter(
                 Taxable: v.TryGetProperty("taxable", out var taxEl) && taxEl.ValueKind is JsonValueKind.True or JsonValueKind.False
                     ? (taxEl.GetBoolean() ? "true" : "false")
                     : "true",
-                InventoryQty: v.TryGetProperty("inventoryQuantity", out var qtyEl) && qtyEl.TryGetInt32(out var qty)
+                InventoryQty: TryGetJsonInt32(v, "inventoryQuantity", out var qty)
                     ? qty.ToString(CultureInfo.InvariantCulture)
                     : "0",
                 VariantImage: variantImage,
@@ -1285,14 +1332,16 @@ public class ShopifyAdminApiSourceAdapter(
                 var trackingNumber = primaryFulfillment?.TrackingNumber;
                 var trackingCompany = primaryFulfillment?.TrackingCompany;
                 var trackingUrl = primaryFulfillment?.TrackingUrl;
-                var fulfilledAt = primaryFulfillment?.FulfilledAtUtc?.ToString("O", CultureInfo.InvariantCulture)
-                    ?? (fulfillments.Count > 0 ? GetStr(fulfillments[0], "createdAt") : null);
+                // Only use non-cancelled active fulfillments for Fulfilled at (never fall back to cancelled fulfillments[0])
+                var fulfilledAt = primaryFulfillment?.FulfilledAtUtc?.ToString("O", CultureInfo.InvariantCulture);
                 var fulfillmentsJson = fulfillmentEntries.Count > 0
                     ? JsonSerializer.Serialize(fulfillmentEntries, FulfillmentsJsonOptions)
                     : null;
 
-                var shopTotalStr = GetMoneyAmount(o, "totalPriceSet", preferPresentment: false);
-                var historicalFxRate = ComputeHistoricalExchangeRate(o, lineItems, usePresentmentMoney);
+                var shopTotalStr = TryGetExactMoney(o, "totalPriceSet", preferPresentment: false, out var _, out _)
+                    ? GetExactMoneyAmount(o, "totalPriceSet", preferPresentment: false)
+                    : null;
+                var historicalFxRate = ComputeHistoricalExchangeRate(o, lineItems, usePresentmentMoney, shopCurrency, effectiveCurrency);
 
                 var hasBilling = o.TryGetProperty("billingAddress", out var bill) && bill.ValueKind == JsonValueKind.Object;
                 var hasShipping = o.TryGetProperty("shippingAddress", out var ship) && ship.ValueKind == JsonValueKind.Object;
@@ -1318,7 +1367,7 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Cancelled at"] = GetStr(o, "cancelledAt");
                         values["Source"] = GetStr(o, "sourceName");
                         values["Currency"] = effectiveCurrency;
-                        values["Exchange Rate"] = historicalFxRate?.ToString("0.######", CultureInfo.InvariantCulture);
+                        values["Exchange Rate"] = historicalFxRate?.ToString("0.########", CultureInfo.InvariantCulture);
                         values["Shop Currency"] = shopCurrency;
                         values["Shop Total"] = shopTotalStr;
                         values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet", usePresentmentMoney);
@@ -1512,11 +1561,11 @@ public class ShopifyAdminApiSourceAdapter(
         foreach (var li in nodesEl.EnumerateArray())
         {
             count++;
-            var qty = li.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var parsedQty)
+            var qty = TryGetJsonInt32(li, "quantity", out var parsedQty)
                 ? parsedQty.ToString(CultureInfo.InvariantCulture)
                 : "1";
-            var shopPrice = ParseDecimal(GetMoneyAmount(li, "originalUnitPriceSet", preferPresentment: false));
-            var presentmentPrice = ParseDecimal(GetMoneyAmount(li, "originalUnitPriceSet", preferPresentment: true));
+            var shopPrice = TryGetExactMoney(li, "originalUnitPriceSet", preferPresentment: false, out var shopAmt, out _) ? shopAmt : (decimal?)null;
+            var presentmentPrice = TryGetExactMoney(li, "originalUnitPriceSet", preferPresentment: true, out var presAmt, out _) ? presAmt : (decimal?)null;
 
             target.Add(new ShopifyOrderLineItemSnapshot(
                 Quantity: qty,
@@ -1545,7 +1594,7 @@ public class ShopifyAdminApiSourceAdapter(
         foreach (var node in nodesEl.EnumerateArray())
         {
             count++;
-            var qty = node.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var parsed) ? Math.Max(1, parsed) : 1;
+            var qty = TryGetJsonInt32(node, "quantity", out var parsed) ? Math.Max(1, parsed) : 1;
             string? sku = null;
             string? name = null;
             if (node.TryGetProperty("lineItem", out var liEl) && liEl.ValueKind == JsonValueKind.Object)
@@ -1571,7 +1620,9 @@ public class ShopifyAdminApiSourceAdapter(
     private static decimal? ComputeHistoricalExchangeRate(
         JsonElement orderEl,
         List<ShopifyOrderLineItemSnapshot> lineItems,
-        bool usePresentmentMoney)
+        bool usePresentmentMoney,
+        string? expectedShopCurrency,
+        string? expectedPresentmentCurrency)
     {
         if (!usePresentmentMoney)
         {
@@ -1589,11 +1640,15 @@ public class ShopifyAdminApiSourceAdapter(
 
         foreach (var setName in moneyBagCandidates)
         {
-            var shopAmt = ParseDecimal(GetMoneyAmount(orderEl, setName, preferPresentment: false));
-            var presAmt = ParseDecimal(GetMoneyAmount(orderEl, setName, preferPresentment: true));
-            if (shopAmt is > 0m && presAmt is > 0m)
+            if (TryGetExactMoney(orderEl, setName, preferPresentment: false, out var shopAmt, out var shopCur) &&
+                TryGetExactMoney(orderEl, setName, preferPresentment: true, out var presAmt, out var presCur) &&
+                shopAmt > 0m && presAmt > 0m &&
+                (string.IsNullOrWhiteSpace(expectedShopCurrency) || string.IsNullOrWhiteSpace(shopCur) ||
+                 string.Equals(shopCur, expectedShopCurrency, StringComparison.OrdinalIgnoreCase)) &&
+                (string.IsNullOrWhiteSpace(expectedPresentmentCurrency) || string.IsNullOrWhiteSpace(presCur) ||
+                 string.Equals(presCur, expectedPresentmentCurrency, StringComparison.OrdinalIgnoreCase)))
             {
-                return Math.Round(shopAmt.Value / presAmt.Value, 6, MidpointRounding.AwayFromZero);
+                return Math.Round(shopAmt / presAmt, 8, MidpointRounding.AwayFromZero);
             }
         }
 
@@ -1601,7 +1656,7 @@ public class ShopifyAdminApiSourceAdapter(
         {
             if (li.ShopUnitPrice is > 0m && li.PresentmentUnitPrice is > 0m)
             {
-                return Math.Round(li.ShopUnitPrice.Value / li.PresentmentUnitPrice.Value, 6, MidpointRounding.AwayFromZero);
+                return Math.Round(li.ShopUnitPrice.Value / li.PresentmentUnitPrice.Value, 8, MidpointRounding.AwayFromZero);
             }
         }
 
@@ -2192,7 +2247,135 @@ public class ShopifyAdminApiSourceAdapter(
         return !string.IsNullOrWhiteSpace(endCursor);
     }
 
+    private static TimeSpan ResolveRetryAfterDelay(HttpResponseMessage resp, int attempt)
+    {
+        if (resp.Headers.RetryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
+        {
+            return TimeSpan.FromSeconds(Math.Clamp(delta.TotalSeconds, 1, 30));
+        }
+
+        if (resp.Headers.RetryAfter?.Date is { } retryAt)
+        {
+            var diff = retryAt - DateTimeOffset.UtcNow;
+            if (diff > TimeSpan.Zero)
+            {
+                return TimeSpan.FromSeconds(Math.Clamp(diff.TotalSeconds, 1, 30));
+            }
+        }
+
+        return TimeSpan.FromSeconds(Math.Min(15, 2 * (attempt + 1)));
+    }
+
+    private static TimeSpan ResolveThrottleDelay(JsonElement root, int attempt)
+    {
+        if (root.TryGetProperty("extensions", out var ext) &&
+            ext.ValueKind == JsonValueKind.Object &&
+            ext.TryGetProperty("cost", out var cost) &&
+            cost.ValueKind == JsonValueKind.Object &&
+            cost.TryGetProperty("throttleStatus", out var throttle) &&
+            throttle.ValueKind == JsonValueKind.Object)
+        {
+            var requested = cost.TryGetProperty("requestedQueryCost", out var rcEl) &&
+                            rcEl.ValueKind == JsonValueKind.Number &&
+                            rcEl.TryGetDouble(out var rc) ? rc : 200d;
+            var available = throttle.TryGetProperty("currentlyAvailable", out var avEl) &&
+                            avEl.ValueKind == JsonValueKind.Number &&
+                            avEl.TryGetDouble(out var av) ? av : 0d;
+            var restoreRate = throttle.TryGetProperty("restoreRate", out var rrEl) &&
+                              rrEl.ValueKind == JsonValueKind.Number &&
+                              rrEl.TryGetDouble(out var rr) && rr > 0 ? rr : 50d;
+            var waitSeconds = Math.Max(1d, (requested - available) / restoreRate);
+            return TimeSpan.FromSeconds(Math.Clamp(waitSeconds, 1d, 20d));
+        }
+
+        return TimeSpan.FromSeconds(Math.Min(15, 2 * (attempt + 1)));
+    }
+
+    private static bool TryGetJsonInt32(JsonElement element, string property, out int value)
+    {
+        value = 0;
+        return element.ValueKind == JsonValueKind.Object &&
+               element.TryGetProperty(property, out var prop) &&
+               prop.ValueKind == JsonValueKind.Number &&
+               prop.TryGetInt32(out value);
+    }
+
+    private static bool TryGetJsonDecimal(JsonElement element, string property, out decimal value)
+    {
+        value = 0m;
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(property, out var prop))
+        {
+            return false;
+        }
+
+        if (prop.ValueKind == JsonValueKind.Number)
+        {
+            return prop.TryGetDecimal(out value);
+        }
+
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            var parsed = ParseDecimal(prop.GetString());
+            if (parsed.HasValue)
+            {
+                value = parsed.Value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? GetExactMoneyAmount(JsonElement element, string setName, bool preferPresentment)
+    {
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(setName, out var setEl) ||
+            setEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var key = preferPresentment ? "presentmentMoney" : "shopMoney";
+        return setEl.TryGetProperty(key, out var moneyEl) && moneyEl.ValueKind == JsonValueKind.Object
+            ? GetStr(moneyEl, "amount")
+            : null;
+    }
+
+    private static bool TryGetExactMoney(
+        JsonElement element,
+        string setName,
+        bool preferPresentment,
+        out decimal amount,
+        out string? currencyCode)
+    {
+        amount = 0m;
+        currencyCode = null;
+        if (element.ValueKind != JsonValueKind.Object ||
+            !element.TryGetProperty(setName, out var setEl) ||
+            setEl.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var key = preferPresentment ? "presentmentMoney" : "shopMoney";
+        if (!setEl.TryGetProperty(key, out var moneyEl) || moneyEl.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        currencyCode = GetStr(moneyEl, "currencyCode");
+        var parsed = ParseDecimal(GetStr(moneyEl, "amount"));
+        if (!parsed.HasValue)
+        {
+            return false;
+        }
+
+        amount = parsed.Value;
+        return true;
+    }
+
     private static string? GetStr(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(property, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;

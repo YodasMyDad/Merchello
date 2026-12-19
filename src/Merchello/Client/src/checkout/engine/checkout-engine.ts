@@ -2175,7 +2175,7 @@ export class CheckoutEngine extends EventTarget {
           formattedRemainingBalanceDue:
             gc.formattedRemainingBalanceDue ?? this._state.basket.formattedDisplayTotal,
           isFullyCoveredByGiftCards: Boolean(gc.isFullyCoveredByGiftCards),
-          ...(gc.availableStoreCredit !== undefined ? { availableStoreCredit: gc.availableStoreCredit } : {}),
+          ...(gc.availableStoreCredit != null ? { availableStoreCredit: gc.availableStoreCredit } : {}),
         });
         this._syncExpressConfigAmounts();
         this._invalidatePaymentSessionAndScheduleReinit();

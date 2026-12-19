@@ -749,6 +749,15 @@ public class StorefrontApiController(
             {
                 Basket = activeBasket
             }, ct);
+
+            // Retry any pending shareable discount link now that the shopper's shipping country/market is updated.
+            if (pendingDiscountCodeService != null)
+            {
+                await pendingDiscountCodeService.TryApplyPendingCodeToBasketAsync(
+                    activeBasket,
+                    normalizedCountry,
+                    ct);
+            }
         }
 
         return Ok(storefrontDtoMapper.MapSetCountryResult(country, currency));
