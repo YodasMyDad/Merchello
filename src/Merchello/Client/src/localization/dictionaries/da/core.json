@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP-flowtester",
     "reviews": "Anmeldelser",
     "returns": "Returneringer",
-    "inventory": "Lagerbeholdning"
+    "inventory": "Lagerbeholdning",
+    "apiKeys": "API-nøgler",
+    "auditTrail": "Revisionsspor"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rettigheder"

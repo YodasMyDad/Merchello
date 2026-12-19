@@ -1,3 +1,4 @@
+using Merchello.Core.ApiKeys.Security;
 using Microsoft.AspNetCore.Authorization;
 using Umbraco.Cms.Api.Management.Security.Authorization;
 using Umbraco.Cms.Core.Models.Membership;
@@ -15,6 +16,11 @@ public sealed class MerchelloSectionAuthorizationHandler(IAuthorizationHelper au
         AuthorizationHandlerContext context,
         MerchelloSectionRequirement requirement)
     {
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(context.User))
+        {
+            return Task.FromResult(true);
+        }
+
         var allowed = authorizationHelper.TryGetUmbracoUser(context.User, out IUser? user)
                       && user.AllowedSections.Contains(Core.Constants.Sections.Merchello, StringComparer.OrdinalIgnoreCase);
 

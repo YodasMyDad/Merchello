@@ -401,6 +401,10 @@ public class WebhooksApiController(
             LastTriggeredUtc = subscription.LastTriggeredUtc,
             LastSuccessUtc = subscription.LastSuccessUtc,
             LastErrorMessage = subscription.LastErrorMessage,
+            ConsecutiveFailures = subscription.ConsecutiveFailures,
+            AutoDisabledAtUtc = subscription.AutoDisabledAtUtc,
+            AutoDisabledReason = subscription.AutoDisabledReason,
+            IsAutoDisabled = !subscription.IsActive && subscription.AutoDisabledAtUtc.HasValue,
             DateCreated = subscription.DateCreated
         };
     }
@@ -428,6 +432,10 @@ public class WebhooksApiController(
             LastTriggeredUtc = subscription.LastTriggeredUtc,
             LastSuccessUtc = subscription.LastSuccessUtc,
             LastErrorMessage = subscription.LastErrorMessage,
+            ConsecutiveFailures = subscription.ConsecutiveFailures,
+            AutoDisabledAtUtc = subscription.AutoDisabledAtUtc,
+            AutoDisabledReason = subscription.AutoDisabledReason,
+            IsAutoDisabled = !subscription.IsActive && subscription.AutoDisabledAtUtc.HasValue,
             DateCreated = subscription.DateCreated,
             ApiVersion = subscription.ApiVersion,
             TimeoutSeconds = subscription.TimeoutSeconds,

@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Trình kiểm tra luồng UCP",
     "reviews": "Đánh giá",
     "returns": "Trả hàng",
-    "inventory": "Tồn kho"
+    "inventory": "Tồn kho",
+    "apiKeys": "Khóa API",
+    "auditTrail": "Nhật ký kiểm tra"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Quyền Merchello"

@@ -60,6 +60,8 @@ public static class Constants
         public const string Markets = "merchello-markets";
         public const string Reviews = "merchello-reviews";
         public const string Returns = "merchello-returns";
+        public const string ApiKeys = "merchello-api-keys";
+        public const string AuditTrail = "merchello-audit-trail";
     }
 
     public static class Cookies
@@ -556,6 +558,20 @@ public static class Constants
         public const string ReturnReceived = "return.received";
         public const string ReturnRefunded = "return.refunded";
         public const string ReturnStatusChanged = "return.status_changed";
+
+        // Payments
+        public const string PaymentAuthorized = "payment.authorized";
+        public const string PaymentCaptured = "payment.captured";
+        public const string PaymentFailed = "payment.failed";
+        public const string PaymentDisputeOpened = "payment.dispute.opened";
+        public const string PaymentDisputeResolved = "payment.dispute.resolved";
+
+        // Reviews
+        public const string ReviewCreated = "review.created";
+        public const string ReviewApproved = "review.approved";
+        public const string ReviewStatusChanged = "review.status_changed";
+        public const string ReviewReplied = "review.replied";
+        public const string ReviewDeleted = "review.deleted";
     }
 
     public static class EmailTopics

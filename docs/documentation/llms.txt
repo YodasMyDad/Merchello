@@ -137,6 +137,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 - [Store Settings & Modes](https://YodasMyDad.github.io/Merchello/store-configuration/store-settings/): Configure Merchello store identity, currency lock, gross/net tax display, policies, branding, 10 backoffice settings tabs, Simple Mode vs Advanced Mode, and the first-run Setup Wizard.
 - [Permissions & Roles (RBAC)](https://YodasMyDad.github.io/Merchello/store-configuration/permissions-and-rbac/): Configure granular role-based access control (RBAC) for Merchello in Umbraco User Groups, including 18 capability permissions, store-currency refund caps, rollout modes, and zero-breaking-change upgrades.
+- [Compliance Audit Trail](https://YodasMyDad.github.io/Merchello/store-configuration/audit-trail/): Track domain-wide commerce mutations across orders, payments, catalog, customers, webhooks, settings, and M2M API keys with Merchello's immutable multi-store Compliance Audit Trail and CSV/JSON/PDF exports.
 - [Countries & Regions](https://YodasMyDad.github.io/Merchello/store-configuration/countries-and-regions/): Query Merchello's built-in ISO country and subdivision catalog for checkout addresses, warehouse regions, shipping rates, and tax lookups.
 
 ## AI & Automation - AI & Agents
@@ -186,7 +187,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 
 - [Storefront, Catalog & Account API](https://YodasMyDad.github.io/Merchello/api/storefront-api/): Complete Storefront API reference covering baskets (with JS recipes), location/currency cookies, headless catalog & search, customer account portal, upsells, saved payment methods, and HMAC-signed digital downloads.
 - [Checkout API Reference](https://YodasMyDad.github.io/Merchello/api/checkout-api/): Complete Merchello Checkout API walkthrough and endpoint reference covering cookies, headless sequencing, addresses, shipping, discounts, gift cards, accounts, payments, express checkout, and post-purchase upsells.
-- [Admin API](https://YodasMyDad.github.io/Merchello/api/admin-api/): Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
+- [Admin API](https://YodasMyDad.github.io/Merchello/api/admin-api/): Authenticate to the Merchello Admin API with Scoped M2M Admin API Keys (mk_live_*) or Umbraco API User OAuth Bearer tokens, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
 - [Webhook API](https://YodasMyDad.github.io/Merchello/api/webhook-api/): Reference for Merchello inbound payment and 3PL fulfilment webhooks (including multi-store routes, security, idempotency, retries) and outbound webhook management endpoints.
 - [OpenAPI / Swagger](https://YodasMyDad.github.io/Merchello/api/openapi-swagger/): Explore Merchello's merchello and merchello-storefront OpenAPI documents on Umbraco 17 (Swashbuckle) and Umbraco 18 & 19 (Microsoft.AspNetCore.OpenApi / OpenAPI 3.1) and generate TypeScript clients.
 

@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Tester flusso UCP",
     "reviews": "Recensioni",
     "returns": "Resi",
-    "inventory": "Inventario"
+    "inventory": "Inventario",
+    "apiKeys": "Chiavi API",
+    "auditTrail": "Registro di audit"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permessi di Merchello"

@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Tester toku UCP",
     "reviews": "Recenze",
     "returns": "Vrácení zboží",
-    "inventory": "Zásoby"
+    "inventory": "Zásoby",
+    "apiKeys": "API klíče",
+    "auditTrail": "Auditní záznam"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Oprávnění Merchello"

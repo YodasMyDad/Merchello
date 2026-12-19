@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP フローテスター",
     "reviews": "レビュー",
     "returns": "返品",
-    "inventory": "在庫"
+    "inventory": "在庫",
+    "apiKeys": "APIキー",
+    "auditTrail": "監査ログ"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello の権限"

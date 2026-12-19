@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Models;
 using Merchello.Core.Data;
 using Merchello.Core.Data.Extensions;
 using Merchello.Core.Settings.Extensions;
@@ -33,7 +35,8 @@ public class WebhookService(
     IOptions<WebhookSettings> options,
     ILogger<WebhookService> logger,
     IProviderSettingsProtector? providerSettingsProtector = null,
-    IStoreContext? storeContext = null) : IWebhookService
+    IStoreContext? storeContext = null,
+    AuditTrailEntryFactory? auditTrailEntryFactory = null) : IWebhookService
 {
     private readonly WebhookSettings _settings = options.Value;
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -392,7 +395,17 @@ public class WebhookService(
                     protectedHeadersToSave = new Dictionary<string, string>();
                 }
 
-                if (parameters.IsActive.HasValue) subscription.IsActive = parameters.IsActive.Value;
+                if (parameters.IsActive.HasValue)
+                {
+                    subscription.IsActive = parameters.IsActive.Value;
+                    if (parameters.IsActive.Value)
+                    {
+                        // Manual re-enable clears circuit breaker state so deliveries resume cleanly
+                        subscription.ConsecutiveFailures = 0;
+                        subscription.AutoDisabledAtUtc = null;
+                        subscription.AutoDisabledReason = null;
+                    }
+                }
                 subscription.AuthType = effectiveAuthType;
                 subscription.AuthHeaderName = normalizedAuthHeaderName;
                 subscription.AuthHeaderValue = protectedAuthHeaderValue;
@@ -1676,6 +1689,9 @@ public class WebhookService(
                     if (subscription != null)
                     {
                         subscription.SuccessCount++;
+                        subscription.ConsecutiveFailures = 0;
+                        subscription.AutoDisabledAtUtc = null;
+                        subscription.AutoDisabledReason = null;
                         subscription.LastSuccessUtc = now;
                         subscription.LastErrorMessage = null;
                         subscription.DateUpdated = now;
@@ -1722,6 +1738,72 @@ public class WebhookService(
                         subscription.LastFailureUtc = now;
                         subscription.LastErrorMessage = truncatedError;
                         subscription.DateUpdated = now;
+
+                        if (!isTestPing)
+                        {
+                            subscription.ConsecutiveFailures++;
+                            var threshold = _settings.CircuitBreakerFailureThreshold;
+                            if (threshold > 0 &&
+                                subscription.IsActive &&
+                                subscription.ConsecutiveFailures >= threshold)
+                            {
+                                var reason = Truncate(
+                                    $"Automatically disabled after {subscription.ConsecutiveFailures} consecutive delivery failures. Last error: {truncatedError ?? "Unknown error"}",
+                                    500);
+                                subscription.IsActive = false;
+                                subscription.AutoDisabledAtUtc = now;
+                                subscription.AutoDisabledReason = reason;
+
+                                if (persistedDelivery.Status == OutboundDeliveryStatus.Retrying)
+                                {
+                                    persistedDelivery.Status = OutboundDeliveryStatus.Abandoned;
+                                    persistedDelivery.DateCompleted = now;
+                                    persistedDelivery.NextRetryUtc = null;
+                                }
+
+                                // Abandon other queued retries for this dead endpoint so background workers stop hammering it
+                                await db.OutboundDeliveries
+                                    .Where(d => d.DeliveryType == OutboundDeliveryType.Webhook &&
+                                                d.ConfigurationId == subscription.Id &&
+                                                d.Id != persistedDelivery.Id &&
+                                                (d.Status == OutboundDeliveryStatus.Pending ||
+                                                 d.Status == OutboundDeliveryStatus.Retrying))
+                                    .ExecuteUpdateAsync(setters => setters
+                                            .SetProperty(d => d.Status, OutboundDeliveryStatus.Abandoned)
+                                            .SetProperty(d => d.DateCompleted, _ => (DateTime?)now)
+                                            .SetProperty(d => d.NextRetryUtc, _ => (DateTime?)null)
+                                            .SetProperty(d => d.ErrorMessage, _ => "Subscription auto-disabled by circuit breaker"),
+                                        ct);
+
+                                if (auditTrailEntryFactory != null)
+                                {
+                                    db.AuditTrailEntries.Add(auditTrailEntryFactory.Create(new CreateAuditTrailEntryParameters
+                                    {
+                                        StoreId = subscription.StoreId,
+                                        EntityType = "WebhookSubscription",
+                                        EntityId = subscription.Id,
+                                        EntityReference = subscription.Name,
+                                        Action = AuditAction.Deactivated,
+                                        ActionDescription = reason,
+                                        UserName = "System",
+                                        Source = "System",
+                                        ExtendedData = new Dictionary<string, object>
+                                        {
+                                            ["topic"] = subscription.Topic,
+                                            ["consecutiveFailures"] = subscription.ConsecutiveFailures,
+                                            ["threshold"] = threshold
+                                        }
+                                    }));
+                                }
+
+                                logger.LogWarning(
+                                    "Webhook circuit breaker auto-disabled subscription {SubscriptionId} ('{Name}', topic {Topic}) after {Failures} consecutive failures.",
+                                    subscription.Id,
+                                    subscription.Name,
+                                    subscription.Topic,
+                                    subscription.ConsecutiveFailures);
+                            }
+                        }
                     }
                 }
 
@@ -1888,6 +1970,9 @@ public class WebhookService(
             LastSuccessUtc = source.LastSuccessUtc,
             LastFailureUtc = source.LastFailureUtc,
             LastErrorMessage = source.LastErrorMessage,
+            ConsecutiveFailures = source.ConsecutiveFailures,
+            AutoDisabledAtUtc = source.AutoDisabledAtUtc,
+            AutoDisabledReason = source.AutoDisabledReason,
             DateCreated = source.DateCreated,
             DateUpdated = source.DateUpdated,
             ExtendedData = new Dictionary<string, object>(source.ExtendedData)

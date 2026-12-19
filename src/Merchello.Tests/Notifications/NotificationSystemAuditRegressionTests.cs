@@ -380,12 +380,13 @@ public class NotificationSystemAuditRegressionTests
             CancellationToken.None);
         storeContext.IsAllStoresScope.ShouldBeTrue();
 
-        observedScopes.Count.ShouldBe(5);
+        observedScopes.Count.ShouldBe(6);
         observedScopes[0].ShouldBe((Constants.WebhookTopics.InvoiceCreated, storeB.Id, "store-b", false, false));
         observedScopes[1].ShouldBe((Constants.WebhookTopics.InvoiceCreated, defaultStore.Id, "default", false, true));
-        observedScopes[2].ShouldBe((Constants.WebhookTopics.InvoicePaid, storeB.Id, "store-b", false, false));
-        observedScopes[3].ShouldBe((Constants.WebhookTopics.ShipmentCreated, storeB.Id, "store-b", false, false));
-        observedScopes[4].ShouldBe((Constants.WebhookTopics.BasketCreated, storeB.Id, "store-b", false, false));
+        observedScopes[2].ShouldBe((Constants.WebhookTopics.PaymentCaptured, storeB.Id, "store-b", false, false));
+        observedScopes[3].ShouldBe((Constants.WebhookTopics.InvoicePaid, storeB.Id, "store-b", false, false));
+        observedScopes[4].ShouldBe((Constants.WebhookTopics.ShipmentCreated, storeB.Id, "store-b", false, false));
+        observedScopes[5].ShouldBe((Constants.WebhookTopics.BasketCreated, storeB.Id, "store-b", false, false));
 
         capturedBasketPayloads.ShouldHaveSingleItem();
         using var basketDoc = JsonDocument.Parse(capturedBasketPayloads[0]);

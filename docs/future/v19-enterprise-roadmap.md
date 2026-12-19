@@ -13,7 +13,7 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 | Wave | Domain | Capability | Existing Foundation (`2.x`/`3.x`) |
 | --- | --- | --- | --- |
 | **Wave 1** | Reporting | Deep Financial/Operational Reporting & CSV/XLSX Exports (§1.1) | **Shipped in `2.x` (Phase 7):** `IFinancialReportingService`, `IReportExportService`, 7-tab Analytics UI, streaming CSV/OpenXML XLSX *(scheduled email digest optional future follow-up)* |
-| **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([audit-trail.md](audit-trail.md)) | `merchelloAuditTrailEntries` & `AuditTrailEntryFactory` active for MCP/GDPR/Merge |
+| **Wave 1** | Auditing | Domain-Wide Compliance Audit Trail ([audit-trail.md](audit-trail.md)) | **Shipped in `2.x` (Phase 21):** `AuditTrailEntry.StoreId`, `AuditTrailOptions`, `IAuditTrailService`, `IAuditChangeDetector` + `[NotAudited]`, `AuditTrailHandler` (55 notifications), `AuditTrailCleanupJob`, `AuditTrailApiController` (CSV/JSON/PDF export), and Backoffice Audit Trail UI |
 | **Wave 1** | Catalog | First-Class Product `Vendor`/`ProductTag`, Cloning & Bulk Edit (§2.1) | **Shipped in `2.x` (Phase 8):** Indexed `ProductRoot.Vendor`, normalized `ProductTag`/`ProductRootTag` (+ startup backfill), `IProductCatalogOpsService`, `/products/{tags,vendors,{id}/clone,bulk-edit}`, Backoffice Clone/Bulk Edit modals & inline Variants grid |
 | **Wave 1** | Catalog | Product URL Change History, Explicit 301/302 Redirects & Virtual Product Sitemap (§2.2) | **Shipped in `2.x` (Phase 12):** `ProductUrlHistory` immutable `Pending` change flags (zero automatic 301s by design), `UrlRedirect` explicit opt-in & manual 301/302 redirects (cached O(1) `ProductContentFinder` fallback, chain flattening, CSV import/export), `IProductSitemapService` + `/sitemap-products.xml` (50k index pagination, `hreflang`, `ETag`/`304`), Backoffice SEO view & Product SEO tab panel |
 | **Wave 1** | Inventory | Backorders & Pre-Orders (§3.1) | **Shipped in `2.x` (Phase 8):** `ProductWarehouse.{AllowBackorder,BackorderLimit}`, `Product.{IsPreOrder,ExpectedReleaseDateUtc}`, negative reservation up to limit, `OrderStatus.AwaitingStock` routing + 3PL block, storefront/email expected dates, `IBackorderPromotionService` strict FIFO promotion, and dedicated Inventory workspace for both Simple & Enterprise modes |
@@ -27,7 +27,7 @@ Companion `4.x` blueprints in `docs/future/`: [returns-rma.md](returns-rma.md), 
 | **Wave 2** | Discounts | First-Order Eligibility & Channel/Market Scoping (§5.1) | Customer/segment/rule eligibility live |
 | **Wave 2** | Credits | Native Store Credit Wallet with FIFO Expiring Grants (§5.2) | Gift cards (`GiftCardType.StoreCredit`) live (`P2`) |
 | **Wave 2** | Security | Fraud Prevention & Risk Rules Engine (§6.1) | `Payment.RiskScore`, `Customer.IsFlagged`, dispute hold exist |
-| **Wave 2** | Platform | Scoped M2M Admin API Keys, Back-in-Stock Waitlist & Server-Side CAPI (§6.2) | Headless Catalog API live (`P5.4`); M2M keys MCP-only |
+| **Wave 2** | Platform | Scoped M2M Admin API Keys, Back-in-Stock Waitlist & Server-Side CAPI (§6.2) | **M2M Admin API Keys (`CommerceApiKey`, Phase 21) & Back-in-Stock Waitlist (`BackInStockSubscription`, Phase 19) shipped in `2.x`**; Server-Side CAPI deferred on-demand |
 | **Wave 2** | Operations | Returns / RMA ([returns-rma.md](returns-rma.md)) & Rate Limiting v2 ([rate-limiting-v2.md](rate-limiting-v2.md)) | Schema/core primitives exist |
 | **Wave 3** | B2B | Enterprise B2B Suite: Companies, MOQ, Credit Holds, VIES VAT & Deposits (§6.3) | Customer terms, soft `CreditLimit`, `TaxExempt`, Price Lists, Draft Orders live |
 | **Wave 3** | Global | Cross-Border Duties & Import Taxes / DDP Landed Cost (§6.4) | `Product.HsCode`, Markets & Gross Pricing live; no `CountryOfOrigin` on `ProductRoot`/`Product` or duties engine |
@@ -111,11 +111,11 @@ Implemented via companion services `IFinancialReportingService` & `IReportExport
 - Evaluate provider `RiskScore`/AVS/CVV, billing/shipping/IP mismatch, high-value first orders, sliding-window velocity, blocklists, and `Customer.IsFlagged` at checkout / `PaymentCreatedNotification` (priority 500–1000).
 - Persist `FraudAssessment` (`CompositeRiskScore`, `RiskLevel`, `TriggeredRulesJson`, `ReviewStatus`) and add Backoffice **Fraud Review Queue** (Approve releases `OrderHoldReason.FraudReview` & optionally captures; Reject voids/refunds, cancels, optionally blocklists).
 
-### 6.2 Scoped M2M Admin API Keys, Waitlist & Server-Side CAPI
+### 6.2 Scoped M2M Admin API Keys, Waitlist & Server-Side CAPI *(API Keys shipped in Phase 21; Waitlist shipped in Phase 19)*
 *(Public Headless Catalog API already shipped in `P5.4`.)*
-- **M2M Admin API Keys (`CommerceApiKey`):** `StoreId?`, `KeyPrefix` (`mk_live_...`), salted hash, RBAC `Scopes`, `RateLimitPolicy`, `ExpiresAtUtc?`, `IsRevoked`; custom auth handler (`X-Merchello-Api-Key` / `Bearer mk_...`) on `/umbraco/api/v1/*` attributing `ActorName` in `InventoryMovement`/`AuditTrailEntry`.
-- **Back-in-Stock Waitlist (`BackInStockSubscription`):** Unique active `(ProductId, Email)`, rate-limited public subscribe/unsubscribe, batched restock emails when available stock crosses `<= 0` → `> 0`.
-- **Server-Side Conversion Tracking (`IConversionTrackingProvider`, `ExtensionManager`):** Built-in **Meta CAPI** & **GA4 Measurement Protocol**, triggered on `PaymentCreatedNotification` (`2200`, never throwing) via `OutboundDelivery` with shared `CheckoutSession` `EventId` echoed by `analytics.js` for deduplication, honoring consent.
+- **M2M Admin API Keys (`CommerceApiKey`, Shipped in Phase 21):** `StoreId?`, `KeyPrefix` (`mk_live_...`), per-key salted HMAC-SHA256 hash, RBAC `Permissions`, per-key `RateLimitPerMinute`, optional IP/CIDR allowlist, `ExpiresAtUtc?`, `IsRevoked`; `CommerceApiKeyMiddleware` + `CommerceApiKeyAuthenticationHandler` (`X-Merchello-Api-Key` / `Bearer mk_...`) on `/umbraco/api/v1/*`, attributing `API Key: <Name> (<Prefix>)` (`Source = "API"`) in `AuditTrailEntry`, plus Backoffice `API Keys` workspace.
+- **Back-in-Stock Waitlist (`BackInStockSubscription`, Shipped in Phase 19):** Unique active `(StoreId, ProductId, NormalizedEmail)`, rate-limited public subscribe/unsubscribe, batched restock emails when available stock crosses `<= 0` → `> 0`.
+- **Server-Side Conversion Tracking (`IConversionTrackingProvider`, `ExtensionManager` — Deferred on-demand):** Built-in **Meta CAPI** & **GA4 Measurement Protocol**, triggered on `PaymentCreatedNotification` (`2200`, never throwing) via `OutboundDelivery` with shared `CheckoutSession` `EventId` echoed by `analytics.js` for deduplication, honoring consent.
 
 ---
 

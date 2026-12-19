@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP 流程测试器",
     "reviews": "评价",
     "returns": "退货",
-    "inventory": "库存"
+    "inventory": "库存",
+    "apiKeys": "API 密钥",
+    "auditTrail": "审计日志"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 权限"

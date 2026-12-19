@@ -54,7 +54,8 @@ public sealed class EntityCreationViaFactoryAnalyzer : DiagnosticAnalyzer
         "ProductBundle",
         "ProductReview",
         "ReviewInvitation",
-        "ReviewVote"
+        "ReviewVote",
+        "CommerceApiKey"
     };
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics

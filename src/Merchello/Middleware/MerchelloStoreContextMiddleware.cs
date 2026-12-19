@@ -1,5 +1,7 @@
 using Merchello.Controllers;
 using Merchello.Core;
+using Merchello.Core.ApiKeys.Models;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -195,6 +197,49 @@ public class MerchelloStoreContextMiddleware(
 
             if (isBackofficeApi && resolvedStore != null)
             {
+                // Enforce store pinning for M2M Admin API keys (works whether authenticated via PreRouting middleware or AuthenticationHandler)
+                var (isApiKeyRequest, pinnedApiKeyStoreId) = ResolveApiKeyScope(context);
+                if (isApiKeyRequest)
+                {
+                    if (pinnedApiKeyStoreId.HasValue)
+                    {
+                        if (isAllRequested)
+                        {
+                            await WriteForbiddenAsync(context, "This API key is pinned to a specific store and cannot use All Stores scope.");
+                            return;
+                        }
+
+                        if (hasExplicitRequestToken && resolvedStore.Id != pinnedApiKeyStoreId.Value)
+                        {
+                            await WriteForbiddenAsync(context, "This API key is not authorized to access the requested store.");
+                            return;
+                        }
+
+                        var pinnedStore = resolvedStore.Id == pinnedApiKeyStoreId.Value
+                            ? resolvedStore
+                            : await multiStoreService.GetStoreByIdAsync(pinnedApiKeyStoreId.Value, context.RequestAborted);
+                        if (pinnedStore == null || !pinnedStore.IsActive)
+                        {
+                            await WriteForbiddenAsync(context, "The store pinned to this API key is inactive or no longer exists.");
+                            return;
+                        }
+
+                        resolvedStore = pinnedStore;
+                    }
+                    else if (isAllRequested)
+                    {
+                        storeContext.SetStore(
+                            resolvedStore.Id,
+                            resolvedStore.StoreKey,
+                            resolvedStore.IsDefault,
+                            isMultiStoreActive,
+                            isAllStoresScope: true);
+                        storeContext.SetAllowedStores(null);
+                        skipSingleStoreApply = true;
+                    }
+                }
+                else
+                {
                 var currentUser = ResolveBackOfficeUser(context, backOfficeSecurityAccessor, authorizationHelper);
                 if (currentUser != null)
                 {
@@ -278,6 +323,7 @@ public class MerchelloStoreContextMiddleware(
                         }
                     }
                 }
+                }
             }
 
             if (!skipSingleStoreApply && resolvedStore != null)
@@ -338,6 +384,22 @@ public class MerchelloStoreContextMiddleware(
         }
 
         await next(context);
+    }
+
+    private static (bool IsApiKey, Guid? PinnedStoreId) ResolveApiKeyScope(HttpContext context)
+    {
+        if (context.Items.TryGetValue(CommerceApiKeyAuthenticationDefaults.AuthenticatedKeyItemKey, out var stashedObj) &&
+            stashedObj is CommerceApiKey stashedKey)
+        {
+            return (true, stashedKey.StoreId.HasValue && stashedKey.StoreId.Value != Guid.Empty ? stashedKey.StoreId : null);
+        }
+
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(context.User))
+        {
+            return (true, CommerceApiKeyPrincipalHelper.GetPinnedStoreId(context.User));
+        }
+
+        return (false, null);
     }
 
     private static IUser? ResolveBackOfficeUser(

@@ -12,6 +12,7 @@ public class AuditTrailEntryDbMapping : IEntityTypeConfiguration<AuditTrailEntry
         builder.ToTable("merchelloAuditTrailEntries");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).IsRequired();
+        builder.Property(x => x.StoreId).IsRequired(false);
 
         // What changed
         builder.Property(x => x.EntityType).IsRequired().HasMaxLength(100);
@@ -40,6 +41,8 @@ public class AuditTrailEntryDbMapping : IEntityTypeConfiguration<AuditTrailEntry
         builder.Property(x => x.ExtendedData).ToJsonConversion(null);
 
         // Indexes
+        builder.HasIndex(x => x.StoreId);
+        builder.HasIndex(x => new { x.StoreId, x.DateCreated });
         builder.HasIndex(x => x.EntityType);
         builder.HasIndex(x => x.EntityId);
         builder.HasIndex(x => x.UserId);

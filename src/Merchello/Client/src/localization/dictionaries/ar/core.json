@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "أداة اختبار تدفق UCP",
     "reviews": "المراجعات",
     "returns": "المرتجعات",
-    "inventory": "المخزون"
+    "inventory": "المخزون",
+    "apiKeys": "مفاتيح API",
+    "auditTrail": "سجل التدقيق"
   },
   "user": {
     "permissionsEntityGroup_merchello": "أذونات Merchello"

@@ -206,6 +206,7 @@ nav:
     - Store Setup & Governance:
       - Store Settings & Modes: store-configuration/store-settings.md
       - Permissions & Roles (RBAC): store-configuration/permissions-and-rbac.md
+      - Compliance Audit Trail: store-configuration/audit-trail.md
       - Countries & Regions: store-configuration/countries-and-regions.md
 
   - AI & Automation:

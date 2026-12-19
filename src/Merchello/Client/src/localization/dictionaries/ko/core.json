@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP 흐름 테스터",
     "reviews": "리뷰",
     "returns": "반품",
-    "inventory": "재고"
+    "inventory": "재고",
+    "apiKeys": "API 키",
+    "auditTrail": "감사 로그"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello 권한"

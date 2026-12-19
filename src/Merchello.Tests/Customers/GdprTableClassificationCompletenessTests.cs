@@ -150,6 +150,7 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.McpOAuthAuthorizationCodes),
         nameof(MerchelloDbContext.McpOAuthGrants),
         nameof(MerchelloDbContext.McpApiKeys),
+        nameof(MerchelloDbContext.CommerceApiKeys),
         nameof(MerchelloDbContext.ReviewVotes),
         nameof(MerchelloDbContext.UrlRedirects),
         nameof(MerchelloDbContext.ProductUrlHistories),

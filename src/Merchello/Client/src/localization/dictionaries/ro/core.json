@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Instrument de testare a fluxului UCP",
     "reviews": "Recenzii",
     "returns": "Retururi",
-    "inventory": "Stocuri"
+    "inventory": "Stocuri",
+    "apiKeys": "Chei API",
+    "auditTrail": "Jurnal de audit"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Permisiuni Merchello"

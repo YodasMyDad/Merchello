@@ -1,5 +1,6 @@
 using Merchello.Composers;
 using Merchello.Core.Accounting.Handlers;
+using Merchello.Core.Auditing.Handlers;
 using Merchello.Core.Caching.Handlers;
 using Merchello.Core.Caching.Refreshers;
 using Merchello.Core.Checkout.Handlers;
@@ -67,6 +68,73 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, InvoiceTimelineHandler>();
 
         // =====================================================
+        // Compliance Audit Trail Handler (Priority 2000)
+        // =====================================================
+        // Orders & Invoices
+        builder.AddNotificationAsyncHandler<OrderCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<OrderCustomStatusChangedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceSavedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<InvoiceDeletedNotification, AuditTrailHandler>();
+        // Payments
+        builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentVoidedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentRefundedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, AuditTrailHandler>();
+        // Returns (RMA)
+        builder.AddNotificationAsyncHandler<ReturnRequestedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ReturnApprovedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRejectedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ReturnReceivedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ReturnRefundedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, AuditTrailHandler>();
+        // Shipments & Inventory
+        builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentSavedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ShipmentStatusChangedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<StockAdjustedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<StockReservedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<StockAllocatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<StockReleasedNotification, AuditTrailHandler>();
+        // Products & Customers
+        builder.AddNotificationAsyncHandler<ProductCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ProductSavedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<ProductDeletedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<CustomerCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<CustomerSavedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<CustomerDeletedNotification, AuditTrailHandler>();
+        // Discounts
+        builder.AddNotificationAsyncHandler<DiscountCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DiscountSavedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DiscountDeletedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DiscountCodeAppliedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DiscountCodeRemovedNotification, AuditTrailHandler>();
+        // Gift Cards & Draft Orders
+        builder.AddNotificationAsyncHandler<GiftCardCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardActivatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardRedeemedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardReloadedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardBalanceAdjustedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardSuspendedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<GiftCardCancelledNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderConvertedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<DraftOrderExpiredNotification, AuditTrailHandler>();
+        // Subscriptions & Reviews
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCreatedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionPausedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionResumedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionCancelledNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Subscription.SubscriptionEndedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewApprovedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewStatusChangedNotification, AuditTrailHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewDeletedNotification, AuditTrailHandler>();
+
+        // =====================================================
         // Webhook Handlers
         // =====================================================
         // Orders
@@ -82,6 +150,9 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentFailedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeOpenedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<PaymentDisputeResolvedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, AbandonedCheckoutConversionHandler>();
         builder.AddNotificationAsyncHandler<InvoiceSavedNotification, AbandonedCheckoutConversionHandler>();
@@ -170,6 +241,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<ReturnReceivedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ReturnRefundedNotification, WebhookNotificationHandler>();
         builder.AddNotificationAsyncHandler<ReturnStatusChangedNotification, WebhookNotificationHandler>();
+        // Reviews
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewCreatedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewApprovedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewStatusChangedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewRepliedNotification, WebhookNotificationHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Reviews.ReviewDeletedNotification, WebhookNotificationHandler>();
 
         // =====================================================
         // Search Index Synchronization Handlers (P5.4)

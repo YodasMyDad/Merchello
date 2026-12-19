@@ -106,5 +106,8 @@
   "merchelloEmail": {
     "razorModeSummary": "This email currently renders using the selected Razor MJML template. Store Email Theme colors, header logo, footer text, and social links configured in Store Settings still apply automatically.",
     "useCustomCopyDescription": "Customize the heading, body content, call-to-action button, and footer copy directly in Backoffice while keeping your Store Email Theme and header/footer branding."
+  },
+  "merchelloAuditTrail": {
+    "intro": "Immutable compliance log of order, payment, catalog, customer, settings, webhook, and API key actions scoped to the active store."
   }
 }

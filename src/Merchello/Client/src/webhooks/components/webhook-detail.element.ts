@@ -44,6 +44,7 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
   @state() private _showSecret = false;
   @state() private _revealedSecret: string | null = null;
   @state() private _isRegenerating = false;
+  @state() private _isReEnabling = false;
   @state() private _workspaceIsLoading = false;
   @state() private _workspaceError: string | null = null;
 
@@ -219,6 +220,44 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
     this.#modalManager.open(this, MERCHELLO_WEBHOOK_INTEGRATION_GUIDE_MODAL, {
       data: { authType: this._subscription.authTypeDisplay },
     });
+  }
+
+  private async _handleReEnable(): Promise<void> {
+    if (!this._subscription || this._isReEnabling) return;
+
+    this._isReEnabling = true;
+    const { error } = await MerchelloApi.updateWebhookSubscription(this._subscription.id, {
+      isActive: true,
+    });
+    if (!this.#isConnected) return;
+    this._isReEnabling = false;
+
+    if (error) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloWebhooks_reEnableFailedHeadline",
+            "Failed to re-enable webhook",
+          ),
+          message: error.message,
+        },
+      });
+      return;
+    }
+
+    this.#notificationContext?.peek("positive", {
+      data: {
+        headline: localizeTerm(this, "merchelloWebhooks_reEnabledHeadline", "Webhook re-enabled"),
+        message: localizeTerm(
+          this,
+          "merchelloWebhooks_reEnabledMessage",
+          '"%0%" has been re-enabled and its failure counter was reset.',
+          this._subscription.name,
+        ),
+      },
+    });
+    this.#workspaceContext?.reloadSubscription();
   }
 
   private async _handleDelete(): Promise<void> {
@@ -516,10 +555,12 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
         <div class="header-info">
           <h1>${this._subscription.name}</h1>
-          <span class="status-badge ${this._subscription.isActive ? 'active' : 'inactive'}">
+          <span class="status-badge ${this._subscription.isActive ? 'active' : this._subscription.isAutoDisabled ? 'auto-disabled' : 'inactive'}">
             ${this._subscription.isActive
               ? localizeTerm(this, "merchelloCommon_active", "Active")
-              : localizeTerm(this, "merchelloCommon_inactive", "Inactive")}
+              : this._subscription.isAutoDisabled
+                ? localizeTerm(this, "merchelloWebhooks_autoDisabledBadge", "Auto-Disabled")
+                : localizeTerm(this, "merchelloCommon_inactive", "Inactive")}
           </span>
         </div>
 
@@ -546,6 +587,60 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
             : nothing}
         </div>
       </div>
+    `;
+  }
+
+  private _renderCircuitBreakerBanner(): unknown {
+    if (!this._subscription?.isAutoDisabled) return nothing;
+    const sub = this._subscription;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const reEnableLabel = localizeTerm(
+      this,
+      "merchelloWebhooks_reEnableSubscription",
+      "Re-enable Subscription",
+    );
+
+    return html`
+      <uui-box
+        class="circuit-breaker-banner"
+        headline=${localizeTerm(
+          this,
+          "merchelloWebhooks_circuitBreakerBannerHeadline",
+          "Endpoint Auto-Disabled (Circuit Breaker)",
+        )}>
+        <div class="circuit-breaker-body">
+          <div class="circuit-breaker-text">
+            ${sub.autoDisabledReason ? html`<p class="breaker-reason">${sub.autoDisabledReason}</p>` : nothing}
+            ${sub.autoDisabledAtUtc
+              ? html`
+                  <p class="breaker-meta">
+                    ${localizeTerm(
+                      this,
+                      "merchelloWebhooks_circuitBreakerBannerMeta",
+                      "Paused %0% after %1% consecutive failures.",
+                      formatRelativeDate(sub.autoDisabledAtUtc),
+                      sub.consecutiveFailures,
+                    )}
+                  </p>
+                `
+              : nothing}
+          </div>
+          ${canWriteSettings
+            ? html`
+                <uui-button
+                  look="primary"
+                  color="positive"
+                  ?disabled=${this._isReEnabling}
+                  state=${this._isReEnabling ? "waiting" : undefined}
+                  label=${reEnableLabel}
+                  @click=${this._handleReEnable}>
+                  <uui-icon name="icon-power"></uui-icon>
+                  ${reEnableLabel}
+                </uui-button>
+              `
+            : nothing}
+        </div>
+      </uui-box>
     `;
   }
 
@@ -842,8 +937,9 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
     return html`
       <umb-body-layout header-fit-height main-no-padding>
-          <div class="detail-container">
+        <div class="detail-container">
           ${this._renderHeader()}
+          ${this._renderCircuitBreakerBanner()}
           ${this._errorMessage
             ? html`
                 <uui-box
@@ -968,6 +1064,41 @@ export class MerchelloWebhookDetailElement extends UmbElementMixin(LitElement) {
 
       .status-badge.inactive {
         background: var(--uui-color-default);
+        color: var(--uui-color-text-alt);
+      }
+
+      .status-badge.auto-disabled {
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+      }
+
+      .circuit-breaker-banner {
+        margin-bottom: var(--uui-size-space-4);
+        border-left: 4px solid var(--uui-color-danger-standalone);
+      }
+
+      .circuit-breaker-body {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--uui-size-space-4);
+      }
+
+      .circuit-breaker-text {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .breaker-reason {
+        margin: 0;
+        font-weight: 500;
+      }
+
+      .breaker-meta {
+        margin: 0;
+        font-size: var(--uui-type-small-size);
         color: var(--uui-color-text-alt);
       }
 

@@ -1,4 +1,5 @@
 using Merchello.Core.Accounting;
+using Merchello.Core.Auditing.Models;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Caching.Models;
 using Merchello.Core.Checkout;
@@ -107,6 +108,14 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.Configure<MerchelloAuthorizationOptions>(builder.Config.GetSection("Merchello:Authorization"));
         // Built-in MCP server infrastructure options & kill-switch
         builder.Services.Configure<McpOptions>(builder.Config.GetSection("Merchello:Mcp"));
+        // Domain-wide compliance audit trail retention, privacy, and redaction options
+        builder.Services.Configure<AuditTrailOptions>(builder.Config.GetSection("Merchello:AuditTrail"));
+        builder.Services.PostConfigure<AuditTrailOptions>(options =>
+        {
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:AuditTrail:SensitiveFields", v => options.SensitiveFields = v);
+            ReplaceArrayIfConfigured<AuditAction>(builder.Config, "Merchello:AuditTrail:ExcludedActions", v => options.ExcludedActions = v);
+            ReplaceArrayIfConfigured<string>(builder.Config, "Merchello:AuditTrail:ExcludedEntityTypes", v => options.ExcludedEntityTypes = v);
+        });
 
         return builder;
     }

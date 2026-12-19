@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Profwr Llif UCP",
     "reviews": "Adolygiadau",
     "returns": "Dychweliadau",
-    "inventory": "Stocrestr"
+    "inventory": "Stocrestr",
+    "apiKeys": "Allweddi API",
+    "auditTrail": "Llwybr archwilio"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Caniatadau Merchello"

@@ -3,6 +3,9 @@ using Merchello.Authorization;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Data;
 using Merchello.Core.Locality.Services.Interfaces;
@@ -41,7 +44,8 @@ public class SettingsApiController(
     IStoreContext? storeContext = null,
     IMerchelloPermissionEvaluator? permissionEvaluator = null,
     IBackOfficeSecurityAccessor? backOfficeSecurityAccessor = null,
-    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
+    IAuthorizationHelper? authorizationHelper = null,
+    IAuditTrailService? auditTrailService = null) : MerchelloApiControllerBase
 {
     private static readonly string[] DefaultOptionTypeAliases = ["colour", "size", "material", "pattern"];
     private static readonly string[] DefaultOptionUiAliases = ["dropdown", "colour", "image", "checkbox", "radiobutton"];
@@ -152,6 +156,13 @@ public class SettingsApiController(
             return error;
         }
 
+        await TryAuditSettingsChangeAsync(
+            "StoreMode",
+            targetMode.ToString(),
+            $"Store mode switched to {targetMode}.",
+            result.ResultObject?.StoreKey,
+            ct);
+
         return Ok(result.ResultObject);
     }
 
@@ -260,7 +271,48 @@ public class SettingsApiController(
             }
         }
 
+        await TryAuditSettingsChangeAsync(
+            fieldName: null,
+            newValue: null,
+            description: "Store configuration updated.",
+            storeKey: result.ResultObject?.StoreKey,
+            ct: ct);
+
         return Ok(result.ResultObject);
+    }
+
+    private async Task TryAuditSettingsChangeAsync(
+        string? fieldName,
+        string? newValue,
+        string description,
+        string? storeKey,
+        CancellationToken ct)
+    {
+        if (auditTrailService == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await auditTrailService.LogAsync(new LogAuditEntryParameters
+            {
+                StoreId = storeContext?.CurrentStoreId,
+                EntityType = "StoreSettings",
+                EntityId = storeContext?.CurrentStoreId ?? Guid.Empty,
+                EntityReference = string.IsNullOrWhiteSpace(storeKey)
+                    ? (storeContext?.CurrentStoreKey ?? "default")
+                    : storeKey,
+                Action = AuditAction.Updated,
+                ActionDescription = description,
+                FieldName = fieldName,
+                NewValue = newValue
+            }, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to record audit entry for StoreSettings change.");
+        }
     }
 
     /// <summary>

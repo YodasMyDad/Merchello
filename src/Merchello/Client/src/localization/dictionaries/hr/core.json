@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP tester tijeka",
     "reviews": "Recenzije",
     "returns": "Povrati",
-    "inventory": "Zalihe"
+    "inventory": "Zalihe",
+    "apiKeys": "API ključevi",
+    "auditTrail": "Revizijski trag"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Dozvole za Merchello"

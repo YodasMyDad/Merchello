@@ -30,6 +30,10 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 | **Product SEO: Virtual XML Sitemap, URL History &amp; Explicit Redirects** | **Shipped** | [Product SEO, Redirects &amp; Sitemap](../products/product-seo.md) |
 | **Click &amp; Collect (Local Pickup), Guest Order Status, Discount Links &amp; Google Places** | **Shipped** | [Checkout Flow](../checkout/checkout-flow.md) &middot; [Warehouses](../store-configuration/warehouses.md) |
 | **Order Attribution (UTMs, Click IDs, Referrer) &amp; Social Feeds (Meta, TikTok, Pinterest)** | **Shipped** | [Orders Overview](../orders/orders-overview.md) &middot; [Reporting &amp; Analytics](../reporting/reporting-overview.md) &middot; [Product Feeds](../product-feeds/product-feeds-overview.md) |
+| **Subscribe &amp; Save Selling Plans, $0 Trials &amp; Subscription Self-Service** | **Shipped** | [Subscriptions](../products/subscriptions.md) |
+| **Back-in-Stock Waitlist, Scheduled Price Sales &amp; 1-Click Store Credit** | **Shipped** | [Inventory &amp; Stock](../products/inventory-and-stock.md) &middot; [Discount Engine](../discounts/discounts-overview.md) &middot; [Gift Cards](../products/gift-cards.md) |
+| **Scoped M2M Admin API Keys (`mk_live_*`), Rich Webhooks &amp; Circuit Breaker** | **Shipped** | [Admin API](../api/admin-api.md) &middot; [Outbound Webhooks](../webhooks/webhooks-overview.md) |
+| **Domain-Wide Compliance Audit Trail &amp; CSV/JSON/PDF Exports** | **Shipped** | [Compliance Audit Trail](../store-configuration/audit-trail.md) |
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
 | **Headless Catalog API, Pluggable Search (`Lucene`/`Database`/`Umbraco Search`) &amp; Backoffice Global Search** | **Shipped** | [Headless Catalog &amp; Search](../products/product-search.md) |
 | **Agency DevOps (`uSync`, `Deploy`, JSON Config Sync, `Testing`)** | **Shipped** | [Config Sync &amp; DevOps](../extending/config-sync-and-devops.md) &middot; [Testing](../extending/automated-testing.md) |
@@ -39,16 +43,13 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 
 ## Remaining Post-Parity Roadmap (`4.x+`)
 
-The following scaffolded EF Core capabilities and enterprise differentiators target follow-up `4.x+` releases after `4.7.0` platform parity (including native Umbraco Search provider, Umbraco 19 Core Segments integration, and reusable Library block rendering). Full architectural specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
-
-### Full Domain Audit Trail UI
-`AuditTrailEntry` is already actively populated for MCP proposals and GDPR/Customer Merge actions; `4.x+` expands this to a domain-wide notification-driven audit stream with a searchable Backoffice timeline viewer.
+The following optional capabilities and enterprise differentiators target follow-up `4.x+` releases after `4.7.0` platform parity (including native Umbraco Search provider, Umbraco 19 Core Segments integration, and reusable Library block rendering). Full architectural specs live in [`docs/future/`](https://github.com/YodasMyDad/Merchello/tree/main/docs/future).
 
 ### Global Config-Driven Rate Limiting v2
-Extends the existing `IRateLimiter` (27+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.
+Extends the existing `IRateLimiter` (30+ call sites) and `"downloads"` / `"ucp"` / `"mcp-oauth"` policies into centralized HTTP middleware with configurable per-route buckets, RFC 6585 headers, telemetry, and Redis backend.
 
-### Beyond-Parity Enterprise Differentiators
-15 post-parity capabilities in [`v19-enterprise-roadmap.md`](https://github.com/YodasMyDad/Merchello/blob/main/docs/future/v19-enterprise-roadmap.md): deep financial reports, catalog/order bulk ops, backorders, smart collections, cycle counts, supplier purchase orders, BOPIS/local delivery, carrier label printing, store credit wallet, fraud rule engine, M2M Admin API keys, back-in-stock waitlists, server-side CAPI, enterprise B2B hierarchies/VIES, and landed-cost DDP duties.
+### On-Demand Enterprise Backlog
+Optional demand-driven enterprise capabilities tracked in [`v19-enterprise-roadmap.md`](https://github.com/YodasMyDad/Merchello/blob/main/docs/future/v19-enterprise-roadmap.md): cycle counts, supplier purchase orders, carrier label printing, fraud rule engine, server-side CAPI, enterprise B2B hierarchies/VIES, and landed-cost DDP duties.
 
 ## Related Guides
 

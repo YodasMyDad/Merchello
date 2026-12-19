@@ -974,6 +974,105 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.ToTable("merchelloTaxGroupRates", (string)null);
                 });
 
+            modelBuilder.Entity("Merchello.Core.ApiKeys.Models.CommerceApiKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AllowedIpCidrsJson")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CreatedByUserKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedByUserName")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateCreatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("DateUpdatedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsRevoked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("KeyHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KeyPrefix")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KeySalt")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LastUsedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastUsedIpHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PermissionsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RateLimitPerMinute")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(120);
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RevokedByUserKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RevokedByUserName")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KeyHash")
+                        .IsUnique();
+
+                    b.HasIndex("KeyPrefix")
+                        .IsUnique();
+
+                    b.HasIndex("StoreId");
+
+                    b.HasIndex("IsRevoked", "ExpiresAtUtc");
+
+                    b.ToTable("merchelloCommerceApiKeys", (string)null);
+                });
+
             modelBuilder.Entity("Merchello.Core.Auditing.Models.AuditTrailEntry", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1039,6 +1138,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("StoreId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("UserAgent")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
@@ -1064,7 +1166,11 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("EntityType");
 
+                    b.HasIndex("StoreId");
+
                     b.HasIndex("UserId");
+
+                    b.HasIndex("StoreId", "DateCreated");
 
                     b.HasIndex("EntityType", "EntityId", "DateCreated");
 
@@ -7402,6 +7508,18 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<int>("AuthType")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("AutoDisabledAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AutoDisabledReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<DateTime>("DateCreated")
                         .HasColumnType("TEXT");

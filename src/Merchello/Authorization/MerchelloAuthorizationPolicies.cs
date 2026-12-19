@@ -1,3 +1,4 @@
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using OpenIddict.Validation.AspNetCore;
@@ -91,10 +92,11 @@ public static class MerchelloAuthorizationPolicies
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        // Base section access policy (unchanged contract)
+        // Base section access policy (supports Umbraco Backoffice OpenIddict and scoped M2M Admin API keys)
         options.AddPolicy(SectionAccessMerchello, policy =>
         {
             policy.AuthenticationSchemes.Add(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            policy.AuthenticationSchemes.Add(CommerceApiKeyAuthenticationDefaults.AuthenticationScheme);
             policy.Requirements.Add(new MerchelloSectionRequirement());
         });
 
@@ -238,6 +240,7 @@ public static class MerchelloAuthorizationPolicies
         options.AddPolicy(policyName, policy =>
         {
             policy.AuthenticationSchemes.Add(OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
+            policy.AuthenticationSchemes.Add(CommerceApiKeyAuthenticationDefaults.AuthenticationScheme);
             policy.Requirements.Add(new MerchelloPermissionRequirement(permissions, requireAll));
         });
     }

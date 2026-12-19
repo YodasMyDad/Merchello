@@ -1,3 +1,4 @@
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -24,6 +25,16 @@ public sealed class MerchelloPermissionAuthorizationHandler(
         AuthorizationHandlerContext context,
         MerchelloPermissionRequirement requirement)
     {
+        // M2M Admin API keys always enforce exact granted permission scopes strictly (never LegacySectionOnly/AuditOnly)
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(context.User))
+        {
+            var grantedPermissions = CommerceApiKeyPrincipalHelper.GetPermissions(context.User);
+            var hasApiKeyPermission = requirement.RequireAll
+                ? requirement.RequiredPermissions.All(grantedPermissions.Contains)
+                : requirement.RequiredPermissions.Any(grantedPermissions.Contains);
+            return Task.FromResult(hasApiKeyPermission);
+        }
+
         if (!authorizationHelper.TryGetUmbracoUser(context.User, out IUser? user) || user == null)
         {
             return Task.FromResult(false);

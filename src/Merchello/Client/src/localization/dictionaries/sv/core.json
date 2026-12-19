@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Testverktyg för UCP-flöden",
     "reviews": "Recensioner",
     "returns": "Returer",
-    "inventory": "Lagersaldo"
+    "inventory": "Lagersaldo",
+    "apiKeys": "API-nycklar",
+    "auditTrail": "Granskningslogg"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Behörigheter för Merchello"

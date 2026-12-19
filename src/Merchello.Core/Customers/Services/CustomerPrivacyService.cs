@@ -1822,6 +1822,26 @@ public class CustomerPrivacyService(
                 .ToListAsync(ct);
             var backInStockIdsForDeliveries = backInStockToDelete.Select(b => b.Id).ToList();
 
+            var productReviewIdsForScrubbing = (await db.ProductReviews.AsNoTracking()
+                    .Where(r => r.CustomerId == trackedCustomer.Id ||
+                                (r.AuthorEmail != null && normalizedHistoricalEmails.Contains(r.AuthorEmail.ToLower())))
+                    .Select(r => r.Id)
+                    .ToListAsync(ct))
+                .ToHashSet();
+            foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
+            {
+                var chunkIds = chunk.ToList();
+                var batch = await db.ProductReviews.AsNoTracking()
+                    .Where(r => r.InvoiceId.HasValue && chunkIds.Contains(r.InvoiceId.Value))
+                    .Select(r => r.Id)
+                    .ToListAsync(ct);
+                foreach (var rid in batch)
+                {
+                    productReviewIdsForScrubbing.Add(rid);
+                }
+            }
+            var productReviewIdsList = productReviewIdsForScrubbing.ToList();
+
             // (14) Scrub merchelloOutboundDeliveries & collect delivery IDs for disk attachment cleanup (single batched pass across all historical emails)
             var matchingDeliveryIds = await GetMatchingOutboundDeliveryIdsAsync(
                 db,
@@ -1840,7 +1860,8 @@ public class CustomerPrivacyService(
                 subscriptionIds,
                 reviewInvitationIds,
                 customerReturnIdsForDeliveries.ToList(),
-                backInStockIdsForDeliveries);
+                backInStockIdsForDeliveries,
+                productReviewIdsList);
 
             var deliveries = new List<OutboundDelivery>();
             foreach (var chunk in matchingDeliveryIds.Chunk(SqlInClauseChunkSize))
@@ -2323,6 +2344,7 @@ public class CustomerPrivacyService(
             await AddAuditEntityMatchesAsync(db, "DownloadLink", downloadLinks.Select(d => d.Id).ToList(), directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "SavedPaymentMethod", savedPaymentMethodIds, directEntityAuditIds, ct);
             await AddAuditEntityMatchesAsync(db, "CustomerAddress", addresses.Select(a => a.Id).ToList(), directEntityAuditIds, ct);
+            await AddAuditEntityMatchesAsync(db, "ProductReview", productReviewIdsList, directEntityAuditIds, ct);
 
             var matchedAuditIds = new HashSet<Guid>(directEntityAuditIds);
 
@@ -2437,7 +2459,8 @@ public class CustomerPrivacyService(
                         var isCustomerLifecycleEntity = entry.EntityType is
                             "Customer" or "Invoice" or "Order" or "Shipment" or "Payment" or
                             "Return" or "Subscription" or "DraftOrder" or "GiftCard" or "Basket" or
-                            "AbandonedCheckout" or "DownloadLink" or "SavedPaymentMethod" or "CustomerAddress";
+                            "AbandonedCheckout" or "DownloadLink" or "SavedPaymentMethod" or "CustomerAddress" or
+                            "ProductReview";
                         if ((isCustomerLifecycleEntity && (directEntityAuditIds.Contains(entry.Id) || didRedactAnyField)) ||
                             userMatchedCustomerPii)
                         {
@@ -3110,7 +3133,8 @@ public class CustomerPrivacyService(
         List<Guid>? subscriptionIds = null,
         List<Guid>? reviewInvitationIds = null,
         List<Guid>? returnIds = null,
-        List<Guid>? backInStockSubscriptionIds = null)
+        List<Guid>? backInStockSubscriptionIds = null,
+        List<Guid>? productReviewIds = null)
     {
         IQueryable<OutboundDelivery> baseQuery = db.OutboundDeliveries.AsNoTracking();
         if (emailOnly)
@@ -3216,6 +3240,10 @@ public class CustomerPrivacyService(
         if (backInStockSubscriptionIds is { Count: > 0 })
         {
             await AddEntityMatchesAsync(baseQuery, "BackInStockSubscription", backInStockSubscriptionIds, matchingIds, ct);
+        }
+        if (productReviewIds is { Count: > 0 })
+        {
+            await AddEntityMatchesAsync(baseQuery, "ProductReview", productReviewIds, matchingIds, ct);
         }
 
         return matchingIds;

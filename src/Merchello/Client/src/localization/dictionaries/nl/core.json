@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "UCP-flowtester",
     "reviews": "Beoordelingen",
     "returns": "Retouren",
-    "inventory": "Voorraad"
+    "inventory": "Voorraad",
+    "apiKeys": "API-sleutels",
+    "auditTrail": "Auditlogboek"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Merchello-rechten"

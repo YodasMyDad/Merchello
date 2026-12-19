@@ -264,7 +264,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
       ...this._subscriptions.slice(idx + 1),
     ];
 
-    const { error } = await MerchelloApi.updateWebhookSubscription(subscription.id, {
+    const { data: updated, error } = await MerchelloApi.updateWebhookSubscription(subscription.id, {
       isActive: !subscription.isActive,
     });
 
@@ -280,6 +280,14 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         },
       });
       return;
+    }
+
+    if (updated) {
+      this._subscriptions = [
+        ...this._subscriptions.slice(0, idx),
+        updated,
+        ...this._subscriptions.slice(idx + 1),
+      ];
     }
 
     await this._refreshStats();
@@ -585,25 +593,47 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
           <span class="topic-name">${subscription.topicDisplayName || subscription.topic}</span>
         </uui-table-cell>
         <uui-table-cell class="center">
-          <uui-toggle
-            .checked=${subscription.isActive}
-            ?disabled=${!canWriteSettings}
-            @click=${(e: Event) => {
-              if (!canWriteSettings) {
-                e.stopPropagation();
-                return;
-              }
-              this._handleToggleActive(e, subscription);
-            }}
-            label=${localizeTerm(
-              this,
-              "merchelloWebhooks_toggleSubscriptionAria",
-              "Toggle %0% (%1%)",
-              subscription.name,
-              activeStateLabel,
-            )}>
-            <uui-visually-hidden>${activeStateLabel}</uui-visually-hidden>
-          </uui-toggle>
+          <div class="status-cell">
+            <uui-toggle
+              .checked=${subscription.isActive}
+              ?disabled=${!canWriteSettings}
+              @click=${(e: Event) => {
+                if (!canWriteSettings) {
+                  e.stopPropagation();
+                  return;
+                }
+                this._handleToggleActive(e, subscription);
+              }}
+              label=${localizeTerm(
+                this,
+                "merchelloWebhooks_toggleSubscriptionAria",
+                "Toggle %0% (%1%)",
+                subscription.name,
+                activeStateLabel,
+              )}>
+              <uui-visually-hidden>${activeStateLabel}</uui-visually-hidden>
+            </uui-toggle>
+            ${subscription.isAutoDisabled
+              ? html`
+                  <span
+                    class="auto-disabled-badge"
+                    title=${subscription.autoDisabledReason ?? ""}>
+                    ${localizeTerm(this, "merchelloWebhooks_autoDisabledBadge", "Auto-Disabled")}
+                  </span>
+                `
+              : subscription.consecutiveFailures > 0
+                ? html`
+                    <span class="consecutive-warning">
+                      ${localizeTerm(
+                        this,
+                        "merchelloWebhooks_consecutiveFailuresNote",
+                        "%0% consecutive failure(s)",
+                        subscription.consecutiveFailures,
+                      )}
+                    </span>
+                  `
+                : nothing}
+          </div>
         </uui-table-cell>
         <uui-table-cell>
           ${subscription.lastTriggeredUtc
@@ -826,6 +856,28 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
       .topic-name {
         font-weight: 500;
+      }
+
+      .status-cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .auto-disabled-badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 12px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+      }
+
+      .consecutive-warning {
+        font-size: 0.72rem;
+        color: var(--uui-color-danger);
       }
 
       .stats-inline {

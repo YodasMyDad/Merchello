@@ -83,8 +83,19 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `EnforcementMode` | `"Enforce"` | `"Enforce"` (`403`), `"AuditOnly"` (logs warnings, allows), or `"LegacySectionOnly"` (`Merchello.Section` only). See [Permissions & Roles](../store-configuration/permissions-and-rbac.md). |
+| `EnforcementMode` | `"Enforce"` | `"Enforce"` (`403`), `"AuditOnly"` (logs warnings, allows), or `"LegacySectionOnly"` (`Merchello.Section` only; note M2M API keys always enforce their granted scopes). See [Permissions & Roles](../store-configuration/permissions-and-rbac.md). |
 | `AdministratorsBypassGranularPermissions` | `true` | Grants Umbraco **Administrators** with `Merchello.Section` all 18 verbs and unlimited refund cap. |
+
+### `Merchello:AuditTrail` (`AuditTrailOptions`)
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `Enabled` | `true` | Enables automatic domain-wide [Compliance Audit Trail](../store-configuration/audit-trail.md) recording. |
+| `RetentionDays` | `365` | Days before `AuditTrailCleanupJob` purges old rows (`<= 0` disables automatic purging). |
+| `CaptureIpAddress` / `CaptureUserAgent` | `true` / `true` | Controls recording request IP address and User-Agent metadata on audit entries. |
+| `MaxFieldValueLength` | `2000` | Maximum stored character length per field-change value before truncation. |
+| `RedactedFieldNames` | `["Password", "PasswordHash", "Secret", "Token", ...]` | Case-insensitive field name fragments replaced with `[REDACTED]` before saving. |
+| `ExcludedEntityTypes` / `ExcludedActions` | `[]` / `[]` | Optional entity types or `AuditAction` values to exclude from automatic logging. |
 
 ### `Merchello:Cookies` (`StorefrontCookieSettings`)
 
@@ -116,7 +127,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Email:AttachmentStoragePath` | `"App_Data/Email_Attachments"` | Relative temp storage folder for queued attachments. |
 | `Webhooks:MaxRetries` / `RetryDelaysSeconds` | `5` / `[60, 300, 900, 3600, 14400]` | Outbound retry count and exponential backoff. |
 | `Webhooks:DeliveryIntervalSeconds` / `DefaultTimeoutSeconds` | `10` / `30` | `OutboundDeliveryJob` interval and HTTP timeout. |
-| `Webhooks:MaxPayloadSizeBytes` / `DeliveryLogRetentionDays` | `1000000` (1 MB) / `30` | Max payload size (oversized abandoned) and log retention. |
+| `Webhooks:MaxPayloadSizeBytes` / `DeliveryLogRetentionDays` / `CircuitBreakerFailureThreshold` | `1000000` (1 MB) / `30` / `10` | Max payload size (oversized abandoned), log retention, and consecutive failures before auto-disabling a dead subscription (`<= 0` disables). |
 | `Fulfilment:PollingIntervalMinutes` / `MaxRetryAttempts` | `15` / `5` | 3PL status polling interval and max submission retries. |
 | `Fulfilment:RetryDelaysMinutes` | `[5, 15, 30, 60, 120]` | Backoff intervals between 3PL retries. |
 | `Fulfilment:SyncLogRetentionDays` / `WebhookLogRetentionDays` | `30` / `7` | Fulfilment sync and webhook log retention. |

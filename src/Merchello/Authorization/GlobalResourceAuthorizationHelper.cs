@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Merchello.Core.ApiKeys.Security;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Providers;
@@ -45,6 +46,12 @@ public static class GlobalResourceAuthorizationHelper
             return false;
         }
 
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            // Only an unrestricted All-Stores API key (StoreId == null) may mutate global cross-store resources.
+            return !CommerceApiKeyPrincipalHelper.GetPinnedStoreId(user).HasValue;
+        }
+
         var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);
         return currentUser != null && permissionEvaluator.IsAdministrator(currentUser);
     }
@@ -65,6 +72,12 @@ public static class GlobalResourceAuthorizationHelper
         if (permissionEvaluator == null)
         {
             return false;
+        }
+
+        if (CommerceApiKeyPrincipalHelper.IsApiKeyPrincipal(user))
+        {
+            // Only an unrestricted All-Stores API key (StoreId == null) may mutate global cross-store resources.
+            return !CommerceApiKeyPrincipalHelper.GetPinnedStoreId(user).HasValue;
         }
 
         var currentUser = GetCurrentBackOfficeUser(backOfficeSecurityAccessor, authorizationHelper, user);

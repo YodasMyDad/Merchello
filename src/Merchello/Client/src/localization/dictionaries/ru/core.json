@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Тестирование потоков UCP",
     "reviews": "Отзывы",
     "returns": "Возвраты",
-    "inventory": "Остатки"
+    "inventory": "Остатки",
+    "apiKeys": "API-ключи",
+    "auditTrail": "Журнал аудита"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Права доступа Merchello"

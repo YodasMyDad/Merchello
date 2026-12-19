@@ -646,6 +646,75 @@ export function navigateToWebhooksList(): void {
 }
 
 // ============================================
+// API Keys & Audit Trail Navigation
+// ============================================
+
+export const API_KEYS_ENTITY_TYPE = "merchello-api-keys";
+export const AUDIT_TRAIL_ENTITY_TYPE = "merchello-audit-trail";
+
+export function getApiKeysListHref(): string {
+  return getMerchelloWorkspaceHref(API_KEYS_ENTITY_TYPE, "edit/api-keys");
+}
+
+export function navigateToApiKeysList(): void {
+  navigateToMerchelloWorkspace(API_KEYS_ENTITY_TYPE, "edit/api-keys");
+}
+
+export function getAuditTrailHref(): string {
+  return getMerchelloWorkspaceHref(AUDIT_TRAIL_ENTITY_TYPE, "edit/audit-trail");
+}
+
+export function navigateToAuditTrail(): void {
+  navigateToMerchelloWorkspace(AUDIT_TRAIL_ENTITY_TYPE, "edit/audit-trail");
+}
+
+/**
+ * Resolves a navigable backoffice workspace href for a given audit entity if a dedicated
+ * detail workspace exists, otherwise returns null.
+ */
+export function getAuditEntityHref(
+  entityType: string,
+  entityId: string,
+  parentEntityType?: string | null,
+  parentEntityId?: string | null,
+): string | null {
+  if (!entityId || entityId === "00000000-0000-0000-0000-000000000000") {
+    return null;
+  }
+
+  switch (entityType) {
+    case "Invoice":
+      return getOrderDetailHref(entityId);
+    case "Order":
+    case "Payment":
+    case "Shipment":
+      if (parentEntityType === "Invoice" && parentEntityId) {
+        return getOrderDetailHref(parentEntityId);
+      }
+      return null;
+    case "Return":
+      return getReturnDetailHref(entityId);
+    case "Product":
+    case "ProductRoot":
+      return getProductDetailHref(parentEntityType === "ProductRoot" && parentEntityId ? parentEntityId : entityId);
+    case "Customer":
+      return getCustomerDetailHref(entityId);
+    case "Discount":
+      return getDiscountDetailHref(entityId);
+    case "DraftOrder":
+      return getDraftOrdersListHref(entityId);
+    case "WebhookSubscription":
+      return getWebhookDetailHref(entityId);
+    case "CommerceApiKey":
+      return getApiKeysListHref();
+    case "StoreSettings":
+      return getStoreSettingsHref();
+    default:
+      return null;
+  }
+}
+
+// ============================================
 // Upsell Navigation
 // ============================================
 

@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "Tester przepływu UCP",
     "reviews": "Opinie",
     "returns": "Zwroty",
-    "inventory": "Stany magazynowe"
+    "inventory": "Stany magazynowe",
+    "apiKeys": "Klucze API",
+    "auditTrail": "Dziennik audytu"
   },
   "user": {
     "permissionsEntityGroup_merchello": "Uprawnienia Merchello"

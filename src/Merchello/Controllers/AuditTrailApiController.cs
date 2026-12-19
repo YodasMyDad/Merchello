@@ -1,0 +1,285 @@
+using System.Globalization;
+using Asp.Versioning;
+using Merchello.Authorization;
+using Merchello.Core.Auditing.Dtos;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services;
+using Merchello.Core.Auditing.Services.Interfaces;
+using Merchello.Core.Auditing.Services.Parameters;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Merchello.Controllers;
+
+/// <summary>
+/// Read-only Backoffice API controller for querying and exporting the compliance audit trail.
+/// </summary>
+[ApiVersion("1.0")]
+[ApiExplorerSettings(GroupName = "Merchello")]
+public class AuditTrailApiController(IAuditTrailService auditTrailService) : MerchelloApiControllerBase
+{
+    /// <summary>
+    /// Query paginated audit trail entries scoped to the active store.
+    /// </summary>
+    [HttpGet("audit")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<AuditTrailPageDto>(StatusCodes.Status200OK)]
+    public async Task<AuditTrailPageDto> Query(
+        [FromQuery] string? entityType = null,
+        [FromQuery] Guid? entityId = null,
+        [FromQuery] AuditAction? action = null,
+        [FromQuery] Guid? userId = null,
+        [FromQuery] string? source = null,
+        [FromQuery] Guid? correlationId = null,
+        [FromQuery] string? searchTerm = null,
+        [FromQuery] DateTime? fromDate = null,
+        [FromQuery] DateTime? toDate = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken ct = default)
+    {
+        var clampedPage = Math.Max(1, page);
+        var clampedPageSize = Math.Clamp(pageSize, 1, 200);
+
+        var result = await auditTrailService.QueryAsync(new AuditTrailQueryParameters
+        {
+            EntityType = entityType,
+            EntityId = entityId,
+            Action = action,
+            UserId = userId,
+            Source = source,
+            CorrelationId = correlationId,
+            SearchTerm = searchTerm,
+            FromDate = fromDate,
+            ToDate = toDate,
+            Page = clampedPage,
+            PageSize = clampedPageSize
+        }, ct);
+
+        return new AuditTrailPageDto(
+            result.Items.Select(MapToListItemDto),
+            result.TotalItems,
+            result.PageIndex,
+            clampedPageSize);
+    }
+
+    /// <summary>
+    /// Get full detail for a single audit trail entry (including field changes and extended metadata).
+    /// </summary>
+    [HttpGet("audit/{id:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<AuditTrailEntryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetEntry(Guid id, CancellationToken ct = default)
+    {
+        var entry = await auditTrailService.GetByIdAsync(id, ct);
+        return entry == null ? NotFound() : Ok(MapToDetailDto(entry));
+    }
+
+    /// <summary>
+    /// Get distinct entity types and sources available in the active store's audit log for filter dropdowns.
+    /// </summary>
+    [HttpGet("audit/filter-options")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<AuditTrailFilterOptionsDto>(StatusCodes.Status200OK)]
+    public Task<AuditTrailFilterOptionsDto> GetFilterOptions(CancellationToken ct = default)
+        => auditTrailService.GetFilterOptionsAsync(ct);
+
+    /// <summary>
+    /// Get complete audit history for a specific entity (and its child entries).
+    /// </summary>
+    [HttpGet("audit/entity/{entityType}/{entityId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<List<AuditTrailEntryDto>>(StatusCodes.Status200OK)]
+    public async Task<List<AuditTrailEntryDto>> GetEntityHistory(
+        string entityType,
+        Guid entityId,
+        CancellationToken ct = default)
+    {
+        var entries = await auditTrailService.GetEntityHistoryAsync(entityType, entityId, ct);
+        return entries.Select(MapToDetailDto).ToList();
+    }
+
+    /// <summary>
+    /// Get audit activity for a specific user within an optional UTC date range.
+    /// </summary>
+    [HttpGet("audit/user/{userId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<List<AuditTrailEntryDto>>(StatusCodes.Status200OK)]
+    public async Task<List<AuditTrailEntryDto>> GetUserActivity(
+        Guid userId,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null,
+        CancellationToken ct = default)
+    {
+        var entries = await auditTrailService.GetUserActivityAsync(userId, from, to, ct);
+        return entries.Select(MapToDetailDto).ToList();
+    }
+
+    /// <summary>
+    /// Get all audit trail entries sharing the same request correlation ID.
+    /// </summary>
+    [HttpGet("audit/correlation/{correlationId:guid}")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType<List<AuditTrailEntryDto>>(StatusCodes.Status200OK)]
+    public async Task<List<AuditTrailEntryDto>> GetByCorrelationId(
+        Guid correlationId,
+        CancellationToken ct = default)
+    {
+        var entries = await auditTrailService.GetByCorrelationIdAsync(correlationId, ct);
+        return entries.Select(MapToDetailDto).ToList();
+    }
+
+    /// <summary>
+    /// Export filtered audit trail entries as CSV, JSON, or PDF.
+    /// Read-only export endpoint (does not mutate persisted state).
+    /// </summary>
+    [HttpPost("audit/export")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsRead)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> Export(
+        [FromBody] AuditTrailExportRequestDto? request,
+        CancellationToken ct = default)
+    {
+        var req = request ?? new AuditTrailExportRequestDto();
+        var stream = await auditTrailService.ExportAsync(new AuditTrailExportParameters
+        {
+            Format = req.Format,
+            EntityType = req.EntityType,
+            EntityId = req.EntityId,
+            Action = req.Action,
+            UserId = req.UserId,
+            Source = req.Source,
+            CorrelationId = req.CorrelationId,
+            SearchTerm = req.SearchTerm,
+            FromDate = req.FromDate,
+            ToDate = req.ToDate
+        }, ct);
+
+        var dateStamp = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var (contentType, extension) = req.Format switch
+        {
+            ExportFormat.Json => ("application/json; charset=utf-8", "json"),
+            ExportFormat.Pdf => ("application/pdf", "pdf"),
+            _ => ("text/csv; charset=utf-8", "csv")
+        };
+
+        return File(stream, contentType, $"audit-trail-{dateStamp}.{extension}");
+    }
+
+    private static AuditTrailEntryListItemDto MapToListItemDto(AuditTrailEntry entry)
+    {
+        var changes = AuditTrailService.ParseChanges(entry.ChangesJson);
+        var changeCount = changes.Count > 0
+            ? changes.Count
+            : (!string.IsNullOrWhiteSpace(entry.FieldName) ? 1 : 0);
+
+        return new AuditTrailEntryListItemDto
+        {
+            Id = entry.Id,
+            StoreId = entry.StoreId,
+            EntityType = entry.EntityType,
+            EntityId = entry.EntityId,
+            EntityReference = entry.EntityReference,
+            Action = entry.Action,
+            ActionLabel = GetActionLabel(entry.Action),
+            ActionCssClass = GetActionCssClass(entry.Action),
+            ActionDescription = entry.ActionDescription,
+            FieldName = entry.FieldName,
+            ChangeCount = changeCount,
+            UserId = entry.UserId,
+            UserName = entry.UserName,
+            UserEmail = entry.UserEmail,
+            Source = entry.Source,
+            CorrelationId = entry.CorrelationId,
+            ParentEntityId = entry.ParentEntityId,
+            ParentEntityType = entry.ParentEntityType,
+            DateCreated = entry.DateCreated
+        };
+    }
+
+    private static AuditTrailEntryDto MapToDetailDto(AuditTrailEntry entry)
+    {
+        var changes = AuditTrailService.ParseChanges(entry.ChangesJson);
+        if (changes.Count == 0 && !string.IsNullOrWhiteSpace(entry.FieldName))
+        {
+            changes =
+            [
+                new FieldChangeDto
+                {
+                    FieldName = entry.FieldName,
+                    OldValue = entry.OldValue,
+                    NewValue = entry.NewValue
+                }
+            ];
+        }
+
+        return new AuditTrailEntryDto
+        {
+            Id = entry.Id,
+            StoreId = entry.StoreId,
+            EntityType = entry.EntityType,
+            EntityId = entry.EntityId,
+            EntityReference = entry.EntityReference,
+            Action = entry.Action,
+            ActionLabel = GetActionLabel(entry.Action),
+            ActionCssClass = GetActionCssClass(entry.Action),
+            ActionDescription = entry.ActionDescription,
+            FieldName = entry.FieldName,
+            ChangeCount = changes.Count,
+            OldValue = entry.OldValue,
+            NewValue = entry.NewValue,
+            Changes = changes,
+            UserId = entry.UserId,
+            UserName = entry.UserName,
+            UserEmail = entry.UserEmail,
+            IpAddress = entry.IpAddress,
+            UserAgent = entry.UserAgent,
+            Source = entry.Source,
+            CorrelationId = entry.CorrelationId,
+            ParentEntityId = entry.ParentEntityId,
+            ParentEntityType = entry.ParentEntityType,
+            DateCreated = entry.DateCreated,
+            ExtendedData = entry.ExtendedData ?? []
+        };
+    }
+
+    private static string GetActionLabel(AuditAction action) => action switch
+    {
+        AuditAction.Created => "Created",
+        AuditAction.Updated => "Updated",
+        AuditAction.Deleted => "Deleted",
+        AuditAction.StatusChanged => "Status Changed",
+        AuditAction.Activated => "Activated",
+        AuditAction.Deactivated => "Deactivated",
+        AuditAction.Cancelled => "Cancelled",
+        AuditAction.Completed => "Completed",
+        AuditAction.PaymentReceived => "Payment Received",
+        AuditAction.PaymentRefunded => "Payment Refunded",
+        AuditAction.PriceChanged => "Price Changed",
+        AuditAction.DiscountApplied => "Discount Applied",
+        AuditAction.DiscountRemoved => "Discount Removed",
+        AuditAction.StockReserved => "Stock Reserved",
+        AuditAction.StockAllocated => "Stock Allocated",
+        AuditAction.StockReleased => "Stock Released",
+        AuditAction.StockAdjusted => "Stock Adjusted",
+        AuditAction.ShipmentCreated => "Shipment Created",
+        AuditAction.ShipmentUpdated => "Shipment Updated",
+        AuditAction.Shipped => "Shipped",
+        AuditAction.Delivered => "Delivered",
+        AuditAction.Viewed => "Viewed",
+        AuditAction.Exported => "Exported",
+        AuditAction.AccessGranted => "Access Granted",
+        AuditAction.AccessRevoked => "Access Revoked",
+        _ => "Custom"
+    };
+
+    private static string GetActionCssClass(AuditAction action) => action switch
+    {
+        AuditAction.Created or AuditAction.Activated or AuditAction.Completed or AuditAction.PaymentReceived or AuditAction.Delivered or AuditAction.AccessGranted => "badge-positive",
+        AuditAction.Deleted or AuditAction.Cancelled or AuditAction.Deactivated or AuditAction.AccessRevoked => "badge-danger",
+        AuditAction.PaymentRefunded or AuditAction.StatusChanged or AuditAction.StockAdjusted or AuditAction.PriceChanged => "badge-warning",
+        _ => "badge-default"
+    };
+}

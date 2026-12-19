@@ -8,7 +8,14 @@ using Merchello.Core.Accounting.Handlers;
 using Merchello.Core.Accounting.Handlers.Interfaces;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.ApiKeys.Factories;
+using Merchello.Core.ApiKeys.Services;
+using Merchello.Core.ApiKeys.Services.Interfaces;
 using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Handlers;
+using Merchello.Core.Auditing.Models;
+using Merchello.Core.Auditing.Services;
+using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Authorization.Models;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
@@ -420,6 +427,7 @@ public class ServiceTestFixture : IDisposable
         // Notification publisher + handlers (close to production behavior)
         services.AddSingleton<IMerchelloNotificationPublisher, MerchelloNotificationPublisher>();
         RegisterNotificationHandler<InvoiceTimelineHandler>(services);
+        RegisterNotificationHandler<AuditTrailHandler>(services);
         RegisterNotificationHandler<EmailNotificationHandler>(services);
         RegisterNotificationHandler<WebhookNotificationHandler>(services);
         RegisterNotificationHandler<DigitalProductPaymentHandler>(services);
@@ -560,7 +568,15 @@ public class ServiceTestFixture : IDisposable
         services.AddScoped<IUrlRedirectService, UrlRedirectService>();
         services.AddScoped<IProductSitemapService, ProductSitemapService>();
         services.AddSingleton<DownloadLinkFactory>();
+        var auditTrailOptions = new AuditTrailOptions();
+        services.AddSingleton(Options.Create(auditTrailOptions));
+        services.AddSingleton<IOptionsMonitor<AuditTrailOptions>>(
+            _ => Mock.Of<IOptionsMonitor<AuditTrailOptions>>(m => m.CurrentValue == auditTrailOptions));
         services.AddSingleton<AuditTrailEntryFactory>();
+        services.AddSingleton<IAuditChangeDetector, AuditChangeDetector>();
+        services.AddScoped<IAuditTrailService, AuditTrailService>();
+        services.AddSingleton<CommerceApiKeyFactory>();
+        services.AddScoped<ICommerceApiKeyService, CommerceApiKeyService>();
         services.AddSingleton<McpOAuthClientFactory>();
         services.AddSingleton<McpOAuthAuthorizeRequestFactory>();
         services.AddSingleton<McpOAuthAuthorizationCodeFactory>();

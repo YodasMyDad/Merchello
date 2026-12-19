@@ -510,7 +510,7 @@ public class CustomersApiController(
             OnlyUninvited = request.OnlyUninvited,
             ExpiryDays = request.ExpiryDays ?? 7,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (CrudError(result) is { } error) return error;
@@ -548,7 +548,7 @@ public class CustomersApiController(
             OnlyUninvited = false,
             ExpiryDays = expiryDays ?? 7,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name
         }, ct);
 
         if (CrudError(result) is { } error) return error;
@@ -846,7 +846,7 @@ public class CustomersApiController(
             NotesStrategy = request.Resolution?.NotesStrategy ?? Core.Customers.Models.MergeNotesStrategy.AppendSource,
             ReSignDownloadLinks = request.Resolution?.ReSignDownloadLinks ?? true,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         };
 
@@ -919,7 +919,7 @@ public class CustomersApiController(
             IncludeOperationalLogs = includeOperationalLogs,
             IncludeInternalNotes = includeInternalNotes,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         }, ct);
 
@@ -967,7 +967,7 @@ public class CustomersApiController(
             AllowEraseWithOpenOrders = request.AllowEraseWithOpenOrders,
             ScrubInvoiceStaffNotes = request.ScrubInvoiceStaffNotes,
             ActorUserId = currentUser?.Key,
-            ActorUserName = currentUser?.Name ?? currentUser?.Username,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username ?? User?.Identity?.Name,
             ActorUserEmail = currentUser?.Email
         }, ct);
 

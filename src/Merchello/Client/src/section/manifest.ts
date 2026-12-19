@@ -2,6 +2,8 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import {
   MERCHELLO_ABANDONED_CHECKOUTS_ENTITY_TYPE,
   MERCHELLO_ANALYTICS_ENTITY_TYPE,
+  MERCHELLO_API_KEYS_ENTITY_TYPE,
+  MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE,
   MERCHELLO_COLLECTIONS_ENTITY_TYPE,
   MERCHELLO_CUSTOMERS_ENTITY_TYPE,
   MERCHELLO_DISCOUNTS_ENTITY_TYPE,
@@ -627,6 +629,36 @@ export const manifests: Array<UmbExtensionManifest> = [
       label: "#merchello_webhooks",
       icon: "icon-link",
       entityType: MERCHELLO_WEBHOOKS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.ApiKeys",
+    name: "API Keys Menu Item",
+    weight: 175,
+    meta: {
+      label: "#merchello_apiKeys",
+      icon: "icon-key",
+      entityType: MERCHELLO_API_KEYS_ENTITY_TYPE,
+      menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
+    },
+    conditions: [
+      { alias: "Merchello.Condition.Permission", match: MERCHELLO_PERMISSIONS.settingsRead },
+    ],
+  },
+  {
+    type: "menuItem",
+    alias: "Merchello.MenuItem.AuditTrail",
+    name: "Audit Trail Menu Item",
+    weight: 150,
+    meta: {
+      label: "#merchello_auditTrail",
+      icon: "icon-history",
+      entityType: MERCHELLO_AUDIT_TRAIL_ENTITY_TYPE,
       menus: [MERCHELLO_MENU_CONFIGURATION_ALIAS],
     },
     conditions: [

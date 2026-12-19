@@ -1,5 +1,6 @@
 using System.Reflection;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.ApiKeys.Models;
 using Merchello.Core.BackInStock.Models;
 using Merchello.Core.Checkout.Models;
 using Merchello.Core.Customers.Models;
@@ -214,6 +215,9 @@ public class MerchelloDbContext : DbContext
 
     // Back-in-Stock Waitlist DbSet
     public DbSet<BackInStockSubscription> BackInStockSubscriptions => Set<BackInStockSubscription>();
+
+    // M2M Admin API Keys DbSet
+    public DbSet<CommerceApiKey> CommerceApiKeys => Set<CommerceApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

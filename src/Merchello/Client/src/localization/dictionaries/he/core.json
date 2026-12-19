@@ -49,7 +49,9 @@
     "settingsUcpFlowTesterHeadline": "בודק תהליכי UCP",
     "reviews": "ביקורות",
     "returns": "החזרות",
-    "inventory": "מלאי"
+    "inventory": "מלאי",
+    "apiKeys": "מפתחות API",
+    "auditTrail": "יומן ביקורת"
   },
   "user": {
     "permissionsEntityGroup_merchello": "הרשאות Merchello"

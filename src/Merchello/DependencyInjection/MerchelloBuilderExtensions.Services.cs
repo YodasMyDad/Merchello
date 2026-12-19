@@ -11,7 +11,12 @@ using Merchello.Core.AddressLookup.Providers;
 using Merchello.Core.AddressLookup.Providers.Interfaces;
 using Merchello.Core.AddressLookup.Services;
 using Merchello.Core.AddressLookup.Services.Interfaces;
+using Merchello.Core.ApiKeys.Factories;
+using Merchello.Core.ApiKeys.Services;
+using Merchello.Core.ApiKeys.Services.Interfaces;
 using Merchello.Core.Auditing.Factories;
+using Merchello.Core.Auditing.Services;
+using Merchello.Core.Auditing.Services.Interfaces;
 using Merchello.Core.Authorization.Services;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Caching.Refreshers;
@@ -186,6 +191,8 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<IMerchelloPermissionEvaluator, MerchelloPermissionEvaluator>();
         builder.Services.AddScoped<IRefundAuthorizationService, RefundAuthorizationService>();
         builder.Services.AddScoped<IMerchelloCurrentUserPermissionService, MerchelloCurrentUserPermissionService>();
+        builder.Services.AddSingleton<CommerceApiKeyFactory>();
+        builder.Services.AddScoped<ICommerceApiKeyService, CommerceApiKeyService>();
 
         // =====================================================
         // Factories (Singletons - stateless object creators)
@@ -218,11 +225,12 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddSingleton<UrlRedirectFactory>();
         builder.Services.AddSingleton<ProductUrlHistoryFactory>();
 
-        // Customers
+        // Customers & Compliance Auditing
         builder.Services.AddSingleton<CustomerFactory>();
         builder.Services.AddSingleton<CustomerAddressFactory>();
         builder.Services.AddSingleton<CustomerSegmentFactory>();
         builder.Services.AddSingleton<AuditTrailEntryFactory>();
+        builder.Services.AddSingleton<IAuditChangeDetector, AuditChangeDetector>();
 
         // DataSync (Store Migration & Import Studio)
         builder.Services.AddSingleton<DataSyncSessionFactory>();
@@ -489,8 +497,10 @@ internal static partial class MerchelloBuilderExtensions
         // Returns (RMA)
         builder.Services.AddScoped<IReturnService, ReturnService>();
 
-        // Health Checks
+        // Health Checks & Compliance Audit Trail
         builder.Services.AddScoped<IHealthCheckService, HealthCheckService>();
+        builder.Services.AddScoped<IAuditUserContext, AuditUserContext>();
+        builder.Services.AddScoped<IAuditTrailService, AuditTrailService>();
 
         // Webhooks
         builder.Services.AddSingleton<IWebhookTopicRegistry, WebhookTopicRegistry>();

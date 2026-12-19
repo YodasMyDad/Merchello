@@ -3,6 +3,22 @@ import type {
   BackofficeGlobalSearchResultDto,
 } from "@search/types/global-search.types.js";
 import type {
+  CommerceApiKeyDto,
+  CommerceApiKeyListDto,
+  CommerceApiKeyPermissionOptionDto,
+  CreateCommerceApiKeyDto,
+  CreateCommerceApiKeyResultDto,
+  UpdateCommerceApiKeyDto,
+} from "@api-keys/types/api-keys.types.js";
+import type {
+  AuditTrailEntryDto,
+  AuditTrailExportRequestDto,
+  AuditTrailFilterOptionsDto,
+  AuditTrailPageDto,
+  AuditTrailQueryParams,
+} from "@audit-trail/types/audit-trail.types.js";
+import { ExportFormat } from "@audit-trail/types/audit-trail.types.js";
+import type {
   ReviewAdminDto,
   ReviewAdminPageDto,
   ReviewProviderDto,
@@ -4885,5 +4901,74 @@ export const MerchelloApi = {
       `search/global${queryString ? `?${queryString}` : ''}`,
       options,
     );
+  },
+
+  // ============================================
+  // M2M Admin API Keys
+  // ============================================
+
+  getCommerceApiKeys: () =>
+    apiGet<CommerceApiKeyListDto>('api-keys'),
+
+  getCommerceApiKey: (id: string) =>
+    apiGet<CommerceApiKeyDto>(`api-keys/${encodeURIComponent(id)}`),
+
+  getCommerceApiKeyPermissions: () =>
+    apiGet<CommerceApiKeyPermissionOptionDto[]>('api-keys/permissions'),
+
+  createCommerceApiKey: (dto: CreateCommerceApiKeyDto) =>
+    apiPost<CreateCommerceApiKeyResultDto>('api-keys', dto),
+
+  updateCommerceApiKey: (id: string, dto: UpdateCommerceApiKeyDto) =>
+    apiPut<CommerceApiKeyDto>(`api-keys/${encodeURIComponent(id)}`, dto),
+
+  rotateCommerceApiKey: (id: string) =>
+    apiPost<CreateCommerceApiKeyResultDto>(`api-keys/${encodeURIComponent(id)}/rotate`),
+
+  revokeCommerceApiKey: (id: string) =>
+    apiPost<{ revoked: boolean }>(`api-keys/${encodeURIComponent(id)}/revoke`),
+
+  deleteCommerceApiKey: (id: string) =>
+    apiDelete(`api-keys/${encodeURIComponent(id)}`),
+
+  // ============================================
+  // Compliance Audit Trail
+  // ============================================
+
+  queryAuditTrail: (params?: AuditTrailQueryParams) => {
+    const queryString = buildQueryString(params as Record<string, unknown>);
+    return apiGet<AuditTrailPageDto>(`audit${queryString ? `?${queryString}` : ''}`);
+  },
+
+  getAuditTrailEntry: (id: string) =>
+    apiGet<AuditTrailEntryDto>(`audit/${encodeURIComponent(id)}`),
+
+  getAuditTrailFilterOptions: () =>
+    apiGet<AuditTrailFilterOptionsDto>('audit/filter-options'),
+
+  getAuditEntityHistory: (entityType: string, entityId: string) =>
+    apiGet<AuditTrailEntryDto[]>(
+      `audit/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+    ),
+
+  getAuditUserActivity: (userId: string, from?: string, to?: string) => {
+    const queryString = buildQueryString({ from, to });
+    return apiGet<AuditTrailEntryDto[]>(
+      `audit/user/${encodeURIComponent(userId)}${queryString ? `?${queryString}` : ''}`,
+    );
+  },
+
+  getAuditByCorrelationId: (correlationId: string) =>
+    apiGet<AuditTrailEntryDto[]>(`audit/correlation/${encodeURIComponent(correlationId)}`),
+
+  exportAuditTrail: (request: AuditTrailExportRequestDto) => {
+    const ext =
+      request.format === ExportFormat.Json
+        ? 'json'
+        : request.format === ExportFormat.Pdf
+          ? 'pdf'
+          : 'csv';
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    return apiDownloadBlob('POST', 'audit/export', `audit-trail-${dateStamp}.${ext}`, request);
   },
 };

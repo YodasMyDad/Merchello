@@ -1,5 +1,5 @@
 ---
-description: Authenticate to the Merchello Admin API with an Umbraco API User OAuth Bearer token, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
+description: Authenticate to the Merchello Admin API with Scoped M2M Admin API Keys (mk_live_*) or Umbraco API User OAuth Bearer tokens, understand pagination and error formats, and browse all /umbraco/api/v1 route areas.
 ---
 
 # Admin API Overview
@@ -15,10 +15,40 @@ The Admin API powers the Merchello backoffice UI and exposes full store manageme
 
 All Admin API controllers inherit from `MerchelloApiControllerBase` (`[BackOfficeRoute("api/v{version:apiVersion}")]`, `[Authorize(Policy = MerchelloAuthorizationPolicies.SectionAccessMerchello)]`, `[MapToApi("merchello")]`) and declare `[ApiVersion("1.0")]`. Every action additionally declares a granular capability policy (`MerchelloAuthorizationPolicies.*`, backed by Umbraco User Group `Merchello.*` permission verbs; see [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)).
 
-- Uses Umbraco Management API authentication (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session).
-- Returns **`401 Unauthorized`** when no valid token/session is present and **`403 Forbidden`** when the authenticated user lacks access to **Merchello** (`Merchello.Section`), lacks the required `Merchello.*` capability verb, or exceeds their configured store-currency refund cap.
+- Supports **Scoped M2M Admin API Keys (`mk_live_*`)** (no Umbraco Backoffice user session or OAuth token exchange required) as well as **Umbraco Management API authentication** (OpenIddict OAuth 2.0 Bearer tokens or an authenticated backoffice user session).
+- Returns **`401 Unauthorized`** when no valid key/token/session is present, **`429 Too Many Requests`** (with `Retry-After`) when an API key exceeds its per-minute rate limit, and **`403 Forbidden`** when the caller lacks access to **Merchello** (`Merchello.Section`), lacks the required `Merchello.*` capability verb, targets a disallowed store, or exceeds their configured store-currency refund cap.
 
-### Authenticating with an Umbraco API User
+### Option 1: Scoped M2M Admin API Keys (`mk_live_*`)
+
+For ERP, PIM, middleware, Zapier/Make, and headless backend integrations, create a dedicated **Scoped M2M Admin API Key** directly in **Merchello > API Keys** (`Merchello.Settings.Write` required):
+
+1. Open **Merchello > API Keys** and click **Create API Key**.
+2. Choose a **Store Scope** (pin to a single store or allow **All Stores** if permitted), select only the minimum **Merchello RBAC permissions** required, and optionally configure a **Rate Limit** (`1–10,000` req/min, default `120`), **Expiration**, and **IPv4/IPv6 CIDR Allowlist**.
+3. Copy the plaintext `mk_live_*` key from the one-time secret banner — Merchello stores only a per-key salted HMAC-SHA256 hash and cannot retrieve the secret again (rotate anytime to issue a replacement key).
+4. Pass the key on any `/umbraco/api/v1/*` request via **`X-Merchello-Api-Key`** or **`Authorization: Bearer mk_live_...`**:
+
+```bash
+curl -X GET "https://yourdomain.com/umbraco/api/v1/orders?page=1&pageSize=25" \
+  -H "X-Merchello-Api-Key: mk_live_YOUR_SECRET_KEY" \
+  -H "Accept: application/json"
+```
+
+```bash
+# Equivalent Bearer header format
+curl -X GET "https://yourdomain.com/umbraco/api/v1/products?page=1&pageSize=25" \
+  -H "Authorization: Bearer mk_live_YOUR_SECRET_KEY" \
+  -H "Accept: application/json"
+```
+
+**Built-in M2M API Key Security Guardrails:**
+
+- **Strict least-privilege RBAC:** A key's granted `Merchello.*` scopes are always enforced (even if `Merchello:Authorization:EnforcementMode` is set to `LegacySectionOnly`). Creators cannot grant permissions or stores they do not hold themselves.
+- **No automated refunds:** `Merchello.Payments.Refund` cannot be assigned to M2M API keys because refunds enforce per-user store-currency caps and require a human Backoffice session.
+- **No self-management:** API keys receive `403 Forbidden` on `/umbraco/api/v1/api-keys*` — keys can only be viewed, created, rotated, or revoked by an authenticated Umbraco Backoffice user.
+- **Store pinning:** A key pinned to a specific store automatically scopes all requests to that store and rejects conflicting `X-Merchello-Store` headers with `403 Forbidden`.
+- **Rate-limit headers & audit attribution:** Every authenticated API key response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers (returning `429 Too Many Requests` + `Retry-After` when exceeded), and all mutations are attributed in the [Compliance Audit Trail](../store-configuration/audit-trail.md) as `Source = "API"` (`API Key: <Name> (<Prefix>)`).
+
+### Option 2: Authenticating with an Umbraco API User
 
 For server-to-server automation (ERP, PIM, scheduled jobs, B2B backends), authenticate with an Umbraco API User using OAuth 2.0 `client_credentials`:
 
@@ -93,7 +123,7 @@ On multi-store installations, pass `X-Merchello-Store: {storeKey}` (or store `Gu
 | **Providers** | `/payment-providers*`, `/shipping-providers*`, `/tax-providers*`, `/fulfilment-providers*`, `/exchange-rate-providers*`, `/address-lookup-providers*` | Install, configure, toggle, test connections, inspect sync logs, and simulate payment/fulfilment webhooks |
 | **Email & Webhooks** | `/emails*`, `/webhooks*` | Email template config, topics/tokens/attachments, preview & test send; outbound webhook subscriptions & deliveries (see [Webhook API](webhook-api.md)) |
 | **Setup, Onboarding & Upgrade** | `/setup/*`, `/upgrade/*` | Initial Setup Wizard & Getting Started checklist (`SetupApiController`), plus v1 → v2 Upgrade Assistant auditing, user group access grants, `appsettings.json` import, legacy secret encryption, unpaid invoice handling, WorldPay/SFTP fixes, and secret generation (`UpgradeApiController`) |
-| **Permissions, Reporting & Settings** | `/permissions/current`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection; KPIs, multi-granularity time-series & COGS/profit breakdowns, best sellers, tax liability, product/SKU performance, dimensional sales, payment/FX reconciliation, inventory valuation & dead stock, customer LTV/cohorts, and streaming CSV/XLSX exports; store configuration & mode switching; country/region lookups |
+| **Permissions, API Keys, Audit, Reporting & Settings** | `/permissions/current`, `/api-keys*`, `/audit*`, `/reporting/*`, `/settings*`, `/countries*` | Effective user permissions & refund cap introspection; human-Backoffice-only M2M Admin API key CRUD/rotate/revoke (`/api-keys*`); append-only store-scoped Compliance Audit Trail query, entity/user/correlation history & CSV/JSON/PDF export (`/audit*`); KPIs, multi-granularity time-series & COGS/profit breakdowns, best sellers, tax liability, product/SKU performance, dimensional sales, payment/FX reconciliation, inventory valuation & dead stock, customer LTV/cohorts, and streaming CSV/XLSX exports; store configuration & mode switching; country/region lookups |
 | **Built-In MCP & AI Proposals** | `/mcp/*`, `/mcp/proposals/*` *(plus public `/merchello/mcp`, `/merchello/oauth/*`, `/.well-known/oauth-*/merchello/*`)* | Backoffice MCP connection self-test, OAuth app grant revocation, scoped API key lifecycle, OAuth consent approval/denial (`McpAdminApiController`), and Backoffice-only guarded AI proposal review, CAS execution, zero-secret provider handoff completion, and cancellation (`McpProposalsApiController`) |
 | **Platform, Sync & Dev Tools** | `/config-sync/*`, `/actions*`, `/health-checks*`, `/ucp-test/*`, `/notifications`, `/seed-data/*`, `/ping` | Declarative config sync export/preview/import (`uSync`/`Deploy` parity), custom [Merchello Actions](../advanced/actions-system.md), store health checks, UCP flow test runner, notification/handler priority introspection, seed data install, connectivity ping |
 
@@ -111,6 +141,7 @@ Use the [Storefront API](storefront-api.md) and [Checkout API](checkout-api.md) 
 ## Related Guides
 
 - [Permissions & Roles (RBAC)](../store-configuration/permissions-and-rbac.md)
+- [Compliance Audit Trail](../store-configuration/audit-trail.md)
 - [Built-In MCP Server](../ai/mcp-server.md)
 - [GDPR, Privacy & Merging](../customers/gdpr-and-privacy.md)
 - [OpenAPI / Swagger Documentation](openapi-swagger.md)
