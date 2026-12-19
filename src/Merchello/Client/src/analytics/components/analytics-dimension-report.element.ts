@@ -141,6 +141,10 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
     const showValues = !this._isLoading && !this._errorMessage && !!r;
     const dimensions: Array<[SalesDimension, string, string]> = [
       ["Channel", "merchelloAnalytics_dimChannel", "Channel"],
+      ["UtmSourceMedium", "merchelloAnalytics_dimSourceMedium", "Source / Medium"],
+      ["UtmCampaign", "merchelloAnalytics_dimUtmCampaign", "Campaign"],
+      ["UtmSource", "merchelloAnalytics_dimUtmSource", "UTM Source"],
+      ["Referrer", "merchelloAnalytics_dimReferrer", "Referrer"],
       ["Store", "merchelloAnalytics_dimStore", "Store"],
       ["Market", "merchelloAnalytics_dimMarket", "Market"],
       ["Country", "merchelloAnalytics_dimCountry", "Country"],

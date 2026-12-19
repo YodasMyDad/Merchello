@@ -209,6 +209,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ClickId")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Culture")
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
@@ -290,6 +294,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
 
+                    b.Property<string>("LandingPage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("MarketId")
                         .HasColumnType("TEXT");
 
@@ -323,6 +331,10 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<string>("PurchaseOrder")
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReferringSite")
+                        .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Source")
@@ -364,6 +376,26 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("UtmCampaign")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmContent")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmMedium")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmSource")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmTerm")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BasketId")
@@ -392,6 +424,12 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("IsDeleted");
 
                     b.HasIndex("StoreId");
+
+                    b.HasIndex("UtmCampaign")
+                        .HasFilter("[UtmCampaign] IS NOT NULL");
+
+                    b.HasIndex("UtmSource")
+                        .HasFilter("[UtmSource] IS NOT NULL");
 
                     b.HasIndex("IsDeleted", "DateCreated");
 
@@ -1168,6 +1206,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ClickId")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -1222,6 +1264,10 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.Property<bool>("IsTaxEstimated")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("LandingPage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("LineItems")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -1239,6 +1285,10 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasDefaultValue(false);
 
                     b.Property<string>("ProtectedExtendedDataJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReferringSite")
+                        .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<decimal>("Shipping")
@@ -1265,6 +1315,26 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.Property<decimal>("Total")
                         .HasPrecision(18, 4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmCampaign")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmContent")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmMedium")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmSource")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UtmTerm")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");

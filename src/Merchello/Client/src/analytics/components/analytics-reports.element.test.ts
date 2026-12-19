@@ -10,6 +10,7 @@ const apiMocks = vi.hoisted(() => ({
   getInventoryValuationReport: vi.fn(),
   getCustomerCohortReport: vi.fn(),
   getPaymentReconciliationReport: vi.fn(),
+  getDimensionalSalesReport: vi.fn(),
 }));
 
 vi.mock("@api/merchello-api.js", () => ({
@@ -21,11 +22,13 @@ import "@analytics/components/analytics-product-report.element.js";
 import "@analytics/components/analytics-inventory-report.element.js";
 import "@analytics/components/analytics-cohort-report.element.js";
 import "@analytics/components/analytics-payment-report.element.js";
+import "@analytics/components/analytics-dimension-report.element.js";
 import type { MerchelloAnalyticsTaxReportElement } from "@analytics/components/analytics-tax-report.element.js";
 import type { MerchelloAnalyticsProductReportElement } from "@analytics/components/analytics-product-report.element.js";
 import type { MerchelloAnalyticsInventoryReportElement } from "@analytics/components/analytics-inventory-report.element.js";
 import type { MerchelloAnalyticsCohortReportElement } from "@analytics/components/analytics-cohort-report.element.js";
 import type { MerchelloAnalyticsPaymentReportElement } from "@analytics/components/analytics-payment-report.element.js";
+import type { MerchelloAnalyticsDimensionReportElement } from "@analytics/components/analytics-dimension-report.element.js";
 
 describe("analytics child report components", () => {
   beforeEach(() => {
@@ -252,5 +255,88 @@ describe("analytics child report components", () => {
     expect(payEl.shadowRoot?.querySelector(".totals-row")).not.toBeNull();
 
     payEl.remove();
+  });
+
+  it("dimension report switches to UTM Source/Medium, Campaign, Source, and Referrer dimensions and exposes export query", async () => {
+    apiMocks.getDimensionalSalesReport.mockResolvedValue({
+      data: {
+        currencyCode: "USD",
+        startDate: "2026-12-01",
+        endDate: "2026-12-19",
+        dimension: "UtmSourceMedium",
+        totalOrders: 3,
+        totalUnitsSold: 4,
+        totalGrossSales: 450,
+        totalDiscounts: 0,
+        totalReturns: 30,
+        totalNetSales: 420,
+        totalShipping: 0,
+        totalTaxes: 0,
+        totalSales: 420,
+        page: 1,
+        pageSize: 50,
+        totalItems: 1,
+        totalPages: 1,
+        items: [
+          {
+            dimensionKey: "meta / paid_social",
+            label: "meta / paid_social",
+            secondaryLabel: null,
+            orderCount: 2,
+            unitsSold: 3,
+            grossSales: 300,
+            discounts: 0,
+            returns: 30,
+            netSales: 270,
+            shipping: 0,
+            taxes: 0,
+            totalSales: 270,
+            averageOrderValue: 135,
+            shareOfSalesPercent: 64.3,
+            nativeTotalSales: null,
+            nativeCurrencyCode: null,
+          },
+        ],
+      },
+    });
+
+    const dimEl = document.createElement("merchello-analytics-dimension-report") as MerchelloAnalyticsDimensionReportElement;
+    dimEl.startDate = "2026-12-01";
+    dimEl.endDate = "2026-12-19";
+    dimEl.currencyCode = "USD";
+    dimEl.currencySymbol = "$";
+    document.body.appendChild(dimEl);
+    await dimEl.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    await dimEl.updateComplete;
+
+    const buttons = Array.from(dimEl.shadowRoot?.querySelectorAll(".toolbar uui-button") ?? []);
+    const labels = buttons.map((b) => b.textContent?.trim() ?? "");
+    expect(labels).toContain("Source / Medium");
+    expect(labels).toContain("Campaign");
+    expect(labels).toContain("UTM Source");
+    expect(labels).toContain("Referrer");
+
+    const sourceMediumBtn = buttons.find((b) => b.textContent?.trim() === "Source / Medium") as HTMLElement;
+    sourceMediumBtn.click();
+    await dimEl.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    await dimEl.updateComplete;
+
+    expect(apiMocks.getDimensionalSalesReport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dimension: "UtmSourceMedium" }),
+    );
+    expect(dimEl.getExportQuery()).toEqual(expect.objectContaining({ dimension: "UtmSourceMedium" }));
+    expect(dimEl.shadowRoot?.textContent).toContain("meta / paid_social");
+
+    const campaignBtn = buttons.find((b) => b.textContent?.trim() === "Campaign") as HTMLElement;
+    campaignBtn.click();
+    await dimEl.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    await dimEl.updateComplete;
+
+    expect(dimEl.getExportQuery()).toEqual(expect.objectContaining({ dimension: "UtmCampaign" }));
+
+    dimEl.remove();
   });
 });

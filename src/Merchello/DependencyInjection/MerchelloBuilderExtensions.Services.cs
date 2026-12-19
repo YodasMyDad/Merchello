@@ -270,6 +270,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<ICheckoutDiscountService, CheckoutDiscountService>();
         builder.Services.AddScoped(sp => new Lazy<ICheckoutDiscountService>(() => sp.GetRequiredService<ICheckoutDiscountService>()));
         builder.Services.AddScoped<IPendingDiscountCodeService, PendingDiscountCodeService>();
+        builder.Services.AddScoped<IOrderAttributionService, OrderAttributionService>();
         builder.Services.AddScoped<ICheckoutSessionService, CheckoutSessionService>();
         builder.Services.AddScoped<ICheckoutValidator, CheckoutValidator>();
         builder.Services.AddScoped<IInvoiceService, InvoiceService>();
@@ -336,6 +337,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.Services.AddScoped<IProductFeedService, ProductFeedService>();
         builder.Services.AddScoped<IGoogleProductFeedGenerator, GoogleProductFeedGenerator>();
         builder.Services.AddScoped<IOpenAiProductFeedGenerator, OpenAiProductFeedGenerator>();
+        builder.Services.AddScoped<ISocialProductFeedGenerator, SocialProductFeedGenerator>();
         builder.Services.AddScoped<IGooglePromotionFeedGenerator, GooglePromotionFeedGenerator>();
         builder.Services.AddScoped<IProductFeedResolverRegistry, ProductFeedResolverRegistry>();
         builder.Services.AddScoped<IProductFeedMediaUrlResolver, ProductFeedMediaUrlResolver>();

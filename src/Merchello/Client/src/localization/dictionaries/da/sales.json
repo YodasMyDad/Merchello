@@ -934,7 +934,17 @@
     "preparePickup": "Klargør afhentning",
     "preparePickupCountPlural": "Klargør %0% afhentninger (%1%)",
     "preparePickupCountSingular": "Klargør %0% afhentning (%1%)",
-    "shippedDiscountLockedTooltip": "Rabatter kan ikke ændres, når varer først er afsendt"
+    "shippedDiscountLockedTooltip": "Rabatter kan ikke ændres, når varer først er afsendt",
+    "attributionHeading": "Marketingattribuering",
+    "attributionSource": "Kilde",
+    "attributionMedium": "Medium",
+    "attributionCampaign": "Kampagne",
+    "attributionTerm": "Søgeord",
+    "attributionContent": "Indhold",
+    "attributionClickId": "Klik-ID",
+    "attributionCopyClickId": "Kopiér klik-ID",
+    "attributionReferringSite": "Henvisende website",
+    "attributionLandingPage": "Landingsside"
   },
   "merchelloDraftOrders": {
     "headline": "Ordrekladder og tilbud",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Samlet salg over tid",
     "unexpectedError": "Der opstod en uventet fejl",
     "vendorNote": "Leverandørtotaler afspejler nettoomsætning på produktniveau; fragt og afgifter på ordreniveau er udeladt.",
-    "viewAllProducts": "Vis alle produkter"
+    "viewAllProducts": "Vis alle produkter",
+    "dimSourceMedium": "Kilde / Medium",
+    "dimUtmCampaign": "Kampagne",
+    "dimUtmSource": "UTM-kilde",
+    "dimReferrer": "Henviser"
   },
   "merchelloReturns": {
     "allTypes": "Alle typer",

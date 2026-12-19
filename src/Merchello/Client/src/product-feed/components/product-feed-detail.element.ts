@@ -266,9 +266,23 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     };
   }
 
+  private _getFallbackChannelLabel(channel: string): string {
+    if (channel === "openai") return localizeTerm(this, "merchelloFeeds_channelOpenAiFull", "OpenAI (ChatGPT Shopping)");
+    if (channel === "meta") return localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)");
+    if (channel === "tiktok") return localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog");
+    if (channel === "pinterest") return localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog");
+    return localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping");
+  }
+
+  private _getDefaultFormatForChannel(channel: string): string {
+    if (channel === "openai") return "jsonl";
+    if (channel === "meta" || channel === "tiktok" || channel === "pinterest") return "csv";
+    return "xml";
+  }
+
   private _normalizeFeed(feed: ProductFeedDetailDto): ProductFeedDetailDto {
     const channel = feed.channel || "google-shopping";
-    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
+    const format = feed.format || this._getDefaultFormatForChannel(channel);
     const labelsBySlot = new Map<number, ProductFeedCustomLabelDto>();
     for (const label of feed.customLabels ?? []) {
       if (label.slot < 0 || label.slot >= LABEL_SLOT_COUNT) continue;
@@ -290,7 +304,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return {
       ...feed,
       channel,
-      channelLabel: feed.channelLabel || (channel === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      channelLabel: feed.channelLabel || this._getFallbackChannelLabel(channel),
       format,
       formatLabel: feed.formatLabel || format.toUpperCase(),
       supportsPromotions: feed.supportsPromotions ?? channel === "google-shopping",
@@ -420,18 +434,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     return this._channels.find((c) => c.alias === channel);
   }
 
+  private _isGoogleChannel(): boolean {
+    return (this._feed?.channel || "google-shopping") === "google-shopping";
+  }
+
   private _isOpenAiChannel(): boolean {
     return (this._feed?.channel || "google-shopping") === "openai";
   }
 
+  private _isSocialChannel(): boolean {
+    const channel = this._feed?.channel || "google-shopping";
+    return channel === "meta" || channel === "tiktok" || channel === "pinterest";
+  }
+
   private _supportsPromotions(): boolean {
-    return this._getActiveChannelDescriptor()?.supportsPromotions ?? !this._isOpenAiChannel();
+    return this._getActiveChannelDescriptor()?.supportsPromotions ?? this._isGoogleChannel();
+  }
+
+  private _supportsAutoDiscount(): boolean {
+    return this._getActiveChannelDescriptor()?.supportsAutoDiscount ?? this._isGoogleChannel();
   }
 
   private _setChannel(channelAlias: string): void {
     if (!this._feed || this._feed.channel === channelAlias) return;
     const descriptor = this._channels.find((c) => c.alias === channelAlias);
-    const defaultFormat = descriptor?.defaultFormat ?? (channelAlias === "openai" ? "jsonl" : "xml");
+    const defaultFormat = descriptor?.defaultFormat ?? this._getDefaultFormatForChannel(channelAlias);
     const formatDescriptor = descriptor?.supportedFormats.find((f) => f.alias === defaultFormat);
     const nextOptions = this._normalizeOptions(this._feed.options, channelAlias);
     if (channelAlias === "openai" && this._isNew) {
@@ -441,7 +468,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     this._commitFeed({
       ...this._feed,
       channel: channelAlias,
-      channelLabel: descriptor?.displayName ?? (channelAlias === "openai" ? "OpenAI (ChatGPT Shopping)" : "Google Shopping"),
+      channelLabel: descriptor?.displayName ?? this._getFallbackChannelLabel(channelAlias),
       format: defaultFormat,
       formatLabel: formatDescriptor?.displayName ?? defaultFormat.toUpperCase(),
       supportsPromotions: descriptor?.supportsPromotions ?? channelAlias === "google-shopping",
@@ -1185,7 +1212,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       }
     });
 
-    if (!this._isOpenAiChannel() && this._feed.autoDiscountConfig?.isEnabled) {
+    if (this._supportsAutoDiscount() && this._feed.autoDiscountConfig?.isEnabled) {
       if (!this._feed.autoDiscountConfig.googleMerchantId?.trim()) {
         errors.googleMerchantId = localizeTerm(
           this,
@@ -1265,7 +1292,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
 
   private _toRequest(feed: ProductFeedDetailDto): CreateProductFeedDto | UpdateProductFeedDto {
     const channel = feed.channel || "google-shopping";
-    const format = feed.format || (channel === "openai" ? "jsonl" : "xml");
+    const format = feed.format || this._getDefaultFormatForChannel(channel);
     return {
       name: feed.name.trim(),
       slug: feed.slug?.trim() ? feed.slug.trim() : null,
@@ -1603,11 +1630,15 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
     if (!this._feed) return nothing;
 
     const baseUrl = window.location.origin;
+    const isGoogle = this._isGoogleChannel();
     const isOpenAi = this._isOpenAiChannel();
+    const isSocial = this._isSocialChannel();
+    const activeChannel = this._feed.channel || "google-shopping";
     const supportsPromotions = this._supportsPromotions();
     const channelDescriptor = this._getActiveChannelDescriptor();
+    const channelDisplayName = channelDescriptor?.displayName || this._feed.channelLabel || this._getFallbackChannelLabel(activeChannel);
     const options = this._feed.options;
-    const formatExtension = this._feed.format || (isOpenAi ? "jsonl" : "xml");
+    const formatExtension = this._feed.format || this._getDefaultFormatForChannel(activeChannel);
     const productsPath = this._feed.endpointPath || `/api/merchello/feeds/${this._feed.slug}.${formatExtension}`;
     const gzipPath = this._feed.gzipEndpointPath || `${productsPath}.gz`;
     const productsUrl = `${baseUrl}${productsPath}`;
@@ -1630,6 +1661,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
       ? this._channels
       : [
           { alias: "google-shopping", displayName: localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping") },
+          { alias: "meta", displayName: localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)") },
+          { alias: "tiktok", displayName: localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog") },
+          { alias: "pinterest", displayName: localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog") },
           { alias: "openai", displayName: localizeTerm(this, "merchelloFeeds_channelOpenAiFull", "OpenAI (ChatGPT Shopping)") },
         ]).map((c) => ({
       name: c.displayName,
@@ -1660,13 +1694,31 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             description: localizeTerm(this, "merchelloFeeds_formatTsvDesc", "Tab-delimited text."),
           },
         ]
-      : [
-          {
-            alias: "xml",
-            displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
-            description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "Google Merchant Center RSS 2.0 XML."),
-          },
-        ]);
+      : isSocial
+        ? [
+            {
+              alias: "csv",
+              displayName: localizeTerm(this, "merchelloFeeds_formatCsv", "CSV (Comma-Separated)"),
+              description: localizeTerm(this, "merchelloFeeds_formatCsvDesc", "RFC 4180 CSV."),
+            },
+            {
+              alias: "tsv",
+              displayName: localizeTerm(this, "merchelloFeeds_formatTsv", "TSV (Tab-Separated)"),
+              description: localizeTerm(this, "merchelloFeeds_formatTsvDesc", "Tab-delimited text."),
+            },
+            {
+              alias: "xml",
+              displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
+              description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "RSS 2.0 XML with g: namespace."),
+            },
+          ]
+        : [
+            {
+              alias: "xml",
+              displayName: localizeTerm(this, "merchelloFeeds_formatXml", "XML (RSS 2.0)"),
+              description: localizeTerm(this, "merchelloFeeds_formatXmlDesc", "Google Merchant Center RSS 2.0 XML."),
+            },
+          ]);
 
     const formatOptions = availableFormats.map((f) => ({
       name: f.displayName,
@@ -1788,7 +1840,15 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               .value=${this._feed.slug ?? ""}
               @input=${(event: Event) => this._handleSlugInput((event.target as HTMLInputElement).value)}
               maxlength="200"
-              placeholder=${isOpenAi ? "openai-shopping-us" : "google-shopping-us"}>
+              placeholder=${isOpenAi
+                ? "openai-shopping-us"
+                : activeChannel === "meta"
+                  ? "meta-catalog-us"
+                  : activeChannel === "tiktok"
+                    ? "tiktok-catalog-us"
+                    : activeChannel === "pinterest"
+                      ? "pinterest-catalog-us"
+                      : "google-shopping-us"}>
             </uui-input>
           </umb-property-layout>
 
@@ -1801,6 +1861,26 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               ${localizeTerm(this, "merchelloFeeds_labelFeedEnabled", "Feed enabled")}
             </uui-toggle>
           </umb-property-layout>
+
+          ${isSocial
+            ? html`
+                <p class="hint">
+                  ${localizeTerm(
+                    this,
+                    "merchelloFeeds_socialCatalogNote",
+                    '%0% feeds automatically emit plain-text descriptions and space-separated availability values ("in stock" / "out of stock") matching the platform catalog specification.',
+                    channelDisplayName,
+                  )}
+                  ${activeChannel === "tiktok"
+                    ? ` ${localizeTerm(
+                        this,
+                        "merchelloFeeds_tikTokSkuIdNote",
+                        "TikTok Catalog feeds emit item identifiers in the required sku_id field.",
+                      )}`
+                    : ""}
+                </p>
+              `
+            : nothing}
         </div>
       </uui-box>
 
@@ -1927,15 +2007,21 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             </uui-toggle>
           </umb-property-layout>
 
-          ${isOpenAi
+          ${isOpenAi || isSocial
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelIncludeInventoryQty", "Include Inventory Quantity")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descIncludeInventoryQty",
-                    "Emit numeric sellable stock in OpenAI's inventory_quantity field for tracked items.",
-                  )}>
+                  description=${isOpenAi
+                    ? localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeInventoryQty",
+                        "Emit numeric sellable stock in OpenAI's inventory_quantity field for tracked items.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeInventoryQtySocial",
+                        "Emit numeric sellable stock count (inventory for Meta/TikTok, inventory_quantity for Pinterest) for tracked items.",
+                      )}>
                   <uui-toggle
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelIncludeInventoryQty", "Include Inventory Quantity")}
@@ -2079,7 +2165,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             </uui-toggle>
           </umb-property-layout>
 
-          ${!isOpenAi
+          ${isGoogle
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelStripHtml", "Strip HTML from Descriptions")}
@@ -2155,7 +2241,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               label=${localizeTerm(this, "merchelloFeeds_labelUtmSource", "UTM Source")}
               .value=${options.utmSource ?? ""}
               @input=${(event: Event) => this._setOptionField("utmSource", (event.target as HTMLInputElement).value || null)}
-              placeholder=${isOpenAi ? "chatgpt" : "google"}>
+              placeholder=${isOpenAi ? "chatgpt" : isSocial ? activeChannel : "google"}>
             </uui-input>
           </umb-property-layout>
 
@@ -2191,7 +2277,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             label=${localizeTerm(this, "merchelloFeeds_labelIncludeFlatShipping", "Include Flat-Rate Shipping Costs")}
             description=${isOpenAi
               ? localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingOpenAi", "Compute and emit eligible flat-rate shipping prices for the target country.")
-              : localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingGoogle", "Emit structured <g:shipping> elements (country, service, price, transit days) from eligible flat-rate shipping options.")}>
+              : isSocial
+                ? localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingSocial", "Emit flat-rate shipping costs for the target country (structured XML or colon-delimited CSV/TSV).")
+                : localizeTerm(this, "merchelloFeeds_descIncludeFlatShippingGoogle", "Emit structured <g:shipping> elements (country, service, price, transit days) from eligible flat-rate shipping options.")}>
             <uui-toggle
               slot="editor"
               label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingRates", "Include shipping rates")}
@@ -2228,11 +2316,17 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingLabel", "Include Shipping Label")}
-                  description=${localizeTerm(
-                    this,
-                    "merchelloFeeds_descIncludeShippingLabel",
-                    "Emit <g:shipping_label> from the highest-priority eligible shipping option.",
-                  )}>
+                  description=${isSocial
+                    ? localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeShippingLabelSocial",
+                        "Emit shipping_label from the highest-priority eligible shipping option.",
+                      )
+                    : localizeTerm(
+                        this,
+                        "merchelloFeeds_descIncludeShippingLabel",
+                        "Emit <g:shipping_label> from the highest-priority eligible shipping option.",
+                      )}>
                   <uui-toggle
                     slot="editor"
                     label=${localizeTerm(this, "merchelloFeeds_labelIncludeShippingLabel", "Include Shipping Label")}
@@ -2309,7 +2403,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
             </uui-select>
           </umb-property-layout>
 
-          ${!isOpenAi
+          ${isGoogle
             ? html`
                 <umb-property-layout
                   label=${localizeTerm(this, "merchelloFeeds_labelMinHandlingDays", "Min Handling Days")}
@@ -2367,7 +2461,7 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         </div>
       </uui-box>
 
-      ${!isOpenAi
+      ${isGoogle
         ? html`
             <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionGoogleOptions", "Google Merchant Center Options")}>
               <div class="grid two-col-grid">
@@ -2514,7 +2608,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               ` : nothing}
             </uui-box>
           `
-        : html`
+        : isOpenAi
+          ? html`
             <uui-box headline=${localizeTerm(this, "merchelloFeeds_sectionOpenAiOptions", "OpenAI Eligibility, Geo-Tagging & Variant Options")}>
               <p class="hint">
                 ${localizeTerm(
@@ -2796,7 +2891,8 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 </umb-property-layout>
               </div>
             </uui-box>
-          `}
+          `
+          : nothing}
 
       ${!this._isNew
         ? html`
@@ -3726,7 +3822,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
         const resolvedKey = label.key?.trim() || `custom_label_${label.slot}`;
         const slotHeadline = supportsCustomKeys
           ? localizeTerm(this, "merchelloFeeds_slotAdsMetadataHeadline", 'Slot %0% — ads_metadata["%1%"]', label.slot, resolvedKey)
-          : localizeTerm(this, "merchelloFeeds_slotCustomLabelHeadline", "Custom Label %0% (g:custom_label_%0%)", label.slot);
+          : this._isSocialChannel()
+            ? localizeTerm(this, "merchelloFeeds_slotSocialCustomLabelHeadline", "Custom Label %0% (custom_label_%0%)", label.slot)
+            : localizeTerm(this, "merchelloFeeds_slotCustomLabelHeadline", "Custom Label %0% (g:custom_label_%0%)", label.slot);
 
         return html`
           <uui-box headline=${slotHeadline}>
@@ -3865,6 +3963,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
   private _renderCustomFieldsTab(): unknown {
     if (!this._feed) return nothing;
     const isOpenAi = this._isOpenAiChannel();
+    const isSocial = this._isSocialChannel();
+    const channelDescriptor = this._getActiveChannelDescriptor();
+    const channelDisplayName = channelDescriptor?.displayName || this._feed.channelLabel || this._getFallbackChannelLabel(this._feed.channel || "google-shopping");
     const allowedAttributes = this._getAllowedAttributesForChannel();
     const allowArbitrary = isOpenAi && this._feed.options.openAi.allowCustomAttributes;
 
@@ -3886,11 +3987,18 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                 "merchelloFeeds_hintCustomFieldsOpenAi",
                 "Map additional OpenAI Commerce attributes (such as material, color, size, age_group, gender, video_link, q_and_a, product_review_count) or custom merchant keys.",
               )
-            : localizeTerm(
-                this,
-                "merchelloFeeds_hintCustomFieldsGoogle",
-                "Map any supported Google Merchant Center attribute (such as product_highlight, product_detail, color, size, material, age_group, gender, shipping_label, and more). Overrides take precedence without creating duplicate XML elements.",
-              )}
+            : isSocial
+              ? localizeTerm(
+                  this,
+                  "merchelloFeeds_hintCustomFieldsSocial",
+                  "Map supported %0% catalog attributes (such as color, size, material, age_group, gender, video_link, and more). Overrides take precedence without duplicating columns or XML elements.",
+                  channelDisplayName,
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloFeeds_hintCustomFieldsGoogle",
+                  "Map any supported Google Merchant Center attribute (such as product_highlight, product_detail, color, size, material, age_group, gender, shipping_label, and more). Overrides take precedence without creating duplicate XML elements.",
+                )}
         </p>
         <p class="hint">
           ${localizeTerm(
@@ -3908,7 +4016,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
               headline=${localizeTerm(this, "merchelloFeeds_noCustomFieldsHeadline", "No custom fields")}
               message=${isOpenAi
                 ? localizeTerm(this, "merchelloFeeds_noCustomFieldsOpenAi", "Add custom attributes to enrich your OpenAI product feed.")
-                : localizeTerm(this, "merchelloFeeds_noCustomFieldsGoogle", "Add custom attributes for additional Google Merchant Center feed fields.")}>
+                : isSocial
+                  ? localizeTerm(this, "merchelloFeeds_noCustomFieldsSocial", "Add custom attributes to enrich your %0% product feed.", channelDisplayName)
+                  : localizeTerm(this, "merchelloFeeds_noCustomFieldsGoogle", "Add custom attributes for additional Google Merchant Center feed fields.")}>
             </merchello-empty-state>
           `
         : html`
@@ -3977,7 +4087,9 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
                       description=${descriptor?.description ??
                         (isOpenAi
                           ? localizeTerm(this, "merchelloFeeds_descAttributeOpenAi", "Choose a standard OpenAI attribute or a custom key.")
-                          : localizeTerm(this, "merchelloFeeds_descAttributeGoogle", "Choose a Google Merchant Center attribute."))}
+                          : isSocial
+                            ? localizeTerm(this, "merchelloFeeds_descAttributeSocial", "Choose a supported %0% catalog attribute.", channelDisplayName)
+                            : localizeTerm(this, "merchelloFeeds_descAttributeGoogle", "Choose a Google Merchant Center attribute."))}
                       ?mandatory=${true}>
                       ${allowedAttributes.length > 0
                         ? html`
@@ -4441,7 +4553,13 @@ export class MerchelloProductFeedDetailElement extends UmbElementMixin(LitElemen
           <uui-tag color="default">
             ${this._isOpenAiChannel()
               ? localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")
-              : localizeTerm(this, "merchelloFeeds_channelGoogleShort", "Google")}
+              : this._feed.channel === "meta"
+                ? localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")
+                : this._feed.channel === "tiktok"
+                  ? localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")
+                  : this._feed.channel === "pinterest"
+                    ? localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")
+                    : localizeTerm(this, "merchelloFeeds_channelGoogleShort", "Google")}
           </uui-tag>
           <uui-tag color="default">
             ${(this._feed.format || "xml").toUpperCase()}

@@ -464,6 +464,22 @@ export interface OrderDetailDto {
   canEdit?: boolean;
   /** Outbound email delivery log entries associated with this invoice */
   emailDeliveries?: OrderEmailDeliveryDto[];
+  /** Marketing attribution UTM source */
+  utmSource?: string | null;
+  /** Marketing attribution UTM medium */
+  utmMedium?: string | null;
+  /** Marketing attribution UTM campaign */
+  utmCampaign?: string | null;
+  /** Marketing attribution UTM term */
+  utmTerm?: string | null;
+  /** Marketing attribution UTM content */
+  utmContent?: string | null;
+  /** Ad-platform click identifier (gclid, fbclid, ttclid, epik, etc.) */
+  clickId?: string | null;
+  /** External referring site URL */
+  referringSite?: string | null;
+  /** Storefront landing page path */
+  landingPage?: string | null;
 }
 
 export interface FulfillmentOrderDto {

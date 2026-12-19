@@ -934,7 +934,17 @@
     "preparePickup": "Paratoi casgliad",
     "preparePickupCountPlural": "Paratoi %0% Casgliad (%1%)",
     "preparePickupCountSingular": "Paratoi %0% Casgliad (%1%)",
-    "shippedDiscountLockedTooltip": "Ni ellir addasu gostyngiadau ar ôl i unedau gael eu hanfon"
+    "shippedDiscountLockedTooltip": "Ni ellir addasu gostyngiadau ar ôl i unedau gael eu hanfon",
+    "attributionHeading": "Priodoliad Marchnata",
+    "attributionSource": "Ffynhonnell",
+    "attributionMedium": "Cyfrwng",
+    "attributionCampaign": "Ymgyrch",
+    "attributionTerm": "Term",
+    "attributionContent": "Cynnwys",
+    "attributionClickId": "ID Clicio",
+    "attributionCopyClickId": "Copïo ID clicio",
+    "attributionReferringSite": "Safle Atgyfeirio",
+    "attributionLandingPage": "Tudalen Lanio"
   },
   "merchelloDraftOrders": {
     "headline": "Archebion Drafft a Dyfynbrisiau",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Cyfanswm gwerthiannau dros amser",
     "unexpectedError": "Digwyddodd gwall annisgwyl",
     "vendorNote": "Mae cyfansymiau gwerthwyr yn adlewyrchu refeniw net ar lefel cynnyrch; eithrir cludo a threthi ar lefel archeb.",
-    "viewAllProducts": "Gweld pob cynnyrch"
+    "viewAllProducts": "Gweld pob cynnyrch",
+    "dimSourceMedium": "Ffynhonnell / Cyfrwng",
+    "dimUtmCampaign": "Ymgyrch",
+    "dimUtmSource": "Ffynhonnell UTM",
+    "dimReferrer": "Atgyfeiriwr"
   },
   "merchelloReturns": {
     "allTypes": "Pob Math",

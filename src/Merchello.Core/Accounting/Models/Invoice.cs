@@ -280,4 +280,44 @@ public class Invoice
     /// Optional gift message printed on packing slips and forwarded to fulfilment providers.
     /// </summary>
     public string? GiftMessage { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM source captured on the basket/session (e.g., "google", "meta").
+    /// </summary>
+    public string? UtmSource { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM medium captured on the basket/session (e.g., "cpc", "paid_social").
+    /// </summary>
+    public string? UtmMedium { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM campaign captured on the basket/session.
+    /// </summary>
+    public string? UtmCampaign { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM term captured on the basket/session.
+    /// </summary>
+    public string? UtmTerm { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM content captured on the basket/session.
+    /// </summary>
+    public string? UtmContent { get; set; }
+
+    /// <summary>
+    /// Ad-platform click identifier captured on the basket/session (e.g., gclid, fbclid, ttclid, epik).
+    /// </summary>
+    public string? ClickId { get; set; }
+
+    /// <summary>
+    /// External referring site URL captured when the shopper arrived on the storefront.
+    /// </summary>
+    public string? ReferringSite { get; set; }
+
+    /// <summary>
+    /// Storefront landing page path where the shopper first arrived.
+    /// </summary>
+    public string? LandingPage { get; set; }
 }

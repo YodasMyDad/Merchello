@@ -24,7 +24,7 @@ import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.sto
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
-type FeedFilterTab = "all" | "google-shopping" | "openai" | "enabled" | "disabled";
+type FeedFilterTab = "all" | "google-shopping" | "meta" | "tiktok" | "pinterest" | "openai" | "enabled" | "disabled";
 type FeedHealthStatus = {
   label: string;
   color: "positive" | "warning" | "danger" | "default";
@@ -145,6 +145,9 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
       if (this._filterTab === "enabled" && !feed.isEnabled) return false;
       if (this._filterTab === "disabled" && feed.isEnabled) return false;
       if (this._filterTab === "google-shopping" && feed.channel !== "google-shopping") return false;
+      if (this._filterTab === "meta" && feed.channel !== "meta") return false;
+      if (this._filterTab === "tiktok" && feed.channel !== "tiktok") return false;
+      if (this._filterTab === "pinterest" && feed.channel !== "pinterest") return false;
       if (this._filterTab === "openai" && feed.channel !== "openai") return false;
 
       if (!search) return true;
@@ -364,7 +367,7 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         message=${localizeTerm(
           this,
           "merchelloFeeds_emptyMessage",
-          "Create a Google Shopping (XML) or OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV) feed.",
+          "Create a Google Shopping, Meta, TikTok, Pinterest, or OpenAI ChatGPT Shopping product feed.",
         )}>
       </merchello-empty-state>
     `;
@@ -616,6 +619,24 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
                 ?active=${this._filterTab === "google-shopping"}
                 @click=${() => this._setFilter("google-shopping")}>
                 ${localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")}
+              </uui-tab>
+              <uui-tab
+                label=${localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")}
+                ?active=${this._filterTab === "meta"}
+                @click=${() => this._setFilter("meta")}>
+                ${localizeTerm(this, "merchelloFeeds_channelMeta", "Meta")}
+              </uui-tab>
+              <uui-tab
+                label=${localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")}
+                ?active=${this._filterTab === "tiktok"}
+                @click=${() => this._setFilter("tiktok")}>
+                ${localizeTerm(this, "merchelloFeeds_channelTikTok", "TikTok")}
+              </uui-tab>
+              <uui-tab
+                label=${localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")}
+                ?active=${this._filterTab === "pinterest"}
+                @click=${() => this._setFilter("pinterest")}>
+                ${localizeTerm(this, "merchelloFeeds_channelPinterest", "Pinterest")}
               </uui-tab>
               <uui-tab
                 label=${localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")}

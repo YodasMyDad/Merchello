@@ -96,7 +96,8 @@ public class CheckoutService(
     ICustomLineItemFileService? customLineItemFileService = null,
     IMerchelloMultiStoreService? multiStoreService = null,
     ICustomerSegmentService? customerSegmentService = null,
-    IShippingProviderManager? shippingProviderManager = null) : ICheckoutService
+    IShippingProviderManager? shippingProviderManager = null,
+    IOrderAttributionService? orderAttributionService = null) : ICheckoutService
 {
     private static readonly HashSet<string> ReservedExtendedDataKeys = new(
         typeof(Constants.ExtendedDataKeys)
@@ -817,6 +818,57 @@ public class CheckoutService(
             }
 
             userBasket.LineItems.Add(anonItem);
+        }
+
+        // Preserve marketing attribution from the anonymous browsing session when logging in
+        MergeBasketAttribution(userBasket, anonBasket);
+    }
+
+    private static void MergeBasketAttribution(Basket target, Basket source)
+    {
+        var sourceHasCampaign =
+            !string.IsNullOrWhiteSpace(source.UtmSource) ||
+            !string.IsNullOrWhiteSpace(source.UtmMedium) ||
+            !string.IsNullOrWhiteSpace(source.UtmCampaign) ||
+            !string.IsNullOrWhiteSpace(source.UtmTerm) ||
+            !string.IsNullOrWhiteSpace(source.UtmContent) ||
+            !string.IsNullOrWhiteSpace(source.ClickId);
+
+        if (sourceHasCampaign)
+        {
+            target.UtmSource = source.UtmSource;
+            target.UtmMedium = source.UtmMedium;
+            target.UtmCampaign = source.UtmCampaign;
+            target.UtmTerm = source.UtmTerm;
+            target.UtmContent = source.UtmContent;
+            target.ClickId = source.ClickId;
+            if (!string.IsNullOrWhiteSpace(source.ReferringSite))
+            {
+                target.ReferringSite = source.ReferringSite;
+            }
+            if (!string.IsNullOrWhiteSpace(source.LandingPage))
+            {
+                target.LandingPage = source.LandingPage;
+            }
+            return;
+        }
+
+        var targetHasCampaign =
+            !string.IsNullOrWhiteSpace(target.UtmSource) ||
+            !string.IsNullOrWhiteSpace(target.UtmMedium) ||
+            !string.IsNullOrWhiteSpace(target.UtmCampaign) ||
+            !string.IsNullOrWhiteSpace(target.UtmTerm) ||
+            !string.IsNullOrWhiteSpace(target.UtmContent) ||
+            !string.IsNullOrWhiteSpace(target.ClickId);
+
+        if (!targetHasCampaign && string.IsNullOrWhiteSpace(target.ReferringSite) && !string.IsNullOrWhiteSpace(source.ReferringSite))
+        {
+            target.ReferringSite = source.ReferringSite;
+        }
+
+        if (string.IsNullOrWhiteSpace(target.LandingPage) && !string.IsNullOrWhiteSpace(source.LandingPage))
+        {
+            target.LandingPage = source.LandingPage;
         }
     }
 
@@ -2030,7 +2082,9 @@ public class CheckoutService(
     {
         if (!string.IsNullOrWhiteSpace(currency) && !string.IsNullOrWhiteSpace(currencySymbol))
         {
-            return basketFactory.Create(customerId, currency, currencySymbol);
+            var explicitBasket = basketFactory.Create(customerId, currency, currencySymbol);
+            orderAttributionService?.ApplyToBasket(explicitBasket);
+            return explicitBasket;
         }
 
         var effectiveSettings = _storeSettingsService?.TryGetCachedRuntimeSettings()?.Merchello ?? _settings;
@@ -2044,10 +2098,12 @@ public class CheckoutService(
                 ? effectiveSettings.CurrencySymbol
                 : currencyService.GetCurrency(resolvedCurrency).Symbol);
 
-        return basketFactory.Create(
+        var createdBasket = basketFactory.Create(
             customerId,
             resolvedCurrency,
             resolvedSymbol);
+        orderAttributionService?.ApplyToBasket(createdBasket);
+        return createdBasket;
     }
 
     public async Task<Basket> CreateBasketAsync(
@@ -2058,7 +2114,9 @@ public class CheckoutService(
     {
         if (!string.IsNullOrWhiteSpace(currency) && !string.IsNullOrWhiteSpace(currencySymbol))
         {
-            return basketFactory.Create(customerId, currency, currencySymbol);
+            var explicitBasket = basketFactory.Create(customerId, currency, currencySymbol);
+            orderAttributionService?.ApplyToBasket(explicitBasket);
+            return explicitBasket;
         }
 
         var effectiveSettings = _storeSettingsService != null
@@ -2074,10 +2132,12 @@ public class CheckoutService(
                 ? effectiveSettings.CurrencySymbol
                 : currencyService.GetCurrency(resolvedCurrency).Symbol);
 
-        return basketFactory.Create(
+        var createdBasket = basketFactory.Create(
             customerId,
             resolvedCurrency,
             resolvedSymbol);
+        orderAttributionService?.ApplyToBasket(createdBasket);
+        return createdBasket;
     }
 
     private async Task<(string CurrencyCode, string CurrencySymbol)> ResolveInitialBasketCurrencyAsync(
@@ -3368,6 +3428,10 @@ public class CheckoutService(
     {
         var basket = parameters.Basket;
         basket.StoreId ??= storeContext?.GetStampStoreId();
+        if (!IsDraftLockedBasket(basket))
+        {
+            orderAttributionService?.ApplyToBasket(basket);
+        }
         var basketCreated = false;
 
         try

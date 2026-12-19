@@ -934,7 +934,17 @@
     "preparePickup": "Подготовить к выдаче",
     "preparePickupCountPlural": "Подготовить выдачи (%0%): %1%",
     "preparePickupCountSingular": "Подготовить выдачу (%0%): %1%",
-    "shippedDiscountLockedTooltip": "Скидки нельзя изменять после отгрузки товаров"
+    "shippedDiscountLockedTooltip": "Скидки нельзя изменять после отгрузки товаров",
+    "attributionHeading": "Маркетинговая атрибуция",
+    "attributionSource": "Источник",
+    "attributionMedium": "Канал",
+    "attributionCampaign": "Кампания",
+    "attributionTerm": "Ключевое слово",
+    "attributionContent": "Содержание",
+    "attributionClickId": "ID клика",
+    "attributionCopyClickId": "Копировать ID клика",
+    "attributionReferringSite": "Сайт-источник",
+    "attributionLandingPage": "Целевая страница"
   },
   "merchelloDraftOrders": {
     "headline": "Черновики заказов и коммерческие предложения",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Динамика общих продаж",
     "unexpectedError": "Произошла непредвиденная ошибка",
     "vendorNote": "Итоги по поставщикам отражают чистую выручку на уровне товаров; доставка и налоги на уровне заказа исключены.",
-    "viewAllProducts": "Показать все товары"
+    "viewAllProducts": "Показать все товары",
+    "dimSourceMedium": "Источник / Канал",
+    "dimUtmCampaign": "Кампания",
+    "dimUtmSource": "Источник UTM",
+    "dimReferrer": "Реферер"
   },
   "merchelloReturns": {
     "allTypes": "Все типы",

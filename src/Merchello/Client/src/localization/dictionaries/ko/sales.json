@@ -934,7 +934,17 @@
     "preparePickup": "픽업 준비",
     "preparePickupCountPlural": "픽업 %0%건 준비(%1%)",
     "preparePickupCountSingular": "픽업 %0%건 준비(%1%)",
-    "shippedDiscountLockedTooltip": "이미 발송된 수량이 있는 경우 할인을 수정할 수 없습니다"
+    "shippedDiscountLockedTooltip": "이미 발송된 수량이 있는 경우 할인을 수정할 수 없습니다",
+    "attributionHeading": "마케팅 어트리뷰션",
+    "attributionSource": "소스",
+    "attributionMedium": "매체",
+    "attributionCampaign": "캠페인",
+    "attributionTerm": "검색어",
+    "attributionContent": "콘텐츠",
+    "attributionClickId": "클릭 ID",
+    "attributionCopyClickId": "클릭 ID 복사",
+    "attributionReferringSite": "유입 사이트",
+    "attributionLandingPage": "랜딩 페이지"
   },
   "merchelloDraftOrders": {
     "headline": "임시 주문 및 견적",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "기간별 총매출액",
     "unexpectedError": "예기치 않은 오류가 발생했습니다",
     "vendorNote": "공급업체 합계는 상품 수준 순매출을 반영하며 주문 수준 배송비와 세금은 제외됩니다.",
-    "viewAllProducts": "모든 상품 보기"
+    "viewAllProducts": "모든 상품 보기",
+    "dimSourceMedium": "소스 / 매체",
+    "dimUtmCampaign": "캠페인",
+    "dimUtmSource": "UTM 소스",
+    "dimReferrer": "리퍼러"
   },
   "merchelloReturns": {
     "allTypes": "모든 유형",

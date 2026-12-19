@@ -934,7 +934,17 @@
     "preparePickup": "تجهيز الاستلام",
     "preparePickupCountPlural": "تجهيز %0% عمليات استلام (%1%)",
     "preparePickupCountSingular": "تجهيز %0% عملية استلام (%1%)",
-    "shippedDiscountLockedTooltip": "لا يمكن تعديل الخصومات بعد شحن الوحدات"
+    "shippedDiscountLockedTooltip": "لا يمكن تعديل الخصومات بعد شحن الوحدات",
+    "attributionHeading": "إحالة التسويق",
+    "attributionSource": "المصدر",
+    "attributionMedium": "الوسيط",
+    "attributionCampaign": "الحملة",
+    "attributionTerm": "المصطلح",
+    "attributionContent": "المحتوى",
+    "attributionClickId": "معرّف النقرة",
+    "attributionCopyClickId": "نسخ معرّف النقرة",
+    "attributionReferringSite": "الموقع المُحيل",
+    "attributionLandingPage": "صفحة الهبوط"
   },
   "merchelloDraftOrders": {
     "headline": "مسودات الطلبات وعروض الأسعار",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "إجمالي المبيعات بمرور الوقت",
     "unexpectedError": "حدث خطأ غير متوقع",
     "vendorNote": "تعكس إجماليات الموردين صافي الإيرادات على مستوى المنتج؛ وتُستبعد رسوم الشحن والضرائب على مستوى الطلب.",
-    "viewAllProducts": "عرض جميع المنتجات"
+    "viewAllProducts": "عرض جميع المنتجات",
+    "dimSourceMedium": "المصدر / الوسيط",
+    "dimUtmCampaign": "الحملة",
+    "dimUtmSource": "مصدر UTM",
+    "dimReferrer": "المُحيل"
   },
   "merchelloReturns": {
     "allTypes": "جميع الأنواع",

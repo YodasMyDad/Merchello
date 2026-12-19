@@ -35,7 +35,8 @@ public class ProductFeedService(
     IOptions<ProductFeedSettings>? productFeedSettings = null,
     IHostEnvironment? hostEnvironment = null,
     IStoreContext? storeContext = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : IProductFeedService
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ISocialProductFeedGenerator? socialProductFeedGenerator = null) : IProductFeedService
 {
     private const string FeedCacheTagPrefix = "merchello:product-feeds:";
     private const string FeedCacheKeyPrefix = "merchello:product-feeds:";
@@ -883,6 +884,16 @@ public class ProductFeedService(
             }
 
             return await openAiProductFeedGenerator.GenerateToStreamAsync(feed, outputStream, cancellationToken);
+        }
+
+        if (ProductFeedChannelCatalog.IsSocialChannel(channel))
+        {
+            if (socialProductFeedGenerator == null)
+            {
+                throw new InvalidOperationException($"Social product feed generator is not registered for channel '{channel}'.");
+            }
+
+            return await socialProductFeedGenerator.GenerateToStreamAsync(feed, outputStream, cancellationToken);
         }
 
         return await productFeedGenerator.GenerateToStreamAsync(feed, outputStream, cancellationToken);

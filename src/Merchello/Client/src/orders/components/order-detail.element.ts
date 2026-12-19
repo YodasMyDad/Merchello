@@ -889,6 +889,29 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
     return Boolean(id && id !== "00000000-0000-0000-0000-000000000000");
   }
 
+  private _hasOrderAttribution(order: OrderDetailDto): boolean {
+    return Boolean(
+      order.utmSource ||
+        order.utmMedium ||
+        order.utmCampaign ||
+        order.utmTerm ||
+        order.utmContent ||
+        order.clickId ||
+        order.referringSite ||
+        order.landingPage,
+    );
+  }
+
+  private _isSafeHttpUrl(url: string | null | undefined): boolean {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }
+
   private async _openCustomerOrdersModal(): Promise<void> {
     if (!this._order || !this.#modalManager) return;
 
@@ -3061,6 +3084,109 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
               ></merchello-tag-input>
             </div>
 
+            <!-- Marketing Attribution (UTMs, Click ID, Referrer, Landing Page) -->
+            ${this._hasOrderAttribution(order)
+              ? html`
+                  <div class="card sidebar-card attribution-card">
+                    <h3>${localizeTerm(this, "merchelloOrders_attributionHeading", "Marketing Attribution")}</h3>
+                    <dl class="attribution-list">
+                      ${order.utmSource
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionSource", "Source")}</dt>
+                              <dd>${order.utmSource}</dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.utmMedium
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionMedium", "Medium")}</dt>
+                              <dd>${order.utmMedium}</dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.utmCampaign
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionCampaign", "Campaign")}</dt>
+                              <dd>${order.utmCampaign}</dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.utmTerm
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionTerm", "Term")}</dt>
+                              <dd>${order.utmTerm}</dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.utmContent
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionContent", "Content")}</dt>
+                              <dd>${order.utmContent}</dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.clickId
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionClickId", "Click ID")}</dt>
+                              <dd class="attribution-code-row">
+                                <code class="attribution-code" title=${order.clickId}>${order.clickId}</code>
+                                <uui-button
+                                  look="secondary"
+                                  compact
+                                  label=${localizeTerm(this, "merchelloOrders_attributionCopyClickId", "Copy click ID")}
+                                  title=${localizeTerm(this, "merchelloOrders_attributionCopyClickId", "Copy click ID")}
+                                  @click=${() =>
+                                    this._copyValue(
+                                      order.clickId!,
+                                      localizeTerm(this, "merchelloOrders_attributionClickId", "Click ID"),
+                                    )}
+                                >
+                                  <uui-icon name="icon-documents"></uui-icon>
+                                </uui-button>
+                              </dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.referringSite
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionReferringSite", "Referring Site")}</dt>
+                              <dd>
+                                ${this._isSafeHttpUrl(order.referringSite)
+                                  ? html`
+                                      <a
+                                        class="attribution-link"
+                                        href=${order.referringSite}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        ${order.referringSite}
+                                      </a>
+                                    `
+                                  : html`<span class="attribution-url">${order.referringSite}</span>`}
+                              </dd>
+                            </div>
+                          `
+                        : nothing}
+                      ${order.landingPage
+                        ? html`
+                            <div class="attribution-row">
+                              <dt>${localizeTerm(this, "merchelloOrders_attributionLandingPage", "Landing Page")}</dt>
+                              <dd><code class="attribution-code">${order.landingPage}</code></dd>
+                            </div>
+                          `
+                        : nothing}
+                    </dl>
+                  </div>
+                `
+              : nothing}
+
             <!-- Purchase Order -->
             <div class="card sidebar-card">
               <div class="card-header-with-action">
@@ -5136,6 +5262,61 @@ export class MerchelloOrderDetailElement extends UmbElementMixin(LitElement) {
 
     .menu-item-danger {
       color: var(--uui-color-danger);
+    }
+
+    .attribution-list {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      margin: 0;
+    }
+
+    .attribution-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.8125rem;
+    }
+
+    .attribution-row dt {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--uui-color-text-alt);
+    }
+
+    .attribution-row dd {
+      margin: 0;
+      color: var(--uui-color-text);
+      word-break: break-word;
+    }
+
+    .attribution-code-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .attribution-code {
+      font-family: var(--uui-font-monospace);
+      font-size: 0.75rem;
+      background: var(--uui-color-surface-alt);
+      padding: 2px 6px;
+      border-radius: var(--uui-border-radius);
+      overflow-wrap: anywhere;
+    }
+
+    .attribution-link {
+      color: var(--uui-color-interactive);
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+
+    .attribution-link:hover {
+      text-decoration: underline;
+    }
+
+    .attribution-url {
+      overflow-wrap: anywhere;
     }
   `,
   ];

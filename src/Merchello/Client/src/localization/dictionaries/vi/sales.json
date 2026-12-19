@@ -934,7 +934,17 @@
     "preparePickup": "Chuẩn bị nhận hàng",
     "preparePickupCountPlural": "Chuẩn bị %0% lượt nhận hàng (%1%)",
     "preparePickupCountSingular": "Chuẩn bị %0% lượt nhận hàng (%1%)",
-    "shippedDiscountLockedTooltip": "Không thể chỉnh sửa giảm giá sau khi sản phẩm đã được giao"
+    "shippedDiscountLockedTooltip": "Không thể chỉnh sửa giảm giá sau khi sản phẩm đã được giao",
+    "attributionHeading": "Phân bổ tiếp thị",
+    "attributionSource": "Nguồn",
+    "attributionMedium": "Phương tiện",
+    "attributionCampaign": "Chiến dịch",
+    "attributionTerm": "Từ khóa",
+    "attributionContent": "Nội dung",
+    "attributionClickId": "ID lượt nhấp",
+    "attributionCopyClickId": "Sao chép ID lượt nhấp",
+    "attributionReferringSite": "Trang giới thiệu",
+    "attributionLandingPage": "Trang đích"
   },
   "merchelloDraftOrders": {
     "headline": "Đơn hàng nháp & Báo giá",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Tổng doanh thu theo thời gian",
     "unexpectedError": "Đã xảy ra lỗi không mong muốn",
     "vendorNote": "Tổng theo nhà cung cấp phản ánh doanh thu thuần ở cấp sản phẩm; phí vận chuyển và thuế ở cấp đơn hàng không được tính.",
-    "viewAllProducts": "Xem tất cả sản phẩm"
+    "viewAllProducts": "Xem tất cả sản phẩm",
+    "dimSourceMedium": "Nguồn / Phương tiện",
+    "dimUtmCampaign": "Chiến dịch",
+    "dimUtmSource": "Nguồn UTM",
+    "dimReferrer": "Nguồn giới thiệu"
   },
   "merchelloReturns": {
     "allTypes": "Tất cả loại",

@@ -278,7 +278,7 @@ public class GdprTableClassificationCompletenessTests
     {
         ["AbandonedCheckouts"] = "Culture CurrencyCode CurrencySymbol CustomerName Email ExtendedData RecoveryToken",
         ["AuditTrailEntries"] = "ActionDescription ChangesJson EntityReference EntityType ExtendedData FieldName IpAddress NewValue OldValue ParentEntityType Source UserAgent UserEmail UserName",
-        ["Baskets"] = "BillingAddress ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson CustomerNote DeliveryInstructions GiftMessage LineItems ProtectedExtendedDataJson ShippingAddress TaxEstimationReason",
+        ["Baskets"] = "BillingAddress ClickId ConcurrencyStamp Culture Currency CurrencySymbol CustomPropertiesJson CustomerNote DeliveryInstructions GiftMessage LandingPage LineItems ProtectedExtendedDataJson ReferringSite ShippingAddress TaxEstimationReason UtmCampaign UtmContent UtmMedium UtmSource UtmTerm",
         ["CustomerAddresses"] = "AddressOne AddressTwo Company Country CountryCode CountyState CountyStateCode Label Name Phone PostalCode TownCity",
         ["CustomerSegmentMembers"] = "Notes",
         ["Customers"] = "AnonymizedBy Email ExtendedData FirstName LastName MarketingConsentSource Notes Phone PreferredCulture TagsJson TaxExemptionNumber",
@@ -294,7 +294,7 @@ public class GdprTableClassificationCompletenessTests
         ["FulfilmentWebhookLogs"] = "EventType MessageId Payload",
         ["GiftCardTransactions"] = "Description PerformedBy TransactionReference",
         ["GiftCards"] = "BatchNumber Code ConcurrencyStamp CurrencyCode ExtendedData PersonalMessage PhysicalCardNumber Pin PinHash RecipientEmail RecipientName",
-        ["Invoices"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CancellationReason CancelledBy Channel Culture CurrencyCode CurrencySymbol CustomerNote DeliveryInstructions ExtendedData GiftMessage InvoiceNumber Notes PricingExchangeRateSource PurchaseOrder ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity Source StoreCurrencyCode TagsJson",
+        ["Invoices"] = "BillingAddress.AddressOne BillingAddress.AddressTwo BillingAddress.Company BillingAddress.Country BillingAddress.CountryCode BillingAddress.CountyState.Name BillingAddress.CountyState.RegionCode BillingAddress.Email BillingAddress.Name BillingAddress.Phone BillingAddress.PostalCode BillingAddress.TownCity CancellationReason CancelledBy Channel ClickId Culture CurrencyCode CurrencySymbol CustomerNote DeliveryInstructions ExtendedData GiftMessage InvoiceNumber LandingPage Notes PricingExchangeRateSource PurchaseOrder ReferringSite ShippingAddress.AddressOne ShippingAddress.AddressTwo ShippingAddress.Company ShippingAddress.Country ShippingAddress.CountryCode ShippingAddress.CountyState.Name ShippingAddress.CountyState.RegionCode ShippingAddress.Email ShippingAddress.Name ShippingAddress.Phone ShippingAddress.PostalCode ShippingAddress.TownCity Source StoreCurrencyCode TagsJson UtmCampaign UtmContent UtmMedium UtmSource UtmTerm",
         ["LineItems"] = "CustomPropertiesJson DependantLineItemSku ExtendedData Name ProtectedExtendedDataJson Sku",
         ["McpActionProposals"] = "ConfirmationPhrase ConfirmedByUserName CreatedByUserName CredentialId CredentialKind ErrorCode PayloadJson PreviewJson RequiredPermissionsJson ResultJson ReviewPath SnapshotHash Summary TargetIdsJson Title",
         ["Orders"] = "CancellationReason CustomPropertiesJson ExtendedData FulfilmentErrorMessage FulfilmentProviderReference InternalNotes ProtectedExtendedDataJson ShippingProviderKey ShippingServiceCode ShippingServiceName",
@@ -367,6 +367,14 @@ public class GdprTableClassificationCompletenessTests
         FillAddress(invoice.BillingAddress, marker, email);
         FillAddress(invoice.ShippingAddress, marker, email);
         invoice.Notes.Add(new InvoiceNote { DateCreated = DateTime.UtcNow, Author = "Staff", Description = $"Called {marker}" });
+        invoice.UtmSource = $"email-{marker}";
+        invoice.UtmMedium = $"cpc-{marker}";
+        invoice.UtmCampaign = $"promo-{marker}";
+        invoice.UtmTerm = $"term-{marker}";
+        invoice.UtmContent = $"ad-{marker}";
+        invoice.ClickId = $"gclid-{marker}";
+        invoice.ReferringSite = $"https://partner.example.test/{marker}";
+        invoice.LandingPage = $"/products/{marker}";
 
         var order = builder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Completed);
         order.InternalNotes = $"Leave with {marker}";
@@ -401,6 +409,10 @@ public class GdprTableClassificationCompletenessTests
         var basket = builder.CreateBasket(customer.Id, "USD", "$");
         FillAddress(basket.BillingAddress, marker, email);
         FillAddress(basket.ShippingAddress, marker, email);
+        basket.UtmSource = $"meta-{marker}";
+        basket.ClickId = $"fbclid-{marker}";
+        basket.ReferringSite = $"https://social.example.test/{marker}";
+        basket.LandingPage = $"/shop/{marker}";
         _fixture.DbContext.Baskets.Add(basket);
 
         _fixture.DbContext.CustomerAddresses.Add(new CustomerAddress

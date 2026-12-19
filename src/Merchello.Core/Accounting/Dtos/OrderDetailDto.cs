@@ -246,4 +246,44 @@ public class OrderDetailDto
     /// Outbound email delivery log entries associated with this invoice, displayed inline in the timeline.
     /// </summary>
     public List<OrderEmailDeliveryDto> EmailDeliveries { get; set; } = [];
+
+    /// <summary>
+    /// Marketing attribution UTM source (e.g., "google", "meta").
+    /// </summary>
+    public string? UtmSource { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM medium (e.g., "cpc", "paid_social").
+    /// </summary>
+    public string? UtmMedium { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM campaign name.
+    /// </summary>
+    public string? UtmCampaign { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM term / keyword.
+    /// </summary>
+    public string? UtmTerm { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM content variant.
+    /// </summary>
+    public string? UtmContent { get; set; }
+
+    /// <summary>
+    /// Ad-platform click identifier (e.g., gclid, fbclid, ttclid, epik).
+    /// </summary>
+    public string? ClickId { get; set; }
+
+    /// <summary>
+    /// External referring site URL captured when the shopper arrived on the storefront.
+    /// </summary>
+    public string? ReferringSite { get; set; }
+
+    /// <summary>
+    /// Storefront landing page path where the shopper first arrived.
+    /// </summary>
+    public string? LandingPage { get; set; }
 }

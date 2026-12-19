@@ -934,7 +934,17 @@
     "preparePickup": "准备自提",
     "preparePickupCountPlural": "准备 %0% 笔自提（%1%）",
     "preparePickupCountSingular": "准备 %0% 笔自提（%1%）",
-    "shippedDiscountLockedTooltip": "商品发货后无法修改折扣"
+    "shippedDiscountLockedTooltip": "商品发货后无法修改折扣",
+    "attributionHeading": "营销归因",
+    "attributionSource": "来源",
+    "attributionMedium": "媒介",
+    "attributionCampaign": "广告系列",
+    "attributionTerm": "字词",
+    "attributionContent": "内容",
+    "attributionClickId": "点击 ID",
+    "attributionCopyClickId": "复制点击 ID",
+    "attributionReferringSite": "引荐网站",
+    "attributionLandingPage": "着陆页"
   },
   "merchelloDraftOrders": {
     "headline": "草稿订单与报价单",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "总销售额趋势",
     "unexpectedError": "发生意外错误",
     "vendorNote": "供应商总计反映商品级净收入，不含订单级运费和税费。",
-    "viewAllProducts": "查看所有商品"
+    "viewAllProducts": "查看所有商品",
+    "dimSourceMedium": "来源 / 媒介",
+    "dimUtmCampaign": "广告系列",
+    "dimUtmSource": "UTM 来源",
+    "dimReferrer": "引荐来源"
   },
   "merchelloReturns": {
     "allTypes": "全部类型",

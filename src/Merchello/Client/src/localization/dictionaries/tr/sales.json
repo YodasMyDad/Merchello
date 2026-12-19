@@ -934,7 +934,17 @@
     "preparePickup": "Teslimatı Hazırla",
     "preparePickupCountPlural": "%0% Teslimatı Hazırla (%1%)",
     "preparePickupCountSingular": "%0% Teslimatı Hazırla (%1%)",
-    "shippedDiscountLockedTooltip": "Ürünler gönderildikten sonra indirimler değiştirilemez"
+    "shippedDiscountLockedTooltip": "Ürünler gönderildikten sonra indirimler değiştirilemez",
+    "attributionHeading": "Pazarlama İlişkilendirmesi",
+    "attributionSource": "Kaynak",
+    "attributionMedium": "Aracı",
+    "attributionCampaign": "Kampanya",
+    "attributionTerm": "Terim",
+    "attributionContent": "İçerik",
+    "attributionClickId": "Tıklama Kimliği",
+    "attributionCopyClickId": "Tıklama kimliğini kopyala",
+    "attributionReferringSite": "Yönlendiren Site",
+    "attributionLandingPage": "Açılış Sayfası"
   },
   "merchelloDraftOrders": {
     "headline": "Taslak Siparişler ve Teklifler",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Zaman içinde toplam satışlar",
     "unexpectedError": "Beklenmeyen bir hata oluştu",
     "vendorNote": "Tedarikçi toplamları ürün düzeyindeki net geliri yansıtır; sipariş düzeyindeki kargo ve vergiler hariçtir.",
-    "viewAllProducts": "Tüm ürünleri görüntüle"
+    "viewAllProducts": "Tüm ürünleri görüntüle",
+    "dimSourceMedium": "Kaynak / Aracı",
+    "dimUtmCampaign": "Kampanya",
+    "dimUtmSource": "UTM Kaynağı",
+    "dimReferrer": "Yönlendiren"
   },
   "merchelloReturns": {
     "allTypes": "Tüm Türler",

@@ -15,5 +15,9 @@ public enum SalesDimension
     Currency,
     PaymentProvider,
     DiscountCode,
-    Vendor
+    Vendor,
+    UtmSource,
+    UtmSourceMedium,
+    UtmCampaign,
+    Referrer
 }

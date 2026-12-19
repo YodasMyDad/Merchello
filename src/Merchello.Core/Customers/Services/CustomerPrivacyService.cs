@@ -542,6 +542,14 @@ public class CustomerPrivacyService(
                         DeliveryInstructions = invoice.DeliveryInstructions,
                         IsGift = invoice.IsGift,
                         GiftMessage = invoice.GiftMessage,
+                        UtmSource = invoice.UtmSource,
+                        UtmMedium = invoice.UtmMedium,
+                        UtmCampaign = invoice.UtmCampaign,
+                        UtmTerm = invoice.UtmTerm,
+                        UtmContent = invoice.UtmContent,
+                        ClickId = invoice.ClickId,
+                        ReferringSite = invoice.ReferringSite,
+                        LandingPage = invoice.LandingPage,
                         CurrencyCode = invoice.CurrencyCode,
                         SubTotal = invoice.SubTotal,
                         Discount = invoice.Discount,
@@ -617,6 +625,14 @@ public class CustomerPrivacyService(
                     DeliveryInstructions = b.DeliveryInstructions,
                     IsGift = b.IsGift,
                     GiftMessage = b.GiftMessage,
+                    UtmSource = b.UtmSource,
+                    UtmMedium = b.UtmMedium,
+                    UtmCampaign = b.UtmCampaign,
+                    UtmTerm = b.UtmTerm,
+                    UtmContent = b.UtmContent,
+                    ClickId = b.ClickId,
+                    ReferringSite = b.ReferringSite,
+                    LandingPage = b.LandingPage,
                     DateCreatedUtc = b.DateCreated,
                     DateUpdatedUtc = b.DateUpdated
                 }).ToList();
@@ -1232,7 +1248,9 @@ public class CustomerPrivacyService(
                 return false;
             }
 
-            // Extract any previously merged customer IDs and emails before wiping ExtendedData
+            // Extract any previously merged customer IDs, emails, and name parts before wiping Customer
+            var originalFirstName = trackedCustomer.FirstName?.Trim();
+            var originalLastName = trackedCustomer.LastName?.Trim();
             var mergedFromCustomerIds = ExtractMergedFromCustomerIds(trackedCustomer.ExtendedData);
             var mergedFromEmails = ExtractMergedFromEmails(trackedCustomer.ExtendedData);
 
@@ -1456,6 +1474,16 @@ public class CustomerPrivacyService(
                 .Cast<string>()
                 .ToList();
 
+            var attributionPiiTokens = new List<string>(pickedUpByTokens);
+            if (!string.IsNullOrWhiteSpace(originalFirstName) && originalFirstName.Length >= 4)
+            {
+                attributionPiiTokens.Add(originalFirstName);
+            }
+            if (!string.IsNullOrWhiteSpace(originalLastName) && originalLastName.Length >= 3)
+            {
+                attributionPiiTokens.Add(originalLastName);
+            }
+
             foreach (var invoice in invoices)
             {
                 CollectInvoiceExternalSystems(invoice, externalChecklist, seenExternalRefs);
@@ -1473,6 +1501,16 @@ public class CustomerPrivacyService(
                 invoice.DeliveryInstructions = null;
                 invoice.IsGift = false;
                 invoice.GiftMessage = null;
+
+                // Scrub pseudonymous ad click IDs, URLs, and free-text term/content; redact any customer PII tokens from aggregate channel/campaign fields
+                invoice.ClickId = null;
+                invoice.ReferringSite = null;
+                invoice.LandingPage = null;
+                invoice.UtmTerm = null;
+                invoice.UtmContent = null;
+                invoice.UtmSource = RedactCustomerTokens(invoice.UtmSource, historicalEmails, originalFullName, attributionPiiTokens);
+                invoice.UtmMedium = RedactCustomerTokens(invoice.UtmMedium, historicalEmails, originalFullName, attributionPiiTokens);
+                invoice.UtmCampaign = RedactCustomerTokens(invoice.UtmCampaign, historicalEmails, originalFullName, attributionPiiTokens);
 
                 // Scrub Invoice.Notes (JSON list — assign new List so EF tracks change)
                 if (parameters.ScrubInvoiceStaffNotes && invoice.Notes is { Count: > 0 })

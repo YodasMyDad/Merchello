@@ -934,7 +934,17 @@
     "preparePickup": "Préparer le retrait",
     "preparePickupCountPlural": "Préparer %0% retraits (%1%)",
     "preparePickupCountSingular": "Préparer %0% retrait (%1%)",
-    "shippedDiscountLockedTooltip": "Les remises ne peuvent pas être modifiées une fois les articles expédiés"
+    "shippedDiscountLockedTooltip": "Les remises ne peuvent pas être modifiées une fois les articles expédiés",
+    "attributionHeading": "Attribution marketing",
+    "attributionSource": "Source",
+    "attributionMedium": "Support",
+    "attributionCampaign": "Campagne",
+    "attributionTerm": "Terme",
+    "attributionContent": "Contenu",
+    "attributionClickId": "ID de clic",
+    "attributionCopyClickId": "Copier l'ID de clic",
+    "attributionReferringSite": "Site référent",
+    "attributionLandingPage": "Page de destination"
   },
   "merchelloDraftOrders": {
     "headline": "Commandes brouillons et devis",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Ventes totales au fil du temps",
     "unexpectedError": "Une erreur inattendue s'est produite",
     "vendorNote": "Les totaux par fournisseur reflètent le chiffre d'affaires net par produit ; les frais de port et taxes de commande sont exclus.",
-    "viewAllProducts": "Voir tous les produits"
+    "viewAllProducts": "Voir tous les produits",
+    "dimSourceMedium": "Source / Support",
+    "dimUtmCampaign": "Campagne",
+    "dimUtmSource": "Source UTM",
+    "dimReferrer": "Référent"
   },
   "merchelloReturns": {
     "allTypes": "Tous les types",

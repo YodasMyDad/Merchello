@@ -363,11 +363,21 @@ public class ReportExportService(
         ]);
 
         var c = report.CurrencyCode;
+        var dimensionColumnHeader = report.Dimension switch
+        {
+            SalesDimension.PaymentProvider => "Payment Provider",
+            SalesDimension.DiscountCode => "Discount Code",
+            SalesDimension.UtmSource => "UTM Source",
+            SalesDimension.UtmSourceMedium => "Source / Medium",
+            SalesDimension.UtmCampaign => "UTM Campaign",
+            SalesDimension.Referrer => "Referring Site",
+            _ => report.Dimension.ToString()
+        };
         return
         [
             new OpenXmlWorksheetData(
                 $"Sales By {report.Dimension}",
-                [report.Dimension.ToString(), "Detail", "Orders", "Units", $"Gross Sales ({c})", $"Discounts ({c})", $"Returns ({c})", $"Net Sales ({c})", $"Shipping ({c})", $"Taxes ({c})", $"Total Sales ({c})", $"AOV ({c})", "Share (%)", "Native Total", "Native Currency"],
+                [dimensionColumnHeader, "Detail", "Orders", "Units", $"Gross Sales ({c})", $"Discounts ({c})", $"Returns ({c})", $"Net Sales ({c})", $"Shipping ({c})", $"Taxes ({c})", $"Total Sales ({c})", $"AOV ({c})", "Share (%)", "Native Total", "Native Currency"],
                 rows)
         ];
     }

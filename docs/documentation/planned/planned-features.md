@@ -29,6 +29,7 @@ Merchello completed its **Pre-v19 Enterprise Parity &amp; Superiority** roadmap 
 | **Unified Customer Profile &amp; 24-Field Automated Segments** | **Shipped** | [Customers &amp; Segments](../customers/customer-management.md) |
 | **Product SEO: Virtual XML Sitemap, URL History &amp; Explicit Redirects** | **Shipped** | [Product SEO, Redirects &amp; Sitemap](../products/product-seo.md) |
 | **Click &amp; Collect (Local Pickup), Guest Order Status, Discount Links &amp; Google Places** | **Shipped** | [Checkout Flow](../checkout/checkout-flow.md) &middot; [Warehouses](../store-configuration/warehouses.md) |
+| **Order Attribution (UTMs, Click IDs, Referrer) &amp; Social Feeds (Meta, TikTok, Pinterest)** | **Shipped** | [Orders Overview](../orders/orders-overview.md) &middot; [Reporting &amp; Analytics](../reporting/reporting-overview.md) &middot; [Product Feeds](../product-feeds/product-feeds-overview.md) |
 | **Composable Discounts (`ALL`/`ANY`/`FUNNEL`, Pools, Tiers)** | **Shipped** | [Discount Engine](../discounts/discounts-overview.md) |
 | **Headless Catalog API, Pluggable Search (`Lucene`/`Database`/`Umbraco Search`) &amp; Backoffice Global Search** | **Shipped** | [Headless Catalog &amp; Search](../products/product-search.md) |
 | **Agency DevOps (`uSync`, `Deploy`, JSON Config Sync, `Testing`)** | **Shipped** | [Config Sync &amp; DevOps](../extending/config-sync-and-devops.md) &middot; [Testing](../extending/automated-testing.md) |

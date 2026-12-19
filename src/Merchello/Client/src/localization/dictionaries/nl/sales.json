@@ -934,7 +934,17 @@
     "preparePickup": "Afhalen klaarzetten",
     "preparePickupCountPlural": "%0% afhaalopdrachten klaarzetten (%1%)",
     "preparePickupCountSingular": "%0% afhaalopdracht klaarzetten (%1%)",
-    "shippedDiscountLockedTooltip": "Kortingen kunnen niet worden gewijzigd nadat artikelen zijn verzonden"
+    "shippedDiscountLockedTooltip": "Kortingen kunnen niet worden gewijzigd nadat artikelen zijn verzonden",
+    "attributionHeading": "Marketingattributie",
+    "attributionSource": "Bron",
+    "attributionMedium": "Medium",
+    "attributionCampaign": "Campagne",
+    "attributionTerm": "Term",
+    "attributionContent": "Inhoud",
+    "attributionClickId": "Klik-ID",
+    "attributionCopyClickId": "Klik-ID kopiëren",
+    "attributionReferringSite": "Verwijzende site",
+    "attributionLandingPage": "Landingspagina"
   },
   "merchelloDraftOrders": {
     "headline": "Conceptbestellingen & offertes",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Totale omzet in de tijd",
     "unexpectedError": "Er is een onverwachte fout opgetreden",
     "vendorNote": "Leverancierstotalen weerspiegelen de netto-omzet op productniveau; verzendkosten en belastingen op bestelniveau zijn uitgesloten.",
-    "viewAllProducts": "Alle producten bekijken"
+    "viewAllProducts": "Alle producten bekijken",
+    "dimSourceMedium": "Bron / Medium",
+    "dimUtmCampaign": "Campagne",
+    "dimUtmSource": "UTM-bron",
+    "dimReferrer": "Verwijzer"
   },
   "merchelloReturns": {
     "allTypes": "Alle typen",

@@ -379,10 +379,17 @@ export class MerchelloProductFeedValidationModalElement extends UmbModalBaseElem
       </p>`;
     }
 
-    const isGoogle = this._validation.channel !== "openai";
-    const channelLabel = isGoogle
-      ? localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping")
-      : localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI");
+    const channel = this._validation.channel || "google-shopping";
+    const isGoogle = channel === "google-shopping";
+    const channelLabel = channel === "openai"
+      ? localizeTerm(this, "merchelloFeeds_channelOpenAi", "OpenAI")
+      : channel === "meta"
+        ? localizeTerm(this, "merchelloFeeds_channelMetaFull", "Meta (Facebook / Instagram)")
+        : channel === "tiktok"
+          ? localizeTerm(this, "merchelloFeeds_channelTikTokFull", "TikTok Catalog")
+          : channel === "pinterest"
+            ? localizeTerm(this, "merchelloFeeds_channelPinterestFull", "Pinterest Catalog")
+            : localizeTerm(this, "merchelloFeeds_channelGoogleShopping", "Google Shopping");
 
     return html`
       <div class="summary-grid">

@@ -187,7 +187,11 @@ export type SalesDimension =
   | "Currency"
   | "PaymentProvider"
   | "DiscountCode"
-  | "Vendor";
+  | "Vendor"
+  | "UtmSource"
+  | "UtmSourceMedium"
+  | "UtmCampaign"
+  | "Referrer";
 
 export interface DimensionalSalesRowDto {
   dimensionKey: string;

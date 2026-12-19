@@ -215,6 +215,7 @@ internal static partial class MerchelloBuilderExtensions
                 {
                     app.UseRateLimiter();
                     app.UseMiddleware<MerchelloStoreContextMiddleware>();
+                    app.UseOrderAttribution();
                     app.UseGoogleAutoDiscount();
                     app.UseDiscountLinks();
                     app.UseAgentAuthentication();

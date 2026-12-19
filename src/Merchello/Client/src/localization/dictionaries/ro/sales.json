@@ -934,7 +934,17 @@
     "preparePickup": "Pregătește ridicarea",
     "preparePickupCountPlural": "Pregătește %0% ridicări (%1%)",
     "preparePickupCountSingular": "Pregătește %0% ridicare (%1%)",
-    "shippedDiscountLockedTooltip": "Reducerile nu pot fi modificate după expedierea produselor"
+    "shippedDiscountLockedTooltip": "Reducerile nu pot fi modificate după expedierea produselor",
+    "attributionHeading": "Atribuire marketing",
+    "attributionSource": "Sursă",
+    "attributionMedium": "Mediu",
+    "attributionCampaign": "Campanie",
+    "attributionTerm": "Termen",
+    "attributionContent": "Conținut",
+    "attributionClickId": "ID clic",
+    "attributionCopyClickId": "Copiază ID clic",
+    "attributionReferringSite": "Site de referință",
+    "attributionLandingPage": "Pagină de destinație"
   },
   "merchelloDraftOrders": {
     "headline": "Comenzi ciornă și oferte",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Vânzări totale în timp",
     "unexpectedError": "A apărut o eroare neașteptată",
     "vendorNote": "Totalurile pe furnizor reflectă venitul net la nivel de produs; livrarea și taxele la nivel de comandă sunt excluse.",
-    "viewAllProducts": "Vezi toate produsele"
+    "viewAllProducts": "Vezi toate produsele",
+    "dimSourceMedium": "Sursă / Mediu",
+    "dimUtmCampaign": "Campanie",
+    "dimUtmSource": "Sursă UTM",
+    "dimReferrer": "Referrer"
   },
   "merchelloReturns": {
     "allTypes": "Toate tipurile",

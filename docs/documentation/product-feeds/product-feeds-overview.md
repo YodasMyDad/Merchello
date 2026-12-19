@@ -1,15 +1,18 @@
 ---
-description: Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) product feeds with 18 built-in value resolvers.
+description: Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2), Meta (Facebook/Instagram), TikTok Catalog, Pinterest Catalog, and OpenAI ChatGPT Shopping product feeds with 18 built-in value resolvers.
 ---
 
-# Product Feeds (Google Shopping & OpenAI)
+# Product Feeds (Google, Meta, TikTok, Pinterest & OpenAI)
 
-Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello > Product Feed**):
+Merchello generates multi-channel commerce feeds from backoffice-configured definitions (**Merchello > Product Feeds**):
 
 - **Google Shopping (`google-shopping`):** RSS 2.0 XML product feeds (`{slug}.xml`), Google Merchant Promotions XML (`{slug}/promotions.xml`), and Google Automatic Discounts (`?pv2=<jwt>`).
+- **Meta Commerce Manager (`meta`):** Facebook & Instagram catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives with plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `available for order`), and `inventory` stock counts.
+- **TikTok Catalog (`tiktok`):** TikTok Ads Manager catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives emitting item identifiers in TikTok's required **`sku_id`** field, space-separated availability (`in stock`, `out of stock`, `preorder`), `inventory`, and shipping dimensions.
+- **Pinterest Catalog (`pinterest`):** Pinterest catalog feeds in **CSV (`.csv`, default)**, **TSV (`.tsv`)**, and **RSS 2.0 XML (`.xml`)** plus `.gz` archives emitting plain-text descriptions, space-separated availability (`in stock`, `out of stock`, `preorder`, `back order`), `inventory_quantity`, and strict positive-price validation.
 - **OpenAI / ChatGPT Shopping (`openai`):** OpenAI Agentic Commerce feeds in **JSON Lines (`.jsonl`, recommended)**, **JSON array (`.json`)**, **CSV (`.csv`)**, and **TSV (`.tsv`)**, plus `.gz` compressed archives.
 
-Snapshots stream in keyset-paged batches to disk artifacts (inline DB fallback up to 1 MB), refresh on schedule, and serve at public URLs with fallback to the last successful snapshot on rebuild failure. Core generators: [`GoogleProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GoogleProductFeedGenerator.cs), [`GooglePromotionFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GooglePromotionFeedGenerator.cs), [`OpenAiProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/OpenAiProductFeedGenerator.cs), and [`ProductFeedCatalogPipeline.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCatalogPipeline.cs).
+Snapshots stream in keyset-paged batches to disk artifacts (inline DB fallback up to 1 MB), refresh on schedule, and serve at public URLs with fallback to the last successful snapshot on rebuild failure. Core generators: [`GoogleProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GoogleProductFeedGenerator.cs), [`GooglePromotionFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/GooglePromotionFeedGenerator.cs), [`OpenAiProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/OpenAiProductFeedGenerator.cs), [`SocialProductFeedGenerator.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/SocialProductFeedGenerator.cs), and [`ProductFeedCatalogPipeline.cs`](https://github.com/YodasMyDad/Merchello/blob/main/src/Merchello.Core/ProductFeeds/Services/ProductFeedCatalogPipeline.cs).
 
 ## Public Feed URLs
 
@@ -17,12 +20,12 @@ Served by [`ProductFeedsPublicController.cs`](https://github.com/YodasMyDad/Merc
 
 | URL | Content-Type / Response | Description |
 | --- | --- | --- |
-| `GET /api/merchello/feeds/{slug}.xml` | `application/xml; charset=utf-8` | Google Shopping XML feed (`404` if missing, disabled, or format mismatch) |
+| `GET /api/merchello/feeds/{slug}.xml` | `application/xml; charset=utf-8` | RSS 2.0 XML feed (`google-shopping`, `meta`, `tiktok`, `pinterest`; `404` if missing, disabled, or format mismatch) |
 | `GET /api/merchello/feeds/{slug}/promotions.xml` | `application/xml; charset=utf-8` | Google Merchant Promotions XML feed (Google channel only) |
 | `GET /api/merchello/feeds/{slug}.jsonl` | `application/x-ndjson; charset=utf-8` | OpenAI JSON Lines feed (recommended) |
 | `GET /api/merchello/feeds/{slug}.json` | `application/json; charset=utf-8` | OpenAI JSON array feed |
-| `GET /api/merchello/feeds/{slug}.csv` | `text/csv; charset=utf-8` | OpenAI RFC 4180 CSV feed |
-| `GET /api/merchello/feeds/{slug}.tsv` | `text/tab-separated-values; charset=utf-8` | OpenAI TSV feed |
+| `GET /api/merchello/feeds/{slug}.csv` | `text/csv; charset=utf-8` | RFC 4180 CSV feed (`meta`, `tiktok`, `pinterest`, `openai`) with formula-injection neutralization |
+| `GET /api/merchello/feeds/{slug}.tsv` | `text/tab-separated-values; charset=utf-8` | TSV feed (`meta`, `tiktok`, `pinterest`, `openai`) |
 | `GET /api/merchello/feeds/{slug}.{format}.gz` | `application/gzip` | Gzip archive for any configured format (`xml`, `jsonl`, `json`, `csv`, `tsv`) |
 | `GET /api/merchello/feeds/auto-discount/active` | `200 JSON` or `204 No Content` | Active Google Auto Discount payload (`GoogleAutoDiscountActiveDto`) for current session |
 
@@ -33,7 +36,7 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 | Property | Default | Notes |
 | --- | --- | --- |
 | `Name` / `Slug` | `""` | `Slug` is prefixed with an 8-character random token on creation to avoid predictable URLs |
-| `Channel` / `Format` | `"google-shopping"` / `"xml"` | `"google-shopping"` (`xml`) or `"openai"` (`jsonl`, `json`, `csv`, `tsv`) |
+| `Channel` / `Format` | `"google-shopping"` / `"xml"` | `"google-shopping"` (`xml`), `"meta"` / `"tiktok"` / `"pinterest"` (`csv`, `tsv`, `xml`), or `"openai"` (`jsonl`, `json`, `csv`, `tsv`) |
 | `CountryCode` / `CurrencyCode` / `LanguageCode` | `"US"` / `"USD"` / `"en"` | ISO 3166-1 alpha-2, ISO 4217 (converted via `IExchangeRateCache`), ISO 639-1 |
 | `IncludeTaxInPrice` | `null` | When `null`, auto-detects (`false` for `US`/`CA`, `true` otherwise) |
 | `IsEnabled` | `true` | Enables public serving and scheduled refresh |
@@ -50,15 +53,15 @@ Core properties on [`ProductFeed.cs`](https://github.com/YodasMyDad/Merchello/bl
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `ProductIdSource` | `"productId"` | Variant GUID (`"productId"`) or SKU (`"sku"`, GUID fallback) as `g:id` / `item_id` |
+| `ProductIdSource` | `"productId"` | Variant GUID (`"productId"`) or SKU (`"sku"`, GUID fallback) as `g:id` / `id` / `sku_id` (TikTok) / `item_id` (OpenAI) |
 | `MpnSource` | `"supplierSku"` | `"supplierSku"`, `"sku"`, `"supplierSkuOrSku"`, or `"none"` |
 | `TitleFormat` / `TitlePrefix` / `TitleSuffix` | `"rootAndVariant"` / `null` | Fallback when `ShoppingFeedTitle` is blank: `"rootAndVariant"`, `"rootOnly"`, `"variantOnly"` |
 | `DefaultBrand` / `FallbackBrandToStoreName` | `null` / `true` | Hierarchy: Variant → Root → Default Brand → Supplier → Store Name |
 | `DefaultCondition` / `DefaultProductCategory` | `"new"` / `null` | `"new"`, `"refurbished"`, `"used"`; fallback when `ProductRoot.GoogleShoppingFeedCategory` is blank |
-| `StripHtmlFromDescription` / `TruncateLongFields` | `true` / `true` | Unwraps TipTap JSON + strips HTML (**always enforced** for OpenAI); word-boundary cap 150-char title / 5,000-char description |
+| `StripHtmlFromDescription` / `TruncateLongFields` | `true` / `true` | Unwraps TipTap JSON + strips HTML (**always enforced** for OpenAI, Meta, TikTok & Pinterest); word-boundary length enforcement per channel spec |
 | `IncludeSalePrice` | `true` | Emits `PreviousPrice` as regular price and current price as `sale_price` when on sale |
 | `IncludeAdditionalImages` / `MaxAdditionalImages` | `true` / `10` | Up to 0–10 gallery images (batch-preloaded via `IProductFeedMediaUrlResolver.PreloadMediaUrls`) |
-| `ScopeStockToTargetCountry` / `IncludeInventoryQuantity` | `true` / `true` | Restrict stock to warehouses serving `CountryCode`; emit tracked sellable quantity (`inventory_quantity`) |
+| `ScopeStockToTargetCountry` / `IncludeInventoryQuantity` | `true` / `true` | Restrict stock to warehouses serving `CountryCode`; emit tracked sellable quantity (`inventory` for Meta/TikTok, `inventory_quantity` for Pinterest/OpenAI) |
 | `IncludeShippingRates` / `IncludeTaxInShipping` | `false` (`true` new OpenAI) / `null` | Flat-rate shipping via `IShippingCostResolver` + shipping tax via `ITaxProviderManager.GetShippingTaxConfigurationAsync` (honors `Product.ShippingRestrictionMode`) |
 | `IncludeShippingLabel` | `true` | Emits `g:shipping_label` from highest-priority eligible option (`AllowExternalCarrierShipping = false` blocks dynamic carriers) |
 | `IncludeShippingWeight` / `WeightUnit` | `true` / `"kg"` | Converts stored kg to `"kg"`, `"g"`, `"lb"`, or `"oz"` |
@@ -129,7 +132,7 @@ Backoffice API ([`ProductFeedsApiController.cs`](https://github.com/YodasMyDad/M
 | `GET` | `/product-feeds/metadata` | Channel descriptors, formats, allowed attributes, and registered resolvers |
 | `POST` | `/product-feeds/{id}/rebuild` | Force immediate rebuild |
 | `GET` | `/product-feeds/{id}/preview` | Preview item counts, warnings, and sample IDs |
-| `POST` | `/product-feeds/{id}/validate` | Validate against Google/OpenAI spec rules (GS1 GTIN check digit, HTML rules, checkout policy checks, previews) |
+| `POST` | `/product-feeds/{id}/validate` | Validate against Google/Meta/TikTok/Pinterest/OpenAI spec rules (GS1 GTIN check digit, space-separated availability, TikTok `sku_id` & required brand, Pinterest positive price & no-HTML rules, OpenAI checkout checks, live previews) |
 | `GET` | `/product-feeds/resolvers` | List registered value resolvers |
 
 ## Related Topics

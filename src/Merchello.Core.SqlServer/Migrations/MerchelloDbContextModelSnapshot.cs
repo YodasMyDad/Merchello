@@ -214,6 +214,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("ClickId")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
                     b.Property<string>("Culture")
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
@@ -295,6 +299,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasColumnType("bit")
                         .HasDefaultValue(false);
 
+                    b.Property<string>("LandingPage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<Guid?>("MarketId")
                         .HasColumnType("uniqueidentifier");
 
@@ -329,6 +337,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<string>("PurchaseOrder")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ReferringSite")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<string>("Source")
                         .HasMaxLength(1000)
@@ -369,6 +381,26 @@ namespace Merchello.Core.SqlServer.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("UtmCampaign")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmContent")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmMedium")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmSource")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmTerm")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BasketId")
@@ -397,6 +429,12 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.HasIndex("IsDeleted");
 
                     b.HasIndex("StoreId");
+
+                    b.HasIndex("UtmCampaign")
+                        .HasFilter("[UtmCampaign] IS NOT NULL");
+
+                    b.HasIndex("UtmSource")
+                        .HasFilter("[UtmSource] IS NOT NULL");
 
                     b.HasIndex("IsDeleted", "DateCreated");
 
@@ -1173,6 +1211,10 @@ namespace Merchello.Core.SqlServer.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("ClickId")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .IsRequired()
@@ -1227,6 +1269,10 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<bool>("IsTaxEstimated")
                         .HasColumnType("bit");
 
+                    b.Property<string>("LandingPage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<string>("LineItems")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -1245,6 +1291,10 @@ namespace Merchello.Core.SqlServer.Migrations
 
                     b.Property<string>("ProtectedExtendedDataJson")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReferringSite")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.Property<decimal>("Shipping")
                         .HasPrecision(18, 4)
@@ -1271,6 +1321,26 @@ namespace Merchello.Core.SqlServer.Migrations
                     b.Property<decimal>("Total")
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
+
+                    b.Property<string>("UtmCampaign")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmContent")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmMedium")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmSource")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("UtmTerm")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.HasKey("Id");
 

@@ -934,7 +934,17 @@
     "preparePickup": "受取を準備",
     "preparePickupCountPlural": "%0% 件の受取を準備 (%1%)",
     "preparePickupCountSingular": "%0% 件の受取を準備 (%1%)",
-    "shippedDiscountLockedTooltip": "出荷済みの商品が含まれる場合、割引は変更できません"
+    "shippedDiscountLockedTooltip": "出荷済みの商品が含まれる場合、割引は変更できません",
+    "attributionHeading": "マーケティングアトリビューション",
+    "attributionSource": "参照元",
+    "attributionMedium": "メディア",
+    "attributionCampaign": "キャンペーン",
+    "attributionTerm": "検索語句",
+    "attributionContent": "コンテンツ",
+    "attributionClickId": "クリック ID",
+    "attributionCopyClickId": "クリック ID をコピー",
+    "attributionReferringSite": "参照元サイト",
+    "attributionLandingPage": "ランディングページ"
   },
   "merchelloDraftOrders": {
     "headline": "下書き注文・見積書",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "売上合計の推移",
     "unexpectedError": "予期しないエラーが発生しました",
     "vendorNote": "ベンダー合計は商品レベルの純売上を反映しており、注文レベルの送料および税金は含まれません。",
-    "viewAllProducts": "すべての商品を表示"
+    "viewAllProducts": "すべての商品を表示",
+    "dimSourceMedium": "参照元 / メディア",
+    "dimUtmCampaign": "キャンペーン",
+    "dimUtmSource": "UTM 参照元",
+    "dimReferrer": "リファラー"
   },
   "merchelloReturns": {
     "allTypes": "すべての種類",

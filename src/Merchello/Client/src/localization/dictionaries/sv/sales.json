@@ -934,7 +934,17 @@
     "preparePickup": "Förbered upphämtning",
     "preparePickupCountPlural": "Förbered %0% upphämtningar (%1%)",
     "preparePickupCountSingular": "Förbered %0% upphämtning (%1%)",
-    "shippedDiscountLockedTooltip": "Rabatter kan inte ändras när varor har skickats"
+    "shippedDiscountLockedTooltip": "Rabatter kan inte ändras när varor har skickats",
+    "attributionHeading": "Marknadsföringsattribution",
+    "attributionSource": "Källa",
+    "attributionMedium": "Medium",
+    "attributionCampaign": "Kampanj",
+    "attributionTerm": "Sökterm",
+    "attributionContent": "Innehåll",
+    "attributionClickId": "Klick-ID",
+    "attributionCopyClickId": "Kopiera klick-ID",
+    "attributionReferringSite": "Hänvisande webbplats",
+    "attributionLandingPage": "Landningssida"
   },
   "merchelloDraftOrders": {
     "headline": "Beställningsutkast och offerter",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Total försäljning över tid",
     "unexpectedError": "Ett oväntat fel uppstod",
     "vendorNote": "Leverantörstotaler speglar nettointäkter på produktnivå; frakt och skatter på ordernivå är exkluderade.",
-    "viewAllProducts": "Visa alla produkter"
+    "viewAllProducts": "Visa alla produkter",
+    "dimSourceMedium": "Källa / Medium",
+    "dimUtmCampaign": "Kampanj",
+    "dimUtmSource": "UTM-källa",
+    "dimReferrer": "Hänvisare"
   },
   "merchelloReturns": {
     "allTypes": "Alla typer",

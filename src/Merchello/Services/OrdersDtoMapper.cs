@@ -346,6 +346,14 @@ public class OrdersDtoMapper(
             DeliveryInstructions = invoice.DeliveryInstructions,
             IsGift = invoice.IsGift,
             GiftMessage = invoice.GiftMessage,
+            UtmSource = invoice.UtmSource,
+            UtmMedium = invoice.UtmMedium,
+            UtmCampaign = invoice.UtmCampaign,
+            UtmTerm = invoice.UtmTerm,
+            UtmContent = invoice.UtmContent,
+            ClickId = invoice.ClickId,
+            ReferringSite = invoice.ReferringSite,
+            LandingPage = invoice.LandingPage,
             CanEdit = CanEditInvoiceForDetail(invoice, orders)
         };
     }

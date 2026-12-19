@@ -934,7 +934,17 @@
     "preparePickup": "Připravit odběr",
     "preparePickupCountPlural": "Připravit %0% odběrů (%1%)",
     "preparePickupCountSingular": "Připravit %0% odběr (%1%)",
-    "shippedDiscountLockedTooltip": "Slevy nelze po odeslání kusů upravovat"
+    "shippedDiscountLockedTooltip": "Slevy nelze po odeslání kusů upravovat",
+    "attributionHeading": "Marketingová atribuce",
+    "attributionSource": "Zdroj",
+    "attributionMedium": "Médium",
+    "attributionCampaign": "Kampaň",
+    "attributionTerm": "Klíčové slovo",
+    "attributionContent": "Obsah",
+    "attributionClickId": "ID kliknutí",
+    "attributionCopyClickId": "Kopírovat ID kliknutí",
+    "attributionReferringSite": "Odkazující web",
+    "attributionLandingPage": "Vstupní stránka"
   },
   "merchelloDraftOrders": {
     "headline": "Koncepty objednávek a nabídky",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Celkové tržby v čase",
     "unexpectedError": "Došlo k neočekávané chybě",
     "vendorNote": "Součty dodavatelů odrážejí čisté tržby na úrovni produktů; doprava a daně na úrovni objednávky nejsou zahrnuty.",
-    "viewAllProducts": "Zobrazit všechny produkty"
+    "viewAllProducts": "Zobrazit všechny produkty",
+    "dimSourceMedium": "Zdroj / Médium",
+    "dimUtmCampaign": "Kampaň",
+    "dimUtmSource": "UTM zdroj",
+    "dimReferrer": "Odkazující zdroj"
   },
   "merchelloReturns": {
     "allTypes": "Všechny typy",

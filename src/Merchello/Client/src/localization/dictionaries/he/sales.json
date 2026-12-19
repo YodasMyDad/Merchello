@@ -934,7 +934,17 @@
     "preparePickup": "הכן איסוף",
     "preparePickupCountPlural": "הכן %0% איסופים (%1%)",
     "preparePickupCountSingular": "הכן %0% איסוף (%1%)",
-    "shippedDiscountLockedTooltip": "לא ניתן לשנות הנחות לאחר שיחידות נשלחו"
+    "shippedDiscountLockedTooltip": "לא ניתן לשנות הנחות לאחר שיחידות נשלחו",
+    "attributionHeading": "שיוך שיווקי",
+    "attributionSource": "מקור",
+    "attributionMedium": "אמצעי",
+    "attributionCampaign": "קמפיין",
+    "attributionTerm": "מונח",
+    "attributionContent": "תוכן",
+    "attributionClickId": "מזהה קליק",
+    "attributionCopyClickId": "העתק מזהה קליק",
+    "attributionReferringSite": "אתר מפנה",
+    "attributionLandingPage": "דף נחיתה"
   },
   "merchelloDraftOrders": {
     "headline": "טיוטות הזמנה והצעות מחיר",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "סה\"כ מכירות לאורך זמן",
     "unexpectedError": "אירעה שגיאה בלתי צפויה",
     "vendorNote": "סיכומי הספקים משקפים הכנסה נטו ברמת המוצר; משלוח ומסים ברמת ההזמנה אינם נכללים.",
-    "viewAllProducts": "הצג את כל המוצרים"
+    "viewAllProducts": "הצג את כל המוצרים",
+    "dimSourceMedium": "מקור / אמצעי",
+    "dimUtmCampaign": "קמפיין",
+    "dimUtmSource": "מקור UTM",
+    "dimReferrer": "מפנה"
   },
   "merchelloReturns": {
     "allTypes": "כל הסוגים",

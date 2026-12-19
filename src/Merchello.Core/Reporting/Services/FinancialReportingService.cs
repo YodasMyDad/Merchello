@@ -842,7 +842,11 @@ public class FinancialReportingService(
                         i.CurrencyCode,
                         i.StoreCurrencyCode,
                         i.PricingExchangeRate,
-                        i.ExtendedData))
+                        i.ExtendedData,
+                        i.UtmSource,
+                        i.UtmMedium,
+                        i.UtmCampaign,
+                        i.ReferringSite))
                     .ToListAsync(cancellationToken);
 
                 // Refunds/chargebacks attributed to the period by Payment.DateCreated (matches ReportingService.GetSalesBreakdownAsync)
@@ -930,7 +934,11 @@ public class FinancialReportingService(
                             i.CurrencyCode,
                             i.StoreCurrencyCode,
                             i.PricingExchangeRate,
-                            i.ExtendedData))
+                            i.ExtendedData,
+                            i.UtmSource,
+                            i.UtmMedium,
+                            i.UtmCampaign,
+                            i.ReferringSite))
                         .ToListAsync(cancellationToken);
                     priorRefundedInvoices.AddRange(prior);
                 }
@@ -3151,9 +3159,74 @@ public class FinancialReportingService(
                     : "Unpaid / Pending";
                 return (provider.ToLowerInvariant(), provider, null, null, null);
             }
+            case SalesDimension.UtmSource:
+            {
+                var source = inv.UtmSource?.Trim();
+                if (string.IsNullOrWhiteSpace(source))
+                {
+                    return ("direct", "Direct / Unattributed", null, null, null);
+                }
+
+                return (source.ToLowerInvariant(), source, null, null, null);
+            }
+            case SalesDimension.UtmSourceMedium:
+            {
+                var source = inv.UtmSource?.Trim();
+                var medium = inv.UtmMedium?.Trim();
+                if (string.IsNullOrWhiteSpace(source) && string.IsNullOrWhiteSpace(medium))
+                {
+                    return ("direct", "Direct / None", null, null, null);
+                }
+
+                var effectiveSource = string.IsNullOrWhiteSpace(source) ? "(not set)" : source;
+                var effectiveMedium = string.IsNullOrWhiteSpace(medium) ? "(none)" : medium;
+                var label = $"{effectiveSource} / {effectiveMedium}";
+                var key = $"{effectiveSource.ToLowerInvariant()}|{effectiveMedium.ToLowerInvariant()}";
+                return (key, label, null, null, null);
+            }
+            case SalesDimension.UtmCampaign:
+            {
+                var campaign = inv.UtmCampaign?.Trim();
+                if (string.IsNullOrWhiteSpace(campaign))
+                {
+                    return ("unattributed", "Direct / No Campaign", null, null, null);
+                }
+
+                return (campaign.ToLowerInvariant(), campaign, null, null, null);
+            }
+            case SalesDimension.Referrer:
+            {
+                var host = ExtractReferrerHost(inv.ReferringSite);
+                if (string.IsNullOrWhiteSpace(host))
+                {
+                    return ("direct", "Direct / None", null, null, null);
+                }
+
+                return (host.ToLowerInvariant(), host, null, null, null);
+            }
             default:
                 return ("other", "Other", null, null, null);
         }
+    }
+
+    private static string? ExtractReferrerHost(string? referringSite)
+    {
+        if (string.IsNullOrWhiteSpace(referringSite))
+        {
+            return null;
+        }
+
+        var trimmed = referringSite.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            var host = uri.Host.Trim().ToLowerInvariant();
+            return host.StartsWith("www.", StringComparison.Ordinal) && host.Length > 4
+                ? host[4..]
+                : host;
+        }
+
+        return trimmed;
     }
 
     private (decimal ExVatGross, decimal ExVatDiscount, decimal ExVatShipping) ComputeExVatInvoiceAmounts(
@@ -4459,7 +4532,11 @@ public class FinancialReportingService(
         string CurrencyCode,
         string StoreCurrencyCode,
         decimal? PricingExchangeRate,
-        Dictionary<string, object>? ExtendedData);
+        Dictionary<string, object>? ExtendedData,
+        string? UtmSource = null,
+        string? UtmMedium = null,
+        string? UtmCampaign = null,
+        string? ReferringSite = null);
 
     private sealed record DimRefundProjection(
         Guid InvoiceId,

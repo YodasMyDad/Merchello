@@ -934,7 +934,17 @@
     "preparePickup": "Pripremi preuzimanje",
     "preparePickupCountPlural": "Pripremi %0% preuzimanja (%1%)",
     "preparePickupCountSingular": "Pripremi %0% preuzimanje (%1%)",
-    "shippedDiscountLockedTooltip": "Popusti se ne mogu mijenjati nakon što su jedinice poslane"
+    "shippedDiscountLockedTooltip": "Popusti se ne mogu mijenjati nakon što su jedinice poslane",
+    "attributionHeading": "Marketinška atribucija",
+    "attributionSource": "Izvor",
+    "attributionMedium": "Medij",
+    "attributionCampaign": "Kampanja",
+    "attributionTerm": "Pojam",
+    "attributionContent": "Sadržaj",
+    "attributionClickId": "ID klika",
+    "attributionCopyClickId": "Kopiraj ID klika",
+    "attributionReferringSite": "Preporučujuća stranica",
+    "attributionLandingPage": "Odredišna stranica"
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Ukupna prodaja kroz vrijeme",
     "unexpectedError": "Došlo je do neočekivane pogreške",
     "vendorNote": "Ukupni iznosi dobavljača odražavaju neto prihod na razini proizvoda; dostava i porezi na razini narudžbe su isključeni.",
-    "viewAllProducts": "Prikaži sve proizvode"
+    "viewAllProducts": "Prikaži sve proizvode",
+    "dimSourceMedium": "Izvor / Medij",
+    "dimUtmCampaign": "Kampanja",
+    "dimUtmSource": "UTM izvor",
+    "dimReferrer": "Preporučitelj"
   },
   "merchelloReturns": {
     "allTypes": "Sve vrste",

@@ -934,7 +934,17 @@
     "preparePickup": "Підготувати самовивіз",
     "preparePickupCountPlural": "Підготувати %0% самовивози (%1%)",
     "preparePickupCountSingular": "Підготувати %0% самовивіз (%1%)",
-    "shippedDiscountLockedTooltip": "Знижки не можна змінювати після відправлення товарів"
+    "shippedDiscountLockedTooltip": "Знижки не можна змінювати після відправлення товарів",
+    "attributionHeading": "Маркетингова атрибуція",
+    "attributionSource": "Джерело",
+    "attributionMedium": "Канал",
+    "attributionCampaign": "Кампанія",
+    "attributionTerm": "Ключове слово",
+    "attributionContent": "Вміст",
+    "attributionClickId": "ID кліку",
+    "attributionCopyClickId": "Копіювати ID кліку",
+    "attributionReferringSite": "Сайт-реферер",
+    "attributionLandingPage": "Цільова сторінка"
   },
   "merchelloDraftOrders": {
     "headline": "Чернетки замовлень і комерційні пропозиції",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Загальні продажі в часі",
     "unexpectedError": "Сталася непередбачувана помилка",
     "vendorNote": "Підсумки постачальників відображають чистий дохід на рівні товарів; доставку та податки на рівні замовлення виключено.",
-    "viewAllProducts": "Переглянути всі товари"
+    "viewAllProducts": "Переглянути всі товари",
+    "dimSourceMedium": "Джерело / Канал",
+    "dimUtmCampaign": "Кампанія",
+    "dimUtmSource": "Джерело UTM",
+    "dimReferrer": "Реферер"
   },
   "merchelloReturns": {
     "allTypes": "Усі типи",

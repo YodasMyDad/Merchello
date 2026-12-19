@@ -934,7 +934,17 @@
     "preparePickup": "Prepare Pickup",
     "preparePickupCountPlural": "Prepare %0% Pickups (%1%)",
     "preparePickupCountSingular": "Prepare %0% Pickup (%1%)",
-    "shippedDiscountLockedTooltip": "Discounts cannot be modified once units have shipped"
+    "shippedDiscountLockedTooltip": "Discounts cannot be modified once units have shipped",
+    "attributionHeading": "Marketing Attribution",
+    "attributionSource": "Source",
+    "attributionMedium": "Medium",
+    "attributionCampaign": "Campaign",
+    "attributionTerm": "Term",
+    "attributionContent": "Content",
+    "attributionClickId": "Click ID",
+    "attributionCopyClickId": "Copy click ID",
+    "attributionReferringSite": "Referring Site",
+    "attributionLandingPage": "Landing Page"
   },
   "merchelloDraftOrders": {
     "headline": "Draft Orders & Quotes",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Total sales over time",
     "unexpectedError": "An unexpected error occurred",
     "vendorNote": "Vendor totals reflect product-level net revenue; order-level shipping and taxes are excluded.",
-    "viewAllProducts": "View all products"
+    "viewAllProducts": "View all products",
+    "dimSourceMedium": "Source / Medium",
+    "dimUtmCampaign": "Campaign",
+    "dimUtmSource": "UTM Source",
+    "dimReferrer": "Referrer"
   },
   "merchelloReturns": {
     "allTypes": "All Types",

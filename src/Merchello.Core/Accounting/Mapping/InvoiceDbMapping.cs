@@ -117,6 +117,18 @@ public class InvoiceDbMapping : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.IsGift).HasDefaultValue(false);
         builder.Property(x => x.GiftMessage).HasMaxLength(1000);
 
+        // Marketing / order attribution (additive nullable columns)
+        builder.Property(x => x.UtmSource).HasMaxLength(200);
+        builder.Property(x => x.UtmMedium).HasMaxLength(200);
+        builder.Property(x => x.UtmCampaign).HasMaxLength(200);
+        builder.Property(x => x.UtmTerm).HasMaxLength(200);
+        builder.Property(x => x.UtmContent).HasMaxLength(200);
+        builder.Property(x => x.ClickId).HasMaxLength(300);
+        builder.Property(x => x.ReferringSite).HasMaxLength(1000);
+        builder.Property(x => x.LandingPage).HasMaxLength(1000);
+        builder.HasIndex(x => x.UtmSource).HasFilter("[UtmSource] IS NOT NULL");
+        builder.HasIndex(x => x.UtmCampaign).HasFilter("[UtmCampaign] IS NOT NULL");
+
         // Payment due date for account customers
         builder.Property(x => x.DueDate).IsRequired(false);
         builder.HasIndex(x => x.DueDate).HasFilter("[DueDate] IS NOT NULL");

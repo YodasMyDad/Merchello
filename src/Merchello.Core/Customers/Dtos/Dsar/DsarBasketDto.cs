@@ -31,6 +31,22 @@ public class DsarBasketDto
 
     public string? GiftMessage { get; set; }
 
+    public string? UtmSource { get; set; }
+
+    public string? UtmMedium { get; set; }
+
+    public string? UtmCampaign { get; set; }
+
+    public string? UtmTerm { get; set; }
+
+    public string? UtmContent { get; set; }
+
+    public string? ClickId { get; set; }
+
+    public string? ReferringSite { get; set; }
+
+    public string? LandingPage { get; set; }
+
     public DateTime DateCreatedUtc { get; set; }
 
     public DateTime DateUpdatedUtc { get; set; }

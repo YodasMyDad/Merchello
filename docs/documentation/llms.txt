@@ -131,7 +131,7 @@ Merchello ships in lockstep major versions: **2.x** for Umbraco 17 LTS (`[17.4.0
 - [Email System](https://YodasMyDad.github.io/Merchello/email/email-overview/): How Merchello renders Razor/MJML transactional emails securely in an isolated DefaultHttpContext, resolves tokens and PDF/CSV attachments, and retries queued deliveries.
 - [Outbound Webhooks](https://YodasMyDad.github.io/Merchello/webhooks/webhooks-overview/): Send signed HTTP webhooks for store events using Merchello's shared outbound delivery queue, signing, and retry pipeline.
 - [Reporting & Analytics](https://YodasMyDad.github.io/Merchello/reporting/reporting-overview/): Merchello reporting and analytics API reference covering store-currency KPIs, multi-granularity time series, COGS/margin breakdowns, tax liability, product performance, dimensional sales, payment/FX reconciliation, inventory valuation, customer LTV/cohorts, and streaming CSV/XLSX exports.
-- [Product Feeds & Auto Discount](https://YodasMyDad.github.io/Merchello/product-feeds/product-feeds-overview/): Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2) and OpenAI ChatGPT Shopping (JSONL, JSON, CSV, TSV, Gzip) product feeds with 18 built-in value resolvers.
+- [Product Feeds & Auto Discount](https://YodasMyDad.github.io/Merchello/product-feeds/product-feeds-overview/): Configure, validate, and serve cached Google Shopping (XML, Promotions, Auto Discount PV2), Meta (Facebook/Instagram), TikTok Catalog, Pinterest Catalog, and OpenAI ChatGPT Shopping product feeds with 18 built-in value resolvers.
 
 ## Operations & Growth - Store Setup & Governance
 

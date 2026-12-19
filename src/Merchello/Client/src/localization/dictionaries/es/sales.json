@@ -934,7 +934,17 @@
     "preparePickup": "Preparar recogida",
     "preparePickupCountPlural": "Preparar %0% recogidas (%1%)",
     "preparePickupCountSingular": "Preparar %0% recogida (%1%)",
-    "shippedDiscountLockedTooltip": "Los descuentos no se pueden modificar una vez que se han enviado unidades"
+    "shippedDiscountLockedTooltip": "Los descuentos no se pueden modificar una vez que se han enviado unidades",
+    "attributionHeading": "Atribución de marketing",
+    "attributionSource": "Fuente",
+    "attributionMedium": "Medio",
+    "attributionCampaign": "Campaña",
+    "attributionTerm": "Término",
+    "attributionContent": "Contenido",
+    "attributionClickId": "ID de clic",
+    "attributionCopyClickId": "Copiar ID de clic",
+    "attributionReferringSite": "Sitio de referencia",
+    "attributionLandingPage": "Página de destino"
   },
   "merchelloDraftOrders": {
     "headline": "Borradores de pedidos y presupuestos",
@@ -1494,7 +1504,11 @@
     "totalSalesOverTime": "Ventas totales a lo largo del tiempo",
     "unexpectedError": "Se ha producido un error inesperado",
     "vendorNote": "Los totales por proveedor reflejan ingresos netos a nivel de producto; el envío y los impuestos del pedido quedan excluidos.",
-    "viewAllProducts": "Ver todos los productos"
+    "viewAllProducts": "Ver todos los productos",
+    "dimSourceMedium": "Fuente / Medio",
+    "dimUtmCampaign": "Campaña",
+    "dimUtmSource": "Fuente UTM",
+    "dimReferrer": "Referente"
   },
   "merchelloReturns": {
     "allTypes": "Todos los tipos",

@@ -70,6 +70,7 @@ public static class Constants
         public const string Currency = "Merchello.Currency";
         public const string ConfirmationToken = "Merchello.ConfirmationToken";
         public const string PendingDiscountCode = "Merchello.PendingDiscount";
+        public const string OrderAttribution = "Merchello.Attribution";
     }
 
     public static class ExtendedDataKeys
@@ -796,6 +797,9 @@ public static class Constants
     {
         public const string GoogleShopping = "google-shopping";
         public const string OpenAi = "openai";
+        public const string Meta = "meta";
+        public const string TikTok = "tiktok";
+        public const string Pinterest = "pinterest";
     }
 
     /// <summary>

@@ -195,6 +195,46 @@ public class Basket
     public string? GiftMessage { get; set; }
 
     /// <summary>
+    /// Marketing attribution UTM source (e.g., "google", "meta", "newsletter").
+    /// </summary>
+    public string? UtmSource { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM medium (e.g., "cpc", "paid_social", "email").
+    /// </summary>
+    public string? UtmMedium { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM campaign name.
+    /// </summary>
+    public string? UtmCampaign { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM search term / keyword.
+    /// </summary>
+    public string? UtmTerm { get; set; }
+
+    /// <summary>
+    /// Marketing attribution UTM ad/link content variant.
+    /// </summary>
+    public string? UtmContent { get; set; }
+
+    /// <summary>
+    /// Ad-platform click identifier (e.g., gclid, fbclid, ttclid, epik, msclkid).
+    /// </summary>
+    public string? ClickId { get; set; }
+
+    /// <summary>
+    /// External referring site URL (sanitized, without query string/fragment).
+    /// </summary>
+    public string? ReferringSite { get; set; }
+
+    /// <summary>
+    /// Storefront landing page path where the shopper first arrived.
+    /// </summary>
+    public string? LandingPage { get; set; }
+
+    /// <summary>
     /// Total quantity of items in the basket (sum of all line item quantities).
     /// </summary>
     public int ItemCount => LineItems.Sum(li => li.Quantity);

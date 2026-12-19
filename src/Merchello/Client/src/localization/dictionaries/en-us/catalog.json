@@ -65,7 +65,10 @@
     "hintSnapshotsCache": "Snapshots are cached feed outputs used for public feed responses and fallback behavior. They are created during rebuild, scheduled refresh, or when feed URLs are requested.",
     "unitCm": "Centimeters (cm)",
     "unitM": "Meters (m)",
-    "unitMm": "Millimeters (mm)"
+    "unitMm": "Millimeters (mm)",
+    "hintCustomFieldsSocial": "Map supported %0% catalog attributes (such as color, size, material, age_group, gender, video_link, and more). Overrides take precedence without duplicating columns or XML elements.",
+    "descAttributeSocial": "Choose a supported %0% catalog attribute.",
+    "socialCatalogNote": "%0% feeds automatically emit plain-text descriptions and space-separated availability values (\"in stock\" / \"out of stock\") matching the platform catalog specification."
   },
   "merchelloImportExport": {
     "analysingFileMessage": "Analyzing encoding, delimiters, mojibake, and headers...",
