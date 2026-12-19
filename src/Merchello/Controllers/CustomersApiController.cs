@@ -36,7 +36,8 @@ public class CustomersApiController(
     ICustomerProfileService? customerProfileService = null,
     IInvoiceService? invoiceService = null,
     IOrdersDtoMapper? ordersDtoMapper = null,
-    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
+    IMerchelloMultiStoreService? multiStoreService = null,
+    ICustomerAccountActivationService? customerAccountActivationService = null) : MerchelloApiControllerBase
 {
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
@@ -60,6 +61,7 @@ public class CustomersApiController(
         [FromQuery] bool? isFlagged = null,
         [FromQuery] bool? taxExempt = null,
         [FromQuery] bool? hasAccountTerms = null,
+        [FromQuery] bool? hasMemberAccount = null,
         [FromQuery] string? countryCode = null,
         [FromQuery] Guid? segmentId = null,
         [FromQuery] string? sortBy = null,
@@ -77,6 +79,7 @@ public class CustomersApiController(
             IsFlagged = isFlagged,
             TaxExempt = taxExempt,
             HasAccountTerms = hasAccountTerms,
+            HasMemberAccount = hasMemberAccount,
             CountryCode = countryCode,
             SegmentId = segmentId,
             SortBy = sortBy,
@@ -320,6 +323,7 @@ public class CustomersApiController(
                 IsFlagged = req.IsFlagged,
                 TaxExempt = req.TaxExempt,
                 HasAccountTerms = req.HasAccountTerms,
+                HasMemberAccount = req.HasMemberAccount,
                 CountryCode = req.CountryCode,
                 SegmentId = req.SegmentId,
                 SortBy = req.SortBy,
@@ -462,6 +466,93 @@ public class CustomersApiController(
 
         var customer = await customerService.GetDtoByIdAsync(id, ct);
         return Ok(customer);
+    }
+
+    /// <summary>
+    /// Get store-scoped migrated/unlinked customer account activation readiness counts and email template checks.
+    /// </summary>
+    [HttpGet("customers/account-activation/summary")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
+    [ProducesResponseType<AccountActivationSummaryDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAccountActivationSummary(CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var summary = await customerAccountActivationService.GetSummaryAsync(ct);
+        return Ok(summary);
+    }
+
+    /// <summary>
+    /// Send signed single-use account activation invites to explicit customers, a segment, or a wave of eligible unlinked customers.
+    /// </summary>
+    [HttpPost("customers/account-activation/send")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<AccountActivationInviteResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SendAccountActivationInvites(
+        [FromBody] SendAccountActivationInvitesDto? dto,
+        CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var request = dto ?? new SendAccountActivationInvitesDto();
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerAccountActivationService.SendInvitesAsync(new SendAccountActivationInvitesParameters
+        {
+            CustomerIds = request.CustomerIds,
+            SegmentId = request.SegmentId,
+            OnlyUninvited = request.OnlyUninvited,
+            ExpiryDays = request.ExpiryDays ?? 7,
+            ActorUserId = currentUser?.Key,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(result.ResultObject);
+    }
+
+    /// <summary>
+    /// Send or resend a signed single-use account activation invite for a single customer (supersedes any prior link).
+    /// </summary>
+    [HttpPost("customers/{id:guid}/send-account-activation")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [ProducesResponseType<AccountActivationInviteResultDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SendCustomerAccountActivationInvite(
+        Guid id,
+        [FromQuery] int? expiryDays = null,
+        CancellationToken ct = default)
+    {
+        if (customerAccountActivationService == null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer account activation service is unavailable.");
+        }
+
+        var existing = await customerService.GetByIdAsync(id, ct);
+        if (existing == null)
+        {
+            return NotFound("Customer not found");
+        }
+
+        var currentUser = backOfficeSecurityAccessor?.BackOfficeSecurity?.CurrentUser;
+        var result = await customerAccountActivationService.SendInvitesAsync(new SendAccountActivationInvitesParameters
+        {
+            CustomerIds = [id],
+            OnlyUninvited = false,
+            ExpiryDays = expiryDays ?? 7,
+            ActorUserId = currentUser?.Key,
+            ActorUserName = currentUser?.Name ?? currentUser?.Username
+        }, ct);
+
+        if (CrudError(result) is { } error) return error;
+        return Ok(result.ResultObject);
     }
 
     /// <summary>

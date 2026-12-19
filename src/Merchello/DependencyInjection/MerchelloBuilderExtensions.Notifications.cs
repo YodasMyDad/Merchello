@@ -262,6 +262,7 @@ internal static partial class MerchelloBuilderExtensions
         builder.AddNotificationAsyncHandler<CustomerCreatedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerSavedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerPasswordResetRequestedNotification, EmailNotificationHandler>();
+        builder.AddNotificationAsyncHandler<CustomerAccountActivationRequestedNotification, EmailNotificationHandler>();
         builder.AddNotificationAsyncHandler<CustomerMarketingConfirmationRequestedNotification, EmailNotificationHandler>();
         // Shipments
         builder.AddNotificationAsyncHandler<ShipmentCreatedNotification, EmailNotificationHandler>();

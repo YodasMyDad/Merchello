@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Pobieraj i przechowuj lokalnie zewnętrzne zdjęcia z opinii (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Usuwa duplikaty na podstawie zewnętrznego ID opinii lub produktu + e-maila autora + daty opinii. Odznaki zweryfikowanego kupującego są sprawdzane z zaimportowanymi zamówieniami.",
     "stepReviewsSubtitle": "Importuj opinie, oceny, odpowiedzi i zdjęcia klientów z Judge.me, REVIEWS.io, Feefo, Trustpilot lub CSV.",
-    "stepReviewsTitle": "Opinie o produktach"
+    "stepReviewsTitle": "Opinie o produktach",
+    "postMigrationActivationHeadline": "Po migracji: Aktywacja kont klientów",
+    "postMigrationActivationBody": "Shopify i starsze platformy nie mogą eksportować haseł klientów. Wysyłaj kryptograficznie podpisane, jednorazowe zaproszenia w turach, aby zaimportowani klienci mogli bezpiecznie ustawić hasło i zachować historię zamówień."
   },
   "merchelloSeo": {
     "activate301": "Aktywuj 301",

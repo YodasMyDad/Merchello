@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Lawrlwytho a chynnal lluniau adolygiadau allanol yn lleol (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Yn tynnu dyblygiadau drwy ID adolygiad allanol neu gynnyrch + e-bost awdur + dyddiad adolygiad. Croeswirir bathodynnau prynwr dilys yn erbyn archebion wedi'u mewnforio.",
     "stepReviewsSubtitle": "Mewnforiwch adolygiadau, sgoriau, ymatebion a lluniau cwsmeriaid o Judge.me, REVIEWS.io, Feefo, Trustpilot neu CSV.",
-    "stepReviewsTitle": "Adolygiadau Cynnyrch"
+    "stepReviewsTitle": "Adolygiadau Cynnyrch",
+    "postMigrationActivationHeadline": "Ar ôl Mudo: Actifadu Cyfrifon Cwsmeriaid",
+    "postMigrationActivationBody": "Ni all Shopify na llwyfannau hŷn allforio cyfrineiriau cwsmeriaid. Anfonwch wahoddiadau actifadu un-defnydd wedi'u llofnodi mewn tonnau fel y gall cwsmeriaid a fewnforiwyd ddewis cyfrinair a hawlio eu hanes archebion yn ddiogel."
   },
   "merchelloSeo": {
     "activate301": "Gweithredu 301",

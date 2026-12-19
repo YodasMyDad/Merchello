@@ -215,10 +215,16 @@ public class OrderDataSyncProcessor(
             preloadScope.Complete();
         }
 
-        // Pre-resolve FX rates for any distinct non-store currencies in this batch
+        // Pre-resolve live FX rates for any distinct non-store currencies (fallback only when an order lacks historical FX)
         var fxRateCache = new Dictionary<string, (decimal? Rate, string? Source)>(StringComparer.OrdinalIgnoreCase);
         var distinctCurrencies = orderGroups
-            .Select(g => (g.First().Get("Currency") ?? storeCurrency).Trim().ToUpperInvariant())
+            .SelectMany(g =>
+            {
+                var first = g.First();
+                return new[] { first.Get("Currency") ?? storeCurrency, first.Get("StoreCurrency") };
+            })
+            .Where(c => !string.IsNullOrWhiteSpace(c) && c.Trim().Length == 3)
+            .Select(c => c!.Trim().ToUpperInvariant())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -242,6 +248,7 @@ public class OrderDataSyncProcessor(
         var unlinkedHistoricalTotal = 0;
         var autoCreatedCustomersTotal = 0;
         var fxDriftOrdersTotal = 0;
+        var historicalFxOrdersTotal = 0;
         var ordersStatusSyncedTotal = 0;
         var shipmentsCreatedOnSyncTotal = 0;
 
@@ -328,17 +335,14 @@ public class OrderDataSyncProcessor(
                             if (TrySyncExistingImportedInvoice(
                                     db,
                                     existingInvoice,
-                                    primary,
+                                    rows,
                                     context.Run.Id,
                                     opts,
-                                    out var createdShipmentOnSync))
+                                    out var createdShipmentCountOnSync))
                             {
                                 result.ItemsUpdated++;
                                 ordersStatusSyncedTotal++;
-                                if (createdShipmentOnSync)
-                                {
-                                    shipmentsCreatedOnSyncTotal++;
-                                }
+                                shipmentsCreatedOnSyncTotal += createdShipmentCountOnSync;
 
                                 var updatedRecord = recordFactory.Create(
                                     context.Run.Id,
@@ -378,16 +382,40 @@ public class OrderDataSyncProcessor(
                         var fulfilledAtUtc = primary.GetDateTimeUtc("FulfilledAt");
                         var cancelledAtUtc = primary.GetDateTimeUtc("CancelledAt");
 
-                        // 0. Resolve the order currency before creating anything: a foreign-currency order with no
-                        //    exchange rate to the store currency cannot lock PricingExchangeRate / *InStoreCurrency,
-                        //    and reporting would otherwise count it 1:1 in the store currency.
+                        // 0. Resolve order currency & historical FX rate BEFORE creating anything.
+                        //    Prefer historical FX rate / historical store-currency total carried by the source order
+                        //    over today's live exchange rate cache, while still rejecting foreign-currency orders with
+                        //    neither a historical rate nor a cached exchange rate.
                         var currencyCode = (primary.Get("Currency") ?? storeCurrency).Trim().ToUpperInvariant();
                         if (currencyCode.Length != 3)
                         {
                             currencyCode = storeCurrency;
                         }
 
-                        var (fxRate, fxSource) = fxRateCache.GetValueOrDefault(currencyCode, (null, null));
+                        var rawStoreCurrency = primary.Get("StoreCurrency")?.Trim().ToUpperInvariant();
+                        if (rawStoreCurrency is { Length: not 3 })
+                        {
+                            rawStoreCurrency = null;
+                        }
+
+                        var lineItemRows = rows.Where(r => !string.IsNullOrWhiteSpace(r.Get("LineitemName"))).ToList();
+                        var lineGrossSum = lineItemRows.Sum(r => (r.GetDecimal("LineitemPrice") ?? 0m) * Math.Max(1, r.GetInt("LineitemQuantity") ?? 1));
+                        var discountAmount = Math.Max(0m, primary.GetDecimal("DiscountAmount") ?? 0m);
+                        var shippingCost = Math.Max(0m, primary.GetDecimal("Shipping") ?? 0m);
+                        var taxes = Math.Max(0m, primary.GetDecimal("Taxes") ?? 0m);
+                        var duties = Math.Max(0m, primary.GetDecimal("Duties") ?? 0m);
+                        var rawSubtotal = primary.GetDecimal("Subtotal") ?? Math.Max(0m, lineGrossSum - discountAmount);
+                        var total = primary.GetDecimal("Total") ?? (rawSubtotal + shippingCost + taxes + duties);
+
+                        var (fxRate, fxSource, exactHistoricalStoreTotal, usedHistoricalFx) = ResolveOrderExchangeRate(
+                            currencyCode,
+                            storeCurrency,
+                            primary.GetDecimal("ExchangeRate"),
+                            rawStoreCurrency,
+                            primary.GetDecimal("StoreTotal"),
+                            total,
+                            fxRateCache);
+
                         if (!fxRate.HasValue && !string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
                         {
                             result.ItemsSkipped++;
@@ -402,6 +430,11 @@ public class OrderDataSyncProcessor(
                                 field: "Currency",
                                 rawValue: primary.Get("Currency")));
                             continue;
+                        }
+
+                        if (usedHistoricalFx)
+                        {
+                            historicalFxOrdersTotal++;
                         }
 
                         // 1. Resolve or auto-create backdated Customer
@@ -479,17 +512,7 @@ public class OrderDataSyncProcessor(
                             ? BuildAddress(primary, "Shipping", customerEmail)
                             : BuildAddress(primary, "Billing", customerEmail);
 
-                        // 3. Multi-currency math & store-currency back-calculation (currency + rate resolved in step 0)
-                        var lineItemRows = rows.Where(r => !string.IsNullOrWhiteSpace(r.Get("LineitemName"))).ToList();
-                        var lineGrossSum = lineItemRows.Sum(r => (r.GetDecimal("LineitemPrice") ?? 0m) * Math.Max(1, r.GetInt("LineitemQuantity") ?? 1));
-
-                        var discountAmount = Math.Max(0m, primary.GetDecimal("DiscountAmount") ?? 0m);
-                        var shippingCost = Math.Max(0m, primary.GetDecimal("Shipping") ?? 0m);
-                        var taxes = Math.Max(0m, primary.GetDecimal("Taxes") ?? 0m);
-                        var duties = Math.Max(0m, primary.GetDecimal("Duties") ?? 0m);
-                        var rawSubtotal = primary.GetDecimal("Subtotal") ?? Math.Max(0m, lineGrossSum - discountAmount);
-                        var total = primary.GetDecimal("Total") ?? (rawSubtotal + shippingCost + taxes + duties);
-
+                        // 3. Multi-currency math & store-currency back-calculation (totals + historical FX resolved in step 0)
                         // In Merchello Invoice: SubTotal is pre-discount merchandise subtotal, Discount is discount total, AdjustedSubTotal = SubTotal - Discount
                         var invoiceSubTotal = lineGrossSum > 0m ? lineGrossSum : (rawSubtotal + discountAmount);
                         var adjustedSubTotal = Math.Max(0m, invoiceSubTotal - discountAmount);
@@ -570,7 +593,19 @@ public class OrderDataSyncProcessor(
                             });
                         }
 
+                        if (usedHistoricalFx && fxRate.HasValue)
+                        {
+                            invoiceExtendedData["DataSync:HistoricalExchangeRate"] = fxRate.Value;
+                            if (!string.IsNullOrWhiteSpace(rawStoreCurrency))
+                            {
+                                invoiceExtendedData["DataSync:SourceShopCurrency"] = rawStoreCurrency;
+                            }
+                        }
+
                         var channelDisplay = DataSyncHelpers.MapShopifyChannelDisplayName(primary.Get("Source"));
+                        var totalInStoreCurrency = exactHistoricalStoreTotal.HasValue
+                            ? currencyService.Round(exactHistoricalStoreTotal.Value, storeCurrency)
+                            : ConvertToStoreCurrency(total, fxRate, storeCurrency);
                         var invoice = invoiceFactory.CreateForImport(new ImportInvoiceCreationParameters
                         {
                             InvoiceNumber = invoiceNumber,
@@ -592,7 +627,7 @@ public class OrderDataSyncProcessor(
                             SubTotalInStoreCurrency = ConvertToStoreCurrency(invoiceSubTotal, fxRate, storeCurrency),
                             DiscountInStoreCurrency = ConvertToStoreCurrency(discountAmount, fxRate, storeCurrency),
                             TaxInStoreCurrency = ConvertToStoreCurrency(taxes + duties, fxRate, storeCurrency),
-                            TotalInStoreCurrency = ConvertToStoreCurrency(total, fxRate, storeCurrency),
+                            TotalInStoreCurrency = totalInStoreCurrency,
                             DateCreatedUtc = createdAtUtc,
                             IsCancelled = isCancelled,
                             DateCancelledUtc = cancelledAtUtc,
@@ -746,33 +781,20 @@ public class OrderDataSyncProcessor(
 
                         order.LineItems = orderLineItems;
 
-                        // 7. Create Historical Shipment for fulfilled/partial orders
-                        if (orderStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped)
+                        // 7. Create Historical Shipment(s) supporting multi-fulfillment & multi-tracking orders
+                        var incomingFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
+                        if (!isCancelled &&
+                            (orderStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0))
                         {
-                            var shippedItems = orderLineItems
-                                .Where(li => li.LineItemType == LineItemType.Product)
-                                .Select(li => LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity))
-                                .ToList();
-
-                            var shipment = shipmentFactory.Create(
+                            order.Shipments = BuildImportedShipments(
                                 order,
                                 warehouseId,
                                 shippingAddress,
-                                shippedItems,
-                                trackingNumber: DataSyncHelpers.Truncate(primary.Get("TrackingNumber"), 200),
-                                trackingUrl: DataSyncHelpers.Truncate(primary.Get("TrackingUrl"), 1000),
-                                carrier: DataSyncHelpers.Truncate(primary.Get("TrackingCompany"), 100));
-
-                            var shipDate = fulfilledAtUtc ?? createdAtUtc;
-                            shipment.DateCreated = shipDate;
-                            shipment.ShippedDate = shipDate;
-                            shipment.Status = orderStatus == OrderStatus.Completed ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
-                            if (orderStatus == OrderStatus.Completed)
-                            {
-                                shipment.ActualDeliveryDate = shipDate;
-                            }
-
-                            order.Shipments = [shipment];
+                                orderLineItems,
+                                incomingFulfillments,
+                                orderStatus,
+                                fulfilledAtUtc,
+                                createdAtUtc);
                         }
 
                         invoice.Orders = [order];
@@ -858,6 +880,7 @@ public class OrderDataSyncProcessor(
         result.SummaryMetrics["LineItemsHistoricalUnlinked"] = unlinkedHistoricalTotal;
         result.SummaryMetrics["AutoCreatedCustomers"] = autoCreatedCustomersTotal;
         result.SummaryMetrics["FxDriftOrdersReconciled"] = fxDriftOrdersTotal;
+        result.SummaryMetrics["HistoricalFxOrdersPreserved"] = historicalFxOrdersTotal;
         result.SummaryMetrics["OrdersStatusSynced"] = ordersStatusSyncedTotal;
         result.SummaryMetrics["ShipmentsCreatedOnSync"] = shipmentsCreatedOnSyncTotal;
 
@@ -1139,13 +1162,14 @@ public class OrderDataSyncProcessor(
     private bool TrySyncExistingImportedInvoice(
         MerchelloDbContext db,
         Invoice existingInvoice,
-        DataSyncMappedRow primary,
+        IReadOnlyList<DataSyncMappedRow> rows,
         Guid runId,
         DataSyncImportOptionsDto opts,
-        out bool createdShipment)
+        out int createdShipmentCount)
     {
-        createdShipment = false;
+        createdShipmentCount = 0;
         var changed = false;
+        var primary = rows[0];
 
         var financialStatus = (primary.Get("FinancialStatus") ?? "pending").Trim().ToLowerInvariant();
         var fulfillmentStatus = (primary.Get("FulfillmentStatus") ?? "unfulfilled").Trim().ToLowerInvariant();
@@ -1220,9 +1244,10 @@ public class OrderDataSyncProcessor(
             changed = true;
         }
 
-        // 3. Shipment creation, delivery upgrade, and tracking backfill/update
+        // 3. Shipment creation, multi-fulfillment addition, delivery upgrade, and tracking backfill/update
         if (primaryOrder != null && !isCancelled && !existingInvoice.IsCancelled)
         {
+            var incomingFulfillments = OrderDataSyncResyncHelper.ExtractIncomingFulfillments(rows);
             var incomingTrackingNumber = DataSyncHelpers.Truncate(primary.Get("TrackingNumber"), 200);
             var incomingTrackingUrl = DataSyncHelpers.Truncate(primary.Get("TrackingUrl"), 1000);
             var incomingCarrier = DataSyncHelpers.Truncate(primary.Get("TrackingCompany"), 100);
@@ -1231,66 +1256,159 @@ public class OrderDataSyncProcessor(
             var existingShipments = primaryOrder.Shipments?.ToList() ?? [];
             if (existingShipments.Count == 0)
             {
-                if (targetStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped)
+                if (targetStatus is OrderStatus.Completed or OrderStatus.PartiallyShipped || incomingFulfillments.Count > 0)
                 {
-                    var shippedItems = (primaryOrder.LineItems ?? [])
-                        .Where(li => li.LineItemType == LineItemType.Product)
-                        .Select(li => LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity))
-                        .ToList();
-
-                    var shipment = shipmentFactory.Create(
+                    var effectiveStatus = targetStatus == OrderStatus.Completed || primaryOrder.Status == OrderStatus.Completed
+                        ? OrderStatus.Completed
+                        : OrderStatus.PartiallyShipped;
+                    var newShipments = BuildImportedShipments(
                         primaryOrder,
                         primaryOrder.WarehouseId,
                         existingInvoice.ShippingAddress,
-                        shippedItems,
-                        trackingNumber: incomingTrackingNumber,
-                        trackingUrl: incomingTrackingUrl,
-                        carrier: incomingCarrier);
+                        primaryOrder.LineItems?.ToList() ?? [],
+                        incomingFulfillments,
+                        effectiveStatus,
+                        fulfilledAtUtc,
+                        shipDate);
 
-                    var isDelivered = targetStatus == OrderStatus.Completed || primaryOrder.Status == OrderStatus.Completed;
-                    shipment.DateCreated = shipDate;
-                    shipment.ShippedDate = shipDate;
-                    shipment.Status = isDelivered ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
-                    if (isDelivered)
+                    primaryOrder.Shipments ??= [];
+                    foreach (var shipment in newShipments)
                     {
-                        shipment.ActualDeliveryDate = shipDate;
+                        db.Shipments.Add(shipment);
+                        primaryOrder.Shipments.Add(shipment);
+                        createdShipmentCount++;
                     }
 
-                    db.Shipments.Add(shipment);
-                    primaryOrder.Shipments ??= [];
-                    primaryOrder.Shipments.Add(shipment);
-                    createdShipment = true;
-                    changed = true;
+                    if (newShipments.Count > 0)
+                    {
+                        changed = true;
+                    }
+                }
+            }
+            else if (incomingFulfillments.Count > 1)
+            {
+                var matchedExistingIds = new HashSet<Guid>();
+                var remainingQtyByLineItem = BuildRemainingLineItemQuantities(primaryOrder.LineItems?.ToList() ?? [], existingShipments);
+                primaryOrder.Shipments ??= [];
+
+                foreach (var entry in incomingFulfillments)
+                {
+                    Shipment? matched = null;
+                    if (!string.IsNullOrWhiteSpace(entry.TrackingNumber))
+                    {
+                        matched = existingShipments.FirstOrDefault(s =>
+                            !matchedExistingIds.Contains(s.Id) &&
+                            string.Equals(s.TrackingNumber?.Trim(), entry.TrackingNumber.Trim(), StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    matched ??= existingShipments.FirstOrDefault(s =>
+                        !matchedExistingIds.Contains(s.Id) &&
+                        string.IsNullOrWhiteSpace(s.TrackingNumber));
+
+                    if (matched != null)
+                    {
+                        matchedExistingIds.Add(matched.Id);
+                        var shipmentModified = false;
+                        var isEntryDelivered = targetStatus == OrderStatus.Completed ||
+                                               entry.DeliveredAtUtc.HasValue ||
+                                               IsDeliveredFulfillmentStatus(entry.Status);
+
+                        if (isEntryDelivered && matched.Status != ShipmentStatus.Delivered)
+                        {
+                            matched.Status = ShipmentStatus.Delivered;
+                            matched.ShippedDate ??= entry.FulfilledAtUtc ?? shipDate;
+                            matched.ActualDeliveryDate ??= entry.DeliveredAtUtc ?? entry.FulfilledAtUtc ?? shipDate;
+                            shipmentModified = true;
+                        }
+
+                        if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(matched.TrackingNumber, entry.TrackingNumber, opts.UpdateMode))
+                        {
+                            matched.TrackingNumber = entry.TrackingNumber;
+                            shipmentModified = true;
+                        }
+
+                        if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(matched.TrackingUrl, entry.TrackingUrl, opts.UpdateMode))
+                        {
+                            matched.TrackingUrl = entry.TrackingUrl;
+                            shipmentModified = true;
+                        }
+
+                        if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(matched.Carrier, entry.TrackingCompany, opts.UpdateMode))
+                        {
+                            matched.Carrier = entry.TrackingCompany;
+                            shipmentModified = true;
+                        }
+
+                        if (shipmentModified)
+                        {
+                            matched.RowVersion = Guid.NewGuid().ToByteArray();
+                            changed = true;
+                        }
+                    }
+                    else
+                    {
+                        var newShipment = CreateShipmentFromFulfillmentEntry(
+                            primaryOrder,
+                            primaryOrder.WarehouseId,
+                            existingInvoice.ShippingAddress,
+                            primaryOrder.LineItems?.ToList() ?? [],
+                            remainingQtyByLineItem,
+                            entry,
+                            attachRemainingIfUnmapped: false,
+                            targetStatus,
+                            fulfilledAtUtc,
+                            shipDate);
+                        db.Shipments.Add(newShipment);
+                        primaryOrder.Shipments.Add(newShipment);
+                        createdShipmentCount++;
+                        changed = true;
+                    }
+                }
+
+                if (targetStatus == OrderStatus.Completed)
+                {
+                    foreach (var s in existingShipments.Where(s => s.Status != ShipmentStatus.Delivered))
+                    {
+                        s.Status = ShipmentStatus.Delivered;
+                        s.ShippedDate ??= shipDate;
+                        s.ActualDeliveryDate ??= shipDate;
+                        s.RowVersion = Guid.NewGuid().ToByteArray();
+                        changed = true;
+                    }
                 }
             }
             else
             {
                 var primaryShipment = existingShipments[0];
+                var singleEntry = incomingFulfillments.FirstOrDefault();
+                var effTrackNum = singleEntry?.TrackingNumber ?? incomingTrackingNumber;
+                var effTrackUrl = singleEntry?.TrackingUrl ?? incomingTrackingUrl;
+                var effCarrier = singleEntry?.TrackingCompany ?? incomingCarrier;
                 var shipmentModified = false;
 
                 if (targetStatus == OrderStatus.Completed && primaryShipment.Status != ShipmentStatus.Delivered)
                 {
                     primaryShipment.Status = ShipmentStatus.Delivered;
-                    primaryShipment.ShippedDate ??= shipDate;
-                    primaryShipment.ActualDeliveryDate ??= shipDate;
+                    primaryShipment.ShippedDate ??= singleEntry?.FulfilledAtUtc ?? shipDate;
+                    primaryShipment.ActualDeliveryDate ??= singleEntry?.DeliveredAtUtc ?? singleEntry?.FulfilledAtUtc ?? shipDate;
                     shipmentModified = true;
                 }
 
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingNumber, incomingTrackingNumber, opts.UpdateMode))
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingNumber, effTrackNum, opts.UpdateMode))
                 {
-                    primaryShipment.TrackingNumber = incomingTrackingNumber;
+                    primaryShipment.TrackingNumber = effTrackNum;
                     shipmentModified = true;
                 }
 
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingUrl, incomingTrackingUrl, opts.UpdateMode))
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.TrackingUrl, effTrackUrl, opts.UpdateMode))
                 {
-                    primaryShipment.TrackingUrl = incomingTrackingUrl;
+                    primaryShipment.TrackingUrl = effTrackUrl;
                     shipmentModified = true;
                 }
 
-                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.Carrier, incomingCarrier, opts.UpdateMode))
+                if (OrderDataSyncResyncHelper.ShouldUpdateTrackingField(primaryShipment.Carrier, effCarrier, opts.UpdateMode))
                 {
-                    primaryShipment.Carrier = incomingCarrier;
+                    primaryShipment.Carrier = effCarrier;
                     shipmentModified = true;
                 }
 
@@ -1425,6 +1543,256 @@ public class OrderDataSyncProcessor(
 
         return currencyService.Round(amount * pricingExchangeRate.Value, storeCurrencyCode);
     }
+
+    internal static (decimal? Rate, string? Source, decimal? ExactStoreTotal, bool UsedHistorical) ResolveOrderExchangeRate(
+        string orderCurrencyCode,
+        string storeCurrencyCode,
+        decimal? explicitExchangeRate,
+        string? sourceStoreCurrency,
+        decimal? sourceStoreTotal,
+        decimal orderTotal,
+        IReadOnlyDictionary<string, (decimal? Rate, string? Source)> liveRateCache)
+    {
+        if (string.Equals(orderCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return (1m, "store-currency", null, false);
+        }
+
+        var sourceMatchesStoreCurrency = string.IsNullOrWhiteSpace(sourceStoreCurrency) ||
+                                         string.Equals(sourceStoreCurrency, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+        if (sourceMatchesStoreCurrency)
+        {
+            if (explicitExchangeRate is > 0m)
+            {
+                return (explicitExchangeRate.Value, "historical-import", sourceStoreTotal is > 0m ? sourceStoreTotal : null, true);
+            }
+
+            if (sourceStoreTotal is > 0m && orderTotal > 0m)
+            {
+                var derivedRate = Math.Round(sourceStoreTotal.Value / orderTotal, 6, MidpointRounding.AwayFromZero);
+                if (derivedRate > 0m)
+                {
+                    return (derivedRate, "historical-import", sourceStoreTotal.Value, true);
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(sourceStoreCurrency) &&
+                 liveRateCache.TryGetValue(sourceStoreCurrency, out var crossQuote) &&
+                 crossQuote.Rate is > 0m)
+        {
+            decimal? historicalToSourceShop = explicitExchangeRate is > 0m
+                ? explicitExchangeRate.Value
+                : (sourceStoreTotal is > 0m && orderTotal > 0m
+                    ? Math.Round(sourceStoreTotal.Value / orderTotal, 6, MidpointRounding.AwayFromZero)
+                    : null);
+
+            if (historicalToSourceShop is > 0m)
+            {
+                var crossRate = Math.Round(historicalToSourceShop.Value * crossQuote.Rate.Value, 6, MidpointRounding.AwayFromZero);
+                if (crossRate > 0m)
+                {
+                    return (crossRate, "historical-import-cross-rate", null, true);
+                }
+            }
+        }
+
+        var (cachedRate, cachedSource) = liveRateCache.GetValueOrDefault(orderCurrencyCode, (null, null));
+        return (cachedRate, cachedSource, null, false);
+    }
+
+    private List<Shipment> BuildImportedShipments(
+        Order order,
+        Guid warehouseId,
+        Address shippingAddress,
+        List<LineItem> orderLineItems,
+        List<DataSyncFulfillmentEntry> incomingFulfillments,
+        OrderStatus orderStatus,
+        DateTime? orderFulfilledAtUtc,
+        DateTime fallbackDateUtc)
+    {
+        if (incomingFulfillments.Count == 0)
+        {
+            var shippedItems = orderLineItems
+                .Where(li => li.LineItemType == LineItemType.Product)
+                .Select(li => LineItemFactory.CreateShipmentTrackingLineItem(li, li.Quantity))
+                .ToList();
+
+            var shipment = shipmentFactory.Create(
+                order,
+                warehouseId,
+                shippingAddress,
+                shippedItems,
+                trackingNumber: null,
+                trackingUrl: null,
+                carrier: null);
+
+            var shipDate = orderFulfilledAtUtc ?? fallbackDateUtc;
+            shipment.DateCreated = shipDate;
+            shipment.ShippedDate = shipDate;
+            shipment.Status = orderStatus == OrderStatus.Completed ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
+            if (orderStatus == OrderStatus.Completed)
+            {
+                shipment.ActualDeliveryDate = shipDate;
+            }
+
+            return [shipment];
+        }
+
+        var remainingQtyByLineItem = BuildRemainingLineItemQuantities(orderLineItems, existingShipments: []);
+        var anyEntryHasItems = incomingFulfillments.Any(f => f.Items.Count > 0);
+        var shipments = new List<Shipment>(incomingFulfillments.Count);
+
+        for (var i = 0; i < incomingFulfillments.Count; i++)
+        {
+            var entry = incomingFulfillments[i];
+            // When no per-fulfillment item breakdown was supplied, attach product items to the first shipment only so
+            // multi-parcel tracking does not duplicate shipped line item quantities.
+            var attachRemaining = !anyEntryHasItems && i == 0;
+            var shipment = CreateShipmentFromFulfillmentEntry(
+                order,
+                warehouseId,
+                shippingAddress,
+                orderLineItems,
+                remainingQtyByLineItem,
+                entry,
+                attachRemainingIfUnmapped: attachRemaining || incomingFulfillments.Count == 1,
+                orderStatus,
+                orderFulfilledAtUtc,
+                fallbackDateUtc);
+            shipments.Add(shipment);
+        }
+
+        return shipments;
+    }
+
+    private Shipment CreateShipmentFromFulfillmentEntry(
+        Order order,
+        Guid warehouseId,
+        Address shippingAddress,
+        List<LineItem> orderLineItems,
+        Dictionary<Guid, int> remainingQtyByLineItem,
+        DataSyncFulfillmentEntry entry,
+        bool attachRemainingIfUnmapped,
+        OrderStatus orderStatus,
+        DateTime? orderFulfilledAtUtc,
+        DateTime fallbackDateUtc)
+    {
+        var productLines = orderLineItems.Where(li => li.LineItemType == LineItemType.Product).ToList();
+        var trackingLineItems = new List<LineItem>();
+
+        foreach (var itemRef in entry.Items)
+        {
+            var requestedQty = Math.Max(1, itemRef.Quantity);
+            var matchedLine = MatchLineItemForFulfillment(productLines, remainingQtyByLineItem, itemRef);
+            if (matchedLine == null)
+            {
+                continue;
+            }
+
+            var available = remainingQtyByLineItem.GetValueOrDefault(matchedLine.Id);
+            if (available <= 0)
+            {
+                continue;
+            }
+
+            var alloc = Math.Min(available, requestedQty);
+            remainingQtyByLineItem[matchedLine.Id] = available - alloc;
+            trackingLineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(matchedLine, alloc));
+        }
+
+        if (trackingLineItems.Count == 0 && attachRemainingIfUnmapped)
+        {
+            foreach (var li in productLines)
+            {
+                var available = remainingQtyByLineItem.GetValueOrDefault(li.Id);
+                if (available > 0)
+                {
+                    remainingQtyByLineItem[li.Id] = 0;
+                    trackingLineItems.Add(LineItemFactory.CreateShipmentTrackingLineItem(li, available));
+                }
+            }
+        }
+
+        var shipment = shipmentFactory.Create(
+            order,
+            warehouseId,
+            shippingAddress,
+            trackingLineItems,
+            trackingNumber: entry.TrackingNumber,
+            trackingUrl: entry.TrackingUrl,
+            carrier: entry.TrackingCompany);
+
+        var shipDate = entry.FulfilledAtUtc ?? orderFulfilledAtUtc ?? fallbackDateUtc;
+        var isDelivered = entry.DeliveredAtUtc.HasValue ||
+                          IsDeliveredFulfillmentStatus(entry.Status) ||
+                          orderStatus == OrderStatus.Completed;
+        shipment.DateCreated = shipDate;
+        shipment.ShippedDate = shipDate;
+        shipment.Status = isDelivered ? ShipmentStatus.Delivered : ShipmentStatus.Shipped;
+        if (isDelivered)
+        {
+            shipment.ActualDeliveryDate = entry.DeliveredAtUtc ?? shipDate;
+        }
+
+        return shipment;
+    }
+
+    private static Dictionary<Guid, int> BuildRemainingLineItemQuantities(
+        List<LineItem> orderLineItems,
+        List<Shipment> existingShipments)
+    {
+        var remaining = orderLineItems
+            .Where(li => li.LineItemType == LineItemType.Product)
+            .ToDictionary(li => li.Id, li => li.Quantity);
+
+        foreach (var shipment in existingShipments)
+        {
+            foreach (var shipped in shipment.LineItems ?? [])
+            {
+                if (shipped.Id != Guid.Empty && remaining.TryGetValue(shipped.Id, out var cur))
+                {
+                    remaining[shipped.Id] = Math.Max(0, cur - shipped.Quantity);
+                }
+            }
+        }
+
+        return remaining;
+    }
+
+    private static LineItem? MatchLineItemForFulfillment(
+        List<LineItem> productLines,
+        Dictionary<Guid, int> remainingQtyByLineItem,
+        DataSyncFulfillmentLineItem itemRef)
+    {
+        if (!string.IsNullOrWhiteSpace(itemRef.Sku))
+        {
+            var bySku = productLines.FirstOrDefault(li =>
+                remainingQtyByLineItem.GetValueOrDefault(li.Id) > 0 &&
+                string.Equals(li.Sku?.Trim(), itemRef.Sku.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (bySku != null)
+            {
+                return bySku;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(itemRef.Name))
+        {
+            var byName = productLines.FirstOrDefault(li =>
+                remainingQtyByLineItem.GetValueOrDefault(li.Id) > 0 &&
+                string.Equals(li.Name?.Trim(), itemRef.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (byName != null)
+            {
+                return byName;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsDeliveredFulfillmentStatus(string? status) =>
+        !string.IsNullOrWhiteSpace(status) &&
+        status.Contains("DELIVERED", StringComparison.OrdinalIgnoreCase);
 
     private Address BuildAddress(DataSyncMappedRow row, string prefix, string email) =>
         addressFactory.CreateAddress(

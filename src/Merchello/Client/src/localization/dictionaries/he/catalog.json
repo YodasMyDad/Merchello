@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "הורדה ואחסון מקומי של תמונות ביקורת חיצוניות (Judge.me / CDN)",
     "reviewsUpdateModeHint": "מונע כפילויות לפי מזהה ביקורת חיצוני או מוצר + אימייל כותב + תאריך ביקורת. תגי רכישה מאומתת נבדקים מול הזמנות מיובאות.",
     "stepReviewsSubtitle": "ייבאו ביקורות, דירוגים, תגובות ותמונות לקוחות מ-Judge.me, REVIEWS.io, Feefo, Trustpilot או CSV.",
-    "stepReviewsTitle": "ביקורות מוצרים"
+    "stepReviewsTitle": "ביקורות מוצרים",
+    "postMigrationActivationHeadline": "לאחר העברה: הפעלת חשבונות לקוחות",
+    "postMigrationActivationBody": "Shopify ופלטפורמות ישנות אינן יכולות לייצא סיסמאות לקוחות. שלח הזמנות הפעלה חד-פעמיות חתומות בגלים כדי שלקוחות מיובאים יבחרו סיסמה וישמרו בבטחה על היסטוריית ההזמנות שלהם."
   },
   "merchelloSeo": {
     "activate301": "הפעל 301",

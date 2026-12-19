@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "تنزيل واستضافة صور المراجعات الخارجية محلياً (Judge.me / CDN)",
     "reviewsUpdateModeHint": "يزيل التكرارات حسب معرف المراجعة الخارجي أو المنتج + البريد الإلكتروني للكاتب + تاريخ المراجعة. يتم التحقق من شارات المشتري المعتمد مقابل الطلبات المستوردة.",
     "stepReviewsSubtitle": "استيراد المراجعات والتقييمات والردود وصور العملاء من Judge.me أو REVIEWS.io أو Feefo أو Trustpilot أو CSV.",
-    "stepReviewsTitle": "مراجعات المنتجات"
+    "stepReviewsTitle": "مراجعات المنتجات",
+    "postMigrationActivationHeadline": "ما بعد الترحيل: تفعيل حسابات العملاء",
+    "postMigrationActivationBody": "لا يمكن لـ Shopify والمنصات القديمة تصدير كلمات مرور العملاء. أرسل دعوات تفعيل موقّعة لمرة واحدة على دفعات ليتمكن العملاء المستوردون من اختيار كلمة مرور واستعادة سجل طلباتهم بأمان."
   },
   "merchelloSeo": {
     "activate301": "تفعيل 301",

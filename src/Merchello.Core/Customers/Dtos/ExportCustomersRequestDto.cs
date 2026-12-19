@@ -13,6 +13,7 @@ public class ExportCustomersRequestDto
     public bool? IsFlagged { get; set; }
     public bool? TaxExempt { get; set; }
     public bool? HasAccountTerms { get; set; }
+    public bool? HasMemberAccount { get; set; }
     public string? CountryCode { get; set; }
     public Guid? SegmentId { get; set; }
     public string? SortBy { get; set; }

@@ -19,6 +19,7 @@ import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatNumber, formatShortDate } from "@shared/utils/formatting.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getCustomerDetailHref, navigateToCustomerDetail } from "@shared/utils/navigation.js";
+import { MERCHELLO_ACCOUNT_ACTIVATION_MODAL } from "@customers/modals/account-activation-modal.token.js";
 import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
@@ -61,6 +62,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   @state() private _flaggedFilter: BooleanFilterValue = "";
   @state() private _taxExemptFilter: BooleanFilterValue = "";
   @state() private _accountTermsFilter: BooleanFilterValue = "";
+  @state() private _memberAccountFilter: BooleanFilterValue = "";
   @state() private _sortBy: CustomerSortBy = "dateCreated";
   @state() private _sortDir: CustomerSortDir = "desc";
 
@@ -195,6 +197,11 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       params.hasAccountTerms = hasAccountTerms;
     }
 
+    const hasMemberAccount = this._parseBooleanFilter(this._memberAccountFilter);
+    if (hasMemberAccount !== undefined) {
+      params.hasMemberAccount = hasMemberAccount;
+    }
+
     return params;
   }
 
@@ -231,6 +238,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     if (this._flaggedFilter) count++;
     if (this._taxExemptFilter) count++;
     if (this._accountTermsFilter) count++;
+    if (this._memberAccountFilter) count++;
     if (this._includeAnonymized) count++;
     return count;
   }
@@ -254,6 +262,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
     this._flaggedFilter = "";
     this._taxExemptFilter = "";
     this._accountTermsFilter = "";
+    this._memberAccountFilter = "";
     this._includeAnonymized = false;
     this._page = 1;
     this._selectedCustomers = new Set();
@@ -394,6 +403,34 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         },
       });
       void this._loadFilterOptions();
+      void this._loadCustomers();
+    }
+  }
+
+  private async _handleOpenAccountActivationModal(mode: "bulk" | "selected"): Promise<void> {
+    if (!this._canWriteCustomers || !this.#modalManager) return;
+
+    const customerIds = mode === "selected" ? Array.from(this._selectedCustomers) : undefined;
+    if (mode === "selected" && (!customerIds || customerIds.length === 0)) {
+      return;
+    }
+
+    const modal = this.#modalManager.open(this, MERCHELLO_ACCOUNT_ACTIVATION_MODAL, {
+      data: {
+        mode,
+        customerIds,
+        segments: this._filterOptions?.segments,
+      },
+    });
+
+    const result = await modal?.onSubmit().catch(() => undefined);
+    if (!this.#isConnected) return;
+
+    if (result && result.sentCount > 0) {
+      if (mode === "selected") {
+        this._selectedCustomers = new Set();
+        this._activeBulkPanel = "none";
+      }
       void this._loadCustomers();
     }
   }
@@ -571,6 +608,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           isFlagged: query.isFlagged,
           taxExempt: query.taxExempt,
           hasAccountTerms: query.hasAccountTerms,
+          hasMemberAccount: query.hasMemberAccount,
           countryCode: query.countryCode,
           segmentId: query.segmentId,
           sortBy: query.sortBy,
@@ -728,6 +766,12 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
       chips.push({
         label: `${localizeTerm(this, "merchelloCustomers_accountTerms", "Account terms")}: ${this._accountTermsFilter === "true" ? localizeTerm(this, "merchelloCommon_yes", "Yes") : localizeTerm(this, "merchelloCommon_no", "No")}`,
         onClear: () => this._applyFilterChange(() => (this._accountTermsFilter = "")),
+      });
+    }
+    if (this._memberAccountFilter) {
+      chips.push({
+        label: `${localizeTerm(this, "merchelloCustomers_accountStatusFilter", "Member account")}: ${this._memberAccountFilter === "true" ? localizeTerm(this, "merchelloCustomers_accountStatusLinked", "Linked account") : localizeTerm(this, "merchelloCustomers_accountStatusUnlinked", "No account")}`,
+        onClear: () => this._applyFilterChange(() => (this._memberAccountFilter = "")),
       });
     }
     if (this._includeAnonymized) {
@@ -893,6 +937,21 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
           </uui-select>
         </div>
 
+        <div class="filter-field">
+          <label for="cl-filter-account">${localizeTerm(this, "merchelloCustomers_accountStatusFilter", "Member account")}</label>
+          <uui-select
+            id="cl-filter-account"
+            label=${localizeTerm(this, "merchelloCustomers_accountStatusFilter", "Member account")}
+            .options=${[
+              { name: allOption, value: "", selected: this._memberAccountFilter === "" },
+              { name: localizeTerm(this, "merchelloCustomers_accountStatusLinked", "Linked account"), value: "true", selected: this._memberAccountFilter === "true" },
+              { name: localizeTerm(this, "merchelloCustomers_accountStatusUnlinked", "No account"), value: "false", selected: this._memberAccountFilter === "false" },
+            ]}
+            @change=${(e: Event) =>
+              this._applyFilterChange(() => (this._memberAccountFilter = ((e.target as HTMLSelectElement).value as BooleanFilterValue) ?? ""))}>
+          </uui-select>
+        </div>
+
         <div class="filter-field filter-field--toggle">
           <uui-toggle
             label=${localizeTerm(this, "merchelloCustomers_showAnonymisedCustomers", "Show anonymised customers")}
@@ -961,6 +1020,15 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
                     @click=${() => (this._activeBulkPanel = this._activeBulkPanel === "segments" ? "none" : "segments")}>
                     <uui-icon name="icon-filter"></uui-icon>
                     ${localizeTerm(this, "merchelloCustomers_bulkSegment", "Segment")}
+                  </uui-button>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+                    ?disabled=${this._isRunningBulkAction}
+                    @click=${() => void this._handleOpenAccountActivationModal("selected")}>
+                    <uui-icon name="icon-message"></uui-icon>
+                    ${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
                   </uui-button>
                 `
               : nothing}
@@ -1133,6 +1201,13 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
               : nothing}
             ${this._canWriteCustomers
               ? html`
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+                    @click=${() => void this._handleOpenAccountActivationModal("bulk")}>
+                    <uui-icon name="icon-message"></uui-icon>
+                    ${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+                  </uui-button>
                   <uui-button
                     look="secondary"
                     label=${localizeTerm(this, "merchelloCustomers_mergeCustomers", "Merge customers")}

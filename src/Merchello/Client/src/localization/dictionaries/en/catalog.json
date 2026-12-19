@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Download & locally host external review photos (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Deduplicates by external review ID or product + author email + review date. Verified-buyer badges are cross-checked against imported orders.",
     "stepReviewsSubtitle": "Import reviews, ratings, replies, and customer photos from Judge.me, REVIEWS.io, Feefo, Trustpilot, or CSV.",
-    "stepReviewsTitle": "Product Reviews"
+    "stepReviewsTitle": "Product Reviews",
+    "postMigrationActivationHeadline": "Post-Migration: Customer Account Activation",
+    "postMigrationActivationBody": "Shopify and legacy platforms cannot export customer passwords. Send cryptographically signed, single-use activation invites in waves so imported customers can choose a password and claim their historical orders safely."
   },
   "merchelloSeo": {
     "activate301": "Activate 301",

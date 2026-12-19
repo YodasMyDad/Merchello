@@ -2353,6 +2353,14 @@ public class CustomerService(
             query = query.Where(c => c.HasAccountTerms == hasAccountTerms);
         }
 
+        if (parameters.HasMemberAccount.HasValue)
+        {
+            var hasMemberAccount = parameters.HasMemberAccount.Value;
+            query = hasMemberAccount
+                ? query.Where(c => c.MemberKey != null)
+                : query.Where(c => c.MemberKey == null);
+        }
+
         if (!string.IsNullOrWhiteSpace(parameters.Tag))
         {
             var rawTag = parameters.Tag.Trim();
@@ -3099,8 +3107,37 @@ public class CustomerService(
             PaymentTermsDays = customer.PaymentTermsDays,
             CreditLimit = customer.CreditLimit,
             IsAnonymized = customer.IsAnonymized,
-            DateAnonymizedUtc = customer.DateAnonymizedUtc
+            DateAnonymizedUtc = customer.DateAnonymizedUtc,
+            AccountActivationInviteSentAtUtc = TryReadExtendedDateTimeUtc(
+                customer.ExtendedData,
+                Constants.ExtendedDataKeys.CustomerAccountActivationInviteSentAtUtc),
+            AccountActivatedAtUtc = TryReadExtendedDateTimeUtc(
+                customer.ExtendedData,
+                Constants.ExtendedDataKeys.CustomerAccountActivationActivatedAtUtc)
         };
+    }
+
+    private static DateTime? TryReadExtendedDateTimeUtc(Dictionary<string, object>? extendedData, string key)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(key, out var raw))
+        {
+            return null;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is DateTime dt)
+        {
+            return DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+        }
+
+        if (unwrapped is string str &&
+            !string.IsNullOrWhiteSpace(str) &&
+            DateTimeOffset.TryParse(str, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            return parsed.UtcDateTime;
+        }
+
+        return null;
     }
 
     private static void CollectUploadTokens(

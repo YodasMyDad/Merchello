@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "外部レビュー写真をダウンロードしてローカルにホスト（Judge.me / CDN）",
     "reviewsUpdateModeHint": "外部レビューID、または商品＋投稿者メール＋レビュー日で重複を除外します。購入確認済みバッジはインポート済み注文と照合されます。",
     "stepReviewsSubtitle": "Judge.me、REVIEWS.io、Feefo、TrustpilotまたはCSVからレビュー、評価、返信、顧客写真をインポートします。",
-    "stepReviewsTitle": "商品レビュー"
+    "stepReviewsTitle": "商品レビュー",
+    "postMigrationActivationHeadline": "移行後：顧客アカウントの有効化",
+    "postMigrationActivationBody": "Shopifyや旧プラットフォームからは顧客パスワードをエクスポートできません。インポートした顧客が安全にパスワードを設定し注文履歴を引き継げるよう、署名付きの1回限り有効な招待を段階的に送信してください。"
   },
   "merchelloSeo": {
     "activate301": "301を有効化",

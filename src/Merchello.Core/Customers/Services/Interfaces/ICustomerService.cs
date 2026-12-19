@@ -217,6 +217,7 @@ public interface ICustomerService
                 IsFlagged = parameters.IsFlagged,
                 TaxExempt = parameters.TaxExempt,
                 HasAccountTerms = parameters.HasAccountTerms,
+                HasMemberAccount = parameters.HasMemberAccount,
                 CountryCode = parameters.CountryCode,
                 SegmentId = parameters.SegmentId,
                 SortBy = parameters.SortBy,

@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Download en host externe beoordelingsfoto's lokaal (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Ontdubbelt op externe beoordelings-ID of product + e-mailadres auteur + beoordelingsdatum. Badges voor geverifieerde kopers worden gecontroleerd met geïmporteerde bestellingen.",
     "stepReviewsSubtitle": "Importeer beoordelingen, scores, reacties en klantfoto's uit Judge.me, REVIEWS.io, Feefo, Trustpilot of CSV.",
-    "stepReviewsTitle": "Productbeoordelingen"
+    "stepReviewsTitle": "Productbeoordelingen",
+    "postMigrationActivationHeadline": "Na migratie: Klantaccount activeren",
+    "postMigrationActivationBody": "Shopify en oudere platforms kunnen geen klantwachtwoorden exporteren. Verzend cryptografisch ondertekende eenmalige activeringsuitnodigingen in golven zodat geïmporteerde klanten veilig een wachtwoord kunnen kiezen en hun bestelgeschiedenis behouden."
   },
   "merchelloSeo": {
     "activate301": "301 activeren",

@@ -18,4 +18,6 @@ internal sealed record ExistingOrderSyncSnapshot(
     string? PrimaryCarrier,
     decimal ExistingPaidTotal,
     decimal ExistingRefundedTotal,
-    bool HasSuccessfulPayment);
+    bool HasSuccessfulPayment,
+    IReadOnlyList<string>? ExistingTrackingNumbers = null,
+    int ExistingShipmentCount = 0);

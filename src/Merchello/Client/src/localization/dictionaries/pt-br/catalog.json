@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Baixar e hospedar localmente fotos externas de avaliações (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Remove duplicidades por ID externo da avaliação ou produto + e-mail do autor + data. Selos de comprador verificado são conferidos com os pedidos importados.",
     "stepReviewsSubtitle": "Importe avaliações, notas, respostas e fotos de clientes do Judge.me, REVIEWS.io, Feefo, Trustpilot ou CSV.",
-    "stepReviewsTitle": "Avaliações de produtos"
+    "stepReviewsTitle": "Avaliações de produtos",
+    "postMigrationActivationHeadline": "Pós-migração: Ativação de contas de clientes",
+    "postMigrationActivationBody": "A Shopify e plataformas legadas não podem exportar senhas de clientes. Envie convites de ativação assinados de uso único em lotes para que clientes importados definam uma senha e reivindiquem seu histórico de pedidos com segurança."
   },
   "merchelloSeo": {
     "activate301": "Ativar 301",

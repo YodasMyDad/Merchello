@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Harici yorum fotoğraflarını indir ve yerel olarak barındır (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Harici yorum kimliği veya ürün + yazar e-postası + yorum tarihi ile yinelenenleri önler. Doğrulanmış alıcı rozetleri içe aktarılan siparişlerle karşılaştırılır.",
     "stepReviewsSubtitle": "Judge.me, REVIEWS.io, Feefo, Trustpilot veya CSV'den yorumları, puanları, yanıtları ve müşteri fotoğraflarını içe aktarın.",
-    "stepReviewsTitle": "Ürün Yorumları"
+    "stepReviewsTitle": "Ürün Yorumları",
+    "postMigrationActivationHeadline": "Taşıma Sonrası: Müşteri Hesabı Etkinleştirme",
+    "postMigrationActivationBody": "Shopify ve eski platformlar müşteri şifrelerini dışa aktaramaz. İçe aktarılan müşterilerin güvenle şifre belirleyip sipariş geçmişlerini sahiplenebilmesi için dalgalar halinde imzalı tek kullanımlık etkinleştirme davetleri gönderin."
   },
   "merchelloSeo": {
     "activate301": "301 Etkinleştir",

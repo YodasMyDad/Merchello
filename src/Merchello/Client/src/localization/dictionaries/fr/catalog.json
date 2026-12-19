@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Télécharger et héberger localement les photos d'avis externes (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Déduplique par identifiant d'avis externe ou produit + e-mail de l'auteur + date de l'avis. Les badges d'acheteur vérifié sont recoupés avec les commandes importées.",
     "stepReviewsSubtitle": "Importez des avis, notes, réponses et photos clients depuis Judge.me, REVIEWS.io, Feefo, Trustpilot ou un fichier CSV.",
-    "stepReviewsTitle": "Avis produits"
+    "stepReviewsTitle": "Avis produits",
+    "postMigrationActivationHeadline": "Post-migration : Activation des comptes clients",
+    "postMigrationActivationBody": "Shopify et les plateformes existantes ne peuvent pas exporter les mots de passe clients. Envoyez des invitations d'activation signées à usage unique par vagues pour que les clients importés choisissent un mot de passe et récupèrent leur historique de commandes en toute sécurité."
   },
   "merchelloSeo": {
     "activate301": "Activer 301",

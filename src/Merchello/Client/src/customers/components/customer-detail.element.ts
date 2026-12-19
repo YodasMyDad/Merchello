@@ -102,6 +102,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   @state() private _isSaving = false;
   @state() private _isDeleting = false;
   @state() private _isResendingConfirmation = false;
+  @state() private _isSendingAccountActivation = false;
   @state() private _isCancellingPendingMarketing = false;
   @state() private _revokingPaymentMethodId: string | null = null;
 
@@ -546,6 +547,99 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
     } finally {
       if (this.#isConnected) {
         this._isSaving = false;
+      }
+    }
+  }
+
+  private _canSendAccountActivation(customer: CustomerDetailDto): boolean {
+    if (this._isReadOnly || customer.memberKey || this._memberKey.trim()) {
+      return false;
+    }
+    const email = customer.email?.trim().toLowerCase() ?? "";
+    if (!email || !email.includes("@")) return false;
+    if (email.endsWith("@imported.local") || email.endsWith(".invalid")) return false;
+    return true;
+  }
+
+  private async _handleSendAccountActivation(): Promise<void> {
+    if (!this._customer?.id || this._isReadOnly || this._isSendingAccountActivation) return;
+
+    const customer = this._customer;
+    const isResend = Boolean(customer.accountActivationInviteSentAtUtc);
+
+    if (isResend && this.#modalManager) {
+      const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(this, "merchelloCustomers_resendActivationInviteHeadline", "Resend activation invite"),
+          content: localizeTerm(
+            this,
+            "merchelloCustomers_resendActivationInviteConfirm",
+            "Send a new account activation link to %0%? Any previously issued activation link will be invalidated.",
+            customer.email,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCustomers_resendActivationInvite", "Resend activation invite"),
+          color: "positive",
+        },
+      });
+      try {
+        await confirmModal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
+    if (!this.#isConnected) return;
+    if (!(await this._confirmDiscardUnsavedEdits())) return;
+    if (!this.#isConnected) return;
+
+    this._isSendingAccountActivation = true;
+    try {
+      const { data, error } = await MerchelloApi.sendCustomerAccountActivationInvite(customer.id);
+      if (!this.#isConnected) return;
+
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+            message:
+              error?.message ||
+              localizeTerm(this, "merchelloCustomers_activationSendFailed", "Unable to send account activation invites."),
+          },
+        });
+        return;
+      }
+
+      if (data.sentCount > 0) {
+        this.#notificationContext?.peek(data.emailTemplateWarning ? "warning" : "positive", {
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_activationInviteSentHeadline", "Activation invite sent"),
+            message:
+              data.emailTemplateWarning ||
+              localizeTerm(
+                this,
+                "merchelloCustomers_activationInviteSentMessage",
+                "A signed single-use account activation email has been sent to %0%.",
+                customer.email,
+              ),
+          },
+        });
+        await this.#workspaceContext?.reloadCustomer();
+      } else {
+        const reason =
+          data.skippedAlreadyLinkedCount > 0
+            ? localizeTerm(this, "merchelloCustomers_activationSkippedAlreadyLinkedReason", "This customer already has a linked member account.")
+            : data.errors?.[0] ||
+              localizeTerm(this, "merchelloCustomers_activationCustomerNotEligible", "This customer is not eligible for an account activation invite.");
+        this.#notificationContext?.peek("warning", {
+          data: {
+            headline: localizeTerm(this, "merchelloCustomers_activationInviteSkippedHeadline", "Invitation not sent"),
+            message: reason,
+          },
+        });
+      }
+    } finally {
+      if (this.#isConnected) {
+        this._isSendingAccountActivation = false;
       }
     }
   }
@@ -1500,6 +1594,48 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     ${c.linkedMember.lastLoginDate
                       ? html` · ${localizeTerm(this, "merchelloCustomers_lastLogin", "Last login %0%", formatShortDate(c.linkedMember.lastLoginDate))}`
                       : nothing}
+                    ${c.accountActivatedAtUtc
+                      ? html` · ${localizeTerm(this, "merchelloCustomers_accountActivatedOn", "Activated %0%", formatShortDate(c.accountActivatedAtUtc))}`
+                      : nothing}
+                  </div>
+                `
+              : nothing}
+            ${!c.memberKey && !this._isAnonymized
+              ? html`
+                  <div class="member-meta">
+                    ${c.accountActivationInviteSentAtUtc
+                      ? localizeTerm(
+                          this,
+                          "merchelloCustomers_activationInviteLastSent",
+                          "Activation invite sent %0%",
+                          formatDateTime(c.accountActivationInviteSentAtUtc),
+                        )
+                      : localizeTerm(
+                          this,
+                          "merchelloCustomers_activationNoInviteSent",
+                          "No account activation invite sent yet.",
+                        )}
+                  </div>
+                `
+              : nothing}
+            ${this._canSendAccountActivation(c)
+              ? html`
+                  <div class="pending-actions">
+                    <uui-button
+                      compact
+                      look="secondary"
+                      label=${c.accountActivationInviteSentAtUtc
+                        ? localizeTerm(this, "merchelloCustomers_resendActivationInvite", "Resend activation invite")
+                        : localizeTerm(this, "merchelloCustomers_sendActivationInvite", "Send activation invite")}
+                      ?disabled=${this._isSendingAccountActivation}
+                      @click=${this._handleSendAccountActivation}>
+                      <uui-icon name="icon-message"></uui-icon>
+                      ${this._isSendingAccountActivation
+                        ? localizeTerm(this, "merchelloCustomers_sendingActivationInvites", "Sending invites...")
+                        : c.accountActivationInviteSentAtUtc
+                          ? localizeTerm(this, "merchelloCustomers_resendActivationInvite", "Resend activation invite")
+                          : localizeTerm(this, "merchelloCustomers_sendActivationInvite", "Send activation invite")}
+                    </uui-button>
                   </div>
                 `
               : nothing}

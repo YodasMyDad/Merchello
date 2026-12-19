@@ -1124,7 +1124,7 @@ public class DataSyncService(
             tally.Skip(
                 "created record(s) of a kind that cannot be reverted",
                 records.Count(r => r.Action == DataSyncRecordAction.Created &&
-                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse" or "ProductReview")));
+                                   r.EntityKind is not ("Invoice" or "Customer" or "ProductRoot" or "ShippingOption" or "Warehouse" or "ProductReview" or "PriceList")));
 
             // 1. Revert created Invoices first (cascades Orders, LineItems, Shipments and the payments the import created).
             //    An invoice that gained payments, shipments, returns or subscription links after the import is kept:
@@ -1725,6 +1725,71 @@ public class DataSyncService(
                 if (removedReviews > 0 && cacheService != null)
                 {
                     await cacheService.RemoveByTagAsync(Constants.CacheTags.Reviews, cancellationToken);
+                }
+
+                claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
+            }
+
+            // 8. Revert auto-created PriceLists (only if they have no remaining entries for surviving products)
+            var createdPriceListIds = records
+                .Where(r => r.EntityKind == "PriceList" && r.Action == DataSyncRecordAction.Created)
+                .Select(r => r.EntityId)
+                .Distinct()
+                .ToList();
+
+            if (createdPriceListIds.Count > 0)
+            {
+                int removedPriceLists;
+                int keptPriceLists;
+                using (var scope = efCoreScopeProvider.CreateScope())
+                {
+                    (removedPriceLists, keptPriceLists) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    {
+                        var removed = 0;
+                        var kept = 0;
+                        var priceLists = await db.PriceLists
+                            .Include(pl => pl.Entries)
+                            .Where(pl => createdPriceListIds.Contains(pl.Id))
+                            .ToListAsync(cancellationToken);
+
+                        var allProductIds = priceLists
+                            .SelectMany(pl => pl.Entries.Select(e => e.ProductId))
+                            .Distinct()
+                            .ToList();
+                        var existingProductIds = allProductIds.Count > 0
+                            ? (await db.Products.AsNoTracking()
+                                .Where(p => allProductIds.Contains(p.Id))
+                                .Select(p => p.Id)
+                                .ToListAsync(cancellationToken)).ToHashSet()
+                            : [];
+
+                        foreach (var pl in priceLists)
+                        {
+                            if (pl.Entries.Any(e => existingProductIds.Contains(e.ProductId)))
+                            {
+                                kept++;
+                                continue;
+                            }
+
+                            db.PriceLists.Remove(pl);
+                            removed++;
+                        }
+
+                        await db.SaveChangesAsync(cancellationToken);
+                        return (removed, kept);
+                    });
+                    scope.Complete();
+                }
+
+                tally.Reverted += removedPriceLists;
+                if (keptPriceLists > 0)
+                {
+                    tally.Skip("price list(s) with active entries on surviving products", keptPriceLists);
+                }
+
+                if (removedPriceLists > 0 && cacheService != null)
+                {
+                    await cacheService.RemoveByTagAsync(Constants.CacheTags.PriceLists, cancellationToken);
                 }
 
                 claimRefreshedUtc = await KeepRevertClaimAliveAsync(runId, claimRefreshedUtc, cancellationToken);
@@ -3156,6 +3221,7 @@ public class DataSyncService(
         "ShippingOption" => "shipping option",
         "Warehouse" => "warehouse",
         "ProductReview" => "product review",
+        "PriceList" => "price list",
         _ => entityKind
     };
 

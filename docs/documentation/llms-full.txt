@@ -3190,7 +3190,7 @@ flowchart LR
 
 | Adapter Alias | Display Name | API Pull | Export | Best For |
 | --- | --- | :---: | :---: | --- |
-| `shopify-admin-api` | **Shopify Admin GraphQL API** (`2025-10`) | Yes | No | Pulling live catalog, inventory, customers, orders, and `deliveryProfiles` shipping zones/rates (`read_shipping` scope) directly from a Shopify store (`ShopifyAdminApiSourceAdapter`, SSRF-validated public HTTPS) |
+| `shopify-admin-api` | **Shopify Admin GraphQL API** (`2025-10`) | Yes | No | Pulling live catalog (with full nested cursor pagination for `>100` variants, `>30` media, `>10` collections), warehouse inventory (`>10` locations), customers, orders (`>100` line items, multi-fulfillment/multi-tracking parcels, historical `presentmentMoney` vs `shopMoney` FX rates), and `deliveryProfiles` shipping zones/rates (`read_shipping` scope) directly from a Shopify store (`ShopifyAdminApiSourceAdapter`, SSRF-validated public HTTPS) |
 | `shopify-csv` | **Shopify CSV (2025/2026 Native)** | No | Yes | Standard Shopify CSV exports/imports |
 | `merchello-extended-csv` | **Merchello Extended CSV** | No | Yes | Round-tripping Merchello add-ons (`Merchello:AddonOptionsJson`), option UI mappings (`Merchello:OptionTypeMapJson`), and `Merchello:RootExtendedDataJson` |
 | `generic-csv` | **Generic / Custom CSV** | No | No | Arbitrary ERP, PIM, or supplier spreadsheets with custom column mapping and reusable presets |
@@ -3210,9 +3210,17 @@ Need to ingest WooCommerce, Magento, BigCommerce, or a custom ERP feed? See **[C
 
 When migrating from a live store (such as Shopify) over several days, you can safely re-export and re-import your latest **Products**, **Inventory**, **Customers**, and **Historical Orders** CSVs (or pull via Shopify Admin GraphQL) right before DNS cutover:
 
-- **Duplicate-safe across all 4 entities:** Products match by handle/SKU without regenerating variant IDs, Inventory updates stock in place, Customers merge by email, and Orders match by resolved `InvoiceNumber`.
-- **Forward-only Order lifecycle sync:** With **Update Mode** set to **Create new &amp; update existing** (default) or **Patch non-empty fields only**, re-importing previously imported orders advances `Order.Status` monotonically (`Pending` &rarr; `ReadyToFulfill` &rarr; `PartiallyShipped` &rarr; `Completed` / `Cancelled`), creates missing historical `Shipment` records or upgrades `Shipped` &rarr; `Delivered` with tracking backfill/updates, and appends delta payments/refunds using the invoice's locked exchange rate.
+- **Duplicate-safe across all 4 entities:** Products match by handle/SKU without regenerating variant IDs (preserving `ProductStatus` `Active`/`Draft`/`Archived`, importing Markets `Price / *` & `Compare At Price / *` columns directly into `PriceListEntry` rows with automatic Market `PriceList` creation and rollback support, and importing multi-variant non-shipping products cleanly with a warning), Inventory updates stock and packed dimensions in place while preserving existing package weights and secondary boxes, Customers merge by email, and Orders match by resolved `InvoiceNumber`.
+- **Multi-fulfillment &amp; historical FX accuracy:** Orders preserve multi-parcel / multi-tracking fulfillments (`Merchello:FulfillmentsJson`, multi-row tracking, or delimited tracking numbers) into distinct `Shipment` records and lock historical FX rates (`Exchange Rate`, `Shop Currency`, `Shop Total` from Shopify `presentmentMoney` vs `shopMoney`) instead of overwriting past orders with today's live exchange rate.
+- **Forward-only Order lifecycle sync:** With **Update Mode** set to **Create new &amp; update existing** (default) or **Patch non-empty fields only**, re-importing previously imported orders advances `Order.Status` monotonically (`Pending` &rarr; `ReadyToFulfill` &rarr; `PartiallyShipped` &rarr; `Completed` / `Cancelled`), appends newly arrived `Shipment` records or upgrades `Shipped` &rarr; `Delivered` with tracking backfill/updates, and appends delta payments/refunds using the invoice's locked exchange rate.
 - **Custom statuses &amp; live orders protected:** Unchanged orders are skipped cleanly (`ItemsSkipped`), `CustomOrderStatusId` is preserved whenever core `Order.Status` does not advance (and cleared only when core status transitions), older exports never regress statuses or line items, and native non-imported Merchello checkout orders (`Source.Type != "import"`) are never modified. Choose **Create new only (skip existing)** if you only want to add brand-new orders.
+
+### Post-Migration: Customer Account Activation
+
+Because Shopify and legacy platforms never export customer password hashes, Store Migration Studio includes a built-in **Post-Migration: Customer Account Activation** workflow (also available in **Merchello &rarr; Customers**):
+
+- **Cryptographically signed single-use claim links:** Send invitations in controlled waves (all eligible unlinked customers up to 500 per wave, a specific Customer Segment, selected rows, or a single customer) using the built-in `customer.account_activation` MJML starter email template.
+- **Safe order-history linking:** Invited shoppers visit `/account/activate?token=...` (or store-prefixed `/{storePrefix}/account/activate?token=...`), choose a password, and are linked to their imported `Customer` record and full order history automatically—without weakening unverified-signup protections (`ICustomerService.HasCustomerHistoryAsync`). Placeholders (`@imported.local`), anonymized customers, and already-linked accounts are skipped automatically.
 
 ### Importing &amp; Exporting Shipping Profiles &amp; Rates
 

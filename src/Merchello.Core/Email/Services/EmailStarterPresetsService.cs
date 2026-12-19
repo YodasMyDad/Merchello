@@ -136,6 +136,13 @@ public class EmailStarterPresetsService(
             SubjectExpression: "Confirm your subscription to {{store.name}}",
             Description: "Sends a confirmation link when double opt-in is enabled in Store Settings."),
         new(
+            Name: "Customer Account Activation",
+            Topic: Constants.EmailTopics.CustomerAccountActivation,
+            TemplatePath: "CustomerAccountActivation.cshtml",
+            ToExpression: "{{customerEmail}}",
+            SubjectExpression: "Activate Your Account at {{store.name}}",
+            Description: "Invites migrated or unlinked customers to set a password and claim their account and order history."),
+        new(
             Name: "Digital Product Delivery",
             Topic: Constants.EmailTopics.DigitalProductDelivered,
             TemplatePath: "DigitalProductDelivered.cshtml",

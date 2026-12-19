@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "下載並於本機託管外部評論照片（Judge.me / CDN）",
     "reviewsUpdateModeHint": "依外部評論 ID 或商品 + 作者信箱 + 評論日期去除重複。已驗證買家徽章會與已匯入訂單進行比對。",
     "stepReviewsSubtitle": "從 Judge.me、REVIEWS.io、Feefo、Trustpilot 或 CSV 匯入評論、評分、回覆與顧客照片。",
-    "stepReviewsTitle": "商品評論"
+    "stepReviewsTitle": "商品評論",
+    "postMigrationActivationHeadline": "移轉後步驟：客戶帳戶啟用",
+    "postMigrationActivationBody": "Shopify 與舊平台無法匯出客戶密碼。請分批發送加密簽署的單次啟用邀請，讓匯入的客戶安全設定密碼並保留歷史訂單。"
   },
   "merchelloSeo": {
     "activate301": "啟用 301",

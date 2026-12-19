@@ -105,6 +105,10 @@ export interface CustomerListItemDto {
   isAnonymized?: boolean;
   /** UTC timestamp when anonymization occurred */
   dateAnonymizedUtc?: string | null;
+  /** UTC timestamp when the most recent account activation invitation email was sent */
+  accountActivationInviteSentAtUtc?: string | null;
+  /** UTC timestamp when the customer claimed and activated their member account */
+  accountActivatedAtUtc?: string | null;
 }
 
 // Paginated response for customer list
@@ -130,6 +134,7 @@ export interface CustomerListParams {
   isFlagged?: boolean;
   taxExempt?: boolean;
   hasAccountTerms?: boolean;
+  hasMemberAccount?: boolean;
   countryCode?: string;
   segmentId?: string;
   sortBy?: CustomerSortBy;
@@ -294,10 +299,45 @@ export interface ExportCustomersRequestDto {
   isFlagged?: boolean;
   taxExempt?: boolean;
   hasAccountTerms?: boolean;
+  hasMemberAccount?: boolean;
   countryCode?: string;
   segmentId?: string;
   sortBy?: CustomerSortBy;
   sortDir?: CustomerSortDir;
+}
+
+// ============================================
+// Migrated Customer Account Activation DTOs
+// ============================================
+
+export interface AccountActivationSummaryDto {
+  unlinkedEligibleCount: number;
+  invitedPendingCount: number;
+  linkedMemberCount: number;
+  hasEnabledEmailTemplate: boolean;
+  hasStoreWebsiteUrl: boolean;
+}
+
+export interface SendAccountActivationInvitesDto {
+  customerIds?: string[];
+  segmentId?: string | null;
+  onlyUninvited?: boolean;
+  expiryDays?: number | null;
+}
+
+export interface AccountActivationInviteResultDto {
+  totalRequested: number;
+  eligibleCount: number;
+  sentCount: number;
+  skippedAlreadyLinkedCount: number;
+  skippedAlreadyInvitedCount: number;
+  skippedInvalidEmailCount: number;
+  skippedOutOfScopeCount: number;
+  failedCount: number;
+  hasMoreEligible: boolean;
+  hasEnabledEmailTemplate: boolean;
+  emailTemplateWarning: string | null;
+  errors: string[];
 }
 
 // Create customer DTO

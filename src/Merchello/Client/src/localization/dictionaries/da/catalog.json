@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Download og gem eksterne anmeldelsesfotos lokalt (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Deduplikerer via eksternt anmeldelses-ID eller produkt + forfatters e-mail + anmeldelsesdato. Badges for verificerede købere krydstjekkes mod importerede ordrer.",
     "stepReviewsSubtitle": "Importer anmeldelser, bedømmelser, svar og kundefotos fra Judge.me, REVIEWS.io, Feefo, Trustpilot eller CSV.",
-    "stepReviewsTitle": "Produktanmeldelser"
+    "stepReviewsTitle": "Produktanmeldelser",
+    "postMigrationActivationHeadline": "Efter migrering: Aktivering af kundekonti",
+    "postMigrationActivationBody": "Shopify og ældre platforme kan ikke eksportere kundeadgangskoder. Send kryptografisk signerede engangsinvitationer i bølger, så importerede kunder sikkert kan vælge adgangskode og få adgang til deres ordrehistorik."
   },
   "merchelloSeo": {
     "activate301": "Aktivér 301",

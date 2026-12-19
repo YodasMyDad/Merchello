@@ -158,6 +158,16 @@ public static class EmailStarterCopyProvider
                 FooterCopyExpression = "This confirmation link expires in 7 days. Questions? Contact {{store.email}}.",
                 IncludeOrderSummary = false
             },
+            Constants.EmailTopics.CustomerAccountActivation => new EmailStarterCopyDto
+            {
+                Topic = safeTopic,
+                HeadingExpression = "Activate Your {{store.name}} Account",
+                BodyContent = "<p>Hi {{customer.firstName | there}},</p><p>We have moved to our new online store at <strong>{{store.name}}</strong>. Click the button below to choose a password and access your account and past order history.</p><p>If you didn't expect this invitation, you can safely ignore this email.</p>",
+                CtaLabelExpression = "Activate Your Account",
+                CtaUrlExpression = "{{activationUrl}}",
+                FooterCopyExpression = "This activation link is single-use and expires automatically. Questions? Contact {{store.email}}.",
+                IncludeOrderSummary = false
+            },
             Constants.EmailTopics.InventoryBackInStock => new EmailStarterCopyDto
             {
                 Topic = safeTopic,

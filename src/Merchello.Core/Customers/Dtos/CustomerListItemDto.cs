@@ -129,4 +129,14 @@ public class CustomerListItemDto
     /// UTC timestamp when the customer was anonymized, if applicable.
     /// </summary>
     public DateTime? DateAnonymizedUtc { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when a migrated/unlinked account activation invitation email was last sent, if any.
+    /// </summary>
+    public DateTime? AccountActivationInviteSentAtUtc { get; set; }
+
+    /// <summary>
+    /// UTC timestamp when the customer completed account activation via an invitation link, if applicable.
+    /// </summary>
+    public DateTime? AccountActivatedAtUtc { get; set; }
 }

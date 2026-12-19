@@ -79,6 +79,7 @@ public class EmailService(
     {
         Constants.EmailTopics.CustomerPasswordReset,
         Constants.EmailTopics.CustomerMarketingConfirmation,
+        Constants.EmailTopics.CustomerAccountActivation,
         Constants.EmailTopics.DigitalProductDelivered,
         Constants.EmailTopics.CheckoutAbandoned,
         Constants.EmailTopics.CheckoutAbandonedFirst,

@@ -245,6 +245,12 @@ public static class Constants
         public const string IsBackorder = "IsBackorder";
         public const string IsPreOrder = "IsPreOrder";
         public const string ExpectedReleaseDateUtc = "ExpectedReleaseDateUtc";
+
+        // Migrated customer account activation (stored in Customer.ExtendedData; NonceHash is auto-stripped by DSAR because it contains "hash")
+        public const string CustomerAccountActivationNonceHash = "AccountActivation:NonceHash";
+        public const string CustomerAccountActivationInviteSentAtUtc = "AccountActivation:InviteSentAtUtc";
+        public const string CustomerAccountActivationInviteExpiresAtUtc = "AccountActivation:InviteExpiresAtUtc";
+        public const string CustomerAccountActivationActivatedAtUtc = "AccountActivation:ActivatedAtUtc";
     }
 
     /// <summary>
@@ -588,6 +594,7 @@ public static class Constants
         public const string CustomerUpdated = "customer.updated";
         public const string CustomerPasswordReset = "customer.password_reset";
         public const string CustomerMarketingConfirmation = "customer.marketing_confirmation";
+        public const string CustomerAccountActivation = "customer.account_activation";
 
         // Inventory
         public const string InventoryLowStock = "inventory.low_stock";

@@ -758,6 +758,8 @@ import type {
   CustomerFilterOptionsDto,
   CustomerListItemDto,
   CustomerMergePreviewDto,
+  AccountActivationInviteResultDto,
+  AccountActivationSummaryDto,
   CustomerMergeResultDto,
   CustomerPageDto,
   CustomerListParams,
@@ -766,6 +768,7 @@ import type {
   ExportCustomersRequestDto,
   MergeCustomersDto,
   MergeCustomersPreviewRequestDto,
+  SendAccountActivationInvitesDto,
   UpdateCustomerAddressDto,
   UpdateCustomerDto,
 } from '@customers/types/customer.types.js';
@@ -3203,6 +3206,20 @@ export const MerchelloApi = {
   /** Re-send marketing double-opt-in confirmation email for a pending customer */
   resendMarketingConfirmation: (id: string) =>
     apiPost<CustomerListItemDto>(`customers/${id}/resend-marketing-confirmation`, {}),
+
+  /** Get store-scoped customer account activation readiness summary */
+  getAccountActivationSummary: () =>
+    apiGet<AccountActivationSummaryDto>('customers/account-activation/summary'),
+
+  /** Send signed single-use account activation invites in bulk (explicit IDs, segment, or eligible wave) */
+  sendAccountActivationInvites: (data: SendAccountActivationInvitesDto) =>
+    apiPost<AccountActivationInviteResultDto>('customers/account-activation/send', data),
+
+  /** Send or resend a signed single-use account activation invite for a single customer */
+  sendCustomerAccountActivationInvite: (id: string, expiryDays?: number) => {
+    const query = expiryDays ? `?expiryDays=${encodeURIComponent(String(expiryDays))}` : '';
+    return apiPost<AccountActivationInviteResultDto>(`customers/${id}/send-account-activation${query}`, {});
+  },
 
   /** Permanently delete a customer with zero financial or legal history */
   deleteCustomer: (id: string) => apiDelete(`customers/${id}`),

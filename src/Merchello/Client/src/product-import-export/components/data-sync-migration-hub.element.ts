@@ -1,9 +1,12 @@
 import { LitElement, css, html, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
+import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
+import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { MERCHELLO_ACCOUNT_ACTIVATION_MODAL } from "@customers/modals/account-activation-modal.token.js";
 import { formatNumber } from "@shared/utils/formatting.js";
 import {
   MERCHELLO_DATA_SYNC_STUDIO_CONTEXT,
@@ -39,6 +42,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
   @state() private _shopifyPullError: string | null = null;
 
   #studioContext?: MerchelloProductImportExportWorkspaceContext;
+  #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
@@ -67,10 +71,17 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
     return canImportDataSyncEntity(this.#permissions, entityType);
   }
 
+  private get _canWriteCustomers(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersWrite);
+  }
+
   constructor() {
     super();
     this.consumeContext(MERCHELLO_DATA_SYNC_STUDIO_CONTEXT, (ctx) => {
       this.#studioContext = ctx;
+    });
+    this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (ctx) => {
+      this.#modalManager = ctx;
     });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
@@ -109,6 +120,17 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
   private _openEntityImport(entityType: DataSyncEntityType): void {
     this.#studioContext?.openWorkbenchForEntity(entityType);
+  }
+
+  private async _openAccountActivationModal(): Promise<void> {
+    if (!this._canWriteCustomers || !this.#modalManager) return;
+    const modal = this.#modalManager.open(this, MERCHELLO_ACCOUNT_ACTIVATION_MODAL, {
+      data: { mode: "bulk" },
+    });
+    const result = await modal?.onSubmit().catch(() => undefined);
+    if (this.#isConnected && result && result.sentCount > 0) {
+      void this._loadOverview();
+    }
   }
 
   private async _downloadTemplate(entityType: DataSyncEntityType): Promise<void> {
@@ -331,6 +353,34 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
             )}
           </div>
         </uui-box>
+
+        ${this._canWriteCustomers && overview.customerCount > 0
+          ? html`
+              <uui-box headline=${localizeTerm(this, "merchelloImportExport_postMigrationActivationHeadline", "Post-Migration: Customer Account Activation")}>
+                <div class="activation-banner">
+                  <div class="activation-copy">
+                    <p class="box-intro activation-intro">
+                      ${localizeTerm(
+                        this,
+                        "merchelloImportExport_postMigrationActivationBody",
+                        "Shopify and legacy platforms cannot export customer passwords. Send cryptographically signed, single-use activation invites in waves so imported customers can choose a password and claim their historical orders safely.",
+                      )}
+                    </p>
+                  </div>
+                  <div class="activation-actions">
+                    <uui-button
+                      look="primary"
+                      color="positive"
+                      label=${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+                      @click=${() => void this._openAccountActivationModal()}>
+                      <uui-icon name="icon-message"></uui-icon>
+                      ${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+                    </uui-button>
+                  </div>
+                </div>
+              </uui-box>
+            `
+          : nothing}
 
         <div class="two-col">
           <uui-box headline=${localizeTerm(this, "merchelloImportExport_shopifyPullHeadline", "Direct Shopify Admin API Pull (Optional)")}>
@@ -724,6 +774,29 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
     .error-text {
       color: var(--uui-color-danger);
+    }
+
+    .activation-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-4);
+      flex-wrap: wrap;
+    }
+
+    .activation-copy {
+      flex: 1;
+      min-width: 280px;
+    }
+
+    .activation-intro {
+      margin-bottom: 0;
+    }
+
+    .activation-actions {
+      display: flex;
+      gap: var(--uui-size-space-2);
+      flex-shrink: 0;
     }
   `;
 }

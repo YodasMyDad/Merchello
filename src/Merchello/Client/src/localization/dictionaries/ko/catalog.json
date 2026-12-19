@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "외부 리뷰 사진 다운로드 및 로컬 호스팅 (Judge.me / CDN)",
     "reviewsUpdateModeHint": "외부 리뷰 ID 또는 상품 + 작성자 이메일 + 작성일로 중복을 제거합니다. 구매 인증 배지는 가져온 주문과 대조합니다.",
     "stepReviewsSubtitle": "Judge.me, REVIEWS.io, Feefo, Trustpilot 또는 CSV에서 리뷰, 평점, 답변 및 고객 사진을 가져옵니다.",
-    "stepReviewsTitle": "상품 리뷰"
+    "stepReviewsTitle": "상품 리뷰",
+    "postMigrationActivationHeadline": "마이그레이션 후: 고객 계정 활성화",
+    "postMigrationActivationBody": "Shopify 및 기존 플랫폼은 고객 비밀번호를 내보낼 수 없습니다. 가져온 고객이 안전하게 비밀번호를 설정하고 주문 내역을 이어받을 수 있도록 서명된 1회용 활성화 초대를 단계적으로 보내세요."
   },
   "merchelloSeo": {
     "activate301": "301 활성화",

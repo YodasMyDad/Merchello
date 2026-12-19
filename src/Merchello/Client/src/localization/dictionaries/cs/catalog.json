@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Stáhnout a lokálně hostovat externí fotografie recenzí (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Odstraňuje duplicity podle externího ID recenze nebo produktu + e-mailu autora + data recenze. Odznaky ověřeného kupujícího se ověřují vůči importovaným objednávkám.",
     "stepReviewsSubtitle": "Importujte recenze, hodnocení, odpovědi a fotografie zákazníků z Judge.me, REVIEWS.io, Feefo, Trustpilot nebo CSV.",
-    "stepReviewsTitle": "Recenze produktů"
+    "stepReviewsTitle": "Recenze produktů",
+    "postMigrationActivationHeadline": "Po migraci: Aktivace zákaznických účtů",
+    "postMigrationActivationBody": "Shopify ani starší platformy nemohou exportovat hesla zákazníků. Odesílejte kryptograficky podepsané jednorázové pozvánky ve vlnách, aby si importovaní zákazníci bezpečně nastavili heslo a zachovali historii objednávek."
   },
   "merchelloSeo": {
     "activate301": "Aktivovat 301",

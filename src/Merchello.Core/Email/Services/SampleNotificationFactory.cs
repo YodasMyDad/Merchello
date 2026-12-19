@@ -129,6 +129,11 @@ public class SampleNotificationFactory : ISampleNotificationFactory
                 "sample-confirm-token-abc123",
                 "https://example.com/marketing/confirm?token=sample-confirm-token-abc123",
                 DateTime.UtcNow.AddDays(7)),
+            [typeof(CustomerAccountActivationRequestedNotification)] = () => new CustomerAccountActivationRequestedNotification(
+                CreateSampleCustomer(),
+                "sample-activation-token-abc123",
+                "https://example.com/account/activate?token=sample-activation-token-abc123",
+                DateTime.UtcNow.AddDays(7)),
 
             // Inventory notifications
             [typeof(LowStockNotification)] = () => new LowStockNotification(

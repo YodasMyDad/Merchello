@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Descărcați și găzduiți local fotografiile externe ale recenziilor (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Elimină duplicatele după ID extern al recenziei sau produs + email autor + data recenziei. Insignele de cumpărător verificat sunt verificate cu comenzile importate.",
     "stepReviewsSubtitle": "Importați recenzii, evaluări, răspunsuri și fotografii ale clienților din Judge.me, REVIEWS.io, Feefo, Trustpilot sau CSV.",
-    "stepReviewsTitle": "Recenzii produse"
+    "stepReviewsTitle": "Recenzii produse",
+    "postMigrationActivationHeadline": "Post-migrare: Activare conturi clienți",
+    "postMigrationActivationBody": "Shopify și platformele vechi nu pot exporta parolele clienților. Trimiteți invitații de activare semnate, de unică folosință, în valuri, astfel încât clienții importați să își aleagă o parolă și să își revendice în siguranță istoricul comenzilor."
   },
   "merchelloSeo": {
     "activate301": "Activează 301",

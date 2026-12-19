@@ -20,6 +20,13 @@ public class ShopifyAdminApiSourceAdapter(
     internal const int MaxGraphQlResponseBytes = 10 * 1024 * 1024; // 10 MB per GraphQL page
     internal const int MaxPaginationPages = 2000;
 
+    private static readonly JsonSerializerOptions FulfillmentsJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false
+    };
+
     public override string Alias => AdapterAlias;
     public override string DisplayName => "Shopify Admin GraphQL API";
     public override string Description => "Connect directly to a Shopify store using a read-only Admin API token to pull Products, Inventory, Customers (all addresses), Orders (including tracking numbers & carriers), and Shipping Profiles/Zones/Rates into the staged workbench.";
@@ -209,6 +216,7 @@ public class ShopifyAdminApiSourceAdapter(
               products(first: 50, after: $cursor, query: $queryFilter) {
                 pageInfo { hasNextPage endCursor }
                 nodes {
+                  id
                   handle
                   title
                   descriptionHtml
@@ -217,9 +225,13 @@ public class ShopifyAdminApiSourceAdapter(
                   status
                   tags
                   seo { title description }
-                  collections(first: 10) { nodes { title } }
+                  collections(first: 10) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes { title }
+                  }
                   options(first: 3) { name }
                   media(first: 30) {
+                    pageInfo { hasNextPage endCursor }
                     nodes {
                       ... on MediaImage {
                         alt
@@ -228,6 +240,7 @@ public class ShopifyAdminApiSourceAdapter(
                     }
                   }
                   variants(first: 100) {
+                    pageInfo { hasNextPage endCursor }
                     nodes {
                       sku
                       barcode
@@ -289,6 +302,7 @@ public class ShopifyAdminApiSourceAdapter(
                 }
 
                 fetched++;
+                var productGid = GetStr(product, "id");
                 var handle = GetStr(product, "handle") ?? string.Empty;
                 var title = GetStr(product, "title") ?? string.Empty;
                 var bodyHtml = GetStr(product, "descriptionHtml") ?? string.Empty;
@@ -305,13 +319,11 @@ public class ShopifyAdminApiSourceAdapter(
                 if (product.TryGetProperty("collections", out var colEl) &&
                     colEl.TryGetProperty("nodes", out var colNodes))
                 {
-                    foreach (var c in colNodes.EnumerateArray())
+                    var initialColCount = AppendCollectionTitles(colNodes, collections);
+                    if (!string.IsNullOrWhiteSpace(productGid) && HasMorePages(colEl, out var colCursor) && initialColCount > 0)
                     {
-                        var colTitle = GetStr(c, "title");
-                        if (!string.IsNullOrWhiteSpace(colTitle))
-                        {
-                            collections.Add(colTitle);
-                        }
+                        await FetchRemainingProductCollectionsAsync(
+                            endpoint, accessToken, productGid, colCursor!, collections, cancellationToken);
                     }
                 }
 
@@ -319,20 +331,26 @@ public class ShopifyAdminApiSourceAdapter(
                 if (product.TryGetProperty("media", out var mediaEl) &&
                     mediaEl.TryGetProperty("nodes", out var mediaNodes))
                 {
-                    foreach (var m in mediaNodes.EnumerateArray())
+                    var initialMediaCount = AppendMediaEntries(mediaNodes, mediaList);
+                    if (!string.IsNullOrWhiteSpace(productGid) && HasMorePages(mediaEl, out var mediaCursor) && initialMediaCount > 0)
                     {
-                        if (m.TryGetProperty("image", out var imgEl) && imgEl.ValueKind == JsonValueKind.Object)
-                        {
-                            var imgUrl = GetStr(imgEl, "url");
-                            if (!string.IsNullOrWhiteSpace(imgUrl))
-                            {
-                                mediaList.Add((imgUrl, GetStr(m, "alt")));
-                            }
-                        }
+                        await FetchRemainingProductMediaAsync(
+                            endpoint, accessToken, productGid, mediaCursor!, mediaList, cancellationToken);
                     }
                 }
 
-                var variants = product.GetProperty("variants").GetProperty("nodes").EnumerateArray().ToList();
+                var variants = new List<ShopifyProductVariantSnapshot>();
+                if (product.TryGetProperty("variants", out var variantsEl) &&
+                    variantsEl.TryGetProperty("nodes", out var variantNodes))
+                {
+                    var initialVariantCount = AppendVariantSnapshots(variantNodes, variants);
+                    if (!string.IsNullOrWhiteSpace(productGid) && HasMorePages(variantsEl, out var variantCursor) && initialVariantCount > 0)
+                    {
+                        await FetchRemainingProductVariantsAsync(
+                            endpoint, accessToken, productGid, variantCursor!, variants, cancellationToken);
+                    }
+                }
+
                 var rowCount = Math.Max(variants.Count, mediaList.Count);
                 if (rowCount == 0)
                 {
@@ -352,7 +370,7 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Body (HTML)"] = bodyHtml;
                         values["Vendor"] = vendor;
                         values["Type"] = productType;
-                        values["Collection"] = string.Join(", ", collections);
+                        values["Collection"] = string.Join(", ", collections.Distinct(StringComparer.OrdinalIgnoreCase));
                         values["Tags"] = tags;
                         values["Published"] = published;
                         values["Status"] = status;
@@ -363,57 +381,40 @@ public class ShopifyAdminApiSourceAdapter(
                     if (i < variants.Count)
                     {
                         var v = variants[i];
-                        var selectedOptions = v.TryGetProperty("selectedOptions", out var optEl)
-                            ? optEl.EnumerateArray().ToList()
-                            : [];
-
-                        for (var o = 0; o < Math.Min(3, selectedOptions.Count); o++)
+                        for (var o = 0; o < Math.Min(3, v.SelectedOptions.Count); o++)
                         {
                             if (i == 0)
                             {
-                                values[$"Option{o + 1} Name"] = GetStr(selectedOptions[o], "name");
+                                values[$"Option{o + 1} Name"] = v.SelectedOptions[o].Name;
                             }
 
-                            values[$"Option{o + 1} Value"] = GetStr(selectedOptions[o], "value");
+                            values[$"Option{o + 1} Value"] = v.SelectedOptions[o].Value;
                         }
 
-                        values["Variant SKU"] = GetStr(v, "sku");
-                        values["Variant Barcode"] = GetStr(v, "barcode");
-                        values["Variant Price"] = GetStr(v, "price");
-                        values["Variant Compare At Price"] = GetStr(v, "compareAtPrice");
-                        values["Variant Taxable"] = v.TryGetProperty("taxable", out var taxEl) && taxEl.ValueKind is JsonValueKind.True or JsonValueKind.False
-                            ? (taxEl.GetBoolean() ? "true" : "false")
-                            : "true";
-                        values["Variant Inventory Qty"] = v.TryGetProperty("inventoryQuantity", out var qtyEl) && qtyEl.TryGetInt32(out var qty)
-                            ? qty.ToString(CultureInfo.InvariantCulture)
-                            : "0";
-                        if (v.TryGetProperty("image", out var vImgEl) && vImgEl.ValueKind == JsonValueKind.Object)
+                        values["Variant SKU"] = v.Sku;
+                        values["Variant Barcode"] = v.Barcode;
+                        values["Variant Price"] = v.Price;
+                        values["Variant Compare At Price"] = v.CompareAtPrice;
+                        values["Variant Taxable"] = v.Taxable;
+                        values["Variant Inventory Qty"] = v.InventoryQty;
+                        if (v.VariantImage != null)
                         {
-                            values["Variant Image"] = GetStr(vImgEl, "url");
+                            values["Variant Image"] = v.VariantImage;
                         }
 
-                        if (v.TryGetProperty("inventoryItem", out var invEl) && invEl.ValueKind == JsonValueKind.Object)
+                        if (v.HasInventoryItem)
                         {
-                            var tracked = invEl.TryGetProperty("tracked", out var trEl) && trEl.ValueKind == JsonValueKind.True;
-                            values["Variant Inventory Tracker"] = tracked ? "shopify" : string.Empty;
-                            values["Variant Requires Shipping"] = invEl.TryGetProperty("requiresShipping", out var rsEl) && rsEl.ValueKind == JsonValueKind.False
-                                ? "false"
-                                : "true";
-                            values["HS Code"] = GetStr(invEl, "harmonizedSystemCode");
-
-                            if (invEl.TryGetProperty("unitCost", out var ucEl) && ucEl.ValueKind == JsonValueKind.Object)
+                            values["Variant Inventory Tracker"] = v.InventoryTracker;
+                            values["Variant Requires Shipping"] = v.RequiresShipping;
+                            values["HS Code"] = v.HsCode;
+                            if (v.CostPerItem != null)
                             {
-                                values["Cost per item"] = GetStr(ucEl, "amount");
+                                values["Cost per item"] = v.CostPerItem;
                             }
 
-                            if (invEl.TryGetProperty("measurement", out var mEl) &&
-                                mEl.ValueKind == JsonValueKind.Object &&
-                                mEl.TryGetProperty("weight", out var wEl) &&
-                                wEl.ValueKind == JsonValueKind.Object)
+                            if (v.Grams != null)
                             {
-                                var wVal = wEl.TryGetProperty("value", out var vEl) && vEl.TryGetDecimal(out var dec) ? dec : 0m;
-                                var wUnit = GetStr(wEl, "unit") ?? "GRAMS";
-                                values["Variant Grams"] = ConvertWeightToGrams(wVal, wUnit).ToString(CultureInfo.InvariantCulture);
+                                values["Variant Grams"] = v.Grams;
                                 values["Variant Weight Unit"] = "g";
                             }
                         }
@@ -439,6 +440,285 @@ public class ShopifyAdminApiSourceAdapter(
         return BuildApiDocument(headers, rows);
     }
 
+    private async Task FetchRemainingProductCollectionsAsync(
+        Uri endpoint,
+        string accessToken,
+        string productGid,
+        string startCursor,
+        List<string> collections,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              product(id: $id) {
+                collections(first: 50, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { title }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = productGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("product", out var prodEl) ||
+                prodEl.ValueKind != JsonValueKind.Object ||
+                !prodEl.TryGetProperty("collections", out var colEl) ||
+                !colEl.TryGetProperty("nodes", out var colNodes))
+            {
+                break;
+            }
+
+            var count = AppendCollectionTitles(colNodes, collections);
+            if (!TryAdvanceCursor(colEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task FetchRemainingProductMediaAsync(
+        Uri endpoint,
+        string accessToken,
+        string productGid,
+        string startCursor,
+        List<(string Url, string? Alt)> mediaList,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              product(id: $id) {
+                media(first: 50, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    ... on MediaImage {
+                      alt
+                      image { url }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = productGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("product", out var prodEl) ||
+                prodEl.ValueKind != JsonValueKind.Object ||
+                !prodEl.TryGetProperty("media", out var mediaEl) ||
+                !mediaEl.TryGetProperty("nodes", out var mediaNodes))
+            {
+                break;
+            }
+
+            var count = AppendMediaEntries(mediaNodes, mediaList);
+            if (!TryAdvanceCursor(mediaEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task FetchRemainingProductVariantsAsync(
+        Uri endpoint,
+        string accessToken,
+        string productGid,
+        string startCursor,
+        List<ShopifyProductVariantSnapshot> variants,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              product(id: $id) {
+                variants(first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    sku
+                    barcode
+                    price
+                    compareAtPrice
+                    taxable
+                    inventoryQuantity
+                    image { url }
+                    selectedOptions { name value }
+                    inventoryItem {
+                      tracked
+                      requiresShipping
+                      harmonizedSystemCode
+                      unitCost { amount }
+                      measurement {
+                        weight { value unit }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = productGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("product", out var prodEl) ||
+                prodEl.ValueKind != JsonValueKind.Object ||
+                !prodEl.TryGetProperty("variants", out var variantsEl) ||
+                !variantsEl.TryGetProperty("nodes", out var variantNodes))
+            {
+                break;
+            }
+
+            var count = AppendVariantSnapshots(variantNodes, variants);
+            if (!TryAdvanceCursor(variantsEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private static int AppendCollectionTitles(JsonElement nodesEl, List<string> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var c in nodesEl.EnumerateArray())
+        {
+            count++;
+            var colTitle = GetStr(c, "title");
+            if (!string.IsNullOrWhiteSpace(colTitle))
+            {
+                target.Add(colTitle);
+            }
+        }
+
+        return count;
+    }
+
+    private static int AppendMediaEntries(JsonElement nodesEl, List<(string Url, string? Alt)> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var m in nodesEl.EnumerateArray())
+        {
+            count++;
+            if (m.TryGetProperty("image", out var imgEl) && imgEl.ValueKind == JsonValueKind.Object)
+            {
+                var imgUrl = GetStr(imgEl, "url");
+                if (!string.IsNullOrWhiteSpace(imgUrl))
+                {
+                    target.Add((imgUrl, GetStr(m, "alt")));
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static int AppendVariantSnapshots(JsonElement nodesEl, List<ShopifyProductVariantSnapshot> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var v in nodesEl.EnumerateArray())
+        {
+            count++;
+            var selectedOptions = new List<(string? Name, string? Value)>();
+            if (v.TryGetProperty("selectedOptions", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var opt in optEl.EnumerateArray())
+                {
+                    selectedOptions.Add((GetStr(opt, "name"), GetStr(opt, "value")));
+                }
+            }
+
+            string? variantImage = null;
+            if (v.TryGetProperty("image", out var vImgEl) && vImgEl.ValueKind == JsonValueKind.Object)
+            {
+                variantImage = GetStr(vImgEl, "url");
+            }
+
+            var hasInv = v.TryGetProperty("inventoryItem", out var invEl) && invEl.ValueKind == JsonValueKind.Object;
+            string? inventoryTracker = null;
+            string? requiresShipping = null;
+            string? hsCode = null;
+            string? costPerItem = null;
+            string? grams = null;
+
+            if (hasInv)
+            {
+                var tracked = invEl.TryGetProperty("tracked", out var trEl) && trEl.ValueKind == JsonValueKind.True;
+                inventoryTracker = tracked ? "shopify" : string.Empty;
+                requiresShipping = invEl.TryGetProperty("requiresShipping", out var rsEl) && rsEl.ValueKind == JsonValueKind.False
+                    ? "false"
+                    : "true";
+                hsCode = GetStr(invEl, "harmonizedSystemCode");
+
+                if (invEl.TryGetProperty("unitCost", out var ucEl) && ucEl.ValueKind == JsonValueKind.Object)
+                {
+                    costPerItem = GetStr(ucEl, "amount");
+                }
+
+                if (invEl.TryGetProperty("measurement", out var mEl) &&
+                    mEl.ValueKind == JsonValueKind.Object &&
+                    mEl.TryGetProperty("weight", out var wEl) &&
+                    wEl.ValueKind == JsonValueKind.Object)
+                {
+                    var wVal = wEl.TryGetProperty("value", out var vEl) && vEl.TryGetDecimal(out var dec) ? dec : 0m;
+                    var wUnit = GetStr(wEl, "unit") ?? "GRAMS";
+                    grams = ConvertWeightToGrams(wVal, wUnit).ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            target.Add(new ShopifyProductVariantSnapshot(
+                SelectedOptions: selectedOptions,
+                Sku: GetStr(v, "sku"),
+                Barcode: GetStr(v, "barcode"),
+                Price: GetStr(v, "price"),
+                CompareAtPrice: GetStr(v, "compareAtPrice"),
+                Taxable: v.TryGetProperty("taxable", out var taxEl) && taxEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? (taxEl.GetBoolean() ? "true" : "false")
+                    : "true",
+                InventoryQty: v.TryGetProperty("inventoryQuantity", out var qtyEl) && qtyEl.TryGetInt32(out var qty)
+                    ? qty.ToString(CultureInfo.InvariantCulture)
+                    : "0",
+                VariantImage: variantImage,
+                HasInventoryItem: hasInv,
+                InventoryTracker: inventoryTracker,
+                RequiresShipping: requiresShipping,
+                HsCode: hsCode,
+                CostPerItem: costPerItem,
+                Grams: grams));
+        }
+
+        return count;
+    }
+
     private async Task<DataSyncTableDocument> PullInventoryAsync(
         Uri endpoint,
         string accessToken,
@@ -454,9 +734,11 @@ public class ShopifyAdminApiSourceAdapter(
                   product { handle title }
                   selectedOptions { value }
                   inventoryItem {
+                    id
                     harmonizedSystemCode
                     countryCodeOfOrigin
                     inventoryLevels(first: 10) {
+                      pageInfo { hasNextPage endCursor }
                       nodes {
                         location { name }
                         quantities(names: ["available", "on_hand", "committed"]) { name quantity }
@@ -505,26 +787,24 @@ public class ShopifyAdminApiSourceAdapter(
                     : [];
 
                 var invItem = v.GetProperty("inventoryItem");
+                var invItemGid = GetStr(invItem, "id");
                 var hsCode = GetStr(invItem, "harmonizedSystemCode");
                 var coo = GetStr(invItem, "countryCodeOfOrigin");
 
-                var levels = invItem.TryGetProperty("inventoryLevels", out var lvEl)
-                    ? lvEl.GetProperty("nodes").EnumerateArray().ToList()
-                    : [];
+                var levels = new List<ShopifyInventoryLevelSnapshot>();
+                if (invItem.TryGetProperty("inventoryLevels", out var lvEl) &&
+                    lvEl.TryGetProperty("nodes", out var lvNodes))
+                {
+                    var initialLevelCount = AppendInventoryLevels(lvNodes, levels);
+                    if (!string.IsNullOrWhiteSpace(invItemGid) && HasMorePages(lvEl, out var levelCursor) && initialLevelCount > 0)
+                    {
+                        await FetchRemainingInventoryLevelsAsync(
+                            endpoint, accessToken, invItemGid, levelCursor!, levels, cancellationToken);
+                    }
+                }
 
                 foreach (var level in levels)
                 {
-                    var location = level.GetProperty("location").GetProperty("name").GetString();
-                    var qtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var q in level.GetProperty("quantities").EnumerateArray())
-                    {
-                        var qName = GetStr(q, "name");
-                        if (!string.IsNullOrEmpty(qName) && q.TryGetProperty("quantity", out var qVal) && qVal.TryGetInt32(out var intVal))
-                        {
-                            qtyMap[qName] = intVal;
-                        }
-                    }
-
                     var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
                     {
                         ["Handle"] = handle,
@@ -535,10 +815,10 @@ public class ShopifyAdminApiSourceAdapter(
                         ["SKU"] = sku,
                         ["HS Code"] = hsCode,
                         ["COO"] = coo,
-                        ["Location"] = location,
-                        ["Available (not editable)"] = qtyMap.GetValueOrDefault("available").ToString(CultureInfo.InvariantCulture),
-                        ["On hand (current)"] = qtyMap.GetValueOrDefault("on_hand").ToString(CultureInfo.InvariantCulture),
-                        ["Committed (not editable)"] = qtyMap.GetValueOrDefault("committed").ToString(CultureInfo.InvariantCulture)
+                        ["Location"] = level.LocationName,
+                        ["Available (not editable)"] = level.Available.ToString(CultureInfo.InvariantCulture),
+                        ["On hand (current)"] = level.OnHand.ToString(CultureInfo.InvariantCulture),
+                        ["Committed (not editable)"] = level.Committed.ToString(CultureInfo.InvariantCulture)
                     };
 
                     rows.Add(new DataSyncTableRow(rowNum++, values));
@@ -552,6 +832,89 @@ public class ShopifyAdminApiSourceAdapter(
         }
 
         return BuildApiDocument(headers, rows);
+    }
+
+    private async Task FetchRemainingInventoryLevelsAsync(
+        Uri endpoint,
+        string accessToken,
+        string inventoryItemGid,
+        string startCursor,
+        List<ShopifyInventoryLevelSnapshot> levels,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              inventoryItem(id: $id) {
+                inventoryLevels(first: 50, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    location { name }
+                    quantities(names: ["available", "on_hand", "committed"]) { name quantity }
+                  }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = inventoryItemGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("inventoryItem", out var invEl) ||
+                invEl.ValueKind != JsonValueKind.Object ||
+                !invEl.TryGetProperty("inventoryLevels", out var lvEl) ||
+                !lvEl.TryGetProperty("nodes", out var lvNodes))
+            {
+                break;
+            }
+
+            var count = AppendInventoryLevels(lvNodes, levels);
+            if (!TryAdvanceCursor(lvEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private static int AppendInventoryLevels(JsonElement nodesEl, List<ShopifyInventoryLevelSnapshot> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var level in nodesEl.EnumerateArray())
+        {
+            count++;
+            var location = level.TryGetProperty("location", out var locEl) && locEl.ValueKind == JsonValueKind.Object
+                ? GetStr(locEl, "name")
+                : null;
+            var qtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (level.TryGetProperty("quantities", out var qArr) && qArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var q in qArr.EnumerateArray())
+                {
+                    var qName = GetStr(q, "name");
+                    if (!string.IsNullOrEmpty(qName) && q.TryGetProperty("quantity", out var qVal) && qVal.TryGetInt32(out var intVal))
+                    {
+                        qtyMap[qName] = intVal;
+                    }
+                }
+            }
+
+            target.Add(new ShopifyInventoryLevelSnapshot(
+                LocationName: location,
+                Available: qtyMap.GetValueOrDefault("available"),
+                OnHand: qtyMap.GetValueOrDefault("on_hand"),
+                Committed: qtyMap.GetValueOrDefault("committed")));
+        }
+
+        return count;
     }
 
     private async Task<DataSyncTableDocument> PullCustomersAsync(
@@ -702,17 +1065,18 @@ public class ShopifyAdminApiSourceAdapter(
                   displayFinancialStatus
                   displayFulfillmentStatus
                   currencyCode
+                  presentmentCurrencyCode
                   note
                   tags
                   sourceName
                   discountCodes
-                  subtotalPriceSet { shopMoney { amount } }
-                  totalShippingPriceSet { shopMoney { amount } }
-                  totalTaxSet { shopMoney { amount } }
-                  totalDiscountsSet { shopMoney { amount } }
-                  totalPriceSet { shopMoney { amount } }
-                  totalRefundedSet { shopMoney { amount } }
-                  totalOutstandingSet { shopMoney { amount } }
+                  subtotalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalShippingPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalTaxSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalDiscountsSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalRefundedSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  totalOutstandingSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                   shippingLine { title }
                   billingAddress {
                     name company address1 address2 city provinceCode province countryCodeV2 zip phone
@@ -720,23 +1084,37 @@ public class ShopifyAdminApiSourceAdapter(
                   shippingAddress {
                     name company address1 address2 city provinceCode province countryCodeV2 zip phone
                   }
-                  transactions(first: 10) {
+                  transactions(first: 50) {
                     gateway
                     kind
                     status
                     processedAt
                     authorizationCode
                   }
-                  fulfillments(first: 10) {
+                  fulfillments(first: 250) {
+                    id
                     createdAt
+                    deliveredAt
                     status
-                    trackingInfo(first: 3) {
+                    displayStatus
+                    trackingInfo(first: 20) {
                       number
                       company
                       url
                     }
+                    fulfillmentLineItems(first: 100) {
+                      pageInfo { hasNextPage endCursor }
+                      nodes {
+                        quantity
+                        lineItem {
+                          sku
+                          name
+                        }
+                      }
+                    }
                   }
                   lineItems(first: 100) {
+                    pageInfo { hasNextPage endCursor }
                     nodes {
                       name
                       sku
@@ -744,8 +1122,8 @@ public class ShopifyAdminApiSourceAdapter(
                       taxable
                       requiresShipping
                       fulfillmentStatus
-                      originalUnitPriceSet { shopMoney { amount } }
-                      totalDiscountSet { shopMoney { amount } }
+                      originalUnitPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                      totalDiscountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
                     }
                   }
                 }
@@ -757,9 +1135,10 @@ public class ShopifyAdminApiSourceAdapter(
         [
             "Name", "Id", "Email", "Phone", "Created at", "Financial Status", "Paid at",
             "Fulfillment Status", "Fulfilled at", "Cancelled at", "Source", "Currency",
+            "Exchange Rate", "Shop Currency", "Shop Total",
             "Subtotal", "Shipping", "Taxes", "Total", "Discount Code", "Discount Amount",
             "Refunded Amount", "Outstanding Balance", "Payment Method", "Payment Reference",
-            "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL",
+            "Shipping Method", "Tracking Number", "Tracking Company", "Tracking URL", "Merchello:FulfillmentsJson",
             "Lineitem quantity", "Lineitem name", "Lineitem price", "Lineitem sku",
             "Lineitem discount", "Lineitem taxable", "Lineitem requires shipping", "Lineitem fulfillment status",
             "Billing Name", "Billing Company", "Billing Address1", "Billing Address2", "Billing City",
@@ -791,30 +1170,129 @@ public class ShopifyAdminApiSourceAdapter(
                 }
 
                 fetched++;
+                var orderGid = GetStr(o, "id");
                 var orderName = GetStr(o, "name") ?? string.Empty;
-                var lineItems = o.GetProperty("lineItems").GetProperty("nodes").EnumerateArray().ToList();
-                var transactions = o.TryGetProperty("transactions", out var txEl) ? txEl.EnumerateArray().ToList() : [];
-                var fulfillments = o.TryGetProperty("fulfillments", out var fulEl) ? fulEl.EnumerateArray().ToList() : [];
+
+                var shopCurrency = (GetStr(o, "currencyCode") ?? GetMoneyCurrency(o, "totalPriceSet", preferPresentment: false))?.Trim().ToUpperInvariant();
+                var presentmentCurrency = (GetStr(o, "presentmentCurrencyCode") ?? GetMoneyCurrency(o, "totalPriceSet", preferPresentment: true))?.Trim().ToUpperInvariant();
+                var usePresentmentMoney = !string.IsNullOrWhiteSpace(presentmentCurrency) &&
+                                          !string.IsNullOrWhiteSpace(shopCurrency) &&
+                                          !string.Equals(presentmentCurrency, shopCurrency, StringComparison.OrdinalIgnoreCase);
+                var effectiveCurrency = usePresentmentMoney
+                    ? presentmentCurrency
+                    : (presentmentCurrency ?? shopCurrency);
+
+                var lineItems = new List<ShopifyOrderLineItemSnapshot>();
+                if (o.TryGetProperty("lineItems", out var liEl) && liEl.TryGetProperty("nodes", out var liNodes))
+                {
+                    var initialLiCount = AppendOrderLineItems(liNodes, usePresentmentMoney, lineItems);
+                    if (!string.IsNullOrWhiteSpace(orderGid) && HasMorePages(liEl, out var liCursor) && initialLiCount > 0)
+                    {
+                        await FetchRemainingOrderLineItemsAsync(
+                            endpoint, accessToken, orderGid, liCursor!, usePresentmentMoney, lineItems, cancellationToken);
+                    }
+                }
+
+                var transactions = o.TryGetProperty("transactions", out var txEl) && txEl.ValueKind == JsonValueKind.Array
+                    ? txEl.EnumerateArray().ToList()
+                    : [];
+                var fulfillments = o.TryGetProperty("fulfillments", out var fulEl) && fulEl.ValueKind == JsonValueKind.Array
+                    ? fulEl.EnumerateArray().ToList()
+                    : [];
 
                 var paidTx = transactions.FirstOrDefault(t =>
                     string.Equals(GetStr(t, "status"), "SUCCESS", StringComparison.OrdinalIgnoreCase) &&
                     GetStr(t, "kind") is "SALE" or "CAPTURE");
 
-                string? trackingNumber = null;
-                string? trackingCompany = null;
-                string? trackingUrl = null;
-                string? fulfilledAt = null;
-                if (fulfillments.Count > 0)
+                var fulfillmentEntries = new List<DataSyncFulfillmentEntry>();
+                foreach (var f in fulfillments)
                 {
-                    fulfilledAt = GetStr(fulfillments[0], "createdAt");
-                    if (fulfillments[0].TryGetProperty("trackingInfo", out var tiEl) && tiEl.GetArrayLength() > 0)
+                    var fulStatus = GetStr(f, "status");
+                    if (fulStatus != null &&
+                        (fulStatus.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) ||
+                         fulStatus.Equals("ERROR", StringComparison.OrdinalIgnoreCase) ||
+                         fulStatus.Equals("FAILURE", StringComparison.OrdinalIgnoreCase)))
                     {
-                        var firstTrack = tiEl[0];
-                        trackingNumber = GetStr(firstTrack, "number");
-                        trackingCompany = GetStr(firstTrack, "company");
-                        trackingUrl = GetStr(firstTrack, "url");
+                        continue;
+                    }
+
+                    var fulGid = GetStr(f, "id");
+                    var fulExternalId = ExtractNumericGid(fulGid);
+                    var fulCreatedAt = ParseDateTimeUtc(GetStr(f, "createdAt"));
+                    var fulDeliveredAt = ParseDateTimeUtc(GetStr(f, "deliveredAt"));
+                    var fulDisplayStatus = GetStr(f, "displayStatus") ?? fulStatus;
+
+                    var fulItems = new List<DataSyncFulfillmentLineItem>();
+                    if (f.TryGetProperty("fulfillmentLineItems", out var fliEl) &&
+                        fliEl.TryGetProperty("nodes", out var fliNodes))
+                    {
+                        var initialFliCount = AppendFulfillmentLineItems(fliNodes, fulItems);
+                        if (!string.IsNullOrWhiteSpace(fulGid) && HasMorePages(fliEl, out var fliCursor) && initialFliCount > 0)
+                        {
+                            await FetchRemainingFulfillmentLineItemsAsync(
+                                endpoint, accessToken, fulGid, fliCursor!, fulItems, cancellationToken);
+                        }
+                    }
+
+                    var trackingList = new List<(string? Number, string? Company, string? Url)>();
+                    if (f.TryGetProperty("trackingInfo", out var tiEl) && tiEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var ti in tiEl.EnumerateArray())
+                        {
+                            var num = GetStr(ti, "number");
+                            var comp = GetStr(ti, "company");
+                            var url = GetStr(ti, "url");
+                            if (!string.IsNullOrWhiteSpace(num) || !string.IsNullOrWhiteSpace(comp) || !string.IsNullOrWhiteSpace(url))
+                            {
+                                trackingList.Add((num, comp, url));
+                            }
+                        }
+                    }
+
+                    if (trackingList.Count == 0)
+                    {
+                        fulfillmentEntries.Add(new DataSyncFulfillmentEntry
+                        {
+                            ExternalId = fulExternalId,
+                            FulfilledAtUtc = fulCreatedAt,
+                            DeliveredAtUtc = fulDeliveredAt,
+                            Status = fulDisplayStatus,
+                            Items = fulItems
+                        });
+                    }
+                    else
+                    {
+                        for (var tIdx = 0; tIdx < trackingList.Count; tIdx++)
+                        {
+                            var track = trackingList[tIdx];
+                            fulfillmentEntries.Add(new DataSyncFulfillmentEntry
+                            {
+                                ExternalId = trackingList.Count == 1 ? fulExternalId : $"{fulExternalId}:{tIdx + 1}",
+                                FulfilledAtUtc = fulCreatedAt,
+                                DeliveredAtUtc = fulDeliveredAt,
+                                Status = fulDisplayStatus,
+                                TrackingNumber = track.Number,
+                                TrackingCompany = track.Company,
+                                TrackingUrl = track.Url,
+                                // Attach fulfillment line items to the primary parcel of this fulfillment so quantities are not duplicated across sibling tracking numbers.
+                                Items = tIdx == 0 ? fulItems : []
+                            });
+                        }
                     }
                 }
+
+                var primaryFulfillment = fulfillmentEntries.FirstOrDefault();
+                var trackingNumber = primaryFulfillment?.TrackingNumber;
+                var trackingCompany = primaryFulfillment?.TrackingCompany;
+                var trackingUrl = primaryFulfillment?.TrackingUrl;
+                var fulfilledAt = primaryFulfillment?.FulfilledAtUtc?.ToString("O", CultureInfo.InvariantCulture)
+                    ?? (fulfillments.Count > 0 ? GetStr(fulfillments[0], "createdAt") : null);
+                var fulfillmentsJson = fulfillmentEntries.Count > 0
+                    ? JsonSerializer.Serialize(fulfillmentEntries, FulfillmentsJsonOptions)
+                    : null;
+
+                var shopTotalStr = GetMoneyAmount(o, "totalPriceSet", preferPresentment: false);
+                var historicalFxRate = ComputeHistoricalExchangeRate(o, lineItems, usePresentmentMoney);
 
                 var hasBilling = o.TryGetProperty("billingAddress", out var bill) && bill.ValueKind == JsonValueKind.Object;
                 var hasShipping = o.TryGetProperty("shippingAddress", out var ship) && ship.ValueKind == JsonValueKind.Object;
@@ -829,7 +1307,7 @@ public class ShopifyAdminApiSourceAdapter(
 
                     if (i == 0)
                     {
-                        values["Id"] = ExtractNumericGid(GetStr(o, "id"));
+                        values["Id"] = ExtractNumericGid(orderGid);
                         values["Email"] = GetStr(o, "email");
                         values["Phone"] = GetStr(o, "phone");
                         values["Created at"] = GetStr(o, "createdAt");
@@ -839,15 +1317,18 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Fulfilled at"] = fulfilledAt;
                         values["Cancelled at"] = GetStr(o, "cancelledAt");
                         values["Source"] = GetStr(o, "sourceName");
-                        values["Currency"] = GetStr(o, "currencyCode");
-                        values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet");
-                        values["Shipping"] = GetMoneyAmount(o, "totalShippingPriceSet");
-                        values["Taxes"] = GetMoneyAmount(o, "totalTaxSet");
-                        values["Total"] = GetMoneyAmount(o, "totalPriceSet");
+                        values["Currency"] = effectiveCurrency;
+                        values["Exchange Rate"] = historicalFxRate?.ToString("0.######", CultureInfo.InvariantCulture);
+                        values["Shop Currency"] = shopCurrency;
+                        values["Shop Total"] = shopTotalStr;
+                        values["Subtotal"] = GetMoneyAmount(o, "subtotalPriceSet", usePresentmentMoney);
+                        values["Shipping"] = GetMoneyAmount(o, "totalShippingPriceSet", usePresentmentMoney);
+                        values["Taxes"] = GetMoneyAmount(o, "totalTaxSet", usePresentmentMoney);
+                        values["Total"] = GetMoneyAmount(o, "totalPriceSet", usePresentmentMoney);
                         values["Discount Code"] = JoinStringArray(o, "discountCodes");
-                        values["Discount Amount"] = GetMoneyAmount(o, "totalDiscountsSet");
-                        values["Refunded Amount"] = GetMoneyAmount(o, "totalRefundedSet");
-                        values["Outstanding Balance"] = GetMoneyAmount(o, "totalOutstandingSet");
+                        values["Discount Amount"] = GetMoneyAmount(o, "totalDiscountsSet", usePresentmentMoney);
+                        values["Refunded Amount"] = GetMoneyAmount(o, "totalRefundedSet", usePresentmentMoney);
+                        values["Outstanding Balance"] = GetMoneyAmount(o, "totalOutstandingSet", usePresentmentMoney);
                         values["Payment Method"] = paidTx.ValueKind == JsonValueKind.Object ? GetStr(paidTx, "gateway") : null;
                         values["Payment Reference"] = paidTx.ValueKind == JsonValueKind.Object ? GetStr(paidTx, "authorizationCode") : null;
                         values["Shipping Method"] = o.TryGetProperty("shippingLine", out var slEl) && slEl.ValueKind == JsonValueKind.Object
@@ -856,6 +1337,7 @@ public class ShopifyAdminApiSourceAdapter(
                         values["Tracking Number"] = trackingNumber;
                         values["Tracking Company"] = trackingCompany;
                         values["Tracking URL"] = trackingUrl;
+                        values["Merchello:FulfillmentsJson"] = fulfillmentsJson;
                         values["Notes"] = GetStr(o, "note");
                         values["Tags"] = JoinStringArray(o, "tags");
 
@@ -891,16 +1373,14 @@ public class ShopifyAdminApiSourceAdapter(
                     if (i < lineItems.Count)
                     {
                         var li = lineItems[i];
-                        values["Lineitem quantity"] = li.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var qty)
-                            ? qty.ToString(CultureInfo.InvariantCulture)
-                            : "1";
-                        values["Lineitem name"] = GetStr(li, "name");
-                        values["Lineitem price"] = GetMoneyAmount(li, "originalUnitPriceSet");
-                        values["Lineitem sku"] = GetStr(li, "sku");
-                        values["Lineitem discount"] = GetMoneyAmount(li, "totalDiscountSet");
-                        values["Lineitem taxable"] = li.TryGetProperty("taxable", out var txFlag) && txFlag.ValueKind == JsonValueKind.False ? "false" : "true";
-                        values["Lineitem requires shipping"] = li.TryGetProperty("requiresShipping", out var rsFlag) && rsFlag.ValueKind == JsonValueKind.False ? "false" : "true";
-                        values["Lineitem fulfillment status"] = (GetStr(li, "fulfillmentStatus") ?? "unfulfilled").ToLowerInvariant();
+                        values["Lineitem quantity"] = li.Quantity;
+                        values["Lineitem name"] = li.Name;
+                        values["Lineitem price"] = li.Price;
+                        values["Lineitem sku"] = li.Sku;
+                        values["Lineitem discount"] = li.Discount;
+                        values["Lineitem taxable"] = li.Taxable;
+                        values["Lineitem requires shipping"] = li.RequiresShipping;
+                        values["Lineitem fulfillment status"] = li.FulfillmentStatus;
                     }
 
                     rows.Add(new DataSyncTableRow(rowNum++, values));
@@ -914,6 +1394,218 @@ public class ShopifyAdminApiSourceAdapter(
         }
 
         return BuildApiDocument(headers, rows);
+    }
+
+    private async Task FetchRemainingOrderLineItemsAsync(
+        Uri endpoint,
+        string accessToken,
+        string orderGid,
+        string startCursor,
+        bool usePresentmentMoney,
+        List<ShopifyOrderLineItemSnapshot> lineItems,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              order(id: $id) {
+                lineItems(first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    name
+                    sku
+                    quantity
+                    taxable
+                    requiresShipping
+                    fulfillmentStatus
+                    originalUnitPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                    totalDiscountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+                  }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = orderGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("order", out var orderEl) ||
+                orderEl.ValueKind != JsonValueKind.Object ||
+                !orderEl.TryGetProperty("lineItems", out var liEl) ||
+                !liEl.TryGetProperty("nodes", out var liNodes))
+            {
+                break;
+            }
+
+            var count = AppendOrderLineItems(liNodes, usePresentmentMoney, lineItems);
+            if (!TryAdvanceCursor(liEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task FetchRemainingFulfillmentLineItemsAsync(
+        Uri endpoint,
+        string accessToken,
+        string fulfillmentGid,
+        string startCursor,
+        List<DataSyncFulfillmentLineItem> items,
+        CancellationToken cancellationToken)
+    {
+        const string query = """
+            query ($id: ID!, $cursor: String) {
+              fulfillment(id: $id) {
+                fulfillmentLineItems(first: 100, after: $cursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    quantity
+                    lineItem {
+                      sku
+                      name
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        string? cursor = startCursor;
+        var seenCursors = new HashSet<string>(StringComparer.Ordinal) { startCursor };
+        var pageCount = 1;
+
+        while (!string.IsNullOrWhiteSpace(cursor))
+        {
+            using var doc = await ExecuteGraphQlAsync(endpoint, accessToken, query, new { id = fulfillmentGid, cursor }, cancellationToken);
+            if (!doc.RootElement.TryGetProperty("data", out var dataEl) ||
+                !dataEl.TryGetProperty("fulfillment", out var fulEl) ||
+                fulEl.ValueKind != JsonValueKind.Object ||
+                !fulEl.TryGetProperty("fulfillmentLineItems", out var fliEl) ||
+                !fliEl.TryGetProperty("nodes", out var fliNodes))
+            {
+                break;
+            }
+
+            var count = AppendFulfillmentLineItems(fliNodes, items);
+            if (!TryAdvanceCursor(fliEl, count, seenCursors, ref pageCount, out cursor))
+            {
+                break;
+            }
+        }
+    }
+
+    private static int AppendOrderLineItems(
+        JsonElement nodesEl,
+        bool usePresentmentMoney,
+        List<ShopifyOrderLineItemSnapshot> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var li in nodesEl.EnumerateArray())
+        {
+            count++;
+            var qty = li.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var parsedQty)
+                ? parsedQty.ToString(CultureInfo.InvariantCulture)
+                : "1";
+            var shopPrice = ParseDecimal(GetMoneyAmount(li, "originalUnitPriceSet", preferPresentment: false));
+            var presentmentPrice = ParseDecimal(GetMoneyAmount(li, "originalUnitPriceSet", preferPresentment: true));
+
+            target.Add(new ShopifyOrderLineItemSnapshot(
+                Quantity: qty,
+                Name: GetStr(li, "name"),
+                Price: GetMoneyAmount(li, "originalUnitPriceSet", usePresentmentMoney),
+                Sku: GetStr(li, "sku"),
+                Discount: GetMoneyAmount(li, "totalDiscountSet", usePresentmentMoney),
+                Taxable: li.TryGetProperty("taxable", out var txFlag) && txFlag.ValueKind == JsonValueKind.False ? "false" : "true",
+                RequiresShipping: li.TryGetProperty("requiresShipping", out var rsFlag) && rsFlag.ValueKind == JsonValueKind.False ? "false" : "true",
+                FulfillmentStatus: (GetStr(li, "fulfillmentStatus") ?? "unfulfilled").ToLowerInvariant(),
+                ShopUnitPrice: shopPrice,
+                PresentmentUnitPrice: presentmentPrice));
+        }
+
+        return count;
+    }
+
+    private static int AppendFulfillmentLineItems(JsonElement nodesEl, List<DataSyncFulfillmentLineItem> target)
+    {
+        var count = 0;
+        if (nodesEl.ValueKind != JsonValueKind.Array)
+        {
+            return 0;
+        }
+
+        foreach (var node in nodesEl.EnumerateArray())
+        {
+            count++;
+            var qty = node.TryGetProperty("quantity", out var qEl) && qEl.TryGetInt32(out var parsed) ? Math.Max(1, parsed) : 1;
+            string? sku = null;
+            string? name = null;
+            if (node.TryGetProperty("lineItem", out var liEl) && liEl.ValueKind == JsonValueKind.Object)
+            {
+                sku = GetStr(liEl, "sku");
+                name = GetStr(liEl, "name");
+            }
+
+            if (!string.IsNullOrWhiteSpace(sku) || !string.IsNullOrWhiteSpace(name))
+            {
+                target.Add(new DataSyncFulfillmentLineItem
+                {
+                    Sku = sku,
+                    Name = name,
+                    Quantity = qty
+                });
+            }
+        }
+
+        return count;
+    }
+
+    private static decimal? ComputeHistoricalExchangeRate(
+        JsonElement orderEl,
+        List<ShopifyOrderLineItemSnapshot> lineItems,
+        bool usePresentmentMoney)
+    {
+        if (!usePresentmentMoney)
+        {
+            return 1m;
+        }
+
+        string[] moneyBagCandidates =
+        [
+            "totalPriceSet",
+            "subtotalPriceSet",
+            "totalShippingPriceSet",
+            "totalTaxSet",
+            "totalRefundedSet"
+        ];
+
+        foreach (var setName in moneyBagCandidates)
+        {
+            var shopAmt = ParseDecimal(GetMoneyAmount(orderEl, setName, preferPresentment: false));
+            var presAmt = ParseDecimal(GetMoneyAmount(orderEl, setName, preferPresentment: true));
+            if (shopAmt is > 0m && presAmt is > 0m)
+            {
+                return Math.Round(shopAmt.Value / presAmt.Value, 6, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        foreach (var li in lineItems)
+        {
+            if (li.ShopUnitPrice is > 0m && li.PresentmentUnitPrice is > 0m)
+            {
+                return Math.Round(li.ShopUnitPrice.Value / li.PresentmentUnitPrice.Value, 6, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        return null;
     }
 
     private async Task<DataSyncTableDocument> PullShippingProfilesAsync(
@@ -1483,23 +2175,80 @@ public class ShopifyAdminApiSourceAdapter(
         return true;
     }
 
+    private static bool HasMorePages(JsonElement connectionEl, out string? endCursor)
+    {
+        endCursor = null;
+        if (!connectionEl.TryGetProperty("pageInfo", out var pageInfo) || pageInfo.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (!pageInfo.TryGetProperty("hasNextPage", out var hasNext) || hasNext.ValueKind != JsonValueKind.True)
+        {
+            return false;
+        }
+
+        endCursor = GetStr(pageInfo, "endCursor");
+        return !string.IsNullOrWhiteSpace(endCursor);
+    }
+
     private static string? GetStr(JsonElement element, string property) =>
         element.TryGetProperty(property, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;
 
-    private static string? GetMoneyAmount(JsonElement element, string setName)
+    private static string? GetMoneyAmount(JsonElement element, string setName, bool preferPresentment = false)
     {
-        if (element.TryGetProperty(setName, out var setEl) &&
-            setEl.ValueKind == JsonValueKind.Object &&
-            setEl.TryGetProperty("shopMoney", out var smEl) &&
-            smEl.ValueKind == JsonValueKind.Object)
+        if (!element.TryGetProperty(setName, out var setEl) || setEl.ValueKind != JsonValueKind.Object)
         {
-            return GetStr(smEl, "amount");
+            return null;
+        }
+
+        var primaryKey = preferPresentment ? "presentmentMoney" : "shopMoney";
+        var fallbackKey = preferPresentment ? "shopMoney" : "presentmentMoney";
+
+        if (setEl.TryGetProperty(primaryKey, out var primaryEl) && primaryEl.ValueKind == JsonValueKind.Object)
+        {
+            var primaryAmount = GetStr(primaryEl, "amount");
+            if (!string.IsNullOrWhiteSpace(primaryAmount))
+            {
+                return primaryAmount;
+            }
+        }
+
+        if (setEl.TryGetProperty(fallbackKey, out var fallbackEl) && fallbackEl.ValueKind == JsonValueKind.Object)
+        {
+            return GetStr(fallbackEl, "amount");
         }
 
         return null;
     }
+
+    private static string? GetMoneyCurrency(JsonElement element, string setName, bool preferPresentment)
+    {
+        if (!element.TryGetProperty(setName, out var setEl) || setEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var key = preferPresentment ? "presentmentMoney" : "shopMoney";
+        if (setEl.TryGetProperty(key, out var moneyEl) && moneyEl.ValueKind == JsonValueKind.Object)
+        {
+            return GetStr(moneyEl, "currencyCode");
+        }
+
+        return null;
+    }
+
+    private static decimal? ParseDecimal(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+
+    private static DateTime? ParseDateTimeUtc(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed.UtcDateTime
+            : null;
 
     private static string JoinStringArray(JsonElement element, string property)
     {
@@ -1533,4 +2282,38 @@ public class ShopifyAdminApiSourceAdapter(
             "OUNCES" => Math.Round(value * 28.349523m, 2, MidpointRounding.AwayFromZero),
             _ => Math.Round(value, 2, MidpointRounding.AwayFromZero)
         };
+
+    private sealed record ShopifyProductVariantSnapshot(
+        List<(string? Name, string? Value)> SelectedOptions,
+        string? Sku,
+        string? Barcode,
+        string? Price,
+        string? CompareAtPrice,
+        string Taxable,
+        string InventoryQty,
+        string? VariantImage,
+        bool HasInventoryItem,
+        string? InventoryTracker,
+        string? RequiresShipping,
+        string? HsCode,
+        string? CostPerItem,
+        string? Grams);
+
+    private sealed record ShopifyInventoryLevelSnapshot(
+        string? LocationName,
+        int Available,
+        int OnHand,
+        int Committed);
+
+    private sealed record ShopifyOrderLineItemSnapshot(
+        string Quantity,
+        string? Name,
+        string? Price,
+        string? Sku,
+        string? Discount,
+        string Taxable,
+        string RequiresShipping,
+        string FulfillmentStatus,
+        decimal? ShopUnitPrice,
+        decimal? PresentmentUnitPrice);
 }

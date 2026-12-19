@@ -93,6 +93,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@customers/modals/customer-merge-modal.element.js"),
   },
 
+  // Customer account activation modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.AccountActivation.Modal",
+    name: "Customer Account Activation Modal",
+    js: () => import("@customers/modals/account-activation-modal.element.js"),
+  },
+
   // Customer picker modal (for adding members to segments)
   {
     type: "modal",

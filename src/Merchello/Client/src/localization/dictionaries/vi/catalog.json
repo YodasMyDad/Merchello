@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Tải xuống và lưu trữ cục bộ ảnh đánh giá bên ngoài (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Loại bỏ trùng lặp theo ID đánh giá bên ngoài hoặc sản phẩm + email tác giả + ngày đánh giá. Huy hiệu người mua đã xác minh được đối chiếu với đơn hàng đã nhập.",
     "stepReviewsSubtitle": "Nhập đánh giá, xếp hạng, phản hồi và ảnh khách hàng từ Judge.me, REVIEWS.io, Feefo, Trustpilot hoặc CSV.",
-    "stepReviewsTitle": "Đánh giá sản phẩm"
+    "stepReviewsTitle": "Đánh giá sản phẩm",
+    "postMigrationActivationHeadline": "Sau di chuyển: Kích hoạt tài khoản khách hàng",
+    "postMigrationActivationBody": "Shopify và các nền tảng cũ không thể xuất mật khẩu khách hàng. Hãy gửi lời mời kích hoạt dùng một lần có chữ ký theo từng đợt để khách hàng đã nhập đặt mật khẩu và nhận lại lịch sử đơn hàng an toàn."
   },
   "merchelloSeo": {
     "activate301": "Kích hoạt 301",

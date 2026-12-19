@@ -56,6 +56,12 @@ public class CustomerQueryParameters
     public bool? HasAccountTerms { get; set; }
 
     /// <summary>
+    /// Optional filter by whether the customer has a linked Umbraco member account
+    /// (<c>true</c> = linked member account, <c>false</c> = guest / migrated unlinked customer).
+    /// </summary>
+    public bool? HasMemberAccount { get; set; }
+
+    /// <summary>
     /// Optional ISO 2-letter country code filter (e.g. "GB", "US").
     /// </summary>
     public string? CountryCode { get; set; }

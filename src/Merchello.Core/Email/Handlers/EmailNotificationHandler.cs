@@ -64,6 +64,7 @@ public class EmailNotificationHandler(
       INotificationAsyncHandler<CustomerSavedNotification>,
       INotificationAsyncHandler<CustomerPasswordResetRequestedNotification>,
       INotificationAsyncHandler<CustomerMarketingConfirmationRequestedNotification>,
+      INotificationAsyncHandler<CustomerAccountActivationRequestedNotification>,
       INotificationAsyncHandler<ShipmentCreatedNotification>,
       INotificationAsyncHandler<ShipmentSavedNotification>,
       INotificationAsyncHandler<ShipmentStatusChangedNotification>,
@@ -307,6 +308,39 @@ public class EmailNotificationHandler(
 
     public Task HandleAsync(CustomerMarketingConfirmationRequestedNotification notification, CancellationToken ct)
         => ProcessEmailsAmbientAsync(Constants.EmailTopics.CustomerMarketingConfirmation, notification, notification.Customer.Id, "Customer", ct);
+
+    public async Task HandleAsync(CustomerAccountActivationRequestedNotification notification, CancellationToken ct)
+    {
+        try
+        {
+            if (notification.StoreId.HasValue)
+            {
+                await ProcessEmailsForStoreAsync(
+                    Constants.EmailTopics.CustomerAccountActivation,
+                    notification,
+                    notification.Customer.Id,
+                    "Customer",
+                    notification.StoreId,
+                    ct);
+            }
+            else
+            {
+                await ProcessEmailsAmbientAsync(
+                    Constants.EmailTopics.CustomerAccountActivation,
+                    notification,
+                    notification.Customer.Id,
+                    "Customer",
+                    ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                ex,
+                "Failed to handle CustomerAccountActivationRequestedNotification for customer {CustomerId}",
+                notification.Customer.Id);
+        }
+    }
 
     #endregion
 

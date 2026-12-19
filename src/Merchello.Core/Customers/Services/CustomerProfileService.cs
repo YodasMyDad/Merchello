@@ -516,6 +516,8 @@ public class CustomerProfileService(
             CreditLimit = baseDto.CreditLimit,
             IsAnonymized = baseDto.IsAnonymized,
             DateAnonymizedUtc = baseDto.DateAnonymizedUtc,
+            AccountActivationInviteSentAtUtc = baseDto.AccountActivationInviteSentAtUtc,
+            AccountActivatedAtUtc = baseDto.AccountActivatedAtUtc,
             AnonymizedBy = anonymizedBy,
             TotalStoreCreditBalance = totalStoreCreditBalance,
             TotalGiftCardBalance = totalGiftCardBalance,

@@ -238,6 +238,14 @@ public class EmailTopicRegistry : IEmailTopicRegistry
                 Category = "Customers",
                 NotificationType = typeof(CustomerMarketingConfirmationRequestedNotification)
             },
+            [Constants.EmailTopics.CustomerAccountActivation] = new EmailTopic
+            {
+                Topic = Constants.EmailTopics.CustomerAccountActivation,
+                DisplayName = "Account Activation Invite",
+                Description = "Triggered when a merchant invites a migrated or unlinked customer to set a password and activate their account. Contains a signed single-use activation link.",
+                Category = "Customers",
+                NotificationType = typeof(CustomerAccountActivationRequestedNotification)
+            },
 
             // Inventory (typically admin-only emails)
             [Constants.EmailTopics.InventoryLowStock] = new EmailTopic

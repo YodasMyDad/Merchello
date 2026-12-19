@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "下载并本地托管外部评价图片（Judge.me / CDN）",
     "reviewsUpdateModeHint": "按外部评价 ID 或商品 + 作者邮箱 + 评价日期去重。已验证买家徽章会与已导入订单核对。",
     "stepReviewsSubtitle": "从 Judge.me、REVIEWS.io、Feefo、Trustpilot 或 CSV 导入评价、评分、回复和买家照片。",
-    "stepReviewsTitle": "商品评价"
+    "stepReviewsTitle": "商品评价",
+    "postMigrationActivationHeadline": "迁移后步骤：客户账户激活",
+    "postMigrationActivationBody": "Shopify 和旧平台无法导出客户密码。请分批发送加密签名的单次激活邀请，让导入的客户安全设置密码并保留历史订单。"
   },
   "merchelloSeo": {
     "activate301": "启用 301",

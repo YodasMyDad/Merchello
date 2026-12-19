@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Externe Bewertungsfotos herunterladen und lokal hosten (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Dedupliziert anhand externer Bewertungs-ID oder Produkt + Autoren-E-Mail + Bewertungsdatum. Abzeichen für verifizierte Käufer werden mit importierten Bestellungen abgeglichen.",
     "stepReviewsSubtitle": "Importieren Sie Bewertungen, Sternebewertungen, Antworten und Kundenfotos aus Judge.me, REVIEWS.io, Feefo, Trustpilot oder CSV.",
-    "stepReviewsTitle": "Produktbewertungen"
+    "stepReviewsTitle": "Produktbewertungen",
+    "postMigrationActivationHeadline": "Nach der Migration: Kundenkonto-Aktivierung",
+    "postMigrationActivationBody": "Shopify und ältere Plattformen können keine Kundenpasswörter exportieren. Senden Sie kryptografisch signierte Einmal-Aktivierungseinladungen in Wellen, damit importierte Kunden sicher ein Passwort wählen und ihre Bestellhistorie übernehmen können."
   },
   "merchelloSeo": {
     "activate301": "301 aktivieren",

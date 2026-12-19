@@ -2141,7 +2141,9 @@
     "localizeReviewPhotosLabel": "Preuzmi i lokalno pohrani vanjske fotografije recenzija (Judge.me / CDN)",
     "reviewsUpdateModeHint": "Uklanja duplikate po vanjskom ID-u recenzije ili proizvodu + e-mailu autora + datumu recenzije. Oznake potvrđenog kupca provjeravaju se sa uvezenim narudžbama.",
     "stepReviewsSubtitle": "Uvezite recenzije, ocjene, odgovore i fotografije kupaca iz Judge.me, REVIEWS.io, Feefo, Trustpilota ili CSV-a.",
-    "stepReviewsTitle": "Recenzije proizvoda"
+    "stepReviewsTitle": "Recenzije proizvoda",
+    "postMigrationActivationHeadline": "Nakon migracije: Aktivacija računa kupaca",
+    "postMigrationActivationBody": "Shopify i starije platforme ne mogu izvesti lozinke kupaca. Šaljite kriptografski potpisane jednokratne pozivnice u talasima kako bi uvezeni kupci sigurno odabrali lozinku i preuzeli historiju narudžbi."
   },
   "merchelloSeo": {
     "activate301": "Aktiviraj 301",
