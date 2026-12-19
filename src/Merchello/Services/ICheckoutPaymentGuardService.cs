@@ -129,6 +129,33 @@ public interface ICheckoutPaymentGuardService
         invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsSubscriptionLineItem) == true;
 
     /// <summary>
+    /// Returns true if a line item represents a $0 upfront free-trial subscription (requires vaulted payment method).
+    /// </summary>
+    bool IsZeroUpfrontTrialLineItem(LineItem lineItem) => false;
+
+    /// <summary>
+    /// Returns true if the basket contains any $0 upfront free-trial subscription line items.
+    /// </summary>
+    bool BasketHasZeroUpfrontTrial(Basket? basket) =>
+        basket?.LineItems.Any(IsZeroUpfrontTrialLineItem) == true;
+
+    /// <summary>
+    /// Returns true if the invoice contains any $0 upfront free-trial subscription line items.
+    /// </summary>
+    bool InvoiceHasZeroUpfrontTrial(Invoice? invoice) =>
+        invoice?.Orders?.SelectMany(o => o.LineItems ?? []).Any(IsZeroUpfrontTrialLineItem) == true;
+
+    /// <summary>
+    /// Returns true ONLY when a $0 checkout is eligible for a vaulted free-trial setup flow:
+    /// requires a vaulted payment method, at least one $0 upfront trial subscription line item,
+    /// and an invoice total &lt;= 0 (prevents gift cards from zeroing out non-trial paid subscriptions).
+    /// </summary>
+    bool IsEligibleForZeroTotalTrialCheckout(Basket? basket, Invoice? invoice, bool hasVaultedPaymentMethod) =>
+        hasVaultedPaymentMethod &&
+        (BasketHasZeroUpfrontTrial(basket) || InvoiceHasZeroUpfrontTrial(invoice)) &&
+        (invoice == null || invoice.Total <= 0m);
+
+    /// <summary>
     /// Enforces authenticated member login for subscription products, recurring billing consent,
     /// and required store order terms consent. Returns an error message or null when valid.
     /// </summary>

@@ -6,7 +6,6 @@ public class SubscriptionDetailDto : SubscriptionListItemDto
 {
     public string? ProviderCustomerId { get; set; }
     public string? ProviderPlanId { get; set; }
-    public Guid? SavedPaymentMethodId { get; set; }
     public DateTime? CancelledAt { get; set; }
     public DateTime? EndedAt { get; set; }
     public string? CancellationReason { get; set; }

@@ -84,6 +84,27 @@ public class CheckoutLineItemDto
     /// <summary>Optional free trial length in days when IsSubscription is true.</summary>
     public int? SubscriptionTrialDays { get; set; }
 
+    /// <summary>Selected Subscribe &amp; Save selling plan ID when purchased via a selling plan.</summary>
+    public Guid? SellingPlanId { get; set; }
+
+    /// <summary>Selected Subscribe &amp; Save selling plan display name (e.g. "Deliver every 30 days (Save 15%)").</summary>
+    public string? SellingPlanName { get; set; }
+
+    /// <summary>True when this subscription line is a $0 upfront free trial requiring a vaulted payment method.</summary>
+    public bool IsZeroUpfrontTrial { get; set; }
+
+    /// <summary>Recurring unit price in display currency after trial (populated for selling plans / $0 trials).</summary>
+    public decimal? DisplayRecurringUnitPrice { get; set; }
+
+    /// <summary>Formatted recurring unit price in display currency.</summary>
+    public string? FormattedDisplayRecurringUnitPrice { get; set; }
+
+    /// <summary>Recurring line total in display currency after trial.</summary>
+    public decimal? DisplayRecurringLineTotal { get; set; }
+
+    /// <summary>Formatted recurring line total in display currency.</summary>
+    public string? FormattedDisplayRecurringLineTotal { get; set; }
+
     /// <summary>True when this line item is fulfilled via backorder capacity.</summary>
     public bool IsBackorder { get; set; }
 

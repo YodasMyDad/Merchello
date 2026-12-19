@@ -22,6 +22,7 @@ using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.RateLimiting.Interfaces;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.AspNetCore.Cors.Infrastructure;
@@ -672,6 +673,103 @@ public class CustomerAccountApiController(
         var res = await subscriptionService.CreateCustomerPortalUrlAsync(id, returnUrl, ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to open billing portal." });
         return Ok(new { url = res.ResultObject });
+    }
+
+    [HttpPut("subscriptions/{id:guid}/shipping-address")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateSubscriptionShippingAddress(
+        Guid id,
+        [FromBody] UpdateSubscriptionShippingAddressDto dto,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-ship-addr", 15, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update shipping address." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPost("subscriptions/{id:guid}/skip")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SkipNextDelivery(Guid id, CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-skip", 10, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.SkipNextDeliveryAsync(id, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to skip next delivery." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPut("subscriptions/{id:guid}/quantity")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateSubscriptionQuantity(
+        Guid id,
+        [FromBody] UpdateSubscriptionQuantityDto dto,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-qty", 15, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.UpdateQuantityAsync(id, dto.Quantity, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update subscription quantity." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
+    }
+
+    [HttpPut("subscriptions/{id:guid}/payment-method")]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateSubscriptionPaymentMethod(
+        Guid id,
+        [FromBody] UpdateSubscriptionPaymentMethodDto dto,
+        CancellationToken ct = default)
+    {
+        var customer = await GetCurrentCustomerAsync(ct);
+        if (customer == null) return Unauthorized(new { error = "Sign in required." });
+        if (await ValidateCsrfProtectionAsync(ct) is { } csrfError) return csrfError;
+        var rateLimited = CheckMutationRateLimit(customer.Id, "sub-pm", 15, TimeSpan.FromMinutes(1));
+        if (rateLimited != null) return rateLimited;
+        if (subscriptionService == null) return NotFound();
+
+        var existing = await subscriptionService.GetByIdAsync(id, ct);
+        if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+
+        var res = await subscriptionService.UpdatePaymentMethodAsync(id, dto.SavedPaymentMethodId, ct);
+        if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update subscription payment method." });
+        return Ok(await subscriptionService.GetDetailByIdAsync(id, ct));
     }
 
     // =========================================================================

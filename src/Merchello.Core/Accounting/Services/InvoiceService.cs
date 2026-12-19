@@ -43,6 +43,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -1389,6 +1390,19 @@ public class InvoiceService(
                             basketLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
                     }
 
+                    // Preserve exact recurring unit price in invoice presentment currency for Subscribe & Save and $0 free trials
+                    var recurringStoreAmount = basketLineItem.GetSubscriptionRecurringUnitAmount();
+                    if (recurringStoreAmount.HasValue)
+                    {
+                        var existingPresentmentRecurring = hasMatchingOverride
+                            ? basketLineItem.GetSubscriptionRecurringPresentmentUnitAmount()
+                            : null;
+                        var recurringInPresentment = existingPresentmentRecurring.HasValue
+                            ? currencyService.Round(existingPresentmentRecurring.Value, presentmentCurrency)
+                            : ConvertToPresentmentCurrency(recurringStoreAmount.Value, pricingQuote, presentmentCurrency);
+                        orderLineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringInPresentment;
+                    }
+
                     if (orderLineItem.ProductId.HasValue)
                     {
                         if (backorderedStockKeys.Contains((orderLineItem.ProductId.Value, order.WarehouseId)))
@@ -1624,6 +1638,19 @@ public class InvoiceService(
                     {
                         orderLineItem.OriginalAmount = ConvertToPresentmentCurrency(
                             basketLineItem.OriginalAmount.Value, pricingQuote, presentmentCurrency);
+                    }
+
+                    // Preserve exact recurring unit price in invoice presentment currency for Subscribe & Save and $0 free trials
+                    var recurringStoreAmount = basketLineItem.GetSubscriptionRecurringUnitAmount();
+                    if (recurringStoreAmount.HasValue)
+                    {
+                        var existingPresentmentRecurring = hasMatchingUngroupedOverride
+                            ? basketLineItem.GetSubscriptionRecurringPresentmentUnitAmount()
+                            : null;
+                        var recurringInPresentment = existingPresentmentRecurring.HasValue
+                            ? currencyService.Round(existingPresentmentRecurring.Value, presentmentCurrency)
+                            : ConvertToPresentmentCurrency(recurringStoreAmount.Value, pricingQuote, presentmentCurrency);
+                        orderLineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringInPresentment;
                     }
 
                     targetOrder.LineItems!.Add(orderLineItem);

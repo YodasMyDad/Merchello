@@ -39,6 +39,10 @@ using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Providers;
 using Merchello.Core.Shipping.Providers.Interfaces;
 using Merchello.Core.Shipping.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
+using Merchello.Core.Subscriptions.Helpers;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Core.Warehouses.Models;
@@ -97,7 +101,8 @@ public class CheckoutService(
     IMerchelloMultiStoreService? multiStoreService = null,
     ICustomerSegmentService? customerSegmentService = null,
     IShippingProviderManager? shippingProviderManager = null,
-    IOrderAttributionService? orderAttributionService = null) : ICheckoutService
+    IOrderAttributionService? orderAttributionService = null,
+    ISellingPlanService? sellingPlanService = null) : ICheckoutService
 {
     private static readonly HashSet<string> ReservedExtendedDataKeys = new(
         typeof(Constants.ExtendedDataKeys)
@@ -220,11 +225,13 @@ public class CheckoutService(
         var incomingQuantity = newLineItem.Quantity;
         var incomingCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(newLineItem.CustomPropertiesJson);
         var incomingAddonSig = newLineItem.GetAddonSelectionSignature() ?? string.Empty;
+        var incomingSellingPlanKey = newLineItem.GetSellingPlanMergeKey();
         var existingMatchingLine = basket.LineItems.FirstOrDefault(li =>
             li.LineItemType == newLineItem.LineItemType &&
             string.Equals(li.Sku, newLineItem.Sku, StringComparison.Ordinal) &&
             string.Equals(li.GetAddonSelectionSignature() ?? string.Empty, incomingAddonSig, StringComparison.Ordinal) &&
-            string.Equals(CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson), incomingCustomHash, StringComparison.Ordinal));
+            string.Equals(CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson), incomingCustomHash, StringComparison.Ordinal) &&
+            string.Equals(li.GetSellingPlanMergeKey(), incomingSellingPlanKey, StringComparison.Ordinal));
         var wasAlreadyFrozen = existingMatchingLine?.FrozenUnitPrice.HasValue == true;
 
         basket.Errors = lineItemService.AddLineItem(basket.LineItems, newLineItem)
@@ -701,6 +708,7 @@ public class CheckoutService(
 
             var anonSignature = anonProduct.GetAddonSelectionSignature() ?? string.Empty;
             var anonCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(anonProduct.CustomPropertiesJson);
+            var anonSellingPlanKey = anonProduct.GetSellingPlanMergeKey();
             var existingProduct = userBasket.LineItems.FirstOrDefault(li =>
                 li.LineItemType == LineItemType.Product &&
                 li.ProductId.HasValue &&
@@ -710,7 +718,8 @@ public class CheckoutService(
                 string.Equals(
                     CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson),
                     anonCustomHash,
-                    StringComparison.Ordinal));
+                    StringComparison.Ordinal) &&
+                string.Equals(li.GetSellingPlanMergeKey(), anonSellingPlanKey, StringComparison.Ordinal));
 
             if (existingProduct != null)
             {
@@ -1027,11 +1036,13 @@ public class CheckoutService(
 
                 var incomingCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(itemForAttempt.CustomPropertiesJson);
                 var incomingAddonSig = itemForAttempt.GetAddonSelectionSignature() ?? string.Empty;
+                var incomingSellingPlanKey = itemForAttempt.GetSellingPlanMergeKey();
                 var existingMatchingLine = basket.LineItems.FirstOrDefault(li =>
                     li.LineItemType == itemForAttempt.LineItemType &&
                     string.Equals(li.Sku, itemForAttempt.Sku, StringComparison.Ordinal) &&
                     string.Equals(li.GetAddonSelectionSignature() ?? string.Empty, incomingAddonSig, StringComparison.Ordinal) &&
-                    string.Equals(CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson), incomingCustomHash, StringComparison.Ordinal));
+                    string.Equals(CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson), incomingCustomHash, StringComparison.Ordinal) &&
+                    string.Equals(li.GetSellingPlanMergeKey(), incomingSellingPlanKey, StringComparison.Ordinal));
                 var wasAlreadyFrozen = existingMatchingLine?.FrozenUnitPrice.HasValue == true;
 
                 basket.Errors = lineItemService.AddLineItem(basket.LineItems, itemForAttempt)
@@ -1242,6 +1253,25 @@ public class CheckoutService(
             return AddProductWithAddonsResult.Failed(customPropsError);
         }
 
+        ResolvedProductSellingPlan? resolvedSellingPlan = null;
+        if (sellingPlanService != null)
+        {
+            resolvedSellingPlan = await sellingPlanService.ResolveSellingPlanForProductAsync(
+                product.ProductRootId,
+                parameters.SellingPlanId,
+                product.ProductRoot,
+                cancellationToken);
+            if (!resolvedSellingPlan.IsValid)
+            {
+                return AddProductWithAddonsResult.Failed(
+                    resolvedSellingPlan.ErrorMessage ?? "The selected subscription plan is not available for this product.");
+            }
+        }
+        else if (parameters.SellingPlanId.HasValue && parameters.SellingPlanId.Value != Guid.Empty)
+        {
+            return AddProductWithAddonsResult.Failed("Subscription selling plans are not available.");
+        }
+
         // Create the main product line item
         var productLineItem = CreateLineItem(product, parameters.Quantity);
         var addonSelectionSignature = BuildAddonSelectionSignature(normalizedAddons);
@@ -1260,7 +1290,11 @@ public class CheckoutService(
             }
         }
 
-        if (product.ProductRoot?.IsSubscriptionProduct == true)
+        if (resolvedSellingPlan != null)
+        {
+            productLineItem.ApplyResolvedSellingPlanMetadata(resolvedSellingPlan);
+        }
+        else if (product.ProductRoot?.IsSubscriptionProduct == true)
         {
             productLineItem.ExtendedData[Constants.ExtendedDataKeys.IsSubscription] = true;
             if (product.ProductRoot.SubscriptionBillingInterval.HasValue)
@@ -1276,6 +1310,7 @@ public class CheckoutService(
 
         // Validate merged quantity before mutating the basket (uses long arithmetic to prevent int overflow)
         var expectedCustomHash = CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(productLineItem.CustomPropertiesJson);
+        var expectedSellingPlanKey = productLineItem.GetSellingPlanMergeKey();
         var existingBasketBeforeAdd = await GetBasket(
             new GetBasketParameters { CustomerId = parameters.CustomerId },
             cancellationToken);
@@ -1291,6 +1326,10 @@ public class CheckoutService(
                 string.Equals(
                     CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson),
                     expectedCustomHash,
+                    StringComparison.Ordinal) &&
+                string.Equals(
+                    li.GetSellingPlanMergeKey(),
+                    expectedSellingPlanKey,
                     StringComparison.Ordinal));
 
             if (existingMatchingLine != null &&
@@ -1335,6 +1374,10 @@ public class CheckoutService(
                 string.Equals(
                     CustomAndProtectedPropertiesExtensions.ComputeCustomPropertiesHash(li.CustomPropertiesJson),
                     expectedCustomHash,
+                    StringComparison.Ordinal) &&
+                string.Equals(
+                    li.GetSellingPlanMergeKey(),
+                    expectedSellingPlanKey,
                     StringComparison.Ordinal))
             .OrderByDescending(li => li.DateUpdated)
             .FirstOrDefault();
@@ -5219,11 +5262,6 @@ public class CheckoutService(
         bool forceCountryResolution = false,
         bool deferBasketContextUpdate = false)
     {
-        if (priceResolutionService == null && productPricingResolver == null)
-        {
-            return null;
-        }
-
         if (!lineItem.ProductId.HasValue || lineItem.ProductId.Value == Guid.Empty)
         {
             return null;
@@ -5232,6 +5270,18 @@ public class CheckoutService(
         var effectiveSettings = await GetEffectiveSettingsAsync(ct);
         var storeCurrency = effectiveSettings.StoreCurrencyCode;
         var targetCurrency = string.IsNullOrWhiteSpace(basket.Currency) ? storeCurrency : basket.Currency;
+
+        if (priceResolutionService == null && productPricingResolver == null)
+        {
+            await ApplySellingPlanPricingToLineItemAsync(
+                lineItem,
+                storeCurrency,
+                targetCurrency,
+                presentmentToStoreRate: null,
+                ct);
+            return null;
+        }
+
         var resolvedCountry = !string.IsNullOrWhiteSpace(countryCode)
             ? countryCode
             : (!string.IsNullOrWhiteSpace(basket.ShippingAddress?.CountryCode)
@@ -5319,6 +5369,7 @@ public class CheckoutService(
             }
         }
 
+        decimal? resolvedPresentmentToStoreRate = null;
         if (resolved.IsFixedPresentmentOverride &&
             string.Equals(resolved.CurrencyCode, targetCurrency, StringComparison.OrdinalIgnoreCase))
         {
@@ -5328,6 +5379,7 @@ public class CheckoutService(
                 lineItem.PriceListId = resolved.PriceListId;
                 lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                 lineItem.Amount = resolved.UnitPrice;
+                resolvedPresentmentToStoreRate = 1m;
             }
             else
             {
@@ -5338,6 +5390,7 @@ public class CheckoutService(
                     lineItem.PriceListId = resolved.PriceListId;
                     lineItem.ExtendedData[Constants.ExtendedDataKeys.PresentmentPriceOverrideCurrency] = targetCurrency;
                     lineItem.Amount = currencyService.Round(resolved.UnitPrice * presentmentToStore.Value, storeCurrency);
+                    resolvedPresentmentToStoreRate = presentmentToStore.Value;
                 }
                 else
                 {
@@ -5368,7 +5421,85 @@ public class CheckoutService(
             }
         }
 
+        await ApplySellingPlanPricingToLineItemAsync(
+            lineItem,
+            storeCurrency,
+            targetCurrency,
+            resolvedPresentmentToStoreRate,
+            ct);
+
         return resolved;
+    }
+
+    private async Task ApplySellingPlanPricingToLineItemAsync(
+        LineItem lineItem,
+        string storeCurrency,
+        string targetCurrency,
+        decimal? presentmentToStoreRate,
+        CancellationToken ct)
+    {
+        if (!lineItem.IsSubscriptionLine())
+        {
+            return;
+        }
+
+        var (discountType, discountValue) = lineItem.GetSellingPlanDiscount();
+        var isZeroUpfront = lineItem.IsZeroUpfrontTrialLine();
+        var hasSellingPlan = lineItem.GetSellingPlanId().HasValue;
+        if (!hasSellingPlan && !isZeroUpfront && discountType == SellingPlanDiscountType.None)
+        {
+            return;
+        }
+
+        var trialDays = lineItem.GetSubscriptionTrialDays();
+        var baseStoreUnitPrice = lineItem.Amount;
+        var (upfrontStore, recurringStore, _) = SellingPlanPricingHelper.ComputePrices(
+            baseStoreUnitPrice,
+            discountType,
+            discountValue,
+            trialDays,
+            isZeroUpfront,
+            storeCurrency,
+            currencyService,
+            exchangeRateFromStore: 1m);
+
+        if (upfrontStore < baseStoreUnitPrice)
+        {
+            lineItem.OriginalAmount = baseStoreUnitPrice;
+        }
+
+        lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringUnitAmount] = recurringStore;
+        lineItem.Amount = upfrontStore;
+
+        if (lineItem.PresentmentUnitPriceOverride.HasValue)
+        {
+            var storeToPresentment = 1m;
+            if (!string.Equals(storeCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                var rate = presentmentToStoreRate ?? await exchangeRateCache.GetRateAsync(targetCurrency, storeCurrency, ct);
+                if (rate is > 0m)
+                {
+                    storeToPresentment = 1m / rate.Value;
+                }
+            }
+
+            var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
+                lineItem.PresentmentUnitPriceOverride.Value,
+                discountType,
+                discountValue,
+                trialDays,
+                isZeroUpfront,
+                targetCurrency,
+                currencyService,
+                exchangeRateFromStore: storeToPresentment);
+
+            lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
+            lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
+        }
+        else
+        {
+            lineItem.ExtendedData.Remove(Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount);
+        }
     }
 
     private Task<ResolvedProductPrice> ResolveUnitPriceCoreAsync(

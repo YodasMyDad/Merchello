@@ -29,6 +29,9 @@ public class CatalogProductSummaryDto
     public DateTime? EarliestExpectedReleaseDateUtc { get; set; }
     public bool IsDigitalProduct { get; set; }
     public bool IsSubscriptionProduct { get; set; }
+    public bool HasSellingPlans { get; set; }
+    public bool RequiresSellingPlan { get; set; }
+    public decimal? MaxSellingPlanDiscountPercentage { get; set; }
     public bool IsBundle { get; set; }
     public string? ProductTypeName { get; set; }
     public string? Vendor { get; set; }

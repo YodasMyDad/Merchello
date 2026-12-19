@@ -45,6 +45,12 @@
     var preOrderCtaLabel = T("widget.preOrderCta", "Pre-Order");
     var backorderCtaLabel = T("widget.backorderCta", "Backorder");
     var addToCartCtaLabel = T("widget.addToCart", "Add to Basket");
+    var productSellingPlans = ViewData["ProductSellingPlans"] as Merchello.Core.Subscriptions.Dtos.ProductSellingPlansDto;
+    var activeSellingPlanGroups = productSellingPlans?.AssignedGroups
+        .Where(g => g.IsActive && g.SellingPlans.Count > 0)
+        .ToList() ?? [];
+    var hasSellingPlans = activeSellingPlanGroups.Count > 0;
+    var allowOneTimePurchase = !hasSellingPlans || (productSellingPlans?.AllowOneTimePurchase ?? true);
 }
 
 <div class="col-lg-6">
@@ -408,6 +414,67 @@
                     @await Component.InvokeAsync("ProductAddonSelector", new { option = option, taxRate = taxRate })
                 }
             </div>
+        }
+
+        @if (hasSellingPlans)
+        {
+            <fieldset class="product-selling-plans border rounded p-3 mb-3" data-testid="selling-plan-selector">
+                <legend class="fs-6 fw-semibold mb-2">Purchase Options</legend>
+
+                @if (allowOneTimePurchase)
+                {
+                    <label class="d-flex justify-content-between align-items-center p-2 border rounded mb-2"
+                           :class="purchaseMode === 'one-time' ? 'border-primary bg-light' : ''"
+                           style="cursor: pointer;">
+                        <span class="d-flex align-items-center gap-2">
+                            <input type="radio"
+                                   name="purchaseMode"
+                                   value="one-time"
+                                   x-model="purchaseMode" />
+                            <span class="fw-medium">One-time purchase</span>
+                        </span>
+                        <span class="fw-semibold" x-text="formattedDisplayPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+                    </label>
+                }
+
+                <div class="p-2 border rounded"
+                     :class="purchaseMode === 'subscribe' ? 'border-primary bg-light' : ''">
+                    <label class="d-flex justify-content-between align-items-center" style="cursor: pointer;">
+                        <span class="d-flex align-items-center gap-2">
+                            <input type="radio"
+                                   name="purchaseMode"
+                                   value="subscribe"
+                                   x-model="purchaseMode" />
+                            <span class="fw-medium">Subscribe &amp; Save</span>
+                            <span class="badge bg-success"
+                                  x-show="maxSellingPlanSavingsPct > 0"
+                                  x-text="'Save up to ' + maxSellingPlanSavingsPct + '%'"
+                                  x-cloak></span>
+                        </span>
+                        <span class="fw-semibold" x-text="formattedSelectedSellingPlanPrice"></span>
+                    </label>
+
+                    <div class="mt-2 ps-4" x-show="purchaseMode === 'subscribe'" x-cloak>
+                        <label class="form-label small text-muted mb-1" for="sellingPlanSelect">Delivery frequency</label>
+                        <select id="sellingPlanSelect"
+                                class="form-select form-select-sm"
+                                style="padding-right: 2.25rem; text-overflow: ellipsis;"
+                                x-model="selectedSellingPlanId">
+                            <template x-for="plan in allSellingPlans" :key="plan.id">
+                                <option :value="plan.id" x-text="formatSellingPlanOptionLabel(plan)"></option>
+                            </template>
+                        </select>
+                        <p class="small text-muted mt-2 mb-0" x-show="activeSellingPlanPrice && activeSellingPlanPrice.isZeroUpfrontTrial" x-cloak>
+                            <strong>$0 due today</strong> &mdash;
+                            <span x-text="activeSellingPlan ? activeSellingPlan.trialDays + '-day free trial, then ' + activeSellingPlanPrice.formattedRecurringUnitPrice : ''"></span>.
+                            Cancel or skip anytime in your account.
+                        </p>
+                        <p class="small text-muted mt-2 mb-0" x-show="!activeSellingPlanPrice || !activeSellingPlanPrice.isZeroUpfrontTrial">
+                            Auto-renews until cancelled. Skip deliveries, update quantity, or cancel anytime.
+                        </p>
+                    </div>
+                </div>
+            </fieldset>
         }
 
         <div class="add-to-cart-section">

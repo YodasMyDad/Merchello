@@ -458,7 +458,9 @@ internal static partial class MerchelloBuilderExtensions
 
         // Subscriptions, Bundles, Product Adapters, Custom Uploads, Search & Headless Catalog (P5)
         builder.Services.AddSingleton<Core.Subscriptions.Factories.SubscriptionFactory>();
+        builder.Services.AddSingleton<Core.Subscriptions.Factories.SellingPlanFactory>();
         builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
+        builder.Services.AddScoped<Core.Subscriptions.Services.Interfaces.ISellingPlanService, Core.Subscriptions.Services.SellingPlanService>();
         builder.Services.AddScoped<Core.Customers.Services.Interfaces.IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
         builder.Services.AddSingleton<Core.Products.Factories.ProductBundleFactory>();
         builder.Services.AddScoped<Core.Products.Services.Interfaces.IProductBundleService, Core.Products.Services.ProductBundleService>();

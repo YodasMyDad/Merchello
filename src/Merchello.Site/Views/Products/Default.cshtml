@@ -19,6 +19,7 @@
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerSegmentService CustomerSegmentService
 @inject Merchello.Core.Customers.Services.Interfaces.ICustomerService CustomerService
 @inject Merchello.Core.Products.Services.Interfaces.IProductBundleService ProductBundleService
+@inject Merchello.Core.Subscriptions.Services.Interfaces.ISellingPlanService SellingPlanService
 @inject Merchello.Core.Localization.Services.Interfaces.ICheckoutLocalizationService CheckoutLocalizationService
 @inherits UmbracoViewPage<MerchelloProductViewModel>
 @{
@@ -222,6 +223,13 @@
             : Math.Round(ssrDisplayPrice * (1m - (googleAutoDiscount.DiscountPercentage / 100m)), selectedDisplayPrice.DecimalPlaces, MidpointRounding.AwayFromZero);
     }
 
+    var productSellingPlans = await SellingPlanService.GetForProductRootAsync(productRoot.Id, activeOnly: true, Context.RequestAborted);
+    var activeSellingPlanGroups = productSellingPlans.AssignedGroups
+        .Where(g => g.IsActive && g.SellingPlans.Count > 0)
+        .ToList();
+    var activeSellingPlansFlat = activeSellingPlanGroups.SelectMany(g => g.SellingPlans).ToList();
+    ViewData["ProductSellingPlans"] = productSellingPlans;
+
     var config = new
     {
         productId = productRoot.Id.ToString(),
@@ -236,6 +244,30 @@
         includesTax = includesTax,
         taxRate = effectiveTaxRate,
         incTaxRateTemplate = incTaxRateTemplate,
+        sellingPlans = new
+        {
+            allowOneTimePurchase = productSellingPlans.AllowOneTimePurchase,
+            requiresSellingPlan = productSellingPlans.RequiresSellingPlan,
+            groups = activeSellingPlanGroups.Select(g => new
+            {
+                id = g.Id.ToString(),
+                name = g.Name,
+                description = g.Description,
+                allowOneTimePurchase = g.AllowOneTimePurchase,
+                plans = g.SellingPlans.Select(p => new
+                {
+                    id = p.Id.ToString(),
+                    name = p.Name,
+                    description = p.Description,
+                    billingInterval = p.BillingInterval.ToString(),
+                    billingIntervalCount = p.BillingIntervalCount,
+                    pricingAdjustmentType = p.PricingAdjustmentType.ToString(),
+                    pricingAdjustmentValue = p.PricingAdjustmentValue,
+                    trialDays = p.TrialDays,
+                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0
+                }).ToList()
+            }).ToList()
+        },
         localizedStrings = new
         {
             preOrder = localizedStrings.GetValueOrDefault("checkout.preOrder", "Pre-Order"),
@@ -286,6 +318,30 @@
                 })
                 .ToList();
 
+            var variantSellingPlanPrices = activeSellingPlansFlat.Select(p =>
+            {
+                var (upfront, recurring, savingsPct) = Merchello.Core.Subscriptions.Helpers.SellingPlanPricingHelper.ComputePrices(
+                    variantDisplayPrice,
+                    p.PricingAdjustmentType,
+                    p.PricingAdjustmentValue,
+                    p.TrialDays,
+                    p.IsZeroUpfrontTrial,
+                    variantPrice.CurrencyCode,
+                    CurrencyService,
+                    exchangeRateFromStore: displayContext.ExchangeRate);
+                var fmt = $"N{variantPrice.DecimalPlaces}";
+                return new
+                {
+                    sellingPlanId = p.Id.ToString(),
+                    upfrontUnitPrice = upfront,
+                    formattedUpfrontUnitPrice = $"{variantPrice.CurrencySymbol}{upfront.ToString(fmt)}",
+                    recurringUnitPrice = recurring,
+                    formattedRecurringUnitPrice = $"{variantPrice.CurrencySymbol}{recurring.ToString(fmt)}",
+                    savingsPercentage = savingsPct,
+                    isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0
+                };
+            }).ToList();
+
             return new
             {
                 id = v.Id.ToString(),
@@ -302,6 +358,7 @@
                 isBundle = v.IsBundle,
                 priceTiers = tiers,
                 bundleComponents = bundleItems,
+                sellingPlanPrices = variantSellingPlanPrices,
                 availableForPurchase = avail?.CanShipToLocation == true && avail?.HasStock == true,
                 canShipToLocation = avail?.CanShipToLocation ?? false,
                 trackStock = v.ProductWarehouses.Any(pw => pw.TrackStock),

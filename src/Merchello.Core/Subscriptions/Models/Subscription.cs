@@ -1,4 +1,5 @@
 using Merchello.Core.Customers.Models;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Products.Models;
 using Merchello.Core.Shared.Extensions;
 
@@ -11,10 +12,15 @@ public class Subscription
     public Guid CustomerId { get; set; }
     public virtual Customer? Customer { get; set; }
 
-    // Product reference
+    // Product & selling plan reference
     public Guid ProductId { get; set; }
     public virtual Product? Product { get; set; }
+    public Guid? SellingPlanId { get; set; }
+    public virtual SellingPlan? SellingPlan { get; set; }
     public string PlanName { get; set; } = string.Empty;
+
+    // Editable renewal shipping address (physical subscriptions; null falls back to latest invoice address)
+    public Address? ShippingAddress { get; set; }
 
     // Provider tracking
     public string PaymentProviderAlias { get; set; } = string.Empty;
@@ -47,10 +53,12 @@ public class Subscription
     public DateTime? EndedAt { get; set; }
     public string? CancellationReason { get; set; }
 
-    // Pause support
+    // Pause & skip support
     public bool IsPaused { get; set; }
     public DateTime? PausedAt { get; set; }
     public DateTime? ResumeAt { get; set; }
+    public int SkippedBillingCyclesCount { get; set; }
+    public DateTime? NextDeliverySkippedUntilUtc { get; set; }
 
     // Timestamps
     public DateTime DateCreated { get; set; } = DateTime.UtcNow;

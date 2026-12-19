@@ -673,7 +673,9 @@ public class ServiceTestFixture : IDisposable
 
         // Milestone P5: Subscriptions, Bundles, Product Adapters, Custom Uploads, Search & Headless Catalog
         services.AddSingleton<Core.Subscriptions.Factories.SubscriptionFactory>();
+        services.AddSingleton<Core.Subscriptions.Factories.SellingPlanFactory>();
         services.AddScoped<Core.Subscriptions.Services.Interfaces.ISubscriptionService, Core.Subscriptions.Services.SubscriptionService>();
+        services.AddScoped<Core.Subscriptions.Services.Interfaces.ISellingPlanService, Core.Subscriptions.Services.SellingPlanService>();
         services.AddScoped<IDsarExportContributor, Core.Subscriptions.Services.SubscriptionInvoiceDsarExportContributor>();
         services.AddSingleton<ProductBundleFactory>();
         services.AddScoped<IProductBundleService, ProductBundleService>();

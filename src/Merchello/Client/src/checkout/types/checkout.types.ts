@@ -62,6 +62,13 @@ export interface CheckoutLineItemDto {
   subscriptionBillingInterval?: string | null;
   subscriptionBillingIntervalCount?: number | null;
   subscriptionTrialDays?: number | null;
+  sellingPlanId?: string | null;
+  sellingPlanName?: string | null;
+  isZeroUpfrontTrial?: boolean;
+  displayRecurringUnitPrice?: number | null;
+  formattedDisplayRecurringUnitPrice?: string | null;
+  displayRecurringLineTotal?: number | null;
+  formattedDisplayRecurringLineTotal?: string | null;
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;

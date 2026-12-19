@@ -23,6 +23,9 @@ public class CatalogProductDetailDto
     public BillingInterval? SubscriptionBillingInterval { get; set; }
     public int? SubscriptionBillingIntervalCount { get; set; }
     public int? SubscriptionTrialDays { get; set; }
+    public bool AllowOneTimePurchase { get; set; } = true;
+    public bool RequiresSellingPlan { get; set; }
+    public List<CatalogSellingPlanGroupDto> SellingPlanGroups { get; set; } = [];
     public string CurrencyCode { get; set; } = string.Empty;
     public string CurrencySymbol { get; set; } = string.Empty;
     public bool PricesIncludeTax { get; set; }

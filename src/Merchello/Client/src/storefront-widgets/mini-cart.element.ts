@@ -42,6 +42,11 @@ export interface MiniCartItem {
   isBackorder?: boolean;
   isPreOrder?: boolean;
   expectedReleaseDateUtc?: string | null;
+  isSubscription?: boolean;
+  sellingPlanName?: string | null;
+  isZeroUpfrontTrial?: boolean;
+  subscriptionTrialDays?: number | null;
+  formattedDisplayRecurringLineTotal?: string | null;
 }
 
 export interface MiniCartAppliedDiscount {
@@ -818,6 +823,16 @@ export class MerchelloMiniCartElement extends LitElement {
                                     <div class="item-info">
                                       <div class="item-details">
                                         <strong>${title}</strong>
+                                        ${item.isSubscription
+                                          ? html`
+                                              <div class="item-meta">
+                                                ${item.sellingPlanName || this._t("cart.subscriptionLabel", "Subscription")}
+                                                ${item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal
+                                                  ? ` • ${this._t("cart.thenRecurring", "then {0}", item.formattedDisplayRecurringLineTotal)}`
+                                                  : ""}
+                                              </div>
+                                            `
+                                          : nothing}
                                         ${(() => {
                                           const backorderLabel = this._getBackorderLabel(item);
                                           return backorderLabel

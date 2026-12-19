@@ -186,9 +186,12 @@ public class MerchelloDbContext : DbContext
     public DbSet<ReturnLineItem> ReturnLineItems => Set<ReturnLineItem>();
     public DbSet<ReturnReason> ReturnReasons => Set<ReturnReason>();
 
-    // Subscription DbSets
+    // Subscription & Selling Plan DbSets
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
+    public DbSet<SellingPlanGroup> SellingPlanGroups => Set<SellingPlanGroup>();
+    public DbSet<SellingPlan> SellingPlans => Set<SellingPlan>();
+    public DbSet<ProductRootSellingPlanGroup> ProductRootSellingPlanGroups => Set<ProductRootSellingPlanGroup>();
     public DbSet<ProductBundleComponent> ProductBundleComponents => Set<ProductBundleComponent>();
 
     // MCP Server & Guarded Action Proposal DbSets

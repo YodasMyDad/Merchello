@@ -21,11 +21,13 @@ import {
   normalizeBillingInterval,
   normalizeSubscriptionStatus,
   type BillingInterval,
+  type SubscriptionAddressDto,
   type SubscriptionDetailDto,
   type SubscriptionListItemDto,
   type SubscriptionMetricsDto,
   type SubscriptionStatus,
 } from "@subscriptions/types/subscription.types.js";
+import "@subscriptions/components/selling-plans-list.element.js";
 
 export function formatSubscriptionCadence(interval: BillingInterval | number | string, count: number): string {
   const normalized = normalizeBillingInterval(interval).toLowerCase();
@@ -83,12 +85,15 @@ function getSafeHttpsUrl(rawUrl: string | null | undefined): string | null {
 
 @customElement("merchello-subscriptions-list")
 export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElement) {
+  @state() private _activeTab: "subscriptions" | "selling-plans" = "subscriptions";
   @state() private _loading = true;
   @state() private _errorMessage: string | null = null;
   @state() private _items: SubscriptionListItemDto[] = [];
   @state() private _selected: SubscriptionDetailDto | null = null;
   @state() private _editQuantity = "1";
   @state() private _cancelReason = "";
+  @state() private _isEditingAddress = false;
+  @state() private _editAddress: SubscriptionAddressDto = {};
   @state() private _metrics: SubscriptionMetricsDto | null = null;
   @state() private _search = "";
   @state() private _statusFilter = "all";
@@ -212,6 +217,8 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       this._selected = data;
       this._editQuantity = String(data.quantity);
       this._cancelReason = "";
+      this._isEditingAddress = false;
+      this._editAddress = { ...(data.shippingAddress ?? {}) };
     } finally {
       if (this.isConnected && requestId === this.#selectRequestId) {
         this._busyId = null;
@@ -352,6 +359,94 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     }
   }
 
+  private async _handleSkipNext(sub: SubscriptionDetailDto): Promise<void> {
+    if (this._busyId !== null || !this._canWrite) return;
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(this, "merchelloSubscriptions_skipNextHeadline", "Skip Next Delivery"),
+          content: localizeTerm(
+            this,
+            "merchelloSubscriptions_skipNextConfirm",
+            'Skip the next scheduled delivery for "%0%" (%1%) and push the billing date forward by one cycle?',
+            sub.planName,
+            sub.customerEmail,
+          ),
+          confirmLabel: localizeTerm(this, "merchelloSubscriptions_skipNext", "Skip Next Delivery"),
+          color: "warning",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
+    if (this._busyId !== null || !this.isConnected) return;
+    this._busyId = sub.id;
+    try {
+      const { data, error } = await MerchelloApi.skipSubscriptionNextDelivery(sub.id);
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloSubscriptions_skipFailedHeadline", "Skip failed"),
+            message:
+              error?.message ??
+              localizeTerm(this, "merchelloSubscriptions_unableToSkip", "Unable to skip next delivery."),
+          },
+        });
+        return;
+      }
+      this._selected = data;
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloSubscriptions_skippedHeadline", "Next delivery skipped"),
+          message: localizeTerm(this, "merchelloSubscriptions_skippedMessage", "The next billing date has been advanced by one cycle."),
+        },
+      });
+      await this._loadData();
+    } finally {
+      this._busyId = null;
+    }
+  }
+
+  private async _handleSaveShippingAddress(): Promise<void> {
+    if (this._busyId !== null || !this._selected || !this._canWrite) return;
+    this._busyId = this._selected.id;
+    try {
+      const { data, error } = await MerchelloApi.updateSubscriptionShippingAddress(
+        this._selected.id,
+        this._editAddress,
+      );
+      if (!this.isConnected) return;
+      if (error || !data) {
+        this.#notificationContext?.peek("danger", {
+          data: {
+            headline: localizeTerm(this, "merchelloSubscriptions_updateFailed", "Update failed"),
+            message:
+              error?.message ??
+              localizeTerm(this, "merchelloSubscriptions_unableToUpdateAddress", "Unable to update shipping address."),
+          },
+        });
+        return;
+      }
+      this._selected = data;
+      this._editAddress = { ...(data.shippingAddress ?? {}) };
+      this._isEditingAddress = false;
+      this.#notificationContext?.peek("positive", {
+        data: {
+          headline: localizeTerm(this, "merchelloSubscriptions_addressUpdatedHeadline", "Shipping address updated"),
+          message: localizeTerm(this, "merchelloSubscriptions_addressUpdatedMessage", "Future renewals will ship to the updated address."),
+        },
+      });
+      await this._loadData();
+    } finally {
+      this._busyId = null;
+    }
+  }
+
   private async _handleCancel(sub: SubscriptionListItemDto, atPeriodEnd: boolean, reason?: string): Promise<void> {
     if (this._busyId !== null || !this._canWrite) return;
     if (this.#modalManager) {
@@ -442,6 +537,30 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     return html`
       <umb-body-layout header-transparent>
         <div class="container">
+          <uui-tab-group class="sub-tabs">
+            <uui-tab
+              label=${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
+              ?active=${this._activeTab === "subscriptions"}
+              @click=${() => {
+                this._activeTab = "subscriptions";
+              }}
+            >
+              ${localizeTerm(this, "merchelloSubscriptions_tabSubscriptions", "Subscriptions")}
+            </uui-tab>
+            <uui-tab
+              label=${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
+              ?active=${this._activeTab === "selling-plans"}
+              @click=${() => {
+                this._activeTab = "selling-plans";
+              }}
+            >
+              ${localizeTerm(this, "merchelloSubscriptions_tabSellingPlans", "Selling Plans")}
+            </uui-tab>
+          </uui-tab-group>
+
+          ${this._activeTab === "selling-plans"
+            ? html`<merchello-selling-plans-list></merchello-selling-plans-list>`
+            : html`
           ${this._metrics ? this._renderMetrics(this._metrics) : nothing}
 
           <div class="layout ${this._selected ? "has-detail" : ""}">
@@ -699,6 +818,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
             ${this._selected ? this._renderDetailPanel(this._selected) : nothing}
           </div>
+          `}
         </div>
       </umb-body-layout>
     `;
@@ -710,7 +830,13 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     const supportsPause = sub.capabilities?.supportsPause ?? true;
     const supportsQuantityChange = sub.capabilities?.supportsQuantityChange ?? true;
     const supportsCancelAtPeriodEnd = sub.capabilities?.supportsCancelAtPeriodEnd ?? true;
+    const supportsSkip = sub.capabilities?.supportsSkipNextBilling ?? false;
     const canPause = (statusName === "Active" || statusName === "Trialing") && supportsPause;
+    const canSkip =
+      (statusName === "Active" || statusName === "Trialing") &&
+      !sub.isPaused &&
+      !sub.cancelAtPeriodEnd &&
+      supportsSkip;
     const canResume =
       statusName === "Paused" ||
       ((statusName === "Active" || statusName === "Trialing") && sub.cancelAtPeriodEnd);
@@ -799,8 +925,25 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             <uui-tag color=${getSubscriptionStatusColor(sub.status)}>${this._localizeSubscriptionStatus(sub.status, sub.statusLabel)}</uui-tag>
           </div>
           <div><strong>${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}:</strong> ${formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount)}</div>
+          ${sub.sellingPlanName
+            ? html`<div><strong>${localizeTerm(this, "merchelloSubscriptions_sellingPlanLabel", "Selling Plan")}:</strong> ${sub.sellingPlanName}</div>`
+            : nothing}
           <div><strong>${localizeTerm(this, "merchelloCommon_amount", "Amount")}:</strong> ${formatCurrency(sub.amount, sub.currencyCode)} × ${sub.quantity}</div>
           <div><strong>${localizeTerm(this, "merchelloSubscriptions_provider", "Provider")}:</strong> ${sub.paymentProviderAlias} (<code>${sub.providerSubscriptionId}</code>)</div>
+          ${sub.savedPaymentMethodLabel
+            ? html`<div><strong>${localizeTerm(this, "merchelloSubscriptions_paymentMethodLabel", "Payment Method")}:</strong> ${sub.savedPaymentMethodLabel}</div>`
+            : nothing}
+          ${(sub.skippedBillingCyclesCount ?? 0) > 0
+            ? html`
+                <div>
+                  <strong>${localizeTerm(this, "merchelloSubscriptions_skippedCyclesLabel", "Skipped Deliveries")}:</strong>
+                  ${sub.skippedBillingCyclesCount}
+                  ${sub.nextDeliverySkippedUntilUtc
+                    ? ` (${localizeTerm(this, "merchelloSubscriptions_skippedUntil", "next billing %0%", new Date(sub.nextDeliverySkippedUntilUtc).toLocaleDateString(locale))})`
+                    : ""}
+                </div>
+              `
+            : nothing}
           ${sub.trialEndsAt
             ? html`
                 <div>
@@ -856,6 +999,18 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                   ${canPause
                     ? html`<uui-button look="secondary" label=${pauseLabel} ?disabled=${this._busyId === sub.id} @click=${() => void this._handlePause(sub.id)}>${pauseLabel}</uui-button>`
                     : nothing}
+                  ${canSkip
+                    ? html`
+                        <uui-button
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloSubscriptions_skipNext", "Skip Next Delivery")}
+                          ?disabled=${this._busyId === sub.id}
+                          @click=${() => void this._handleSkipNext(sub)}
+                        >
+                          ${localizeTerm(this, "merchelloSubscriptions_skipNext", "Skip Next Delivery")}
+                        </uui-button>
+                      `
+                    : nothing}
                   ${canResume
                     ? html`<uui-button look="primary" label=${resumeLabel} ?disabled=${this._busyId === sub.id} @click=${() => void this._handleResume(sub.id)}>${resumeLabel}</uui-button>`
                     : nothing}
@@ -870,6 +1025,130 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                     ${cancelImmediatelyLabel}
                   </uui-button>
                 </div>
+              </div>
+            `
+          : nothing}
+
+        ${!sub.isDigitalProduct
+          ? html`
+              <div class="shipping-address-box">
+                <div class="shipping-address-header">
+                  <strong>${localizeTerm(this, "merchelloSubscriptions_renewalShippingAddress", "Renewal Shipping Address")}</strong>
+                  ${this._canWrite && isActionable && !this._isEditingAddress
+                    ? html`
+                        <uui-button
+                          compact
+                          look="secondary"
+                          label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                          @click=${() => {
+                            this._editAddress = { ...(sub.shippingAddress ?? {}) };
+                            this._isEditingAddress = true;
+                          }}
+                        >
+                          ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                        </uui-button>
+                      `
+                    : nothing}
+                </div>
+                ${this._isEditingAddress
+                  ? html`
+                      <div class="address-edit-grid">
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloCommon_name", "Name")}
+                          placeholder="Full name"
+                          .value=${this._editAddress.name ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, name: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloOrders_addressLine1", "Address line 1")}
+                          placeholder="Street address"
+                          .value=${this._editAddress.addressOne ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressOne: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloOrders_addressLine2", "Address line 2")}
+                          placeholder="Apt / Suite"
+                          .value=${this._editAddress.addressTwo ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, addressTwo: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
+                          placeholder=${localizeTerm(this, "merchelloCommon_city", "Town / City")}
+                          .value=${this._editAddress.townCity ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, townCity: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                          placeholder="CA"
+                          .value=${this._editAddress.regionCode ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, regionCode: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
+                          placeholder=${localizeTerm(this, "merchelloDraftOrders_postalCode", "Postcode / ZIP Code")}
+                          .value=${this._editAddress.postalCode ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, postalCode: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
+                          placeholder="US"
+                          .value=${this._editAddress.countryCode ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, countryCode: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                        <uui-input
+                          label=${localizeTerm(this, "merchelloCommon_phone", "Phone")}
+                          placeholder="Phone"
+                          .value=${this._editAddress.phone ?? ""}
+                          @input=${(e: Event) => (this._editAddress = { ...this._editAddress, phone: (e.target as HTMLInputElement).value })}
+                        ></uui-input>
+                      </div>
+                      <div class="row-actions" style="margin-top: var(--uui-size-space-3);">
+                        <uui-button
+                          look="primary"
+                          color="positive"
+                          label=${localizeTerm(this, "merchelloCommon_save", "Save")}
+                          ?disabled=${this._busyId === sub.id}
+                          @click=${() => void this._handleSaveShippingAddress()}
+                        >
+                          ${localizeTerm(this, "merchelloCommon_save", "Save")}
+                        </uui-button>
+                        <uui-button
+                          look="outline"
+                          label=${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                          @click=${() => (this._isEditingAddress = false)}
+                        >
+                          ${localizeTerm(this, "merchelloCommon_cancel", "Cancel")}
+                        </uui-button>
+                      </div>
+                    `
+                  : sub.shippingAddress
+                    ? html`
+                        <div class="subtext">
+                          ${[
+                            sub.shippingAddress.name,
+                            sub.shippingAddress.addressOne,
+                            sub.shippingAddress.addressTwo,
+                            [sub.shippingAddress.townCity, sub.shippingAddress.regionCode || sub.shippingAddress.countyState, sub.shippingAddress.postalCode].filter(Boolean).join(", "),
+                            sub.shippingAddress.country || sub.shippingAddress.countryCode,
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </div>
+                        ${sub.estimatedShippingCost != null
+                          ? html`
+                              <div class="subtext">
+                                ${localizeTerm(this, "merchelloSubscriptions_estRenewalShipping", "Estimated renewal shipping")}:
+                                ${formatCurrency(sub.estimatedShippingCost, sub.currencyCode)}
+                                ${sub.shippingServiceName ? ` (${sub.shippingServiceName})` : ""}
+                              </div>
+                            `
+                          : nothing}
+                      `
+                    : html`
+                        <div class="subtext">
+                          ${localizeTerm(this, "merchelloSubscriptions_noShippingAddressRecorded", "Using initial order shipping address.")}
+                        </div>
+                      `}
               </div>
             `
           : nothing}
@@ -948,6 +1227,27 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
         display: grid;
         gap: var(--uui-size-space-5);
         padding: var(--uui-size-space-5);
+      }
+      .sub-tabs {
+        --uui-tab-divider: var(--uui-color-border);
+      }
+      .shipping-address-box {
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        padding: var(--uui-size-space-3);
+        margin-top: var(--uui-size-space-4);
+        display: grid;
+        gap: var(--uui-size-space-2);
+      }
+      .shipping-address-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .address-edit-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: var(--uui-size-space-2);
       }
       .layout {
         display: grid;

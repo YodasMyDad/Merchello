@@ -1,3 +1,4 @@
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Subscriptions.Models;
 
@@ -29,7 +30,9 @@ public class SubscriptionFactory
         DateTime? trialEndsAt = null,
         DateTime? currentPeriodStart = null,
         DateTime? currentPeriodEnd = null,
-        DateTime? nextBillingDate = null)
+        DateTime? nextBillingDate = null,
+        Guid? sellingPlanId = null,
+        Address? shippingAddress = null)
     {
         var now = DateTime.UtcNow;
         var intervalCount = Math.Max(1, billingIntervalCount);
@@ -42,12 +45,14 @@ public class SubscriptionFactory
             StoreId = storeId,
             CustomerId = customerId,
             ProductId = productId,
+            SellingPlanId = sellingPlanId,
             PlanName = planName.Trim(),
             PaymentProviderAlias = paymentProviderAlias.Trim().ToLowerInvariant(),
             ProviderSubscriptionId = providerSubscriptionId.Trim(),
             ProviderCustomerId = string.IsNullOrWhiteSpace(providerCustomerId) ? null : providerCustomerId.Trim(),
             ProviderPlanId = string.IsNullOrWhiteSpace(providerPlanId) ? null : providerPlanId.Trim(),
             SavedPaymentMethodId = savedPaymentMethodId,
+            ShippingAddress = shippingAddress,
             Status = status,
             BillingInterval = billingInterval,
             BillingIntervalCount = intervalCount,

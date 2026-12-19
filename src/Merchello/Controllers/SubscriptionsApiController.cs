@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Merchello.Authorization;
+using Merchello.Core.Locality.Extensions;
 using Merchello.Core.Subscriptions.Dtos;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -137,5 +138,50 @@ public class SubscriptionsApiController(
         if (CrudError(result) is { } err) return err;
 
         return Ok(result.ResultObject);
+    }
+
+    [HttpPut("subscriptions/{id:guid}/shipping-address")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateSubscriptionShippingAddress(
+        Guid id,
+        [FromBody] UpdateSubscriptionShippingAddressDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
+        if (CrudError(result) is { } err) return err;
+
+        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
+        return Ok(detail);
+    }
+
+    [HttpPost("subscriptions/{id:guid}/skip")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SkipNextDelivery(Guid id, CancellationToken ct = default)
+    {
+        var result = await subscriptionService.SkipNextDeliveryAsync(id, ct);
+        if (CrudError(result) is { } err) return err;
+
+        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
+        return Ok(detail);
+    }
+
+    [HttpPut("subscriptions/{id:guid}/payment-method")]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.OrdersWrite)]
+    [ProducesResponseType<SubscriptionDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> UpdateSubscriptionPaymentMethod(
+        Guid id,
+        [FromBody] UpdateSubscriptionPaymentMethodDto dto,
+        CancellationToken ct = default)
+    {
+        var result = await subscriptionService.UpdatePaymentMethodAsync(id, dto.SavedPaymentMethodId, ct);
+        if (CrudError(result) is { } err) return err;
+
+        var detail = await subscriptionService.GetDetailByIdAsync(id, ct);
+        return Ok(detail);
     }
 }

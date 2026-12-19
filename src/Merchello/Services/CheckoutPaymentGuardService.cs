@@ -19,6 +19,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Core.Upsells.Services.Parameters;
 using Merchello.Routing;
@@ -187,7 +188,7 @@ public class CheckoutPaymentGuardService(
         {
             foreach (var li in basket.LineItems)
             {
-                if (li.ProductId.HasValue && IsSubscriptionLineItem(li))
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li) && !HasLineLevelBraintreePlanId(li))
                 {
                     productIds.Add(li.ProductId.Value);
                 }
@@ -198,7 +199,7 @@ public class CheckoutPaymentGuardService(
         {
             foreach (var li in invoice.Orders.SelectMany(o => o.LineItems ?? []))
             {
-                if (li.ProductId.HasValue && IsSubscriptionLineItem(li))
+                if (li.ProductId.HasValue && IsSubscriptionLineItem(li) && !HasLineLevelBraintreePlanId(li))
                 {
                     productIds.Add(li.ProductId.Value);
                 }
@@ -222,6 +223,14 @@ public class CheckoutPaymentGuardService(
 
         return null;
     }
+
+    private static bool HasLineLevelBraintreePlanId(LineItem lineItem) =>
+        lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.SubscriptionBraintreePlanId, out var rawPlanId) &&
+        !string.IsNullOrWhiteSpace(rawPlanId.UnwrapJsonElement()?.ToString());
+
+    /// <inheritdoc />
+    public bool IsZeroUpfrontTrialLineItem(LineItem lineItem) =>
+        lineItem.IsZeroUpfrontTrialLine();
 
     /// <inheritdoc />
     public string? ValidateInvoicePayable(Invoice invoice)
@@ -551,6 +560,12 @@ public class CheckoutPaymentGuardService(
     {
         var paymentIntentId = httpContext.Request.Query["payment_intent"].FirstOrDefault()?.Trim();
         var clientSecret = httpContext.Request.Query["payment_intent_client_secret"].FirstOrDefault()?.Trim();
+
+        if (string.IsNullOrWhiteSpace(paymentIntentId) || string.IsNullOrWhiteSpace(clientSecret))
+        {
+            paymentIntentId = httpContext.Request.Query["setup_intent"].FirstOrDefault()?.Trim();
+            clientSecret = httpContext.Request.Query["setup_intent_client_secret"].FirstOrDefault()?.Trim();
+        }
 
         if (string.IsNullOrWhiteSpace(paymentIntentId) ||
             string.IsNullOrWhiteSpace(clientSecret) ||

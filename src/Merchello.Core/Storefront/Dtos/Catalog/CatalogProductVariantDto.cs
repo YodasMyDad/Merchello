@@ -28,4 +28,5 @@ public class CatalogProductVariantDto
     public string? VariantOptionsKey { get; set; }
     public List<CatalogProductPriceTierDto> PriceTiers { get; set; } = [];
     public List<CatalogBundleComponentDto> BundleComponents { get; set; } = [];
+    public List<CatalogVariantSellingPlanPriceDto> SellingPlanPrices { get; set; } = [];
 }

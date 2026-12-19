@@ -146,7 +146,60 @@ export function registerProductPage(Alpine) {
         defaultTaxRate: config.taxRate || 0,
         incTaxRateTemplate: config.incTaxRateTemplate || "inc. {0}% tax",
         googleAutoDiscount: config.googleAutoDiscount || null,
+        sellingPlansConfig: config.sellingPlans || { allowOneTimePurchase: true, requiresSellingPlan: false, groups: [] },
+        purchaseMode: config.sellingPlans?.requiresSellingPlan ? "subscribe" : "one-time",
+        selectedSellingPlanId: (config.sellingPlans?.groups || []).flatMap((g) => g.plans || [])[0]?.id || "",
         _pageHideHandler: null,
+
+        get allSellingPlans() {
+            return (this.sellingPlansConfig?.groups || []).flatMap((g) => g.plans || []);
+        },
+
+        get hasSellingPlans() {
+            return this.allSellingPlans.length > 0;
+        },
+
+        get activeSellingPlan() {
+            if (!this.hasSellingPlans || this.purchaseMode !== "subscribe") return null;
+            return this.allSellingPlans.find((p) => p.id === this.selectedSellingPlanId) || this.allSellingPlans[0] || null;
+        },
+
+        get activeSellingPlanPrice() {
+            const plan = this.activeSellingPlan;
+            if (!plan) return null;
+            const prices = this.currentVariant?.sellingPlanPrices || [];
+            return prices.find((sp) => sp.sellingPlanId === plan.id) || null;
+        },
+
+        get maxSellingPlanSavingsPct() {
+            const prices = this.currentVariant?.sellingPlanPrices || [];
+            return prices.reduce((max, sp) => Math.max(max, Number(sp.savingsPercentage) || 0), 0);
+        },
+
+        get formattedSelectedSellingPlanPrice() {
+            const prices = this.currentVariant?.sellingPlanPrices || [];
+            const targetId = this.selectedSellingPlanId || this.allSellingPlans[0]?.id;
+            const match = prices.find((sp) => sp.sellingPlanId === targetId) || prices[0];
+            if (!match) return this.formattedDisplayPrice;
+            return match.isZeroUpfrontTrial ? match.formattedUpfrontUnitPrice : match.formattedRecurringUnitPrice;
+        },
+
+        formatSellingPlanOptionLabel(plan) {
+            if (!plan) return "";
+            const prices = this.currentVariant?.sellingPlanPrices || [];
+            const priceInfo = prices.find((sp) => sp.sellingPlanId === plan.id);
+            const parts = [plan.name];
+            if (priceInfo) {
+                if (priceInfo.isZeroUpfrontTrial && plan.trialDays > 0) {
+                    parts.push(`$0 today (${plan.trialDays}-day trial, then ${priceInfo.formattedRecurringUnitPrice})`);
+                } else if (priceInfo.savingsPercentage > 0) {
+                    parts.push(`${priceInfo.formattedRecurringUnitPrice} (Save ${priceInfo.savingsPercentage}%)`);
+                } else {
+                    parts.push(priceInfo.formattedRecurringUnitPrice);
+                }
+            }
+            return parts.join(" — ");
+        },
 
         get includesTax() {
             if (typeof this.currentVariant?.includesTax === "boolean") {
@@ -298,6 +351,12 @@ export function registerProductPage(Alpine) {
         },
 
         get addToCartCtaLabel() {
+            if (this.purchaseMode === "subscribe" && this.activeSellingPlanPrice) {
+                if (this.activeSellingPlanPrice.isZeroUpfrontTrial) {
+                    return "Start Free Trial";
+                }
+                return "Subscribe & Save";
+            }
             if (this.isPreOrder) return this.localizedStrings.preOrderCta;
             if (this.isEffectiveBackorder) return this.localizedStrings.backorderCta;
             return this.localizedStrings.addToCart;
@@ -329,6 +388,12 @@ export function registerProductPage(Alpine) {
         },
 
         get displayTotalPrice() {
+            if (this.purchaseMode === "subscribe" && this.activeSellingPlanPrice) {
+                const subBase = this.activeSellingPlanPrice.isZeroUpfrontTrial
+                    ? this.activeSellingPlanPrice.upfrontUnitPrice
+                    : this.activeSellingPlanPrice.recurringUnitPrice;
+                return subBase + this.addonsDisplayTotal;
+            }
             let base = this.activePriceTier ? this.activePriceTier.unitPrice : this.displayPrice;
             if (this.hasGoogleAutoDiscount) {
                 const activeCurrency = (this.currencyCode || Alpine.store("currency")?.code || "").toUpperCase();
@@ -997,6 +1062,9 @@ export function registerProductPage(Alpine) {
                         optionId: addon.optionId,
                         valueId: addon.valueId
                     })),
+                    ...(this.purchaseMode === "subscribe" && this.selectedSellingPlanId
+                        ? { sellingPlanId: this.selectedSellingPlanId }
+                        : {}),
                     ...(Object.keys(submittedCustomProperties).length > 0
                         ? { customProperties: submittedCustomProperties }
                         : {})

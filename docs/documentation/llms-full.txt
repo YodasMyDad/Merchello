@@ -2631,7 +2631,7 @@ SOURCE: docs/documentation/products/subscriptions.md
 # Multi-Gateway Subscriptions
 
 <p class="merch-lead">
-  Sell recurring subscriptions—including <strong>mixed carts</strong> combining subscription plans with one-off products—across <strong>Stripe Billing</strong>, <strong>PayPal Subscriptions</strong>, and <strong>Braintree Recurring Billing</strong> via Merchello's <code>ISubscriptionPaymentProvider</code> companion interface.
+  Sell recurring subscriptions, <strong>Subscribe &amp; Save</strong> selling plans (One-Time Purchase or recurring discounts across multiple delivery intervals), <strong>$0 upfront free trials</strong>, and <strong>mixed carts</strong> across <strong>Stripe Billing</strong>, <strong>PayPal Subscriptions</strong>, and <strong>Braintree Recurring Billing</strong> via Merchello's <code>ISubscriptionPaymentProvider</code> companion interface.
 </p>
 
 ## Recurring Billing &amp; Renewal Lifecycle
@@ -2657,7 +2657,14 @@ flowchart LR
      - **PayPal** automatically creates a PayPal Catalog Product and Billing Plan on demand using deterministic `PayPal-Request-Id` idempotency keys, returning a safe `https://` `ApprovalRedirectUrl` surfaced on Order Confirmation, the Customer Account Portal, and Backoffice until the subscriber activates recurring billing.
      - **Braintree** requires a pre-created Plan ID in the Braintree Control Panel; checkout automatically guards and hides Braintree whenever a subscription product lacks `Braintree:PlanId`.
 3. Optionally create ready-to-enable **Subscription Emails** (`SubscriptionCreated`, `SubscriptionRenewed`, `SubscriptionPaymentFailed`, `SubscriptionTrialEnding`, `SubscriptionPaused`, `SubscriptionResumed`, `SubscriptionCancelled`, `SubscriptionEnded`) via **Merchello &rarr; Emails &rarr; Create Starter Emails**.
-4. Manage live subscribers under **Merchello &rarr; Sales &rarr; Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, dunning failure counters/reasons, and clickable renewal invoice links.
+4. Optionally create reusable **Subscribe &amp; Save Selling Plan Groups** under **Merchello &rarr; Sales &rarr; Subscriptions &rarr; Selling Plans** to let shoppers choose **One-Time Purchase** OR **Subscribe &amp; Save** (percentage off, fixed amount off, fixed recurring price, or **$0 upfront free trial**) across multiple intervals (weekly, monthly, quarterly, yearly), then attach groups to any product via the **Subscribe &amp; Save Selling Plans** panel on the Product **Details** tab (existing single-cadence `Sell as a recurring subscription product` products continue working seamlessly via fallback).
+5. Manage live subscribers under **Merchello &rarr; Sales &rarr; Subscriptions** (`Trialing`, `Active`, `PastDue`, `Paused`, `Cancelled`, `Ended`, `Unpaid`), including one-click **Sync** from the payment provider, **Skip Next Delivery**, editable **Renewal Shipping Address** with recalculated shipping estimates, dunning failure counters/reasons, and clickable renewal invoice links.
+
+## Subscribe &amp; Save Selling Plans &amp; $0 Upfront Free Trials
+
+- **One-Time vs Subscribe &amp; Save:** Attach one or more `SellingPlanGroup`s to any product. When `AllowOneTimePurchase` is enabled, shoppers can toggle between One-Time Purchase and Subscribe &amp; Save frequencies on the product page; setting `AllowOneTimePurchase = false` enforces subscription-only purchase. Identical SKUs added under One-Time and different selling plans stay as separate basket line items so mixed frequencies never collide.
+- **Pricing adjustments:** Each `SellingPlan` supports `None` (standard price), `Percentage` (e.g. 15% off), `FixedAmount` (e.g. $5 off), or `FixedPrice` (e.g. $19.99 recurring).
+- **$0 upfront free trials:** Enable **Trial Days > 0** and **$0 upfront free trial** on a selling plan to collect and vault a shopper's payment method today at `$0.00` without charging upfront—using Stripe `SetupIntent`, Braintree card verification vaulting, PayPal Vault Setup, or an existing saved payment method—while provisioning the recurring discounted rate once the trial ends. Regular non-trial `$0` checkouts remain blocked for subscriptions.
 
 ## Checkout Guardrails (`ICheckoutPaymentGuardService`)
 
@@ -2669,7 +2676,7 @@ When a basket contains one or more subscription items, Merchello enforces seven 
 4. **Product-level gateway plan validation:** `ValidateSubscriptionProviderForProductsAsync` verifies provider-specific prerequisites (such as `Braintree:PlanId` on every subscription product in the basket) before charging.
 5. **Forced payment vaulting:** `SavePaymentMethod` is enforced `true` so renewal charges have a valid payment method on file, and newly vaulted saved payment methods are linked back onto provisioned subscriptions automatically.
 6. **Express Checkout disabled:** Express wallet submissions return `ErrorCode = "SUBSCRIPTION_NOT_SUPPORTED"`.
-7. **Zero-dollar / 100%-gift-card checkout disabled:** Subscription checkouts reject `$0` completion (`"Subscription orders require a payment method on file for recurring billing."`).
+7. **Zero-dollar / 100%-gift-card checkout disabled (except vaulted $0 free trials):** `POST /complete-free-order` blocks all subscription baskets, and non-trial `$0` subscriptions require a positive charge; only verified **$0 upfront free trial** selling plans with a vaulted payment method on file may settle at `$0.00` today.
 
 !!! info "Physical &amp; Digital Renewals, Tax Handling &amp; Entitlement Revocation"
     - **Physical product renewals:** `SubscriptionService.ProcessRenewalWebhookAsync` creates a `LineItemType.Product` renewal order assigned to the subscription's saved/priority warehouse with `OrderStatus.ReadyToFulfill`, reserves warehouse stock via `IInventoryService` (transitioning to `OrderStatus.AwaitingStock` and skipping 3PL submission on shortage), and submits eligible orders to `IFulfilmentSubmissionService` post-commit.
@@ -2680,10 +2687,11 @@ When a basket contains one or more subscription items, Merchello enforces seven 
 
 | Surface | Endpoints |
 | --- | --- |
-| **Customer Portal (`/api/merchello/account`)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/portal` *(hosted provider billing portal URL)* |
-| **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `PUT /{id}/quantity`, `POST /{id}/sync` *(pull latest state from payment provider)* |
+| **Customer Portal (`/api/merchello/account`)** | `GET /subscriptions`, `GET /subscriptions/{id}`, `POST /subscriptions/{id}/pause`, `POST /subscriptions/{id}/resume`, `POST /subscriptions/{id}/cancel`, `POST /subscriptions/{id}/skip`, `PUT /subscriptions/{id}/quantity`, `PUT /subscriptions/{id}/shipping-address`, `PUT /subscriptions/{id}/payment-method`, `POST /subscriptions/{id}/portal` *(hosted provider billing portal URL)* |
+| **Backoffice (`/umbraco/api/v1/subscriptions`)** | `GET ""`, `GET /metrics`, `GET /{id}`, `POST /{id}/cancel`, `POST /{id}/pause`, `POST /{id}/resume`, `POST /{id}/skip`, `PUT /{id}/quantity`, `PUT /{id}/shipping-address`, `PUT /{id}/payment-method`, `POST /{id}/sync` *(pull latest state from payment provider)* |
+| **Backoffice Selling Plans (`/umbraco/api/v1`)** | `GET/POST /selling-plans`, `GET/PUT/DELETE /selling-plans/{id}`, `GET/PUT /products/{productRootId}/selling-plans` |
 
-Drop `<merchello-account-portal>` (or `@await Component.InvokeAsync("MerchelloAccountPortal")`) onto `/account` to give subscribers capability-aware Pause/Resume/Cancel/Manage Billing controls, dunning alerts, PayPal recurring approval CTAs, and expandable billing invoice history automatically ([Customer Account Portal](../storefront/drop-in-widgets.md)).
+Drop `<merchello-account-portal>` (or `@await Component.InvokeAsync("MerchelloAccountPortal")`) onto `/account` to give subscribers capability-aware **Skip Next Delivery**, **Update Quantity**, **Edit Renewal Shipping Address** (with one-click copy from saved addresses and recalculated shipping validation), **Switch Saved Payment Method**, Pause/Resume/Cancel/Manage Billing controls, dunning alerts, PayPal recurring approval CTAs, and expandable billing invoice history automatically ([Customer Account Portal](../storefront/drop-in-widgets.md)).
 
 ## Developer Customization (`ISubscriptionPaymentProvider`)
 
@@ -2701,7 +2709,9 @@ public class MyGatewayPaymentProvider : PaymentProviderBase, ISubscriptionPaymen
         SupportsPause = true,
         SupportsQuantityUpdate = true,
         SupportsCancelAtPeriodEnd = true,
-        SupportsTrialPeriods = true
+        SupportsTrialPeriods = true,
+        SupportsSkipNextBilling = true,
+        SupportsPaymentMethodChange = true
     };
 
     public Task<ProviderSubscriptionResult> CreateSubscriptionAsync(

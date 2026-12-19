@@ -52,6 +52,7 @@ export interface StripeConfirmError {
   message?: string;
   code?: string;
   payment_intent?: StripePaymentIntentLike;
+  setup_intent?: StripePaymentIntentLike;
 }
 
 export interface StripeSdkClient {
@@ -60,6 +61,10 @@ export interface StripeSdkClient {
     error?: StripeConfirmError;
     paymentIntent?: StripePaymentIntentLike;
   }>;
+  confirmSetup?(options: Record<string, unknown>): Promise<{
+    error?: StripeConfirmError;
+    setupIntent?: StripePaymentIntentLike;
+  }>;
   confirmCardPayment?(
     clientSecret: string,
     data?: Record<string, unknown>,
@@ -67,6 +72,14 @@ export interface StripeSdkClient {
   ): Promise<{
     error?: StripeConfirmError;
     paymentIntent?: StripePaymentIntentLike;
+  }>;
+  confirmCardSetup?(
+    clientSecret: string,
+    data?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<{
+    error?: StripeConfirmError;
+    setupIntent?: StripePaymentIntentLike;
   }>;
 }
 

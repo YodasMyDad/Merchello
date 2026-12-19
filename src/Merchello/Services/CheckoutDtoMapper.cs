@@ -15,6 +15,7 @@ using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.PropertyEditors;
 using Umbraco.Cms.Core.PublishedCache;
@@ -237,6 +238,31 @@ public class CheckoutDtoMapper(
                     ? parsedTrialDays
                     : null;
 
+                var sellingPlanId = isSubscription ? li.GetSellingPlanId() : null;
+                var sellingPlanName = isSubscription ? li.GetSellingPlanName() : null;
+                var isZeroUpfrontTrial = isSubscription && li.IsZeroUpfrontTrialLine();
+                decimal? displayRecurringUnitPrice = null;
+                decimal? displayRecurringLineTotal = null;
+                if (isSubscription && li.GetSubscriptionRecurringUnitAmount() is decimal recurringStoreUnit)
+                {
+                    var hasPresentmentRecurring = DisplayCurrencyExtensions.HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode) &&
+                                                  li.GetSubscriptionRecurringPresentmentUnitAmount().HasValue;
+                    var rawDisplayRecurring = hasPresentmentRecurring
+                        ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
+                        : recurringStoreUnit * effectiveContext.ExchangeRate;
+                    if (effectiveContext.DisplayPricesIncTax && !effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    {
+                        rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
+                    }
+                    else if (!effectiveContext.DisplayPricesIncTax && effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                    {
+                        rawDisplayRecurring /= 1m + (li.TaxRate / 100m);
+                    }
+
+                    displayRecurringUnitPrice = currencyService.Round(rawDisplayRecurring, effectiveContext.CurrencyCode);
+                    displayRecurringLineTotal = currencyService.Round(displayRecurringUnitPrice.Value * li.Quantity, effectiveContext.CurrencyCode);
+                }
+
                 return new CheckoutLineItemDto
                 {
                     Id = li.Id,
@@ -276,6 +302,17 @@ public class CheckoutDtoMapper(
                     SubscriptionBillingInterval = subInterval,
                     SubscriptionBillingIntervalCount = subIntervalCount,
                     SubscriptionTrialDays = subTrialDays,
+                    SellingPlanId = sellingPlanId,
+                    SellingPlanName = sellingPlanName,
+                    IsZeroUpfrontTrial = isZeroUpfrontTrial,
+                    DisplayRecurringUnitPrice = displayRecurringUnitPrice,
+                    FormattedDisplayRecurringUnitPrice = displayRecurringUnitPrice.HasValue
+                        ? currencyService.FormatWithSymbol(displayRecurringUnitPrice.Value, displayCurrencySymbol, displayDecimalPlaces)
+                        : null,
+                    DisplayRecurringLineTotal = displayRecurringLineTotal,
+                    FormattedDisplayRecurringLineTotal = displayRecurringLineTotal.HasValue
+                        ? currencyService.FormatWithSymbol(displayRecurringLineTotal.Value, displayCurrencySymbol, displayDecimalPlaces)
+                        : null,
                     IsBackorder = li.GetIsBackorder(),
                     IsPreOrder = li.GetIsPreOrder(),
                     ExpectedReleaseDateUtc = li.GetExpectedReleaseDateUtc()

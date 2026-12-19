@@ -25,6 +25,127 @@ export type SubscriptionStatusName =
 
 export type BillingInterval = 1 | 7 | 30 | 365 | "Daily" | "Weekly" | "Monthly" | "Yearly";
 
+export type SellingPlanDiscountType = 0 | 10 | 20 | 30 | "None" | "Percentage" | "FixedAmount" | "FixedPrice";
+
+export function normalizeSellingPlanDiscountType(
+  value: SellingPlanDiscountType | number | string | null | undefined,
+): "None" | "Percentage" | "FixedAmount" | "FixedPrice" {
+  if (typeof value === "number") {
+    switch (value) {
+      case 10:
+        return "Percentage";
+      case 20:
+        return "FixedAmount";
+      case 30:
+        return "FixedPrice";
+      default:
+        return "None";
+    }
+  }
+  const s = String(value ?? "").trim().toLowerCase();
+  if (s === "10" || s === "percentage") return "Percentage";
+  if (s === "20" || s === "fixedamount") return "FixedAmount";
+  if (s === "30" || s === "fixedprice") return "FixedPrice";
+  return "None";
+}
+
+export interface SubscriptionAddressDto {
+  name?: string | null;
+  company?: string | null;
+  addressOne?: string | null;
+  addressTwo?: string | null;
+  townCity?: string | null;
+  countyState?: string | null;
+  regionCode?: string | null;
+  postalCode?: string | null;
+  country?: string | null;
+  countryCode?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export interface SellingPlanDto {
+  id: string;
+  sellingPlanGroupId: string;
+  name: string;
+  description?: string | null;
+  billingInterval: BillingInterval;
+  billingIntervalCount: number;
+  pricingAdjustmentType: SellingPlanDiscountType;
+  pricingAdjustmentValue: number;
+  trialDays?: number | null;
+  isZeroUpfrontTrial: boolean;
+  stripePriceId?: string | null;
+  payPalPlanId?: string | null;
+  braintreePlanId?: string | null;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface SellingPlanGroupDto {
+  id: string;
+  storeId?: string | null;
+  name: string;
+  merchantCode?: string | null;
+  description?: string | null;
+  allowOneTimePurchase: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  assignedProductCount: number;
+  sellingPlans: SellingPlanDto[];
+  dateCreated: string;
+  dateUpdated: string;
+}
+
+export interface CreateSellingPlanDto {
+  name: string;
+  description?: string | null;
+  billingInterval: number;
+  billingIntervalCount: number;
+  pricingAdjustmentType: number;
+  pricingAdjustmentValue: number;
+  trialDays?: number | null;
+  isZeroUpfrontTrial: boolean;
+  stripePriceId?: string | null;
+  payPalPlanId?: string | null;
+  braintreePlanId?: string | null;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface UpdateSellingPlanDto extends CreateSellingPlanDto {
+  id?: string | null;
+}
+
+export interface CreateSellingPlanGroupDto {
+  name: string;
+  merchantCode?: string | null;
+  description?: string | null;
+  allowOneTimePurchase: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  sellingPlans: CreateSellingPlanDto[];
+}
+
+export interface UpdateSellingPlanGroupDto {
+  name: string;
+  merchantCode?: string | null;
+  description?: string | null;
+  allowOneTimePurchase: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  sellingPlans: UpdateSellingPlanDto[];
+}
+
+export interface ProductSellingPlansDto {
+  productRootId: string;
+  allowOneTimePurchase: boolean;
+  requiresSellingPlan: boolean;
+  assignedGroupIds: string[];
+  assignedGroups: SellingPlanGroupDto[];
+  availableGroups: SellingPlanGroupDto[];
+}
+
 export function normalizeSubscriptionStatus(status: SubscriptionStatus | number | string | null | undefined): SubscriptionStatusName {
   if (typeof status === "number") {
     switch (status) {
@@ -100,6 +221,8 @@ export interface SubscriptionProviderCapabilitiesDto {
   supportsCustomerPortal: boolean;
   supportsTrialPeriods: boolean;
   supportsCancelAtPeriodEnd: boolean;
+  supportsSkipNextBilling?: boolean;
+  supportsPaymentMethodChange?: boolean;
 }
 
 export interface SubscriptionListItemDto {
@@ -109,9 +232,13 @@ export interface SubscriptionListItemDto {
   customerEmail: string;
   customerName: string;
   productId: string;
+  sellingPlanId?: string | null;
+  sellingPlanName?: string | null;
   planName: string;
   paymentProviderAlias: string;
   providerSubscriptionId: string;
+  savedPaymentMethodId?: string | null;
+  savedPaymentMethodLabel?: string | null;
   status: SubscriptionStatus;
   statusLabel?: string;
   statusCssClass?: string;
@@ -123,9 +250,14 @@ export interface SubscriptionListItemDto {
   quantity: number;
   hasTrial?: boolean;
   trialEndsAt?: string | null;
+  skippedBillingCyclesCount?: number;
+  nextDeliverySkippedUntilUtc?: string | null;
   cancelAtPeriodEnd: boolean;
   isPaused: boolean;
   isDigitalProduct?: boolean;
+  shippingAddress?: SubscriptionAddressDto | null;
+  estimatedShippingCost?: number | null;
+  shippingServiceName?: string | null;
   paymentFailureCount?: number;
   approvalRedirectUrl?: string | null;
   capabilities?: SubscriptionProviderCapabilitiesDto | null;

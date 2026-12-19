@@ -409,16 +409,21 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                             sub.subscriptionBillingIntervalCount,
                             (k, fb, ...args) => this.engine.t(k, fb, ...args),
                           );
+                          const recurringDisplay =
+                            sub.formattedDisplayRecurringLineTotal ||
+                            sub.formattedDisplayLineTotal ||
+                            sub.formattedLineTotal ||
+                            formatCurrency(sub.displayLineTotal, symbol, decimals, locale);
                           return html`
                             <div class="flex justify-between gap-2">
                               <span>
-                                ${sub.productRootName || sub.name}
+                                ${sub.productRootName || sub.name}${sub.sellingPlanName ? ` — ${sub.sellingPlanName}` : ""}
                                 (${cadence}${(sub.subscriptionTrialDays ?? 0) > 0
                                   ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", sub.subscriptionTrialDays!)}`
                                   : ""})
                               </span>
                               <span class="font-medium">
-                                ${sub.formattedDisplayLineTotal || sub.formattedLineTotal || formatCurrency(sub.displayLineTotal, symbol, decimals, locale)}
+                                ${recurringDisplay}
                               </span>
                             </div>
                           `;

@@ -318,6 +318,27 @@ public class PayPalPaymentProvider(
             return PaymentSessionResult.Failed("PayPal is not configured. Please add your API credentials.");
         }
 
+        // $0 upfront free trial: create a PayPal Vault Setup Token session instead of a $0 PayPal Order
+        if (request.Amount <= 0m && request.SavePaymentMethod && request.CustomerId.HasValue && !string.IsNullOrWhiteSpace(request.CustomerEmail))
+        {
+            var returnSep = request.ReturnUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?";
+            var vaultReturnUrl = $"{request.ReturnUrl}{returnSep}invoiceId={request.InvoiceId}&provider=paypal&vaultSetup=true";
+            var vaultSetup = await CreateVaultSetupSessionAsync(
+                new VaultSetupRequest
+                {
+                    CustomerId = request.CustomerId.Value,
+                    CustomerEmail = request.CustomerEmail,
+                    CustomerName = request.CustomerName,
+                    ReturnUrl = vaultReturnUrl,
+                    CancelUrl = request.CancelUrl
+                },
+                cancellationToken);
+
+            return vaultSetup.Success && !string.IsNullOrWhiteSpace(vaultSetup.RedirectUrl)
+                ? PaymentSessionResult.Redirect(vaultSetup.RedirectUrl, vaultSetup.SetupSessionId)
+                : PaymentSessionResult.Failed(vaultSetup.ErrorMessage ?? "Unable to initialize PayPal payment method setup.");
+        }
+
         try
         {
             // Create PayPal order
@@ -4290,7 +4311,9 @@ public class PayPalPaymentProvider(
         SupportsQuantityChange = true,
         SupportsCustomerPortal = false,
         SupportsTrialPeriods = true,
-        SupportsCancelAtPeriodEnd = false
+        SupportsCancelAtPeriodEnd = false,
+        SupportsSkipNextBilling = false,
+        SupportsPaymentMethodChange = false
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(

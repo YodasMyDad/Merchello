@@ -18,6 +18,9 @@ export class MerchelloAddToCartElement extends LitElement {
   @property({ type: String, attribute: "product-id" })
   public productId = "";
 
+  @property({ type: String, attribute: "selling-plan-id" })
+  public sellingPlanId = "";
+
   @property({ type: Number })
   public quantity = 1;
 
@@ -124,6 +127,7 @@ export class MerchelloAddToCartElement extends LitElement {
         body: JSON.stringify({
           productId: this.productId.trim(),
           quantity: this._qty,
+          ...(this.sellingPlanId?.trim() ? { sellingPlanId: this.sellingPlanId.trim() } : {}),
         }),
       });
 

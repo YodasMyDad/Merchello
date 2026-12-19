@@ -162,6 +162,15 @@ function buildPaymentElementOptions(): Record<string, unknown> {
   return elementOptions;
 }
 
+function isSetupIntentSession(session: PaymentSessionResultDto | null): boolean {
+  const sdkConfig = (session?.sdkConfiguration ?? {}) as { isSetupIntent?: boolean; clientSecret?: string };
+  if (sdkConfig.isSetupIntent === true) {
+    return true;
+  }
+  const secret = session?.clientSecret || sdkConfig.clientSecret || "";
+  return secret.startsWith("seti_");
+}
+
 const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   async render(container: HTMLElement, session: PaymentSessionResultDto): Promise<void> {
     this.teardown?.();
@@ -270,7 +279,12 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   },
 
   async tokenize(): Promise<PaymentTokenizeResult> {
-    if (!stripeInstance?.confirmPayment || !elementsInstance) {
+    const isSetup = isSetupIntentSession(currentSession);
+    if (
+      !stripeInstance ||
+      !elementsInstance ||
+      (isSetup ? !stripeInstance.confirmSetup : !stripeInstance.confirmPayment)
+    ) {
       const msg = "Stripe not initialized.";
       return { success: false, error: msg, errorMessage: msg };
     }
@@ -281,7 +295,37 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
       if (tokenizeBillingDetails) {
         tokenizeConfirmParams.payment_method_data = { billing_details: tokenizeBillingDetails };
       }
-      const { error, paymentIntent } = await stripeInstance.confirmPayment({
+      if (isSetup && stripeInstance.confirmSetup) {
+        const { error, setupIntent } = await stripeInstance.confirmSetup({
+          elements: elementsInstance,
+          confirmParams: tokenizeConfirmParams,
+          redirect: "if_required",
+        });
+        if (error) {
+          const recoveredSetup = error.setup_intent;
+          if (recoveredSetup?.id && isConfirmedStripePaymentIntentStatus(recoveredSetup.status)) {
+            return {
+              success: true,
+              nonce: recoveredSetup.id,
+              paymentIntentId: recoveredSetup.id,
+              status: recoveredSetup.status,
+            };
+          }
+          const msg = error.message || "Payment setup validation failed.";
+          setErrorText(msg);
+          return { success: false, error: msg, errorMessage: msg, errorCode: error.code };
+        }
+        if (setupIntent) {
+          return {
+            success: true,
+            nonce: setupIntent.id,
+            paymentIntentId: setupIntent.id,
+            status: setupIntent.status,
+          };
+        }
+        return { success: false, error: "Unexpected setup state.", errorMessage: "Unexpected setup state." };
+      }
+      const { error, paymentIntent } = await stripeInstance.confirmPayment!({
         elements: elementsInstance,
         confirmParams: tokenizeConfirmParams,
         redirect: "if_required",
@@ -317,7 +361,12 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
   },
 
   async submit(invoiceId: string, options: PaymentSubmitOptions = {}): Promise<ProcessPaymentResultDto> {
-    if (!stripeInstance?.confirmPayment || !elementsInstance) {
+    const isSetup = isSetupIntentSession(currentSession);
+    if (
+      !stripeInstance ||
+      !elementsInstance ||
+      (isSetup ? !stripeInstance.confirmSetup : !stripeInstance.confirmPayment)
+    ) {
       const msg = "Stripe not initialized.";
       return { success: false, error: msg, errorMessage: msg };
     }
@@ -332,21 +381,41 @@ const stripePaymentAdapter: IMerchelloPaymentAdapter = {
         confirmParams.payment_method_data = { billing_details: billingDetails };
       }
 
-      const { error, paymentIntent } = await stripeInstance.confirmPayment({
-        elements: elementsInstance,
-        confirmParams,
-        redirect: "if_required",
-      });
+      let resolvedPaymentIntent: StripePaymentIntentLike | undefined;
+      if (isSetup && stripeInstance.confirmSetup) {
+        const { error, setupIntent } = await stripeInstance.confirmSetup({
+          elements: elementsInstance,
+          confirmParams,
+          redirect: "if_required",
+        });
+        resolvedPaymentIntent = setupIntent;
+        if (error) {
+          const recoveredSetup = error.setup_intent;
+          if (recoveredSetup?.id && isConfirmedStripePaymentIntentStatus(recoveredSetup.status)) {
+            resolvedPaymentIntent = recoveredSetup;
+          } else {
+            const msg = error.message || "Payment method verification failed.";
+            setErrorText(msg);
+            return { success: false, error: msg, errorMessage: msg };
+          }
+        }
+      } else {
+        const { error, paymentIntent } = await stripeInstance.confirmPayment!({
+          elements: elementsInstance,
+          confirmParams,
+          redirect: "if_required",
+        });
 
-      let resolvedPaymentIntent: StripePaymentIntentLike | undefined = paymentIntent;
-      if (error) {
-        const recoveredIntent = error.payment_intent;
-        if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
-          resolvedPaymentIntent = recoveredIntent;
-        } else {
-          const msg = error.message || "Card payment failed.";
-          setErrorText(msg);
-          return { success: false, error: msg, errorMessage: msg };
+        resolvedPaymentIntent = paymentIntent;
+        if (error) {
+          const recoveredIntent = error.payment_intent;
+          if (recoveredIntent?.id && isConfirmedStripePaymentIntentStatus(recoveredIntent.status)) {
+            resolvedPaymentIntent = recoveredIntent;
+          } else {
+            const msg = error.message || "Card payment failed.";
+            setErrorText(msg);
+            return { success: false, error: msg, errorMessage: msg };
+          }
         }
       }
 

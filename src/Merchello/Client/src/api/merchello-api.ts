@@ -836,6 +836,11 @@ import type {
   SearchProviderInfoDto,
   SearchIndexStatsDto,
   ProductBundleConfigDto,
+  SellingPlanGroupDto,
+  CreateSellingPlanGroupDto,
+  UpdateSellingPlanGroupDto,
+  ProductSellingPlansDto,
+  SubscriptionAddressDto,
 } from '@subscriptions/types/subscription.types.js';
 import type {
   StoreConfigSnapshotDto,
@@ -4525,6 +4530,36 @@ export const MerchelloApi = {
 
   syncSubscription: (id: string) =>
     apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/sync`),
+
+  updateSubscriptionShippingAddress: (id: string, shippingAddress: SubscriptionAddressDto) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/shipping-address`, { shippingAddress }),
+
+  skipSubscriptionNextDelivery: (id: string) =>
+    apiPost<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/skip`),
+
+  updateSubscriptionPaymentMethod: (id: string, savedPaymentMethodId: string) =>
+    apiPut<SubscriptionDetailDto>(`subscriptions/${encodeURIComponent(id)}/payment-method`, { savedPaymentMethodId }),
+
+  getSellingPlanGroups: (includeInactive = true) =>
+    apiGet<SellingPlanGroupDto[]>(`selling-plans?includeInactive=${includeInactive ? 'true' : 'false'}`),
+
+  getSellingPlanGroup: (id: string) =>
+    apiGet<SellingPlanGroupDto>(`selling-plans/${encodeURIComponent(id)}`),
+
+  createSellingPlanGroup: (body: CreateSellingPlanGroupDto) =>
+    apiPost<SellingPlanGroupDto>('selling-plans', body),
+
+  updateSellingPlanGroup: (id: string, body: UpdateSellingPlanGroupDto) =>
+    apiPut<SellingPlanGroupDto>(`selling-plans/${encodeURIComponent(id)}`, body),
+
+  deleteSellingPlanGroup: (id: string) =>
+    apiDelete<void>(`selling-plans/${encodeURIComponent(id)}`),
+
+  getProductSellingPlans: (productRootId: string) =>
+    apiGet<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`),
+
+  saveProductSellingPlans: (productRootId: string, sellingPlanGroupIds: string[]) =>
+    apiPut<ProductSellingPlansDto>(`products/${encodeURIComponent(productRootId)}/selling-plans`, { sellingPlanGroupIds }),
 
   getProductBundleConfig: (productId: string, warehouseId?: string) =>
     apiGet<ProductBundleConfigDto>(

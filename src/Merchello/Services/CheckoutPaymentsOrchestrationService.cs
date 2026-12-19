@@ -143,37 +143,12 @@ public class CheckoutPaymentsOrchestrationService(
             return CheckoutApiResult.NotFound("Invoice not found.");
         }
 
-        // Validate invoice state before allowing payment
-        if (invoice.IsCancelled)
+        // Validate invoice state before allowing payment (allows unpaid $0 free-trial invoices with zero recorded payments)
+        var sessionPayableError = guardService.ValidateInvoicePayable(invoice);
+        if (sessionPayableError != null)
         {
-            logger.LogWarning("Payment attempt on cancelled invoice: {InvoiceId}", invoiceId);
-            return CheckoutApiResult.BadRequest("This invoice has been cancelled and cannot be paid.");
-        }
-
-        var invoicePaymentStatus = await paymentService.GetInvoicePaymentStatusAsync(invoiceId, cancellationToken);
-        if (invoicePaymentStatus == InvoicePaymentStatus.Paid)
-        {
-            logger.LogWarning("Payment attempt on already-paid invoice: {InvoiceId}", invoiceId);
-            return CheckoutApiResult.BadRequest("This invoice has already been paid.");
-        }
-
-        if (invoicePaymentStatus == InvoicePaymentStatus.Authorized)
-        {
-            logger.LogWarning("Payment attempt on invoice with existing authorization: {InvoiceId}", invoiceId);
-            return CheckoutApiResult.BadRequest("This invoice already has an authorized payment awaiting capture.");
-        }
-
-        if (invoicePaymentStatus == InvoicePaymentStatus.Refunded)
-        {
-            logger.LogWarning("Payment attempt on refunded invoice: {InvoiceId}", invoiceId);
-            return CheckoutApiResult.BadRequest("This invoice has been refunded and cannot accept new payments.");
-        }
-
-        if (invoicePaymentStatus == InvoicePaymentStatus.PartiallyPaid &&
-            guardService.ValidateInvoicePayable(invoice) is { } splitTenderBlockedReason)
-        {
-            logger.LogWarning("Payment attempt on covered split-tender invoice {InvoiceId}: {Reason}", invoiceId, splitTenderBlockedReason);
-            return CheckoutApiResult.BadRequest(splitTenderBlockedReason);
+            logger.LogWarning("CreatePaymentSession blocked for invoice {InvoiceId}: {Reason}", invoiceId, sessionPayableError);
+            return CheckoutApiResult.BadRequest(sessionPayableError);
         }
 
         // Validate that the current checkout session owns this invoice.
@@ -266,6 +241,13 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
+        if (invoice.Total <= 0m &&
+            !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+        {
+            return CheckoutApiResult.BadRequest(
+                "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial.");
+        }
+
         var trustedWebhookUrl = await ResolveTrustedWebhookUrlAsync(provider.Metadata.WebhookPath, cancellationToken);
 
         // Create payment session
@@ -349,7 +331,8 @@ public class CheckoutPaymentsOrchestrationService(
     {
         var transactionId = !string.IsNullOrWhiteSpace(query.TransactionId)
             ? query.TransactionId
-            : CurrentHttpContext.Request.Query["payment_intent"].FirstOrDefault();
+            : CurrentHttpContext.Request.Query["payment_intent"].FirstOrDefault()
+              ?? CurrentHttpContext.Request.Query["setup_intent"].FirstOrDefault();
 
         logger.LogInformation(
             "Payment return received: InvoiceId={InvoiceId}, TransactionId={TransactionId}, Provider={Provider}",
@@ -432,6 +415,149 @@ public class CheckoutPaymentsOrchestrationService(
 
         // Amazon Pay: complete the checkout session on return
         var providerAlias = query.Provider ?? CurrentHttpContext.Request.Query["provider"].ToString();
+        if (string.Equals(providerAlias, Core.Constants.PaymentProviders.Aliases.PayPal, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(CurrentHttpContext.Request.Query["vaultSetup"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            var approvalTokenId = CurrentHttpContext.Request.Query["approval_token_id"].FirstOrDefault()?.Trim()
+                ?? CurrentHttpContext.Request.Query["token"].FirstOrDefault()?.Trim()
+                ?? query.SessionId?.Trim();
+            if (!query.InvoiceId.HasValue || string.IsNullOrWhiteSpace(approvalTokenId))
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = "PayPal payment method verification details are missing.",
+                    InvoiceId = query.InvoiceId
+                };
+            }
+
+            var paypalInvoice = await invoiceService.GetInvoiceAsync(query.InvoiceId.Value, cancellationToken);
+            if (paypalInvoice == null || !await guardService.ValidateReturnOwnershipAsync(paypalInvoice, cancellationToken))
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = "Unable to verify payment ownership.",
+                    InvoiceId = query.InvoiceId
+                };
+            }
+
+            var paypalPayableErr = guardService.ValidateInvoicePayable(paypalInvoice);
+            if (paypalPayableErr != null)
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = paypalPayableErr,
+                    InvoiceId = paypalInvoice.Id
+                };
+            }
+
+            if (!guardService.IsEligibleForZeroTotalTrialCheckout(null, paypalInvoice, hasVaultedPaymentMethod: true))
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = "This order is not eligible for a $0 free-trial setup.",
+                    InvoiceId = paypalInvoice.Id
+                };
+            }
+
+            var confirmVaultRes = await savedPaymentMethodService.ConfirmSetupAsync(
+                new ConfirmVaultSetupParameters
+                {
+                    CustomerId = paypalInvoice.CustomerId,
+                    ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
+                    SetupSessionId = approvalTokenId,
+                    SetAsDefault = true,
+                    IpAddress = CurrentHttpContext.Connection.RemoteIpAddress?.ToString()
+                },
+                cancellationToken);
+            if (!confirmVaultRes.Success || confirmVaultRes.ResultObject == null)
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = confirmVaultRes.Messages.FirstOrDefault()?.Message ?? "Unable to save PayPal payment method.",
+                    InvoiceId = paypalInvoice.Id
+                };
+            }
+
+            var savedPaypal = confirmVaultRes.ResultObject;
+            var postVaultCt = CancellationToken.None;
+            var vaultTxId = $"pp_vault_{savedPaypal.ProviderMethodId}";
+            var tokenHash = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Encoding.UTF8.GetBytes($"{paypalInvoice.Id:N}:{approvalTokenId}")))[..24].ToLowerInvariant();
+            var boundedIdempotencyKey = $"pp-vault-trial:{tokenHash}";
+            var recordTrialRes = await paymentService.RecordPaymentAsync(
+                new RecordPaymentParameters
+                {
+                    InvoiceId = paypalInvoice.Id,
+                    ProviderAlias = Core.Constants.PaymentProviders.Aliases.PayPal,
+                    MethodDisplayName = savedPaypal.DisplayLabel,
+                    TransactionId = vaultTxId,
+                    IdempotencyKey = boundedIdempotencyKey,
+                    Amount = 0m,
+                    Description = $"$0 free trial checkout (payment method on file: {savedPaypal.DisplayLabel})",
+                    CaptureStatus = PaymentCaptureStatus.Captured,
+                    PaymentResult = new PaymentResult
+                    {
+                        Success = true,
+                        TransactionId = vaultTxId,
+                        Amount = 0m,
+                        Status = PaymentResultStatus.Completed,
+                        VaultedMethodDetails = new VaultConfirmResult
+                        {
+                            Success = true,
+                            ProviderMethodId = savedPaypal.ProviderMethodId,
+                            ProviderCustomerId = savedPaypal.ProviderCustomerId,
+                            MethodType = savedPaypal.MethodType,
+                            DisplayLabel = savedPaypal.DisplayLabel
+                        }
+                    }
+                },
+                postVaultCt);
+
+            if (!recordTrialRes.Success || recordTrialRes.ResultObject == null)
+            {
+                return new PaymentReturnResultDto
+                {
+                    Success = false,
+                    Message = recordTrialRes.Messages.FirstOrDefault()?.Message ?? "Unable to finalize free trial checkout.",
+                    InvoiceId = paypalInvoice.Id
+                };
+            }
+
+            if (subscriptionService != null)
+            {
+                await subscriptionService.LinkSavedPaymentMethodForInvoiceAsync(
+                    paypalInvoice.Id,
+                    savedPaypal.Id,
+                    savedPaypal.ProviderCustomerId,
+                    postVaultCt);
+            }
+
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(paypalInvoice.Id, postVaultCt);
+            guardService.SetConfirmationToken(paypalInvoice.Id);
+            guardService.ClearBasketCookieAndSession();
+            var ppRedirectUrl = await ResolvePostPurchaseRedirectSafeAsync(
+                paypalInvoice.Id,
+                Core.Constants.PaymentProviders.Aliases.PayPal,
+                savedPaypal.Id,
+                postVaultCt);
+
+            return new PaymentReturnResultDto
+            {
+                Success = true,
+                Message = "Free trial started successfully.",
+                InvoiceId = paypalInvoice.Id,
+                PaymentId = recordTrialRes.ResultObject.Id,
+                RedirectUrl = ppRedirectUrl,
+                HasPostPurchaseOffers = IsPostPurchaseRedirect(ppRedirectUrl)
+            };
+        }
+
         if (string.Equals(providerAlias, "amazonpay", StringComparison.OrdinalIgnoreCase))
         {
             var sessionId = query.SessionId;
@@ -1268,6 +1394,17 @@ public class CheckoutPaymentsOrchestrationService(
             }
         }
 
+        if (invoice != null && (sessionAmountOverride ?? invoice.Total) <= 0m &&
+            !guardService.IsEligibleForZeroTotalTrialCheckout(basket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+        {
+            return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+            {
+                Success = false,
+                InvoiceId = invoice.Id,
+                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial."
+            });
+        }
+
         var initiateWebhookUrl = await ResolveTrustedWebhookUrlAsync(provider.Metadata.WebhookPath, cancellationToken);
 
         // Create payment session
@@ -1723,6 +1860,17 @@ public class CheckoutPaymentsOrchestrationService(
             chargeAmount = existingStatus.BalanceDue > 0m ? existingStatus.BalanceDue : invoice.Total;
         }
 
+        if (chargeAmount <= 0m &&
+            !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial."
+            });
+        }
+
         // Build the process payment request
         var processRequest = new ProcessPaymentRequest
         {
@@ -1841,6 +1989,21 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         var paymentResult = result.ResultObject;
+
+        // Fail closed for $0 free trials: payment provider MUST return a verified vaulted payment method
+        if (chargeAmount <= 0m && paymentResult.PaymentResult?.VaultedMethodDetails is not { Success: true })
+        {
+            logger.LogWarning(
+                "ProcessPayment blocked $0 trial confirmation for invoice {InvoiceId} via {Provider}: no vaulted payment method was returned.",
+                request.InvoiceId,
+                request.ProviderAlias);
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = "A saved payment method is required to start a free trial."
+            });
+        }
 
         // Async payment methods (e.g., SEPA Direct Debit, ACH) settle asynchronously via webhook.
         // Redirect customer to /checkout/return without publishing Paid notifications prematurely.

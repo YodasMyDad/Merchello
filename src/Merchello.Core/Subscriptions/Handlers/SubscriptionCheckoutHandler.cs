@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Data;
+using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.Payment;
 using Merchello.Core.Payments.Models;
@@ -13,6 +14,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
@@ -304,8 +306,31 @@ public class SubscriptionCheckoutHandler(
                 trialDays = parsedTrial;
             }
 
+            var sellingPlanId = line.GetSellingPlanId();
+            var lineProviderPlanKey = effectiveProviderAlias switch
+            {
+                "stripe" => Constants.ExtendedDataKeys.SubscriptionStripePriceId,
+                "paypal" => Constants.ExtendedDataKeys.SubscriptionPayPalPlanId,
+                "braintree" => Constants.ExtendedDataKeys.SubscriptionBraintreePlanId,
+                _ => null
+            };
+            string? lineProviderPlanId = null;
+            if (lineProviderPlanKey != null &&
+                line.ExtendedData.TryGetValue(lineProviderPlanKey, out var rawPlanOverride))
+            {
+                var strOverride = rawPlanOverride.UnwrapJsonElement()?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(strOverride))
+                {
+                    lineProviderPlanId = strOverride;
+                }
+            }
+
+            var isDigitalLine = line.ExtendedData.TryGetValue("IsDigital", out var rawDigital) &&
+                                rawDigital.UnwrapJsonElement() is true or "true" or "True";
+
             // Defer the gateway's first recurring charge when Period 1 was already paid on the initial invoice
             // (also preserving any configured trial days on top of the paid first period so customers are never double-billed).
+            // For $0 upfront free trials (line.Amount == 0m), firstBillingDateUtc stays null so the gateway runs a real Trialing period.
             DateTime? firstBillingDateUtc = null;
             if (line.Amount > 0m)
             {
@@ -318,9 +343,18 @@ public class SubscriptionCheckoutHandler(
                     : nextPeriod;
             }
 
-            var recurringUnitAmount = line.Amount;
+            // For $0 upfront free trials, resolve the post-trial recurring unit amount from ExtendedData
+            // (converted to invoice presentment currency at invoice creation) instead of line.Amount ($0).
+            var baseRecurringUnitAmount = line.Amount > 0m
+                ? line.Amount
+                : (line.GetSubscriptionRecurringPresentmentUnitAmount()
+                   ?? line.GetSubscriptionRecurringUnitAmount()
+                   ?? line.OriginalAmount
+                   ?? 0m);
+
+            var recurringUnitAmount = baseRecurringUnitAmount;
             var taxIncludedInRenewalAmount = false;
-            if (line.IsTaxable && line.Amount > 0m)
+            if (line.IsTaxable && baseRecurringUnitAmount > 0m)
             {
                 if (invoice.PricesIncludeTax)
                 {
@@ -336,7 +370,7 @@ public class SubscriptionCheckoutHandler(
                         // Gross-priced store + tax-exempt buyer: strip embedded HOME VAT (not destination line.TaxRate)
                         if (embeddedHomeRate > 0m)
                         {
-                            var netUnitAmount = line.Amount / (1m + (embeddedHomeRate / 100m));
+                            var netUnitAmount = baseRecurringUnitAmount / (1m + (embeddedHomeRate / 100m));
                             recurringUnitAmount = RoundCurrency(netUnitAmount, invoice.CurrencyCode);
                         }
                     }
@@ -344,8 +378,8 @@ public class SubscriptionCheckoutHandler(
                     {
                         // Gross-priced store + cross-border dynamic VAT: strip home VAT then reapply destination VAT
                         var baseNet = embeddedHomeRate > 0m
-                            ? line.Amount / (1m + (embeddedHomeRate / 100m))
-                            : line.Amount;
+                            ? baseRecurringUnitAmount / (1m + (embeddedHomeRate / 100m))
+                            : baseRecurringUnitAmount;
                         if (line.TaxRate > 0m)
                         {
                             recurringUnitAmount = RoundCurrency(baseNet * (1m + (line.TaxRate / 100m)), invoice.CurrencyCode);
@@ -366,7 +400,7 @@ public class SubscriptionCheckoutHandler(
                 else if (!isTaxExempt && line.TaxRate > 0m)
                 {
                     // Net-priced store: provision net + destination tax so recurring charges collect VAT/sales tax
-                    var grossUnitAmount = line.Amount * (1m + (line.TaxRate / 100m));
+                    var grossUnitAmount = baseRecurringUnitAmount * (1m + (line.TaxRate / 100m));
                     recurringUnitAmount = RoundCurrency(grossUnitAmount, invoice.CurrencyCode);
                     taxIncludedInRenewalAmount = true;
                 }
@@ -376,7 +410,9 @@ public class SubscriptionCheckoutHandler(
             {
                 CustomerId = invoice.CustomerId,
                 ProductId = line.ProductId!.Value,
+                SellingPlanId = sellingPlanId,
                 PlanName = line.Name,
+                ProviderPlanId = lineProviderPlanId,
                 PaymentProviderAlias = effectiveProviderAlias,
                 CurrencyCode = invoice.CurrencyCode,
                 UnitAmount = recurringUnitAmount,
@@ -398,7 +434,9 @@ public class SubscriptionCheckoutHandler(
                 ShippingOptionId = owningOrder.ShippingOptionId != Guid.Empty ? owningOrder.ShippingOptionId : null,
                 ShippingProviderKey = owningOrder.ShippingProviderKey,
                 ShippingServiceCode = owningOrder.ShippingServiceCode,
-                ShippingServiceName = owningOrder.ShippingServiceName
+                ShippingServiceName = owningOrder.ShippingServiceName,
+                ShippingAddress = !isDigitalLine ? CloneAddress(invoice.ShippingAddress) : null,
+                InitialShippingCost = !isDigitalLine && owningOrder.ShippingCost > 0m ? owningOrder.ShippingCost : null
             }, ct);
 
             if (created.Success)
@@ -498,6 +536,34 @@ public class SubscriptionCheckoutHandler(
             bool b => b,
             string s when bool.TryParse(s, out var parsed) => parsed,
             _ => false
+        };
+    }
+
+    private static Address? CloneAddress(Address? source)
+    {
+        if (source == null ||
+            (string.IsNullOrWhiteSpace(source.AddressOne) &&
+             string.IsNullOrWhiteSpace(source.TownCity) &&
+             string.IsNullOrWhiteSpace(source.CountryCode)))
+        {
+            return null;
+        }
+
+        return new Address
+        {
+            Name = source.Name,
+            Company = source.Company,
+            AddressOne = source.AddressOne,
+            AddressTwo = source.AddressTwo,
+            TownCity = source.TownCity,
+            CountyState = source.CountyState != null
+                ? new CountyState { Name = source.CountyState.Name, RegionCode = source.CountyState.RegionCode }
+                : new CountyState(),
+            Country = source.Country,
+            CountryCode = source.CountryCode,
+            PostalCode = source.PostalCode,
+            Email = source.Email,
+            Phone = source.Phone
         };
     }
 

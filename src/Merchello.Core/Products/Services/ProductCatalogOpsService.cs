@@ -15,6 +15,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Subscriptions.Factories;
 using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
@@ -38,12 +39,14 @@ public class ProductCatalogOpsService(
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ProductCollectionFactory? productCollectionFactory = null) : IProductCatalogOpsService
+    ProductCollectionFactory? productCollectionFactory = null,
+    SellingPlanFactory? sellingPlanFactory = null) : IProductCatalogOpsService
 {
     public const int MaxBulkEditProducts = 200;
     private const int MaxVendorLength = 200;
     private const int MaxSkuLength = 150;
     private readonly ProductCollectionFactory _collectionFactory = productCollectionFactory ?? new ProductCollectionFactory();
+    private readonly SellingPlanFactory _sellingPlanFactory = sellingPlanFactory ?? new SellingPlanFactory();
 
     private Task<HashSet<Guid>?> GetAllowedProductRootIdsAsync(CancellationToken ct) =>
         storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
@@ -180,6 +183,7 @@ public class ProductCatalogOpsService(
                     .Include(pr => pr.ProductRootTags)
                         .ThenInclude(prt => prt.ProductTag)
                     .Include(pr => pr.ProductRootWarehouses)
+                    .Include(pr => pr.ProductRootSellingPlanGroups)
                     .Include(pr => pr.Products)
                         .ThenInclude(p => p.ProductWarehouses)
                     .Include(pr => pr.Products)
@@ -380,6 +384,32 @@ public class ProductCatalogOpsService(
                         WarehouseId = srcPrw.WarehouseId,
                         PriorityOrder = srcPrw.PriorityOrder
                     });
+                }
+
+                // Selling plan group links (copied only for groups still present in the database)
+                if (source.ProductRootSellingPlanGroups.Count > 0)
+                {
+                    var candidateGroupIds = source.ProductRootSellingPlanGroups
+                        .Select(l => l.SellingPlanGroupId)
+                        .Distinct()
+                        .ToList();
+                    var validGroupIds = (await db.SellingPlanGroups
+                            .AsNoTracking()
+                            .Where(g => candidateGroupIds.Contains(g.Id))
+                            .Select(g => g.Id)
+                            .ToListAsync(cancellationToken))
+                        .ToHashSet();
+
+                    foreach (var srcLink in source.ProductRootSellingPlanGroups.OrderBy(l => l.SortOrder))
+                    {
+                        if (!validGroupIds.Contains(srcLink.SellingPlanGroupId))
+                        {
+                            continue;
+                        }
+
+                        clonedRoot.ProductRootSellingPlanGroups.Add(
+                            _sellingPlanFactory.CreateProductLink(clonedRoot.Id, srcLink.SellingPlanGroupId, srcLink.SortOrder));
+                    }
                 }
 
                 // Preload referenced filters and shipping options for variants

@@ -365,6 +365,9 @@ const MerchelloApi = {
             if (params.customProperties && Object.keys(params.customProperties).length > 0) {
                 payload.customProperties = params.customProperties;
             }
+            if (params.sellingPlanId) {
+                payload.sellingPlanId = params.sellingPlanId;
+            }
             return MerchelloApi.request('/basket/add', {
                 method: 'POST',
                 body: JSON.stringify(payload)

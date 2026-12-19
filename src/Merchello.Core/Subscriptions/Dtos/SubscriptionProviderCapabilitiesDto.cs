@@ -7,4 +7,6 @@ public class SubscriptionProviderCapabilitiesDto
     public bool SupportsCustomerPortal { get; set; }
     public bool SupportsTrialPeriods { get; set; }
     public bool SupportsCancelAtPeriodEnd { get; set; }
+    public bool SupportsSkipNextBilling { get; set; }
+    public bool SupportsPaymentMethodChange { get; set; }
 }

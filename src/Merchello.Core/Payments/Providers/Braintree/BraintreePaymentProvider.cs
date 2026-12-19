@@ -652,6 +652,93 @@ public class BraintreePaymentProvider(
             return PaymentResult.Failed("Payment method nonce is required.");
         }
 
+        // $0 upfront free trial: vault and verify the payment method without running a $0 sale transaction
+        if (request.Amount == 0m && request.SavePaymentMethod)
+        {
+            if (!request.CustomerId.HasValue || string.IsNullOrWhiteSpace(request.CustomerEmail))
+            {
+                return PaymentResult.Failed("A verified customer account is required to save a payment method for a free trial.");
+            }
+
+            try
+            {
+                var vaultCustomerId = await GetOrCreateBraintreeCustomerAsync(
+                    request.CustomerId.Value,
+                    request.CustomerEmail,
+                    request.CustomerName,
+                    cancellationToken);
+
+                var pmResult = await _gateway.PaymentMethod.CreateAsync(new PaymentMethodRequest
+                {
+                    CustomerId = vaultCustomerId,
+                    PaymentMethodNonce = request.PaymentMethodToken,
+                    Options = new PaymentMethodOptionsRequest
+                    {
+                        VerifyCard = true
+                    }
+                });
+
+                if (!pmResult.IsSuccess() || pmResult.Target == null)
+                {
+                    return PaymentResult.Failed(
+                        FormatBraintreeErrors(pmResult.Errors, pmResult.Message ?? "Failed to verify and vault payment method."));
+                }
+
+                VaultConfirmResult vaultDetails;
+                if (pmResult.Target is CreditCard card)
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = card.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.Card,
+                        CardBrand = card.CardType.ToString(),
+                        Last4 = card.LastFour,
+                        ExpiryMonth = int.TryParse(card.ExpirationMonth, NumberStyles.Integer, CultureInfo.InvariantCulture, out var m) ? m : (int?)null,
+                        ExpiryYear = int.TryParse(card.ExpirationYear, NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : (int?)null,
+                        DisplayLabel = $"{card.CardType} ending in {card.LastFour}"
+                    };
+                }
+                else if (pmResult.Target is PayPalAccount pp)
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = pp.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.PayPal,
+                        DisplayLabel = $"PayPal - {pp.Email ?? "account"}"
+                    };
+                }
+                else
+                {
+                    vaultDetails = new VaultConfirmResult
+                    {
+                        Success = true,
+                        ProviderMethodId = pmResult.Target.Token,
+                        ProviderCustomerId = vaultCustomerId,
+                        MethodType = SavedPaymentMethodType.Other,
+                        DisplayLabel = "Saved payment method"
+                    };
+                }
+
+                return new PaymentResult
+                {
+                    Success = true,
+                    TransactionId = $"bt_vault_{pmResult.Target.Token}",
+                    Amount = 0m,
+                    Status = PaymentResultStatus.Completed,
+                    VaultedMethodDetails = vaultDetails
+                };
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Braintree $0 trial vaulting failed for invoice {InvoiceId}", request.InvoiceId);
+                return PaymentResult.Failed("Failed to verify and save payment method.");
+            }
+        }
+
         if (request.Amount is not > 0m)
         {
             return PaymentResult.Failed("Amount must be greater than zero.");
@@ -3041,7 +3128,9 @@ public class BraintreePaymentProvider(
         SupportsQuantityChange = true,
         SupportsCustomerPortal = false,
         SupportsTrialPeriods = true,
-        SupportsCancelAtPeriodEnd = false
+        SupportsCancelAtPeriodEnd = false,
+        SupportsSkipNextBilling = false,
+        SupportsPaymentMethodChange = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -3182,6 +3271,37 @@ public class BraintreePaymentProvider(
                     providerSubscriptionId,
                     MapBraintreeSubscriptionStatus(res.Target))
                 : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree subscription update failed."));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionPaymentMethodAsync(
+        string providerSubscriptionId,
+        string providerPaymentMethodId,
+        CancellationToken ct = default)
+    {
+        if (_gateway == null) return ProviderSubscriptionResult.Failed("Braintree is not configured.");
+        if (string.IsNullOrWhiteSpace(providerPaymentMethodId))
+        {
+            return ProviderSubscriptionResult.Failed("Provider payment method token is required.");
+        }
+
+        try
+        {
+            var res = await _gateway.Subscription.UpdateAsync(
+                providerSubscriptionId,
+                new global::Braintree.SubscriptionRequest
+                {
+                    PaymentMethodToken = providerPaymentMethodId.Trim()
+                });
+            return res.IsSuccess()
+                ? ProviderSubscriptionResult.Succeeded(
+                    providerSubscriptionId,
+                    MapBraintreeSubscriptionStatus(res.Target))
+                : ProviderSubscriptionResult.Failed(FormatBraintreeErrors(res.Errors, res.Message ?? "Braintree payment method update failed."));
         }
         catch (Exception ex)
         {

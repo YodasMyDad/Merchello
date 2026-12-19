@@ -741,6 +741,83 @@ public class CheckoutSavedPaymentService(
         var primaryPaymentCommitted = false;
         try
         {
+            // $0 upfront free trial with an existing saved payment method:
+            // record a $0 settled payment referencing the vaulted method without sending a $0 charge to the gateway.
+            if (savedChargeAmount <= 0m)
+            {
+                if (!isSavedSubscriptionOrder ||
+                    !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: true))
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = "Zero-total orders must be completed via the zero-total checkout flow, or require a free-trial subscription."
+                    });
+                }
+
+                var freshInvoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+                if (freshInvoice == null)
+                {
+                    return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        ErrorMessage = "Invoice not found."
+                    });
+                }
+
+                var lockPayableError = guardService.ValidateInvoicePayable(freshInvoice);
+                if (lockPayableError != null)
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoiceId,
+                        ErrorMessage = lockPayableError
+                    });
+                }
+
+                transactionId = $"trial_{fallbackTransactionId}";
+                recordResult = await paymentService.RecordPaymentAsync(
+                    new RecordPaymentParameters
+                    {
+                        InvoiceId = invoiceId,
+                        ProviderAlias = savedMethod.ProviderAlias,
+                        MethodDisplayName = savedMethod.DisplayLabel,
+                        TransactionId = transactionId,
+                        IdempotencyKey = effectiveIdempotencyKey,
+                        Amount = 0m,
+                        Description = $"$0 free trial checkout (payment method on file: {savedMethod.DisplayLabel})",
+                        CaptureStatus = PaymentCaptureStatus.Captured,
+                        PaymentResult = new PaymentResult
+                        {
+                            Success = true,
+                            TransactionId = transactionId,
+                            Amount = 0m,
+                            Status = PaymentResultStatus.Completed,
+                            VaultedMethodDetails = new VaultConfirmResult
+                            {
+                                Success = true,
+                                ProviderMethodId = savedMethod.ProviderMethodId,
+                                ProviderCustomerId = savedMethod.ProviderCustomerId,
+                                MethodType = savedMethod.MethodType,
+                                CardBrand = savedMethod.CardBrand,
+                                Last4 = savedMethod.Last4,
+                                ExpiryMonth = savedMethod.ExpiryMonth,
+                                ExpiryYear = savedMethod.ExpiryYear,
+                                DisplayLabel = savedMethod.DisplayLabel
+                            }
+                        }
+                    },
+                    CancellationToken.None);
+
+                if (recordResult.Success && recordResult.ResultObject != null)
+                {
+                    primaryPaymentCommitted = true;
+                }
+            }
+            else
+            {
             CrudResult<Payment>? recordedInsideLock = null;
             var chargeResult = await savedPaymentMethodService.ChargeAsync(
                 new ChargeSavedMethodParameters
@@ -895,6 +972,7 @@ public class CheckoutSavedPaymentService(
             if (recordResult.Success && recordResult.ResultObject != null)
             {
                 primaryPaymentCommitted = true;
+            }
             }
         }
         catch

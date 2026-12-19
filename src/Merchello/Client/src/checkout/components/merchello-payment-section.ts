@@ -374,6 +374,16 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
         ${this.engine.hasSubscriptionItems
           ? html`
               <div class="checkout-panel mt-7" data-testid="subscription-recurring-consent">
+                ${this.engine.isZeroTotalTrialOrder
+                  ? html`
+                      <div class="checkout-notice checkout-notice--neutral mb-3" role="status" data-testid="zero-trial-notice">
+                        ${this.engine.t(
+                          "checkout.zeroUpfrontTrialNotice",
+                          "No charge today — your payment method will be securely saved on file and charged the recurring amount when your free trial ends.",
+                        )}
+                      </div>
+                    `
+                  : nothing}
                 <p class="text-sm font-semibold text-gray-900 mb-1.5">
                   ${this.engine.t("checkout.recurringSubscriptionSummary", "Recurring Subscription Summary")}
                 </p>
@@ -385,10 +395,14 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                         li.subscriptionBillingIntervalCount,
                         (k, fb, ...args) => this.engine.t(k, fb, ...args),
                       );
+                      const recurringDisplay =
+                        li.formattedDisplayRecurringLineTotal ||
+                        li.formattedDisplayLineTotal ||
+                        li.formattedLineTotal;
                       return html`
                         <li>
-                          <strong>${li.productRootName || li.name}</strong> —
-                          ${li.formattedDisplayLineTotal || li.formattedLineTotal}
+                          <strong>${li.productRootName || li.name}</strong>${li.sellingPlanName ? html` <span class="text-gray-500">(${li.sellingPlanName})</span>` : nothing} —
+                          ${recurringDisplay}
                           (${cadence}${(li.subscriptionTrialDays ?? 0) > 0
                             ? ` · ${this.engine.t("checkout.freeTrialDays", "{0}-day free trial", li.subscriptionTrialDays!)}`
                             : ""})
@@ -446,7 +460,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                       `
                     : isZeroTotal
                       ? html`<span>${this.engine.t("checkout.completeOrder", "Complete Order")}</span>`
-                      : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
+                      : this.engine.isZeroTotalTrialOrder
+                        ? html`<span>${this.engine.t("checkout.startFreeTrial", "Start Free Trial")}</span>`
+                        : html`<span>${this.engine.formatPayButtonLabel(totalLabel)}</span>`}
                 </button>
               </div>
             `

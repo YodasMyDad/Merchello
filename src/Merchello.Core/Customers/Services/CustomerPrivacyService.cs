@@ -788,6 +788,7 @@ public class CustomerPrivacyService(
                         NextBillingDateUtc = s.NextBillingDate,
                         CancelledAtUtc = s.CancelledAt,
                         CancellationReason = s.CancellationReason,
+                        ShippingAddress = s.ShippingAddress != null ? MapAddressToDto(s.ShippingAddress) : null,
                         DateCreatedUtc = s.DateCreated
                     });
                 }
@@ -2158,6 +2159,7 @@ public class CustomerPrivacyService(
                 sub.SavedPaymentMethodId = null;
                 sub.ProviderCustomerId = null;
                 sub.CancellationReason = null;
+                sub.ShippingAddress = null;
                 sub.ExtendedData = [];
                 sub.DateUpdated = anonymizedAtUtc;
             }

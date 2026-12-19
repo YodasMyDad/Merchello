@@ -12,6 +12,7 @@ using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Storefront.Dtos;
 using Merchello.Core.Storefront.Models;
+using Merchello.Core.Subscriptions.Extensions;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Warehouses.Models;
 using Microsoft.Extensions.Options;
@@ -322,6 +323,31 @@ public class StorefrontDtoMapper(
                 ? parsedTrialDays
                 : null;
 
+            var sellingPlanId = isSubscription ? li.GetSellingPlanId() : null;
+            var sellingPlanName = isSubscription ? li.GetSellingPlanName() : null;
+            var isZeroUpfrontTrial = isSubscription && li.IsZeroUpfrontTrialLine();
+            decimal? displayRecurringUnitPrice = null;
+            decimal? displayRecurringLineTotal = null;
+            if (isSubscription && li.GetSubscriptionRecurringUnitAmount() is decimal recurringStoreUnit)
+            {
+                var hasPresentmentRecurring = DisplayCurrencyExtensions.HasMatchingPresentmentOverride(li, effectiveContext.CurrencyCode) &&
+                                              li.GetSubscriptionRecurringPresentmentUnitAmount().HasValue;
+                var rawDisplayRecurring = hasPresentmentRecurring
+                    ? li.GetSubscriptionRecurringPresentmentUnitAmount()!.Value
+                    : recurringStoreUnit * effectiveContext.ExchangeRate;
+                if (effectiveContext.DisplayPricesIncTax && !effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                {
+                    rawDisplayRecurring *= 1m + (li.TaxRate / 100m);
+                }
+                else if (!effectiveContext.DisplayPricesIncTax && effectiveContext.CatalogPricesIncludeTax && li.IsTaxable && li.TaxRate > 0m)
+                {
+                    rawDisplayRecurring /= 1m + (li.TaxRate / 100m);
+                }
+
+                displayRecurringUnitPrice = currencyService.Round(rawDisplayRecurring, effectiveContext.CurrencyCode);
+                displayRecurringLineTotal = currencyService.Round(displayRecurringUnitPrice.Value * li.Quantity, effectiveContext.CurrencyCode);
+            }
+
             availabilityByLineId.TryGetValue(li.Id, out var lineAvail);
             var isBackorder = lineAvail?.IsBackorder ?? li.GetIsBackorder();
             var isPreOrder = lineAvail?.IsPreOrder ?? li.GetIsPreOrder();
@@ -364,6 +390,17 @@ public class StorefrontDtoMapper(
                 SubscriptionBillingInterval = subInterval,
                 SubscriptionBillingIntervalCount = subIntervalCount,
                 SubscriptionTrialDays = subTrialDays,
+                SellingPlanId = sellingPlanId,
+                SellingPlanName = sellingPlanName,
+                IsZeroUpfrontTrial = isZeroUpfrontTrial,
+                DisplayRecurringUnitPrice = displayRecurringUnitPrice,
+                FormattedDisplayRecurringUnitPrice = displayRecurringUnitPrice.HasValue
+                    ? currencyConversion.Format(displayRecurringUnitPrice.Value, symbol, displayDecimals)
+                    : null,
+                DisplayRecurringLineTotal = displayRecurringLineTotal,
+                FormattedDisplayRecurringLineTotal = displayRecurringLineTotal.HasValue
+                    ? currencyConversion.Format(displayRecurringLineTotal.Value, symbol, displayDecimals)
+                    : null,
                 IsBackorder = isBackorder,
                 IsPreOrder = isPreOrder,
                 ExpectedReleaseDateUtc = expectedReleaseUtc

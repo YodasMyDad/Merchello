@@ -15,6 +15,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Reviews.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Webhooks.Models;
 using Merchello.Tests.TestInfrastructure;
 using Microsoft.EntityFrameworkCore;
@@ -139,6 +140,9 @@ public class GdprTableClassificationCompletenessTests
         nameof(MerchelloDbContext.EmailConfigurationTranslations),
         nameof(MerchelloDbContext.ReturnReasons),
         nameof(MerchelloDbContext.SubscriptionInvoices),
+        nameof(MerchelloDbContext.SellingPlanGroups),
+        nameof(MerchelloDbContext.SellingPlans),
+        nameof(MerchelloDbContext.ProductRootSellingPlanGroups),
         nameof(MerchelloDbContext.ProductBundleComponents),
         nameof(MerchelloDbContext.McpOAuthClients),
         nameof(MerchelloDbContext.McpOAuthAuthorizeRequests),
@@ -308,7 +312,7 @@ public class GdprTableClassificationCompletenessTests
         ["ReviewInvitations"] = "CustomerEmail CustomerName ExternalReferenceId LastError ProductItemsJson ProviderAlias TokenHash",
         ["SavedPaymentMethods"] = "BillingEmail BillingName CardBrand ConsentIpAddress DisplayLabel ExtendedData Last4 MethodType ProviderAlias ProviderCustomerId ProviderMethodId",
         ["Shipments"] = "Address Carrier ExtendedData LineItems PickedUpBy PickupConfirmedByUser ProviderShipmentId TrackingNumber TrackingUrl",
-        ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId",
+        ["Subscriptions"] = "CancellationReason CurrencyCode ExtendedData PaymentProviderAlias PlanName ProviderCustomerId ProviderPlanId ProviderSubscriptionId ShippingAddress",
         ["UpsellRules"] = "Description DisplayStylesJson EligibilityRulesJson Heading Message Name RecommendationRulesJson Timezone TriggerRulesJson"
     };
 
@@ -441,6 +445,29 @@ public class GdprTableClassificationCompletenessTests
         });
 
         var productRoot = builder.CreateProductRoot("GDPR Reviewed Product");
+        var subVariant = builder.CreateProduct("GDPR Sub Variant", productRoot, 20m);
+        var subShippingAddress = new Address();
+        FillAddress(subShippingAddress, marker, email);
+        _fixture.DbContext.Subscriptions.Add(new Subscription
+        {
+            Id = Guid.NewGuid(),
+            CustomerId = customer.Id,
+            ProductId = subVariant.Id,
+            PlanName = "Monthly Box",
+            PaymentProviderAlias = "stripe",
+            ProviderSubscriptionId = $"sub_gdpr_{Guid.NewGuid():N}",
+            ProviderCustomerId = $"cus_gdpr_{marker}",
+            Status = SubscriptionStatus.Cancelled,
+            BillingInterval = BillingInterval.Monthly,
+            BillingIntervalCount = 1,
+            Amount = 20m,
+            CurrencyCode = "USD",
+            Quantity = 1,
+            CancellationReason = $"Cancelled by Mark {marker}",
+            ShippingAddress = subShippingAddress,
+            DateCreated = DateTime.UtcNow,
+            DateUpdated = DateTime.UtcNow
+        });
         var reviewInvitation = new ReviewInvitation
         {
             Id = Guid.NewGuid(),

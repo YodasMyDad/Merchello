@@ -1,3 +1,4 @@
+using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Subscriptions.Models;
 
 namespace Merchello.Core.Subscriptions.Dtos;
@@ -10,9 +11,13 @@ public class SubscriptionListItemDto
     public string CustomerEmail { get; set; } = string.Empty;
     public string CustomerName { get; set; } = string.Empty;
     public Guid ProductId { get; set; }
+    public Guid? SellingPlanId { get; set; }
+    public string? SellingPlanName { get; set; }
     public string PlanName { get; set; } = string.Empty;
     public string PaymentProviderAlias { get; set; } = string.Empty;
     public string ProviderSubscriptionId { get; set; } = string.Empty;
+    public Guid? SavedPaymentMethodId { get; set; }
+    public string? SavedPaymentMethodLabel { get; set; }
     public SubscriptionStatus Status { get; set; }
     public string StatusLabel { get; set; } = string.Empty;
     public string StatusCssClass { get; set; } = "default";
@@ -27,9 +32,14 @@ public class SubscriptionListItemDto
     public DateTime? CurrentPeriodStart { get; set; }
     public DateTime? CurrentPeriodEnd { get; set; }
     public DateTime? NextBillingDate { get; set; }
+    public int SkippedBillingCyclesCount { get; set; }
+    public DateTime? NextDeliverySkippedUntilUtc { get; set; }
     public bool CancelAtPeriodEnd { get; set; }
     public bool IsPaused { get; set; }
     public bool IsDigitalProduct { get; set; }
+    public AddressDto? ShippingAddress { get; set; }
+    public decimal? EstimatedShippingCost { get; set; }
+    public string? ShippingServiceName { get; set; }
     public int PaymentFailureCount { get; set; }
     public string? ApprovalRedirectUrl { get; set; }
     public SubscriptionProviderCapabilitiesDto? Capabilities { get; set; }

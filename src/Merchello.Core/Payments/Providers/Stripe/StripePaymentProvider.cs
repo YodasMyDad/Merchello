@@ -448,6 +448,35 @@ public class StripePaymentProvider(
             // Build metadata for webhook correlation
             var metadata = BuildMetadata(request);
 
+            // $0 upfront free trials collect a reusable off-session payment method via Stripe Checkout "setup" mode
+            if (request.Amount <= 0m && request.SavePaymentMethod && request.CustomerId.HasValue && request.CustomerId.Value != Guid.Empty)
+            {
+                var setupCustomerId = await TryGetOrCreateStripeCustomerForPaymentAsync(client, request, cancellationToken);
+                var setupOptions = new SessionCreateOptions
+                {
+                    AllowedPaymentMethodTypes = ["card"],
+                    Mode = "setup",
+                    Currency = request.Currency.ToLowerInvariant(),
+                    Customer = setupCustomerId,
+                    SuccessUrl = BuildCheckoutReturnUrl(request.ReturnUrl, request.InvoiceId),
+                    CancelUrl = BuildCheckoutReturnUrl(request.CancelUrl, request.InvoiceId),
+                    Metadata = metadata,
+                    SetupIntentData = new SessionSetupIntentDataOptions
+                    {
+                        Metadata = metadata
+                    }
+                };
+                if (string.IsNullOrEmpty(setupOptions.Customer) && !string.IsNullOrEmpty(request.CustomerEmail))
+                {
+                    setupOptions.CustomerEmail = request.CustomerEmail;
+                }
+
+                var setupSession = await sessionService.CreateAsync(setupOptions, cancellationToken: cancellationToken);
+                return PaymentSessionResult.Redirect(
+                    redirectUrl: setupSession.Url,
+                    sessionId: setupSession.Id);
+            }
+
             var sessionOptions = new SessionCreateOptions
             {
                 AllowedPaymentMethodTypes = ["card"],
@@ -508,6 +537,41 @@ public class StripePaymentProvider(
             var paymentIntentService = new PaymentIntentService(client);
 
             var metadata = BuildMetadata(request);
+
+            // $0 upfront free trial: create an off-session SetupIntent instead of a zero-amount PaymentIntent
+            if (request.Amount <= 0m && request.SavePaymentMethod)
+            {
+                var stripeCustomerId = await TryGetOrCreateStripeCustomerForPaymentAsync(client, request, cancellationToken);
+                var setupIntentService = new SetupIntentService(client);
+                var setupIntent = await setupIntentService.CreateAsync(
+                    new SetupIntentCreateOptions
+                    {
+                        Customer = stripeCustomerId,
+                        Usage = "off_session",
+                        AutomaticPaymentMethods = new SetupIntentAutomaticPaymentMethodsOptions
+                        {
+                            Enabled = true
+                        },
+                        Metadata = metadata,
+                        Description = request.Description ?? $"Invoice #{request.InvoiceId}"
+                    },
+                    cancellationToken: cancellationToken);
+
+                return PaymentSessionResult.HostedFields(
+                    providerAlias: Metadata.Alias,
+                    methodAlias: request.MethodAlias ?? "cards-elements",
+                    adapterUrl: StripePaymentAdapterUrl,
+                    jsSdkUrl: StripeJsSdkUrl,
+                    sdkConfig: new Dictionary<string, object>
+                    {
+                        ["publishableKey"] = config.PublishableKey ?? string.Empty,
+                        ["setupIntentId"] = setupIntent.Id,
+                        ["isSetupIntent"] = true,
+                        ["returnUrl"] = request.ReturnUrl
+                    },
+                    clientSecret: setupIntent.ClientSecret,
+                    sessionId: setupIntent.Id);
+            }
 
             var options = new PaymentIntentCreateOptions
             {
@@ -581,6 +645,38 @@ public class StripePaymentProvider(
             var paymentIntentService = new PaymentIntentService(client);
 
             var metadata = BuildMetadata(request);
+
+            // $0 upfront free trial: create an off-session SetupIntent for Card Elements
+            if (request.Amount <= 0m && request.SavePaymentMethod)
+            {
+                var stripeCustomerId = await TryGetOrCreateStripeCustomerForPaymentAsync(client, request, cancellationToken);
+                var setupIntentService = new SetupIntentService(client);
+                var setupIntent = await setupIntentService.CreateAsync(
+                    new SetupIntentCreateOptions
+                    {
+                        Customer = stripeCustomerId,
+                        Usage = "off_session",
+                        AllowedPaymentMethodTypes = ["card"],
+                        Metadata = metadata,
+                        Description = request.Description ?? $"Invoice #{request.InvoiceId}"
+                    },
+                    cancellationToken: cancellationToken);
+
+                return PaymentSessionResult.HostedFields(
+                    providerAlias: Metadata.Alias,
+                    methodAlias: "cards-hosted",
+                    adapterUrl: StripeCardElementsAdapterUrl,
+                    jsSdkUrl: StripeJsSdkUrl,
+                    sdkConfig: new Dictionary<string, object>
+                    {
+                        ["publishableKey"] = config.PublishableKey ?? string.Empty,
+                        ["setupIntentId"] = setupIntent.Id,
+                        ["isSetupIntent"] = true,
+                        ["returnUrl"] = request.ReturnUrl
+                    },
+                    clientSecret: setupIntent.ClientSecret,
+                    sessionId: setupIntent.Id);
+            }
 
             var options = new PaymentIntentCreateOptions
             {
@@ -756,6 +852,11 @@ public class StripePaymentProvider(
         if (string.IsNullOrWhiteSpace(paymentIntentId))
         {
             return PaymentResult.Failed("PaymentIntent ID is required.");
+        }
+
+        if (paymentIntentId.StartsWith("seti_", StringComparison.Ordinal))
+        {
+            return await ProcessZeroTrialSetupIntentAsync(config, paymentIntentId, request, cancellationToken);
         }
 
         try
@@ -1933,13 +2034,34 @@ public class StripePaymentProvider(
             invoiceId = parsedInvoiceId;
         }
 
-        // Use PaymentIntent ID as the transaction ID for refunds/captures
-        var transactionId = session.PaymentIntentId ?? session.Id;
+        // Use PaymentIntent ID (or SetupIntent ID for $0 trials) as the transaction ID
+        var transactionId = session.PaymentIntentId ?? session.SetupIntentId ?? session.Id;
 
         var expandedIntentStatus = session.PaymentIntent?.Status;
         var isExpandedRequiresCapture = string.Equals(expandedIntentStatus, "requires_capture", StringComparison.OrdinalIgnoreCase);
         var isPaid = string.Equals(session.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(session.PaymentStatus, "no_payment_required", StringComparison.OrdinalIgnoreCase);
+
+        if (string.Equals(session.Mode, "setup", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!isPaid && !string.Equals(session.Status, "complete", StringComparison.OrdinalIgnoreCase))
+            {
+                return WebhookProcessingResult.Successful(
+                    eventType: WebhookEventType.Unknown,
+                    transactionId: transactionId,
+                    invoiceId: invoiceId,
+                    eventId: stripeEvent.Id);
+            }
+
+            return WebhookProcessingResult.Successful(
+                eventType: WebhookEventType.PaymentCompleted,
+                transactionId: transactionId,
+                invoiceId: invoiceId,
+                amount: 0m,
+                eventId: stripeEvent.Id,
+                currencyCode: session.Currency,
+                isAuthorizedOnly: false);
+        }
 
         // Delayed-notification payment methods (SEPA, ACH, Boleto, etc.) fire checkout.session.completed
         // with payment_status="unpaid"; only record payment when paid, no_payment_required, or manual-capture authorized.
@@ -3570,7 +3692,9 @@ public class StripePaymentProvider(
         SupportsQuantityChange = true,
         SupportsCustomerPortal = true,
         SupportsTrialPeriods = true,
-        SupportsCancelAtPeriodEnd = true
+        SupportsCancelAtPeriodEnd = true,
+        SupportsSkipNextBilling = true,
+        SupportsPaymentMethodChange = true
     };
 
     public async Task<ProviderSubscriptionResult> CreateSubscriptionAsync(
@@ -3884,6 +4008,240 @@ public class StripePaymentProvider(
         catch (Exception ex)
         {
             return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> SkipNextBillingAsync(
+        string providerSubscriptionId,
+        DateTime nextBillingDateUtc,
+        CancellationToken ct = default)
+    {
+        var config = _config;
+        if (config is null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        try
+        {
+            var targetUtc = NormalizeToUtc(nextBillingDateUtc);
+            if (targetUtc <= DateTime.UtcNow.AddMinutes(5))
+            {
+                return ProviderSubscriptionResult.Failed("Next billing date must be in the future.");
+            }
+
+            var subService = new global::Stripe.SubscriptionService(CreateStripeClient(config));
+            var updated = await subService.UpdateAsync(
+                providerSubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    TrialEnd = targetUtc,
+                    ProrationBehavior = "none"
+                },
+                cancellationToken: ct);
+
+            var firstItem = updated.Items?.Data?.FirstOrDefault();
+            var effectiveNext = updated.TrialEnd ?? targetUtc;
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: updated.Id,
+                status: MapStripeSubscriptionStatus(updated.Status),
+                providerCustomerId: updated.CustomerId,
+                providerPlanId: firstItem?.Price?.Id,
+                currentPeriodStartUtc: firstItem?.CurrentPeriodStart ?? updated.StartDate,
+                currentPeriodEndUtc: effectiveNext,
+                nextBillingDateUtc: effectiveNext,
+                cancelAtPeriodEnd: updated.CancelAtPeriodEnd);
+        }
+        catch (StripeException ex)
+        {
+            return ProviderSubscriptionResult.Failed(SanitizeStripeError(ex, "Failed to skip next Stripe billing cycle."));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    public async Task<ProviderSubscriptionResult> UpdateSubscriptionPaymentMethodAsync(
+        string providerSubscriptionId,
+        string providerPaymentMethodId,
+        CancellationToken ct = default)
+    {
+        var config = _config;
+        if (config is null) return ProviderSubscriptionResult.Failed("Stripe is not configured.");
+        if (string.IsNullOrWhiteSpace(providerPaymentMethodId))
+        {
+            return ProviderSubscriptionResult.Failed("Provider payment method ID is required.");
+        }
+
+        try
+        {
+            var subService = new global::Stripe.SubscriptionService(CreateStripeClient(config));
+            var updated = await subService.UpdateAsync(
+                providerSubscriptionId,
+                new SubscriptionUpdateOptions
+                {
+                    DefaultPaymentMethod = providerPaymentMethodId.Trim()
+                },
+                cancellationToken: ct);
+
+            return ProviderSubscriptionResult.Succeeded(
+                providerSubscriptionId: updated.Id,
+                status: MapStripeSubscriptionStatus(updated.Status),
+                providerCustomerId: updated.CustomerId,
+                cancelAtPeriodEnd: updated.CancelAtPeriodEnd);
+        }
+        catch (StripeException ex)
+        {
+            return ProviderSubscriptionResult.Failed(SanitizeStripeError(ex, "Failed to update Stripe subscription payment method."));
+        }
+        catch (Exception ex)
+        {
+            return ProviderSubscriptionResult.Failed(ex.Message);
+        }
+    }
+
+    private async Task<PaymentResult> ProcessZeroTrialSetupIntentAsync(
+        StripeConfig config,
+        string setupIntentId,
+        ProcessPaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        // Fail closed: SetupIntents may NEVER settle non-zero invoices
+        if (request.Amount is > 0m)
+        {
+            logger.LogWarning(
+                "Blocked Stripe SetupIntent {SetupIntentId} for non-zero amount {Amount} on invoice {InvoiceId}.",
+                setupIntentId, request.Amount, request.InvoiceId);
+            return PaymentResult.Failed(
+                "A payment method setup cannot be used to pay a non-zero invoice.",
+                "amount_mismatch");
+        }
+
+        if (!request.SavePaymentMethod || !request.CustomerId.HasValue || string.IsNullOrWhiteSpace(request.CustomerEmail))
+        {
+            return PaymentResult.Failed(
+                "A verified customer account is required to save a payment method for a free trial.",
+                "customer_required");
+        }
+
+        try
+        {
+            var client = CreateStripeClient(config);
+            var setupIntentService = new SetupIntentService(client);
+            var setupIntent = await setupIntentService.GetAsync(
+                setupIntentId,
+                new SetupIntentGetOptions { Expand = ["payment_method"] },
+                cancellationToken: cancellationToken);
+
+            if (request.InvoiceId != Guid.Empty)
+            {
+                if (setupIntent.Metadata == null ||
+                    !setupIntent.Metadata.TryGetValue("invoiceId", out var intentInvoiceId) ||
+                    !Guid.TryParse(intentInvoiceId, out var parsedInvoiceId) ||
+                    parsedInvoiceId != request.InvoiceId)
+                {
+                    logger.LogWarning(
+                        "Stripe SetupIntent {SetupIntentId} invoiceId mismatch. Expected {ExpectedInvoiceId}.",
+                        setupIntent.Id, request.InvoiceId);
+                    return PaymentResult.Failed(
+                        "SetupIntent does not match this invoice.",
+                        "invoice_mismatch");
+                }
+            }
+
+            var status = setupIntent.Status?.ToLowerInvariant();
+            if (status is "requires_action" or "requires_confirmation")
+            {
+                return new PaymentResult
+                {
+                    Success = false,
+                    TransactionId = setupIntent.Id,
+                    Status = PaymentResultStatus.RequiresAction,
+                    ErrorCode = status,
+                    ErrorMessage = status == "requires_action"
+                        ? "Payment method verification requires additional customer authentication (3D Secure)."
+                        : "Payment method setup has not been confirmed yet."
+                };
+            }
+
+            if (status != "succeeded")
+            {
+                return PaymentResult.Failed($"Payment method setup failed with status: {setupIntent.Status}", setupIntent.Status);
+            }
+
+            var stripeCustomerId = !string.IsNullOrEmpty(setupIntent.CustomerId)
+                ? setupIntent.CustomerId
+                : await GetOrCreateStripeCustomerAsync(
+                    client,
+                    request.CustomerId.Value,
+                    request.CustomerEmail,
+                    request.CustomerName,
+                    cancellationToken);
+
+            var paymentMethodService = new PaymentMethodService(client);
+            var paymentMethod = setupIntent.PaymentMethod as PaymentMethod;
+            if (paymentMethod is null && !string.IsNullOrEmpty(setupIntent.PaymentMethodId))
+            {
+                paymentMethod = await paymentMethodService.GetAsync(
+                    setupIntent.PaymentMethodId,
+                    cancellationToken: cancellationToken);
+            }
+
+            if (paymentMethod is null)
+            {
+                return PaymentResult.Failed("Stripe SetupIntent succeeded without an attached payment method.", "missing_payment_method");
+            }
+
+            if (string.IsNullOrEmpty(paymentMethod.CustomerId))
+            {
+                await paymentMethodService.AttachAsync(
+                    paymentMethod.Id,
+                    new PaymentMethodAttachOptions { Customer = stripeCustomerId },
+                    cancellationToken: cancellationToken);
+            }
+            else if (!string.Equals(paymentMethod.CustomerId, stripeCustomerId, StringComparison.Ordinal))
+            {
+                return PaymentResult.Failed("Payment method belongs to a different Stripe customer.", "customer_mismatch");
+            }
+
+            var card = paymentMethod.Card;
+            var vaultDetails = new VaultConfirmResult
+            {
+                Success = true,
+                ProviderMethodId = paymentMethod.Id,
+                ProviderCustomerId = stripeCustomerId,
+                MethodType = card != null ? SavedPaymentMethodType.Card : SavedPaymentMethodType.Other,
+                CardBrand = card?.Brand,
+                Last4 = card?.Last4,
+                ExpiryMonth = (int?)card?.ExpMonth,
+                ExpiryYear = (int?)card?.ExpYear,
+                DisplayLabel = card != null
+                    ? $"{FormatCardBrand(card.Brand)} ending in {card.Last4}"
+                    : paymentMethod.Type ?? "Saved payment method",
+                ExtendedData = card == null
+                    ? null
+                    : new Dictionary<string, object>
+                    {
+                        ["fingerprint"] = card.Fingerprint ?? string.Empty,
+                        ["funding"] = card.Funding ?? string.Empty,
+                        ["country"] = card.Country ?? string.Empty
+                    }
+            };
+
+            return new PaymentResult
+            {
+                Success = true,
+                TransactionId = setupIntent.Id,
+                Amount = 0m,
+                Status = PaymentResultStatus.Completed,
+                VaultedMethodDetails = vaultDetails
+            };
+        }
+        catch (StripeException ex)
+        {
+            return PaymentResult.Failed(SanitizeStripeError(ex, "Unable to verify Stripe payment method setup."), ex.StripeError?.Code);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Unexpected error verifying Stripe SetupIntent {SetupIntentId}", setupIntentId);
+            return PaymentResult.Failed("Unable to verify payment method setup.");
         }
     }
 

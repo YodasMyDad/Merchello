@@ -151,7 +151,8 @@ public class StorefrontApiController(
             ProductId = request.ProductId,
             Quantity = request.Quantity,
             Addons = request.Addons.ToList(),
-            CustomProperties = request.CustomProperties
+            CustomProperties = request.CustomProperties,
+            SellingPlanId = request.SellingPlanId
         }, ct);
 
         if (!result.Success)

@@ -191,6 +191,17 @@ public static class Constants
         public const string SubscriptionShippingProviderKey = "SubscriptionShippingProviderKey";
         public const string SubscriptionShippingServiceCode = "SubscriptionShippingServiceCode";
         public const string SubscriptionShippingServiceName = "SubscriptionShippingServiceName";
+        public const string SubscriptionShippingCost = "SubscriptionShippingCost";
+        public const string SubscriptionSellingPlanId = "SubscriptionSellingPlanId";
+        public const string SubscriptionSellingPlanName = "SubscriptionSellingPlanName";
+        public const string SubscriptionSellingPlanDiscountType = "SubscriptionSellingPlanDiscountType";
+        public const string SubscriptionSellingPlanDiscountValue = "SubscriptionSellingPlanDiscountValue";
+        public const string SubscriptionRecurringUnitAmount = "SubscriptionRecurringUnitAmount";
+        public const string SubscriptionRecurringPresentmentUnitAmount = "SubscriptionRecurringPresentmentUnitAmount";
+        public const string SubscriptionIsZeroUpfrontTrial = "SubscriptionIsZeroUpfrontTrial";
+        public const string SubscriptionStripePriceId = "SubscriptionStripePriceId";
+        public const string SubscriptionPayPalPlanId = "SubscriptionPayPalPlanId";
+        public const string SubscriptionBraintreePlanId = "SubscriptionBraintreePlanId";
         public const string StripePriceId = "Stripe:PriceId";
         public const string PayPalPlanId = "PayPal:PlanId";
         public const string BraintreePlanId = "Braintree:PlanId";

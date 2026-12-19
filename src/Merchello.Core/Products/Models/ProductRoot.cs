@@ -105,6 +105,11 @@ public class ProductRoot
     public virtual ICollection<ProductRootTag> ProductRootTags { get; set; } = [];
 
     /// <summary>
+    /// Subscribe &amp; Save selling plan group assignments for this product root.
+    /// </summary>
+    public virtual ICollection<ProductRootSellingPlanGroup> ProductRootSellingPlanGroups { get; set; } = [];
+
+    /// <summary>
     /// Indicates whether this is a digital product (no physical shipping required).
     /// Digital products do not require warehouse assignment or shipping options.
     /// </summary>

@@ -30,6 +30,7 @@ import type { ProductFilterGroupDto } from "@filters/types/filters.types.js";
 import type { ElementTypeDto, ElementTypeContainerDto } from "@products/types/element-type.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@products/components/product-element-properties.element.js";
+import "@products/components/product-selling-plans-panel.element.js";
 import type { ElementPropertiesChangeDetail } from "@products/components/product-element-properties.element.js";
 import { MERCHELLO_OPTION_EDITOR_MODAL } from "@products/modals/option-editor-modal.token.js";
 import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-batch-update-modal.token.js";
@@ -2561,6 +2562,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               `
             : nothing}
         </uui-box>
+
+        ${this._product?.id
+          ? html`<merchello-product-selling-plans-panel .productRootId=${this._product.id}></merchello-product-selling-plans-panel>`
+          : nothing}
 
         ${this._product?.id
           ? html`

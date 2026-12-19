@@ -699,6 +699,18 @@ export class CheckoutEngine extends EventTarget {
     return this._state.basket.lineItems.some((li) => Boolean(li.isSubscription));
   }
 
+  public get hasZeroUpfrontTrial(): boolean {
+    return this._state.basket.lineItems.some((li) => Boolean(li.isZeroUpfrontTrial));
+  }
+
+  public get isZeroTotalTrialOrder(): boolean {
+    return (
+      !this._state.basket.isEmpty &&
+      this._state.basket.total <= 0 &&
+      this.hasZeroUpfrontTrial
+    );
+  }
+
   public get subscriptionLineItems() {
     return this._state.basket.lineItems.filter((li) => Boolean(li.isSubscription));
   }

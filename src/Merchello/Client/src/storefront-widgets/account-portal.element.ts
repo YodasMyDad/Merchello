@@ -187,6 +187,8 @@ export interface PortalSubscriptionCapabilities {
   supportsCustomerPortal: boolean;
   supportsTrialPeriods: boolean;
   supportsCancelAtPeriodEnd: boolean;
+  supportsSkipNextBilling?: boolean;
+  supportsPaymentMethodChange?: boolean;
 }
 
 export interface PortalSubscriptionInvoice {
@@ -202,8 +204,12 @@ export interface PortalSubscriptionInvoice {
 
 export interface PortalSubscription {
   id: string;
+  sellingPlanId?: string | null;
+  sellingPlanName?: string | null;
   planName: string;
   paymentProviderAlias: string;
+  savedPaymentMethodId?: string | null;
+  savedPaymentMethodLabel?: string | null;
   status: number | string;
   statusLabel?: string;
   statusCssClass?: string;
@@ -214,9 +220,14 @@ export interface PortalSubscription {
   quantity: number;
   hasTrial?: boolean;
   trialEndsAt?: string | null;
+  skippedBillingCyclesCount?: number;
+  nextDeliverySkippedUntilUtc?: string | null;
   cancelAtPeriodEnd: boolean;
   isPaused: boolean;
   isDigitalProduct?: boolean;
+  shippingAddress?: PortalOrderAddress | null;
+  estimatedShippingCost?: number | null;
+  shippingServiceName?: string | null;
   paymentFailureCount?: number;
   approvalRedirectUrl?: string | null;
   capabilities?: PortalSubscriptionCapabilities | null;
@@ -573,6 +584,13 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _tabErrors: Partial<Record<PortalTab, string>> = {};
   @state() private _busyAction: string | null = null;
   @state() private _confirmCancelSubscriptionId: string | null = null;
+  @state() private _confirmSkipSubscriptionId: string | null = null;
+  @state() private _editingSubQtyId: string | null = null;
+  @state() private _editingSubQtyValue = 1;
+  @state() private _editingSubAddressId: string | null = null;
+  @state() private _editingSubAddress: PortalOrderAddress = {};
+  @state() private _editingSubPaymentId: string | null = null;
+  @state() private _editingSubPaymentMethodId = "";
   @state() private _confirmDeletePaymentMethodId: string | null = null;
   @state() private _confirmDeleteAddressId: string | null = null;
   @state() private _profile: PortalProfile | null = null;
@@ -903,6 +921,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._confirmCancelReturnId = null;
     this._cancelReturnReason = "";
     this._confirmCancelSubscriptionId = null;
+    this._confirmSkipSubscriptionId = null;
+    this._editingSubQtyId = null;
+    this._editingSubAddressId = null;
+    this._editingSubPaymentId = null;
     this._confirmDeletePaymentMethodId = null;
     this._confirmDeleteAddressId = null;
     this._tabErrors = {};
@@ -2290,6 +2312,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._errorMessage = "";
     if (action !== "cancel") {
       this._confirmCancelSubscriptionId = null;
+    this._confirmSkipSubscriptionId = null;
+    this._editingSubQtyId = null;
+    this._editingSubAddressId = null;
+    this._editingSubPaymentId = null;
     }
     try {
       const res = await fetch(
@@ -2311,6 +2337,10 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
       if (action === "cancel") {
         this._confirmCancelSubscriptionId = null;
+    this._confirmSkipSubscriptionId = null;
+    this._editingSubQtyId = null;
+    this._editingSubAddressId = null;
+    this._editingSubPaymentId = null;
       }
       this._statusMessage =
         action === "pause"
@@ -2371,6 +2401,153 @@ export class MerchelloAccountPortalElement extends LitElement {
       this._errorMessage = this._t("account.billingPortalNetworkError", "Network error opening billing portal.");
     } finally {
       this._busyAction = null;
+    }
+  }
+
+  private async _skipSubscriptionNextDelivery(id: string): Promise<void> {
+    if (this._busyAction) return;
+    this._busyAction = `subscription:skip:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/skip`),
+        this._buildRequestInit({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.subscriptionSkipError", "Unable to skip next delivery.");
+        return;
+      }
+      this._confirmSkipSubscriptionId = null;
+      this._statusMessage = this._t("account.subscriptionSkipped", "Your next delivery has been skipped.");
+      await this._refreshSubscriptionAfterMutation(id);
+    } catch {
+      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _saveSubscriptionQuantity(id: string): Promise<void> {
+    if (this._busyAction) return;
+    const qty = Math.max(1, Math.floor(Number(this._editingSubQtyValue) || 1));
+    this._busyAction = `subscription:qty:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/quantity`),
+        this._buildRequestInit({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quantity: qty }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.subscriptionQtyError", "Unable to update quantity.");
+        return;
+      }
+      this._editingSubQtyId = null;
+      this._statusMessage = this._t("account.subscriptionQtyUpdated", "Subscription quantity updated.");
+      await this._refreshSubscriptionAfterMutation(id);
+    } catch {
+      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _saveSubscriptionShippingAddress(id: string): Promise<void> {
+    if (this._busyAction) return;
+    const addr = this._editingSubAddress;
+    if (!addr.addressOne?.trim() || !addr.townCity?.trim() || !addr.postalCode?.trim() || !addr.countryCode?.trim()) {
+      this._errorMessage = this._t(
+        "account.subscriptionAddressRequired",
+        "Street address, city, postal code, and country code are required.",
+      );
+      return;
+    }
+    this._busyAction = `subscription:addr:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/shipping-address`),
+        this._buildRequestInit({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ shippingAddress: addr }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.subscriptionAddressError", "Unable to update shipping address.");
+        return;
+      }
+      this._editingSubAddressId = null;
+      this._statusMessage = this._t(
+        "account.subscriptionAddressUpdated",
+        "Renewal shipping address updated for future deliveries.",
+      );
+      await this._refreshSubscriptionAfterMutation(id);
+    } catch {
+      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _saveSubscriptionPaymentMethod(id: string): Promise<void> {
+    if (this._busyAction || !this._editingSubPaymentMethodId) return;
+    this._busyAction = `subscription:pm:${id}`;
+    this._statusMessage = "";
+    this._errorMessage = "";
+    try {
+      const res = await fetch(
+        this._url(`/subscriptions/${encodeURIComponent(id)}/payment-method`),
+        this._buildRequestInit({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ savedPaymentMethodId: this._editingSubPaymentMethodId }),
+        }),
+      );
+      if (this._handleUnauthorized(res)) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        this._errorMessage =
+          errData.error ?? errData.message ?? this._t("account.subscriptionPaymentMethodError", "Unable to update payment method.");
+        return;
+      }
+      this._editingSubPaymentId = null;
+      this._statusMessage = this._t("account.subscriptionPaymentMethodUpdated", "Subscription payment method updated.");
+      await this._refreshSubscriptionAfterMutation(id);
+    } catch {
+      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+    } finally {
+      this._busyAction = null;
+    }
+  }
+
+  private async _refreshSubscriptionAfterMutation(id: string): Promise<void> {
+    const nextDetails = { ...this._subscriptionDetails };
+    delete nextDetails[id];
+    this._subscriptionDetails = nextDetails;
+    await this._loadSubscriptions();
+    if (this._expandedSubscriptionId === id) {
+      this._expandedSubscriptionId = null;
+      await this._toggleSubscriptionDetail(id);
     }
   }
 
@@ -3132,6 +3309,10 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     this._activeTab = id;
     this._confirmCancelSubscriptionId = null;
+    this._confirmSkipSubscriptionId = null;
+    this._editingSubQtyId = null;
+    this._editingSubAddressId = null;
+    this._editingSubPaymentId = null;
     this._confirmDeletePaymentMethodId = null;
     this._confirmDeleteAddressId = null;
     this._confirmCancelReturnId = null;
@@ -5292,18 +5473,37 @@ export class MerchelloAccountPortalElement extends LitElement {
             const qty = Math.max(1, sub.quantity || 1);
             const recurringTotal = sub.amount * qty;
             const supportsPause = sub.capabilities?.supportsPause ?? true;
+            const supportsQuantityChange = sub.capabilities?.supportsQuantityChange ?? false;
             const supportsPortal = sub.capabilities?.supportsCustomerPortal ?? true;
             const supportsCancelAtPeriodEnd = sub.capabilities?.supportsCancelAtPeriodEnd ?? true;
+            const supportsSkip = sub.capabilities?.supportsSkipNextBilling ?? false;
+            const supportsPaymentChange = sub.capabilities?.supportsPaymentMethodChange ?? false;
+            const isActionable = statusName !== "Cancelled" && statusName !== "Ended";
             const canPause = (statusName === "Active" || statusName === "Trialing") && supportsPause;
+            const canSkip =
+              (statusName === "Active" || statusName === "Trialing") &&
+              !sub.isPaused &&
+              !sub.cancelAtPeriodEnd &&
+              supportsSkip;
             const canResume =
               statusName === "Paused" ||
               ((statusName === "Active" || statusName === "Trialing") && sub.cancelAtPeriodEnd);
             const canCancel =
-              statusName !== "Cancelled" &&
-              statusName !== "Ended" &&
+              isActionable &&
               !(supportsCancelAtPeriodEnd && sub.cancelAtPeriodEnd);
+            const eligibleSavedMethods = this._paymentMethods.filter(
+              (m) =>
+                !m.isExpired &&
+                m.providerAlias?.toLowerCase() === sub.paymentProviderAlias.toLowerCase(),
+            );
+            const canSwitchPaymentMethod = isActionable && supportsPaymentChange && eligibleSavedMethods.length > 0;
             const safeApprovalUrl = getSafeTrackingUrl(sub.approvalRedirectUrl ?? undefined);
             const isConfirmingCancel = this._confirmCancelSubscriptionId === sub.id;
+            const isConfirmingSkip = this._confirmSkipSubscriptionId === sub.id;
+            const isEditingQty = this._editingSubQtyId === sub.id;
+            const isEditingAddr = this._editingSubAddressId === sub.id;
+            const isEditingPm = this._editingSubPaymentId === sub.id;
+            const shippingLines = !sub.isDigitalProduct ? formatAddressLines(sub.shippingAddress) : [];
             const isExpanded = this._expandedSubscriptionId === sub.id;
             const detail = this._subscriptionDetails[sub.id];
             const isLoadingDetail = this._loadingSubscriptionDetailId === sub.id;
@@ -5311,7 +5511,12 @@ export class MerchelloAccountPortalElement extends LitElement {
             return html`
               <article class="card">
                 <div class="card-row">
-                  <strong>${sub.planName}</strong>
+                  <div>
+                    <strong>${sub.planName}</strong>
+                    ${sub.sellingPlanName
+                      ? html`<span class="muted small"> · ${sub.sellingPlanName}</span>`
+                      : nothing}
+                  </div>
                   <strong>
                     ${formatMoney(recurringTotal, sub.currencyCode, locale)}
                     <span class="muted small">(${cadence})</span>
@@ -5322,8 +5527,30 @@ export class MerchelloAccountPortalElement extends LitElement {
                   ${qty > 1 ? ` (${formatMoney(sub.amount, sub.currencyCode, locale)} ea)` : ""}
                   ${sub.trialEndsAt ? ` • ${this._t("account.trialEnds", "Trial ends {0}", this._formatDate(sub.trialEndsAt))}` : ""}
                   ${sub.nextBillingDate ? ` • ${this._t("account.nextBilling", "Next billing {0}", this._formatDate(sub.nextBillingDate))}` : ""}
+                  ${sub.nextDeliverySkippedUntilUtc
+                    ? ` • ${this._t("account.deliverySkippedUntil", "Skipped until {0}", this._formatDate(sub.nextDeliverySkippedUntilUtc))}`
+                    : ""}
                   ${sub.cancelAtPeriodEnd ? ` • ${this._t("account.cancelsAtPeriodEnd", "Cancels at period end")}` : ""}
                 </p>
+                ${sub.savedPaymentMethodLabel || shippingLines.length > 0
+                  ? html`
+                      <div class="muted small" style="display: grid; gap: 4px; margin-bottom: 8px;">
+                        ${sub.savedPaymentMethodLabel
+                          ? html`<div><strong>${this._t("account.paymentMethodLabel", "Payment method")}:</strong> ${sub.savedPaymentMethodLabel}</div>`
+                          : nothing}
+                        ${shippingLines.length > 0
+                          ? html`
+                              <div>
+                                <strong>${this._t("account.shippingToLabel", "Ships to")}:</strong> ${shippingLines.join(", ")}
+                                ${sub.estimatedShippingCost != null
+                                  ? ` (${this._t("account.estShipping", "Est. shipping {0}", formatMoney(sub.estimatedShippingCost, sub.currencyCode, locale))})`
+                                  : ""}
+                              </div>
+                            `
+                          : nothing}
+                      </div>
+                    `
+                  : nothing}
                 ${statusName === "PastDue" || (sub.paymentFailureCount ?? 0) > 0
                   ? html`
                       <p class="small alert-text" role="alert">
@@ -5342,13 +5569,93 @@ export class MerchelloAccountPortalElement extends LitElement {
                         </a>
                       `
                     : nothing}
+                  ${canSkip
+                    ? isConfirmingSkip
+                      ? html`
+                          <span class="confirm-prompt" role="alert">
+                            ${this._t("account.skipNextConfirmPrompt", "Skip your next scheduled delivery?")}
+                          </span>
+                          <button
+                            type="button"
+                            class="btn primary"
+                            ?disabled=${isBusy}
+                            @click=${() => void this._skipSubscriptionNextDelivery(sub.id)}
+                          >
+                            ${this._t("account.confirmSkip", "Confirm skip")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            ?disabled=${isBusy}
+                            @click=${() => (this._confirmSkipSubscriptionId = null)}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        `
+                      : html`
+                          <button
+                            type="button"
+                            class="btn"
+                            ?disabled=${isBusy}
+                            @click=${() => (this._confirmSkipSubscriptionId = sub.id)}
+                          >
+                            ${this._t("account.skipNextDelivery", "Skip Next Delivery")}
+                          </button>
+                        `
+                    : nothing}
+                  ${isActionable && supportsQuantityChange
+                    ? html`
+                        <button
+                          type="button"
+                          class="btn"
+                          ?disabled=${isBusy}
+                          @click=${() => {
+                            this._editingSubQtyId = isEditingQty ? null : sub.id;
+                            this._editingSubQtyValue = qty;
+                          }}
+                        >
+                          ${this._t("account.updateQuantity", "Update Quantity")}
+                        </button>
+                      `
+                    : nothing}
+                  ${isActionable && !sub.isDigitalProduct
+                    ? html`
+                        <button
+                          type="button"
+                          class="btn"
+                          ?disabled=${isBusy}
+                          @click=${() => {
+                            this._editingSubAddressId = isEditingAddr ? null : sub.id;
+                            this._editingSubAddress = { ...(sub.shippingAddress ?? {}) };
+                          }}
+                        >
+                          ${this._t("account.editShippingAddress", "Shipping Address")}
+                        </button>
+                      `
+                    : nothing}
+                  ${canSwitchPaymentMethod
+                    ? html`
+                        <button
+                          type="button"
+                          class="btn"
+                          ?disabled=${isBusy}
+                          @click=${() => {
+                            this._editingSubPaymentId = isEditingPm ? null : sub.id;
+                            this._editingSubPaymentMethodId =
+                              sub.savedPaymentMethodId || eligibleSavedMethods[0]?.id || "";
+                          }}
+                        >
+                          ${this._t("account.switchPaymentMethod", "Switch Payment Method")}
+                        </button>
+                      `
+                    : nothing}
                   ${canPause
                     ? html`<button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "pause")}>${this._t("account.pause", "Pause")}</button>`
                     : nothing}
                   ${canResume
                     ? html`<button type="button" class="btn primary" ?disabled=${isBusy} @click=${() => void this._subscriptionAction(sub.id, "resume")}>${this._t("account.resume", "Resume")}</button>`
                     : nothing}
-                  ${statusName !== "Cancelled" && statusName !== "Ended" && supportsPortal
+                  ${isActionable && supportsPortal
                     ? html`
                         <button type="button" class="btn" ?disabled=${isBusy} @click=${() => void this._openBillingPortal(sub.id)}>
                           ${this._t("account.manageBilling", "Manage Billing")}
@@ -5402,6 +5709,199 @@ export class MerchelloAccountPortalElement extends LitElement {
                       : this._t("account.billingHistory", "Billing history")}
                   </button>
                 </div>
+                ${isEditingQty
+                  ? html`
+                      <div class="sub-inline-panel" data-testid="sub-edit-quantity">
+                        <label class="small" for=${`sub-qty-${sub.id}`}>
+                          ${this._t("account.quantityLabel", "Quantity")}
+                        </label>
+                        <div class="actions" style="margin-top: 6px;">
+                          <input
+                            id=${`sub-qty-${sub.id}`}
+                            type="number"
+                            min="1"
+                            max="999"
+                            class="input"
+                            style="max-width: 110px;"
+                            .value=${String(this._editingSubQtyValue)}
+                            @input=${(e: Event) =>
+                              (this._editingSubQtyValue = Math.max(1, Number((e.target as HTMLInputElement).value) || 1))}
+                          />
+                          <button
+                            type="button"
+                            class="btn primary"
+                            ?disabled=${isBusy}
+                            @click=${() => void this._saveSubscriptionQuantity(sub.id)}
+                          >
+                            ${this._t("account.save", "Save")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            @click=${() => (this._editingSubQtyId = null)}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    `
+                  : nothing}
+                ${isEditingPm
+                  ? html`
+                      <div class="sub-inline-panel" data-testid="sub-edit-payment-method">
+                        <label class="small" for=${`sub-pm-${sub.id}`}>
+                          ${this._t("account.selectPaymentMethodLabel", "Select saved payment method")}
+                        </label>
+                        <div class="actions" style="margin-top: 6px;">
+                          <select
+                            id=${`sub-pm-${sub.id}`}
+                            class="input"
+                            .value=${this._editingSubPaymentMethodId}
+                            @change=${(e: Event) =>
+                              (this._editingSubPaymentMethodId = (e.target as HTMLSelectElement).value)}
+                          >
+                            ${eligibleSavedMethods.map(
+                              (m) => html`
+                                <option value=${m.id} ?selected=${m.id === this._editingSubPaymentMethodId}>
+                                  ${m.displayLabel}${m.expiryFormatted ? ` (${m.expiryFormatted})` : ""}
+                                </option>
+                              `,
+                            )}
+                          </select>
+                          <button
+                            type="button"
+                            class="btn primary"
+                            ?disabled=${isBusy || !this._editingSubPaymentMethodId}
+                            @click=${() => void this._saveSubscriptionPaymentMethod(sub.id)}
+                          >
+                            ${this._t("account.save", "Save")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            @click=${() => (this._editingSubPaymentId = null)}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    `
+                  : nothing}
+                ${isEditingAddr
+                  ? html`
+                      <div class="sub-inline-panel" data-testid="sub-edit-shipping-address">
+                        ${this._addresses.length > 0
+                          ? html`
+                              <div style="margin-bottom: 8px;">
+                                <label class="small" for=${`sub-copy-addr-${sub.id}`}>
+                                  ${this._t("account.copyFromSavedAddress", "Copy from saved address")}
+                                </label>
+                                <select
+                                  id=${`sub-copy-addr-${sub.id}`}
+                                  class="input"
+                                  style="margin-top: 4px;"
+                                  @change=${(e: Event) => {
+                                    const chosenId = (e.target as HTMLSelectElement).value;
+                                    const found = this._addresses.find((a) => a.id === chosenId);
+                                    if (found) {
+                                      this._editingSubAddress = {
+                                        name: found.name,
+                                        company: found.company,
+                                        addressOne: found.addressOne,
+                                        addressTwo: found.addressTwo,
+                                        townCity: found.townCity,
+                                        countyState: found.countyState,
+                                        regionCode: found.regionCode,
+                                        postalCode: found.postalCode,
+                                        country: found.country,
+                                        countryCode: found.countryCode,
+                                        phone: found.phone,
+                                      };
+                                    }
+                                  }}
+                                >
+                                  <option value="">— ${this._t("account.chooseSavedAddress", "Choose an address...")} —</option>
+                                  ${this._addresses.map(
+                                    (a) => html`
+                                      <option value=${a.id}>
+                                        ${a.label || a.addressOne || a.name} (${a.townCity ?? ""}, ${a.countryCode ?? ""})
+                                      </option>
+                                    `,
+                                  )}
+                                </select>
+                              </div>
+                            `
+                          : nothing}
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px;">
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.fullNamePlaceholder", "Full Name")}
+                            .value=${this._editingSubAddress.name ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, name: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.addressLine1Placeholder", "Street address *")}
+                            .value=${this._editingSubAddress.addressOne ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressOne: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.addressLine2Placeholder", "Apt / Suite")}
+                            .value=${this._editingSubAddress.addressTwo ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressTwo: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.cityPlaceholder", "City *")}
+                            .value=${this._editingSubAddress.townCity ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, townCity: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.regionCodePlaceholder", "State / Region")}
+                            .value=${this._editingSubAddress.regionCode ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, regionCode: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.postalCodePlaceholder", "Postal code *")}
+                            .value=${this._editingSubAddress.postalCode ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, postalCode: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.countryCodePlaceholder", "Country code (e.g. US) *")}
+                            .value=${this._editingSubAddress.countryCode ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, countryCode: (e.target as HTMLInputElement).value })}
+                          />
+                          <input
+                            class="input"
+                            placeholder=${this._t("account.phonePlaceholder", "Phone")}
+                            .value=${this._editingSubAddress.phone ?? ""}
+                            @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, phone: (e.target as HTMLInputElement).value })}
+                          />
+                        </div>
+                        <div class="actions" style="margin-top: 10px;">
+                          <button
+                            type="button"
+                            class="btn primary"
+                            ?disabled=${isBusy}
+                            @click=${() => void this._saveSubscriptionShippingAddress(sub.id)}
+                          >
+                            ${this._t("account.saveAddress", "Save Address")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            @click=${() => (this._editingSubAddressId = null)}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        </div>
+                      </div>
+                    `
+                  : nothing}
                 ${isExpanded
                   ? html`
                       <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--merchello-border, #e5e7eb);">
@@ -5466,6 +5966,13 @@ export class MerchelloAccountPortalElement extends LitElement {
       border: 1px solid var(--merchello-border, #e5e7eb);
       border-radius: var(--merchello-radius, 12px);
       padding: 24px;
+    }
+    .sub-inline-panel {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 8px;
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      background: var(--merchello-surface-alt, #f9fafb);
     }
     .portal-header {
       border-bottom: 1px solid var(--merchello-border, #e5e7eb);

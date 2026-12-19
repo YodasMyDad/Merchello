@@ -30,4 +30,9 @@ public class AddProductWithAddonsParameters
     /// Distinct property sets prevent identical-SKU basket line items from merging.
     /// </summary>
     public Dictionary<string, string>? CustomProperties { get; set; }
+
+    /// <summary>
+    /// Optional Subscribe &amp; Save selling plan ID selected by the shopper.
+    /// </summary>
+    public Guid? SellingPlanId { get; set; }
 }

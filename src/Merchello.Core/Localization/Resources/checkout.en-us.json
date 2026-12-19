@@ -67,5 +67,7 @@
   "cart.loadError": "Unable to load your cart right now.",
   "cart.loadNetworkError": "Network error loading your cart.",
   "account.returnAddressInstructions": "Include RMA {0} clearly on or inside your package and ship to:",
-  "checkout.statusCancelled": "Canceled"
+  "checkout.statusCancelled": "Canceled",
+  "account.regionCodePlaceholder": "State / Region",
+  "account.subscriptionAddressRequired": "Street address, city, postal code, and country code are required."
 }

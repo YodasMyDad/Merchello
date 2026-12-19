@@ -28,6 +28,10 @@ using Merchello.Core.Storefront.Dtos.Catalog;
 using Merchello.Core.Storefront.Models;
 using Merchello.Core.Storefront.Services.Interfaces;
 using Merchello.Core.Storefront.Services.Parameters;
+using Merchello.Core.Subscriptions.Dtos;
+using Merchello.Core.Subscriptions.Helpers;
+using Merchello.Core.Subscriptions.Models;
+using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
@@ -55,7 +59,8 @@ public class StorefrontCatalogService(
     ICustomerService? customerService = null,
     ITaxService? taxService = null,
     IExchangeRateCache? exchangeRateCache = null,
-    IMarketService? marketService = null) : IStorefrontCatalogService
+    IMarketService? marketService = null,
+    ISellingPlanService? sellingPlanService = null) : IStorefrontCatalogService
 {
     private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromSeconds(60);
 
@@ -815,6 +820,9 @@ public class StorefrontCatalogService(
         }
 
         var rootsById = roots.ToDictionary(r => r.Id);
+        var sellingPlansByRoot = sellingPlanService != null
+            ? await sellingPlanService.GetActiveGroupsForProductRootsBatchAsync(orderedRootIds, ct)
+            : [];
         var items = new List<CatalogProductSummaryDto>(orderedRootIds.Count);
         foreach (var rootId in orderedRootIds)
         {
@@ -824,7 +832,8 @@ public class StorefrontCatalogService(
             }
 
             translationsByRoot.TryGetValue(root.Id, out var rootTr);
-            items.Add(await MapSummaryAsync(root, rootTr, collectionNamesById, pricingCtx, allowedWarehouseIds, ct));
+            sellingPlansByRoot.TryGetValue(root.Id, out var activeSellingPlanGroups);
+            items.Add(await MapSummaryAsync(root, rootTr, collectionNamesById, pricingCtx, allowedWarehouseIds, ct, activeSellingPlanGroups));
         }
 
         return items;
@@ -971,6 +980,16 @@ public class StorefrontCatalogService(
             }
         }
 
+        // Batch-load active selling plan groups for this product root
+        ProductSellingPlansDto? productSellingPlans = sellingPlanService != null
+            ? await sellingPlanService.GetForProductRootAsync(root.Id, activeOnly: true, ct)
+            : null;
+        var activeSellingPlanGroups = productSellingPlans?.AssignedGroups ?? [];
+        var activeSellingPlans = activeSellingPlanGroups
+            .SelectMany(g => g.SellingPlans)
+            .ToList();
+        var fxRateCacheByCurrency = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
         var variants = new List<CatalogProductVariantDto>();
         var variantIncludesTax = new List<bool>();
         string? detailCurrencyCode = null;
@@ -989,6 +1008,49 @@ public class StorefrontCatalogService(
             var priceTiers = preResolved != null
                 ? await MapResolvedPriceTiersAsync(preResolved.PriceTiers, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct)
                 : await ResolvePriceTiersAsync(variant, root.TaxGroupId, resolved.Price, resolved.CurrencyCode, pricingCtx, ct);
+
+            List<CatalogVariantSellingPlanPriceDto> variantSellingPlanPrices = [];
+            if (activeSellingPlans.Count > 0)
+            {
+                if (!fxRateCacheByCurrency.TryGetValue(variantCurrency.Code, out var variantFxRate))
+                {
+                    variantFxRate = 1m;
+                    if (!string.Equals(variantCurrency.Code, pricingCtx.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                        exchangeRateCache != null)
+                    {
+                        var rate = await exchangeRateCache.GetRateAsync(pricingCtx.StoreCurrencyCode, variantCurrency.Code, ct);
+                        if (rate is > 0m)
+                        {
+                            variantFxRate = rate.Value;
+                        }
+                    }
+
+                    fxRateCacheByCurrency[variantCurrency.Code] = variantFxRate;
+                }
+
+                foreach (var plan in activeSellingPlans)
+                {
+                    var (upfront, recurring, savingsPct) = SellingPlanPricingHelper.ComputePrices(
+                        resolved.Price,
+                        plan.PricingAdjustmentType,
+                        plan.PricingAdjustmentValue,
+                        plan.TrialDays,
+                        plan.IsZeroUpfrontTrial,
+                        variantCurrency.Code,
+                        currencyService,
+                        variantFxRate);
+                    variantSellingPlanPrices.Add(new CatalogVariantSellingPlanPriceDto
+                    {
+                        SellingPlanId = plan.Id,
+                        UpfrontUnitPrice = upfront,
+                        FormattedUpfrontUnitPrice = currencyService.FormatWithSymbol(upfront, variantCurrency.Symbol, variantCurrency.DecimalPlaces),
+                        RecurringUnitPrice = recurring,
+                        FormattedRecurringUnitPrice = currencyService.FormatWithSymbol(recurring, variantCurrency.Symbol, variantCurrency.DecimalPlaces),
+                        SavingsPercentage = savingsPct,
+                        IsZeroUpfrontTrial = plan.IsZeroUpfrontTrial && plan.TrialDays is > 0
+                    });
+                }
+            }
 
             List<CatalogBundleComponentDto> bundleComponents = [];
             if (variant.IsBundle &&
@@ -1040,7 +1102,8 @@ public class StorefrontCatalogService(
                 Images = variant.Images.ToList(),
                 VariantOptionsKey = variant.VariantOptionsKey,
                 PriceTiers = priceTiers,
-                BundleComponents = bundleComponents
+                BundleComponents = bundleComponents,
+                SellingPlanPrices = variantSellingPlanPrices
             });
         }
 
@@ -1079,6 +1142,29 @@ public class StorefrontCatalogService(
             SubscriptionBillingInterval = root.SubscriptionBillingInterval,
             SubscriptionBillingIntervalCount = root.SubscriptionBillingIntervalCount,
             SubscriptionTrialDays = root.SubscriptionTrialDays,
+            AllowOneTimePurchase = productSellingPlans?.AllowOneTimePurchase ?? true,
+            RequiresSellingPlan = productSellingPlans?.RequiresSellingPlan ?? false,
+            SellingPlanGroups = activeSellingPlanGroups.Select(g => new CatalogSellingPlanGroupDto
+            {
+                Id = g.Id,
+                Name = g.Name,
+                Description = g.Description,
+                AllowOneTimePurchase = g.AllowOneTimePurchase,
+                SortOrder = g.SortOrder,
+                SellingPlans = g.SellingPlans.Select(p => new CatalogSellingPlanDto
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    Description = p.Description,
+                    BillingInterval = p.BillingInterval,
+                    BillingIntervalCount = p.BillingIntervalCount,
+                    PricingAdjustmentType = p.PricingAdjustmentType,
+                    PricingAdjustmentValue = p.PricingAdjustmentValue,
+                    TrialDays = p.TrialDays,
+                    IsZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0,
+                    SortOrder = p.SortOrder
+                }).ToList()
+            }).ToList(),
             CurrencyCode = detailCurrency.Code,
             CurrencySymbol = detailCurrency.Symbol,
             PricesIncludeTax = detailPricesIncludeTax,
@@ -1585,6 +1671,7 @@ public class StorefrontCatalogService(
         Dictionary<Guid, List<(Guid Id, Guid TaxGroupId, decimal Price, decimal? PreviousPrice, bool OnSale, bool IsDefault)>> variantsByRoot = [];
         Dictionary<Guid, int> variantCountsByRoot = [];
         Dictionary<Guid, bool> hasRequiredOptionsByRoot = [];
+        Dictionary<Guid, List<SellingPlanGroupDto>> sellingPlansByRoot = [];
         var needsVariantPriceResolution =
             searchResult.Hits.Count > 0 &&
             (priceResolutionService != null ||
@@ -1593,6 +1680,11 @@ public class StorefrontCatalogService(
         if (searchResult.Hits.Count > 0)
         {
             var rootIds = searchResult.Hits.Select(h => h.ProductRootId).Distinct().ToList();
+            if (sellingPlanService != null)
+            {
+                sellingPlansByRoot = await sellingPlanService.GetActiveGroupsForProductRootsBatchAsync(rootIds, ct);
+            }
+
             using var scope = efCoreScopeProvider.CreateScope();
             var (variants, rootOptions) = await scope.ExecuteWithContextAsync(async db =>
             {
@@ -1688,6 +1780,9 @@ public class StorefrontCatalogService(
             }
 
             var hitCurrency = ResolveCurrencyMetadata(hitCurrencyCode, pricingCtx);
+            sellingPlansByRoot.TryGetValue(h.ProductRootId, out var hitSellingPlanGroups);
+            var (hitHasSellingPlans, hitRequiresSellingPlan, hitMaxSellingPlanDiscountPct) =
+                ComputeSellingPlanSummaryFlags(hitSellingPlanGroups, minPrice);
             items.Add(new CatalogProductSummaryDto
             {
                 Id = h.ProductRootId,
@@ -1710,8 +1805,11 @@ public class StorefrontCatalogService(
                 CurrencySymbol = hitCurrency.Symbol,
                 PricesIncludeTax = pricesIncludeTax,
                 InStock = h.InStock,
+                HasSellingPlans = hitHasSellingPlans,
+                RequiresSellingPlan = hitRequiresSellingPlan,
+                MaxSellingPlanDiscountPercentage = hitMaxSellingPlanDiscountPct,
                 VariantCount = variantCountsByRoot.GetValueOrDefault(h.ProductRootId, h.DefaultProductId.HasValue ? 1 : 0),
-                HasRequiredOptions = hasRequiredOptionsByRoot.GetValueOrDefault(h.ProductRootId),
+                HasRequiredOptions = hasRequiredOptionsByRoot.GetValueOrDefault(h.ProductRootId) || hitRequiresSellingPlan,
                 ProductTypeName = h.ProductTypeName,
                 CollectionNames = h.CollectionNames
             });
@@ -1884,7 +1982,8 @@ public class StorefrontCatalogService(
         Dictionary<Guid, string> translatedCollectionNames,
         PricingContext pricingCtx,
         HashSet<Guid>? allowedWarehouseIds,
-        CancellationToken ct)
+        CancellationToken ct,
+        List<SellingPlanGroupDto>? activeSellingPlanGroups = null)
     {
         var defaultVariant = root.Products.FirstOrDefault(p => p.Default) ?? root.Products.First();
         var resolvedEntries = new List<(decimal Price, decimal? CompareAtPrice, bool OnSale, bool IsDefault)>(root.Products.Count);
@@ -1904,6 +2003,8 @@ public class StorefrontCatalogService(
         var maxPrice = resolvedEntries.Max(e => e.Price);
         var pricesIncludeTax = resolvedEntries.Count > 0 && allIncludeTax;
         var (compareAtPrice, onSale, discountPercentage) = ResolveSummarySaleState(resolvedEntries, minPrice);
+        var (hasSellingPlans, requiresSellingPlan, maxSellingPlanDiscountPct) =
+            ComputeSellingPlanSummaryFlags(activeSellingPlanGroups, minPrice);
 
         var displayName = !string.IsNullOrWhiteSpace(translation?.RootName)
             ? translation.RootName
@@ -1973,6 +2074,9 @@ public class StorefrontCatalogService(
             EarliestExpectedReleaseDateUtc = earliestReleaseDateUtc,
             IsDigitalProduct = root.IsDigitalProduct,
             IsSubscriptionProduct = root.IsSubscriptionProduct,
+            HasSellingPlans = hasSellingPlans,
+            RequiresSellingPlan = requiresSellingPlan,
+            MaxSellingPlanDiscountPercentage = maxSellingPlanDiscountPct,
             IsBundle = root.Products.Any(p => p.IsBundle),
             ProductTypeName = root.ProductType?.Name,
             Vendor = root.Vendor,
@@ -1986,8 +2090,43 @@ public class StorefrontCatalogService(
                 .Where(n => !string.IsNullOrEmpty(n))
                 .ToList(),
             VariantCount = root.Products.Count,
-            HasRequiredOptions = HasRequiredNonVariantOptions(root.ProductOptions)
+            HasRequiredOptions = HasRequiredNonVariantOptions(root.ProductOptions) || requiresSellingPlan
         };
+    }
+
+    private static (bool HasSellingPlans, bool RequiresSellingPlan, decimal? MaxDiscountPercentage) ComputeSellingPlanSummaryFlags(
+        List<SellingPlanGroupDto>? activeGroups,
+        decimal referencePrice)
+    {
+        if (activeGroups is not { Count: > 0 })
+        {
+            return (false, false, null);
+        }
+
+        var plans = activeGroups.SelectMany(g => g.SellingPlans).ToList();
+        if (plans.Count == 0)
+        {
+            return (false, false, null);
+        }
+
+        var allowOneTime = activeGroups.Any(g => g.AllowOneTimePurchase);
+        var maxPct = 0m;
+        foreach (var plan in plans)
+        {
+            var (_, _, savingsPct) = SellingPlanPricingHelper.ComputePrices(
+                referencePrice,
+                plan.PricingAdjustmentType,
+                plan.PricingAdjustmentValue,
+                plan.TrialDays,
+                plan.IsZeroUpfrontTrial,
+                currencyCode: string.Empty);
+            if (savingsPct > maxPct)
+            {
+                maxPct = savingsPct;
+            }
+        }
+
+        return (true, !allowOneTime, maxPct > 0m ? maxPct : null);
     }
 
     private static bool HasRequiredNonVariantOptions(List<ProductOption>? options) =>
