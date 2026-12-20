@@ -470,7 +470,18 @@ export class MerchelloPropertyEditorUiCollectionPickerElement
         <uui-icon name=${item.isAutomated ? "icon-wand" : "icon-folder"}></uui-icon>
         <a class="collection-name collection-link" href=${getCollectionDetailHref(item.id)}>${item.name}</a>
         ${item.isAutomated
-          ? html`<uui-tag look="secondary" color="positive">${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}</uui-tag>`
+          ? html`
+              <uui-tag
+                look="secondary"
+                color="positive"
+                title=${localizeTerm(
+                  this,
+                  "merchelloCollections_automatedReadonlyTooltip",
+                  "Managed automatically by collection rules — edit the collection's rules to change membership.",
+                )}>
+                ${localizeTerm(this, "merchelloCollections_typeAutomatedShort", "Automated")}
+              </uui-tag>
+            `
           : nothing}
         <span class="product-count">${item.productCount === 1
           ? localizeTerm(this, "merchelloSettings_pickerProductCountSingular", "(%0% product)", String(item.productCount))
