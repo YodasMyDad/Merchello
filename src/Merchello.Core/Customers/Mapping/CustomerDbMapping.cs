@@ -23,9 +23,10 @@ public class CustomerDbMapping : IEntityTypeConfiguration<Customer>
         builder.HasIndex(x => x.Email)
             .IsUnique();
 
-        // Optional Umbraco Member link
+        // Optional Umbraco Member link (at most one customer per Umbraco Member)
         builder.Property(x => x.MemberKey);
         builder.HasIndex(x => x.MemberKey)
+            .IsUnique()
             .HasFilter("[MemberKey] IS NOT NULL");
 
         // Name & profile fields

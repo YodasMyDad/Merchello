@@ -26,6 +26,7 @@ using Merchello.Core.Warehouses.Services.Interfaces;
 using Merchello.Core.Warehouses.Services.Parameters;
 using Merchello.Routing;
 using Merchello.Services;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -67,7 +68,8 @@ public class StorefrontApiController(
     IMediaService? mediaService = null,
     MediaUrlGeneratorCollection? mediaUrlGenerators = null,
     ICustomerService? customerService = null,
-    IPendingDiscountCodeService? pendingDiscountCodeService = null) : ControllerBase
+    IPendingDiscountCodeService? pendingDiscountCodeService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -546,6 +548,11 @@ public class StorefrontApiController(
     [HttpPost("basket/clear")]
     public async Task<IActionResult> ClearBasket(CancellationToken ct)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         var basket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (basket != null)
         {
@@ -715,23 +722,19 @@ public class StorefrontApiController(
             return BadRequest(new { message = "Invalid country code" });
         }
 
-        // This sets the country cookie and tentative currency cookie based on country-to-currency mapping
-        storefrontContext.SetShippingCountry(request.CountryCode, request.RegionCode);
-
-        // Resolve effective currency with exchange-rate validation (falls back to store currency if rate unavailable)
-        var currencyContext = await storefrontContext.GetCurrencyContextAsync(ct);
-        var tentativeCurrency = await storefrontContext.GetCurrencyAsync(ct);
-        if (!string.Equals(currencyContext.CurrencyCode, tentativeCurrency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+        // Resolve target currency BEFORE writing cookies (honoring Market.CurrencyCode first,
+        // then country-to-currency mapping with supported-currency and FX validation).
+        var currency = await storefrontContext.ResolveCurrencyForCountryAsync(country.Code, ct);
+        if (currency == null)
         {
-            storefrontContext.SetCurrency(currencyContext.CurrencyCode);
+            var fallbackContext = await storefrontContext.GetCurrencyContextAsync(ct);
+            currency = fallbackContext != null
+                ? new StorefrontCurrency(fallbackContext.CurrencyCode, fallbackContext.CurrencySymbol, fallbackContext.DecimalPlaces)
+                : await storefrontContext.GetCurrencyAsync(ct);
         }
 
-        var currency = new StorefrontCurrency(
-            currencyContext.CurrencyCode,
-            currencyContext.CurrencySymbol,
-            currencyContext.DecimalPlaces);
-
-        // Convert basket to new currency (if basket exists and has items)
+        // Convert basket to new currency BEFORE emitting Set-Cookie headers so a rejected/failed
+        // conversion never leaves browser cookies out of sync with the basket.
         var conversionResult = await checkoutService.ConvertBasketCurrencyAsync(
             new ConvertBasketCurrencyParameters { NewCurrencyCode = currency.CurrencyCode },
             ct);
@@ -741,10 +744,25 @@ public class StorefrontApiController(
             return BadRequest(new { message = conversionResult.Messages.FirstOrDefault()?.Message ?? "Currency change failed" });
         }
 
+        // Commit shipping country and validated currency cookies now that basket conversion succeeded
+        storefrontContext.SetShippingCountry(country.Code, request.RegionCode, currency.CurrencyCode);
+
         // Refresh shipping country/region, Market pricing, tax basis, and totals even when currency is unchanged (e.g. FR -> DE)
         var activeBasket = conversionResult.ResultObject ?? await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (activeBasket != null)
         {
+            // Prune any session gift cards denominated in a different currency so checkout state stays clean
+            if (checkoutSessionService != null)
+            {
+                var session = await checkoutSessionService.GetSessionAsync(activeBasket.Id, ct);
+                var matchingCards = session.AppliedGiftCards
+                    .Where(g => string.Equals(g.CurrencyCode, currency.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matchingCards.Count != session.AppliedGiftCards.Count)
+                {
+                    await checkoutSessionService.SaveAppliedGiftCardsAsync(activeBasket.Id, matchingCards, ct);
+                }
+            }
             var normalizedCountry = request.CountryCode.Trim().ToUpperInvariant();
             var normalizedRegion = string.IsNullOrWhiteSpace(request.RegionCode) ? null : request.RegionCode.Trim();
 
@@ -866,10 +884,34 @@ public class StorefrontApiController(
     [HttpGet("shipping/countries/{countryCode}/regions")]
     public async Task<IActionResult> GetRegions(string countryCode, CancellationToken ct)
     {
+        if (rateLimiter != null)
+        {
+            var clientIp = HttpContext?.Connection?.RemoteIpAddress?.ToString() ?? "unknown";
+            var rateLimitResult = rateLimiter.TryAcquire(
+                $"storefront-regions-ip:{clientIp}",
+                120,
+                TimeSpan.FromMinutes(1));
+            if (!rateLimitResult.IsAllowed)
+            {
+                return StatusCode(
+                    StatusCodes.Status429TooManyRequests,
+                    new { message = "Too many requests. Please try again later." });
+            }
+        }
+
+        var normalizedCountry = countryCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(normalizedCountry) ||
+            normalizedCountry.Length != 2 ||
+            !char.IsAsciiLetter(normalizedCountry[0]) ||
+            !char.IsAsciiLetter(normalizedCountry[1]))
+        {
+            return BadRequest(new { message = "Country code must be a valid 2-letter ISO code." });
+        }
+
         var regions = await locationsService.GetAvailableRegionsAsync(
-            new GetAvailableRegionsParameters { CountryCode = countryCode },
+            new GetAvailableRegionsParameters { CountryCode = normalizedCountry },
             ct);
-        return Ok(storefrontDtoMapper.MapRegions(countryCode, regions));
+        return Ok(storefrontDtoMapper.MapRegions(normalizedCountry, regions));
     }
 
     /// <summary>
@@ -893,14 +935,22 @@ public class StorefrontApiController(
             NoTracking = true
         }, ct);
 
-        if (product == null || !product.AvailableForPurchase || !product.CanPurchase)
+        if (product?.ProductRoot == null ||
+            !product.ProductRoot.IsCurrentlyPublished() ||
+            !product.AvailableForPurchase ||
+            !product.CanPurchase)
         {
             return NotFound(new { message = "Product not found" });
         }
 
-        if (storeContext != null && storeContext.CurrentStoreId != Guid.Empty && multiStoreService != null)
+        if (storeContext is { CurrentStoreId: var activeStoreId } && activeStoreId != Guid.Empty)
         {
-            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(storeContext.CurrentStoreId, ct);
+            if (multiStoreService == null)
+            {
+                return NotFound(new { message = "Product not found" });
+            }
+
+            var allowedProductIds = await multiStoreService.GetAllowedProductRootIdsAsync(activeStoreId, ct);
             if (allowedProductIds != null && !allowedProductIds.Contains(product.ProductRootId))
             {
                 return NotFound(new { message = "Product not found" });
@@ -976,7 +1026,8 @@ public class StorefrontApiController(
             return Ok(storefrontDtoMapper.MapEstimatedShippingFailure(result.ErrorMessage));
         }
 
-        var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
+        var displayContext = await storefrontContext.GetDisplayContextForLocationAsync(countryCode, regionCode, ct)
+            ?? await storefrontContext.GetDisplayContextAsync(ct);
         return Ok(storefrontDtoMapper.MapEstimatedShippingSuccess(
             result,
             basket,
@@ -1001,6 +1052,11 @@ public class StorefrontApiController(
         [FromQuery] Guid? optionId = null,
         CancellationToken ct = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (customLineItemFileService == null)
         {
             return StatusCode(

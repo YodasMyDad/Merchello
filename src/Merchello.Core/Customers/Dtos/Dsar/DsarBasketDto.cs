@@ -19,6 +19,10 @@ public class DsarBasketDto
 
     public int ItemCount { get; set; }
 
+    public List<DsarLineItemDto> LineItems { get; set; } = [];
+
+    public Dictionary<string, string>? CustomProperties { get; set; }
+
     public AddressDto? BillingAddress { get; set; }
 
     public AddressDto? ShippingAddress { get; set; }

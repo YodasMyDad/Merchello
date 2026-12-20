@@ -73,8 +73,8 @@ public class ProductSitemapService(
 
         ProductSitemapResult RenderResult() =>
             parameters.Page.HasValue || totalUrls <= maxUrlsPerSitemap
-                ? RenderUrlSet(baseUrl, dataset.Entries, parameters.Page ?? 1, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc)
-                : RenderSitemapIndex(baseUrl, dataset.Entries, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc);
+                ? RenderUrlSet(baseUrl, dataset.Entries, parameters.Page ?? 1, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc, isTrustedOrigin)
+                : RenderSitemapIndex(baseUrl, dataset.Entries, maxUrlsPerSitemap, totalPages, dataset.LastModifiedUtc, isTrustedOrigin);
 
         // Only cache rendered XML when the base URL comes from a trusted store domain or Store.WebsiteUrl;
         // fallback Request.Host origins render cheaply in memory from the cached dataset without polluting cache keys.
@@ -607,7 +607,8 @@ public class ProductSitemapService(
         int page,
         int maxUrlsPerSitemap,
         int totalPages,
-        DateTime? overallLastMod)
+        DateTime? overallLastMod,
+        bool isTrustedOrigin)
     {
         var skip = (page - 1) * maxUrlsPerSitemap;
         var slice = allEntries.Skip(skip).Take(maxUrlsPerSitemap).ToList();
@@ -666,7 +667,8 @@ public class ProductSitemapService(
             LastModifiedUtc = pageLastMod,
             IsSitemapIndex = false,
             UrlCount = slice.Count,
-            TotalPages = totalPages
+            TotalPages = totalPages,
+            IsTrustedOrigin = isTrustedOrigin
         };
     }
 
@@ -675,7 +677,8 @@ public class ProductSitemapService(
         List<SitemapUrlEntry> allEntries,
         int maxUrlsPerSitemap,
         int totalPages,
-        DateTime? overallLastMod)
+        DateTime? overallLastMod,
+        bool isTrustedOrigin)
     {
         var sb = new StringBuilder(512 + totalPages * 160);
         var settings = new XmlWriterSettings
@@ -730,7 +733,8 @@ public class ProductSitemapService(
             LastModifiedUtc = indexLastMod,
             IsSitemapIndex = true,
             UrlCount = allEntries.Count,
-            TotalPages = totalPages
+            TotalPages = totalPages,
+            IsTrustedOrigin = isTrustedOrigin
         };
     }
 

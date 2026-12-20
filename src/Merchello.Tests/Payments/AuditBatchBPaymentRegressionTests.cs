@@ -567,7 +567,8 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         invoice.BasketId = basket.Id;
         invoice.SubTotal = 100m;
         invoice.Tax = 0m;
-        invoice.ShippingAddress.CountryCode = "US";
+        invoice.BillingAddress = dataBuilder.CreateTestAddress(email: customer.Email, countryCode: "US");
+        invoice.ShippingAddress = dataBuilder.CreateTestAddress(email: customer.Email, countryCode: "US");
         invoice.CurrencyCode = "USD";
         invoice.StoreCurrencyCode = "USD";
         invoice.DateCreated = DateTime.UtcNow;
@@ -834,7 +835,8 @@ public class AuditBatchBPaymentRegressionTests : IClassFixture<ServiceTestFixtur
         invoice.BasketId = basket.Id;
         invoice.SubTotal = 100m;
         invoice.Tax = 0m;
-        invoice.ShippingAddress.CountryCode = "US";
+        invoice.BillingAddress = dataBuilder.CreateTestAddress(email: customer.Email, countryCode: "US");
+        invoice.ShippingAddress = dataBuilder.CreateTestAddress(email: customer.Email, countryCode: "US");
         invoice.CurrencyCode = "USD";
         invoice.StoreCurrencyCode = "USD";
         var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption, OrderStatus.Pending);

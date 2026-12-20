@@ -90,6 +90,15 @@ public class LocalizationIntegrationTests : IClassFixture<ServiceTestFixture>
         productRoot.RootUrl = "blue-jacket";
         var optionId = Guid.NewGuid();
         var optionValueId = Guid.NewGuid();
+        productRoot.ProductOptions.Add(new ProductOption
+        {
+            Id = optionId,
+            Name = "Size",
+            ProductOptionValues =
+            [
+                new ProductOptionValue { Id = optionValueId, Name = "Large", FullName = "Size: Large" }
+            ]
+        });
         await builder.SaveChangesAsync();
 
         // 1-3: ProductRoot + ProductOption + ProductOptionValue translations

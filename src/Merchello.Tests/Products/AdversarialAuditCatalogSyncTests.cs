@@ -1134,6 +1134,29 @@ public class AdversarialAuditCatalogSyncTests : IClassFixture<ServiceTestFixture
             Snapshot = exported
         });
         invalidRes.Success.ShouldBeFalse();
+
+        // S14-10: External third-party HTTPS CustomScriptUrl is rejected (matches SettingsApiController PCI script policy)
+        exported.StoreSettings.HomeTaxCountryCode = "GB";
+        exported.StoreSettings.Checkout.CustomScriptUrl = "https://evil.example/skimmer.js";
+        var externalScriptRes = await configSync.ImportAsync(new ConfigSyncImportRequestDto
+        {
+            DryRun = false,
+            IncludeStoreSettings = true,
+            Snapshot = exported
+        });
+        externalScriptRes.Success.ShouldBeFalse();
+
+        // S14-10 / S14-06: ConfigSyncApiController.ImportConfig fails closed with 403 Forbid when
+        // permissionEvaluator is null or caller is a non-Administrator modifying CustomScriptUrl.
+        exported.StoreSettings.Checkout.CustomScriptUrl = "/scripts/new-checkout-script.js";
+        var nullEvalController = new Merchello.Controllers.ConfigSyncApiController(configSync);
+        var nullEvalResult = await nullEvalController.ImportConfig(new ConfigSyncImportRequestDto
+        {
+            DryRun = false,
+            IncludeStoreSettings = true,
+            Snapshot = exported
+        });
+        nullEvalResult.ShouldBeOfType<Microsoft.AspNetCore.Mvc.ForbidResult>();
     }
 
     [Fact]

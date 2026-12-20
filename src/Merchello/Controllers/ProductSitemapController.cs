@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Merchello.Core;
 using Merchello.Core.Seo.Services.Interfaces;
 using Merchello.Core.Seo.Services.Parameters;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -22,7 +23,9 @@ namespace Merchello.Controllers;
 public class ProductSitemapController(
     IProductSitemapService sitemapService,
     IRateLimiter? rateLimiter = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : ControllerBase
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IStoreContext? storeContext = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : ControllerBase
 {
     private const int MaxSitemapRequestsPerMinute = 120;
     private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
@@ -80,97 +83,163 @@ public class ProductSitemapController(
             return RateLimited(retryAfter);
         }
 
-        // Prevent duplicate crawl traps when a request hits "/unknown-prefix/sitemap-products.xml"
-        // that does not match the active store's configured path prefix (or single-store WebsiteUrl subfolder prefix).
+        // Defense-in-depth against CDN web cache poisoning via unkeyed X-Merchello-Store / ?storeId=:
+        // public sitemap routes MUST resolve their store solely from Request.Host + URL path prefix,
+        // never from an attacker-controlled header or query token.
         var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
         var normalizedRoutePrefix = StoreRoutingHelper.NormalizePathPrefix(routeStorePrefix);
-        var effectivePrefix = stashedPrefix;
-        if (!string.IsNullOrEmpty(normalizedRoutePrefix) &&
-            !string.Equals(normalizedRoutePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase))
+        IDisposable? hostResolvedStoreScope = null;
+        try
         {
-            var matchedConfiguredSubfolder = false;
-            if (string.IsNullOrEmpty(stashedPrefix) && storeSettingsService != null)
+            var hasUntrustedStoreOverride = Request != null &&
+                (Request.Headers.ContainsKey(Constants.MultiStore.StoreHeaderName) ||
+                 Request.Query.ContainsKey(Constants.MultiStore.StoreQueryParam));
+
+            if (hasUntrustedStoreOverride &&
+                storeContext != null &&
+                multiStoreService != null &&
+                Request != null &&
+                Request.Host.HasValue)
             {
-                var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-                var normalizedWebsite = StoreUrlHelper.NormalizeStoreBaseUrl(runtimeSettings.Merchello.Store.WebsiteUrl);
-                var configuredSubfolder = StoreUrlHelper.ExtractPathPrefix(normalizedWebsite);
-                if (!string.IsNullOrEmpty(configuredSubfolder) &&
-                    string.Equals(normalizedRoutePrefix, configuredSubfolder, StringComparison.OrdinalIgnoreCase))
+                var requestPath = Request.Path.HasValue ? Request.Path.Value : null;
+                var (hostStore, isMultiStoreActive) = await multiStoreService.ResolveStoreAsync(
+                    explicitStoreToken: null,
+                    umbracoRootKey: null,
+                    host: Request.Host.Value,
+                    path: requestPath,
+                    ct: ct);
+                if (hostStore != null)
                 {
-                    matchedConfiguredSubfolder = true;
-                    effectivePrefix = configuredSubfolder;
+                    hostResolvedStoreScope = storeContext.BeginScope(
+                        hostStore.Id,
+                        hostStore.StoreKey,
+                        hostStore.IsDefault,
+                        isMultiStoreActive);
+                    stashedPrefix = StoreRoutingHelper.ResolveStorePathPrefixForRequest(
+                        hostStore,
+                        Request.Host.Value,
+                        requestPath);
                 }
             }
 
-            if (!matchedConfiguredSubfolder)
+            // Prevent duplicate crawl traps and cross-store root bypasses when a request hits
+            // "/unknown-prefix/sitemap-products.xml" OR hits root "/sitemap-products.xml" when
+            // the active store is bound to a non-empty path prefix.
+            var effectivePrefix = stashedPrefix;
+            if (!string.IsNullOrEmpty(normalizedRoutePrefix))
+            {
+                if (!string.Equals(normalizedRoutePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var matchedConfiguredSubfolder = false;
+                    if (string.IsNullOrEmpty(stashedPrefix) && storeSettingsService != null)
+                    {
+                        var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+                        var normalizedWebsite = StoreUrlHelper.NormalizeStoreBaseUrl(runtimeSettings.Merchello.Store.WebsiteUrl);
+                        var configuredSubfolder = StoreUrlHelper.ExtractPathPrefix(normalizedWebsite);
+                        if (!string.IsNullOrEmpty(configuredSubfolder) &&
+                            string.Equals(normalizedRoutePrefix, configuredSubfolder, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matchedConfiguredSubfolder = true;
+                            effectivePrefix = configuredSubfolder;
+                        }
+                    }
+
+                    if (!matchedConfiguredSubfolder)
+                    {
+                        return NotFound();
+                    }
+                }
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(stashedPrefix))
+                {
+                    return NotFound();
+                }
+
+                if (storeContext is { IsAllStoresScope: false } &&
+                    storeContext.CurrentStoreId != Guid.Empty &&
+                    multiStoreService != null)
+                {
+                    var activeStore = await multiStoreService.GetStoreByIdAsync(storeContext.CurrentStoreId, ct);
+                    if (activeStore?.Domains is { Count: > 0 } &&
+                        activeStore.Domains.All(d => !string.IsNullOrWhiteSpace(StoreRoutingHelper.NormalizePathPrefix(d.PathPrefix))))
+                    {
+                        return NotFound();
+                    }
+                }
+            }
+
+            var requestBaseUrl = Request != null && Request.Host.HasValue
+                ? $"{Request.Scheme}://{Request.Host}{effectivePrefix}"
+                : null;
+
+            var result = await sitemapService.GetSitemapAsync(
+                new GetProductSitemapParameters
+                {
+                    Page = page,
+                    RequestBaseUrl = requestBaseUrl
+                },
+                ct);
+
+            if (result == null)
             {
                 return NotFound();
             }
-        }
 
-        var requestBaseUrl = Request != null && Request.Host.HasValue
-            ? $"{Request.Scheme}://{Request.Host}{effectivePrefix}"
-            : null;
-
-        var result = await sitemapService.GetSitemapAsync(
-            new GetProductSitemapParameters
+            if (Response != null)
             {
-                Page = page,
-                RequestBaseUrl = requestBaseUrl
-            },
-            ct);
-
-        if (result == null)
-        {
-            return NotFound();
-        }
-
-        if (Response != null)
-        {
-            Response.Headers.CacheControl = "public, max-age=300";
-            Response.Headers.ETag = result.ETag;
-            Response.Headers.LastModified = result.LastModifiedUtc.ToString("R", CultureInfo.InvariantCulture);
-        }
-
-        if (Request != null)
-        {
-            if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch) &&
-                ifNoneMatch.Count > 0)
-            {
-                if (ifNoneMatch.Any(v => MatchesETag(v, result.ETag)))
-                {
-                    return StatusCode(StatusCodes.Status304NotModified);
-                }
+                Response.Headers.CacheControl = result.IsTrustedOrigin
+                    ? "public, max-age=300"
+                    : "private, no-store";
+                Response.Headers.ETag = result.ETag;
+                Response.Headers.LastModified = result.LastModifiedUtc.ToString("R", CultureInfo.InvariantCulture);
             }
-            else if (Request.Headers.TryGetValue("If-Modified-Since", out var ifModifiedSinceHeader) &&
-                     DateTimeOffset.TryParse(
-                         ifModifiedSinceHeader.ToString(),
-                         CultureInfo.InvariantCulture,
-                         DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                         out var ifModifiedSince))
+
+            if (Request != null)
             {
-                var lastModifiedTruncated = new DateTimeOffset(
-                    result.LastModifiedUtc.Ticks - (result.LastModifiedUtc.Ticks % TimeSpan.TicksPerSecond),
-                    TimeSpan.Zero);
-                if (lastModifiedTruncated <= ifModifiedSince)
+                if (Request.Headers.TryGetValue("If-None-Match", out var ifNoneMatch) &&
+                    ifNoneMatch.Count > 0)
                 {
-                    return StatusCode(StatusCodes.Status304NotModified);
+                    if (ifNoneMatch.Any(v => MatchesETag(v, result.ETag)))
+                    {
+                        return StatusCode(StatusCodes.Status304NotModified);
+                    }
+                }
+                else if (Request.Headers.TryGetValue("If-Modified-Since", out var ifModifiedSinceHeader) &&
+                         DateTimeOffset.TryParse(
+                             ifModifiedSinceHeader.ToString(),
+                             CultureInfo.InvariantCulture,
+                             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                             out var ifModifiedSince))
+                {
+                    var lastModifiedTruncated = new DateTimeOffset(
+                        result.LastModifiedUtc.Ticks - (result.LastModifiedUtc.Ticks % TimeSpan.TicksPerSecond),
+                        TimeSpan.Zero);
+                    if (lastModifiedTruncated <= ifModifiedSince)
+                    {
+                        return StatusCode(StatusCodes.Status304NotModified);
+                    }
+                }
+
+                if (HttpMethods.IsHead(Request.Method))
+                {
+                    if (Response != null)
+                    {
+                        Response.ContentType = "application/xml; charset=utf-8";
+                        Response.ContentLength = Encoding.UTF8.GetByteCount(result.Xml);
+                    }
+
+                    return new EmptyResult();
                 }
             }
 
-            if (HttpMethods.IsHead(Request.Method))
-            {
-                if (Response != null)
-                {
-                    Response.ContentType = "application/xml; charset=utf-8";
-                    Response.ContentLength = Encoding.UTF8.GetByteCount(result.Xml);
-                }
-
-                return new EmptyResult();
-            }
+            return Content(result.Xml, "application/xml; charset=utf-8");
         }
-
-        return Content(result.Xml, "application/xml; charset=utf-8");
+        finally
+        {
+            hostResolvedStoreScope?.Dispose();
+        }
     }
 
     private bool TryAcquireRateLimit(out TimeSpan? retryAfter)

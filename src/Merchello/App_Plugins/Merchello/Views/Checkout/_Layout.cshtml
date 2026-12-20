@@ -276,13 +276,57 @@
     @if (!string.IsNullOrWhiteSpace(settings.CustomScriptUrl))
     {
         var customScript = settings.CustomScriptUrl.Trim();
-        var isSafeRelativeScript = customScript.StartsWith('/') &&
+        var hasControlChars = customScript.Contains('\r') || customScript.Contains('\n');
+        var isSafeRelativeScript = !hasControlChars &&
+            customScript.StartsWith('/') &&
             !customScript.StartsWith("//", StringComparison.Ordinal) &&
             !customScript.StartsWith("/\\", StringComparison.Ordinal);
-        var isSafeHttpsScript = Uri.TryCreate(customScript, UriKind.Absolute, out var scriptUri) &&
+
+        var isSafeAllowedHttpsScript = false;
+        if (!hasControlChars &&
+            !isSafeRelativeScript &&
+            Uri.TryCreate(customScript, UriKind.Absolute, out var scriptUri) &&
             scriptUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-            string.IsNullOrEmpty(scriptUri.UserInfo);
-        if (isSafeRelativeScript || isSafeHttpsScript)
+            string.IsNullOrEmpty(scriptUri.UserInfo) &&
+            !string.IsNullOrWhiteSpace(scriptUri.Host))
+        {
+            var allowedHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var reqHost = Context?.Request.Host.Host;
+            if (!string.IsNullOrWhiteSpace(reqHost))
+            {
+                allowedHosts.Add(reqHost);
+            }
+
+            if (!string.IsNullOrWhiteSpace(store.WebsiteUrl) &&
+                Uri.TryCreate(store.WebsiteUrl.Trim(), UriKind.Absolute, out var storeWebsiteUri) &&
+                !string.IsNullOrWhiteSpace(storeWebsiteUri.Host))
+            {
+                allowedHosts.Add(storeWebsiteUri.Host);
+            }
+
+            var multiStoreSvc = Context?.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IMerchelloMultiStoreService))
+                as Merchello.Core.Settings.Services.Interfaces.IMerchelloMultiStoreService;
+            var activeStoreCtx = Context?.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IStoreContext))
+                as Merchello.Core.Settings.Services.Interfaces.IStoreContext;
+            if (multiStoreSvc != null && activeStoreCtx?.CurrentStoreId is Guid currentStoreId && currentStoreId != Guid.Empty)
+            {
+                var activeStore = await multiStoreSvc.GetStoreByIdAsync(currentStoreId, Context!.RequestAborted);
+                if (activeStore?.Domains != null)
+                {
+                    foreach (var domain in activeStore.Domains)
+                    {
+                        if (!string.IsNullOrWhiteSpace(domain.Hostname))
+                        {
+                            allowedHosts.Add(domain.Hostname.Trim());
+                        }
+                    }
+                }
+            }
+
+            isSafeAllowedHttpsScript = allowedHosts.Contains(scriptUri.Host);
+        }
+
+        if (isSafeRelativeScript || isSafeAllowedHttpsScript)
         {
             <!-- Custom analytics/tracking script -->
             <script src="@customScript"></script>

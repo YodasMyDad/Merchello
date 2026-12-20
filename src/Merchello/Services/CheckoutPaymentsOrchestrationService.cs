@@ -3,8 +3,10 @@ using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Extensions;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
+using Merchello.Core.Customers.Services;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Interfaces;
 using Merchello.Core.GiftCards.Services.Parameters;
@@ -210,6 +212,18 @@ public class CheckoutPaymentsOrchestrationService(
         if (sessionPricingError != null)
         {
             return CheckoutApiResult.BadRequest(sessionPricingError);
+        }
+
+        var currentSessionForParity = currentBasket != null
+            ? await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+            : null;
+        var sessionJurisdictionError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+            invoice,
+            currentBasket,
+            currentSessionForParity);
+        if (sessionJurisdictionError != null)
+        {
+            return CheckoutApiResult.BadRequest(sessionJurisdictionError);
         }
 
         var isSubscriptionOrder = guardService.BasketHasSubscriptionProducts(currentBasket) ||
@@ -1540,6 +1554,26 @@ public class CheckoutPaymentsOrchestrationService(
                 cancellationToken);
         }
 
+        // Serialize invoice resolution, creation, and redirect gift-card redemption per basket
+        // so concurrent initiate-payment calls cannot mint duplicate invoices or double-redeem gift cards.
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            deferInvoiceForDirectForm ? Guid.Empty : basket.Id,
+            async () =>
+            {
+        if (!deferInvoiceForDirectForm)
+        {
+            var existingPaidInvoice = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            if (existingPaidInvoice != null && guardService.ValidateInvoicePayable(existingPaidInvoice) != null)
+            {
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    InvoiceId = existingPaidInvoice.Id,
+                    ErrorMessage = "This order has already been completed."
+                });
+            }
+        }
+
         // Check for an existing reusable unpaid invoice BEFORE stock availability check
         // so the customer's own unpaid reservation on the last remaining unit does not lock them out on retry.
         Invoice? existingUnpaidInvoice = !deferInvoiceForDirectForm
@@ -1846,6 +1880,44 @@ public class CheckoutPaymentsOrchestrationService(
                 CancellationToken.None);
         }
 
+        // If a non-redirect method (e.g., PayPal Widget on a $0 trial subscription) dynamically switched to a
+        // Redirect session, enforce mandatory Order Terms and Recurring Billing consent before returning RedirectUrl.
+        if (result.Success &&
+            result.IntegrationType == PaymentIntegrationType.Redirect &&
+            methodDefinition.IntegrationType != PaymentIntegrationType.Redirect)
+        {
+            var dynamicRedirectConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+                basket,
+                invoice,
+                request.AcceptedTerms,
+                request.AcceptedRecurringBilling,
+                requireConsent: true,
+                cancellationToken);
+            if (dynamicRedirectConsentError != null)
+            {
+                if (invoice != null && giftCardService != null && redirectRedeemedGiftCards.Count > 0)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        redirectRedeemedGiftCards,
+                        CancellationToken.None);
+                }
+
+                return CheckoutApiResult.BadRequest(new PaymentSessionResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice?.Id,
+                    IntegrationType = PaymentIntegrationType.Redirect,
+                    ProviderAlias = request.ProviderAlias,
+                    MethodAlias = resolvedMethodAlias,
+                    ErrorMessage = dynamicRedirectConsentError
+                });
+            }
+        }
+
         var response = new PaymentSessionResultDto
         {
             Success = result.Success,
@@ -1904,6 +1976,8 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         return CheckoutApiResult.Ok(response);
+            },
+            cancellationToken);
     }
 
     /// <summary>
@@ -1932,7 +2006,29 @@ public class CheckoutPaymentsOrchestrationService(
             });
         }
 
-        // Get the invoice
+        // Fetch invoice first to determine basket lock key (acquiring BasketCheckoutLocks before charging
+        // prevents concurrent CreateOrderFromBasketAsync from superseding this invoice mid-charge).
+        var preLockInvoice = await invoiceService.GetInvoiceAsync(request.InvoiceId, cancellationToken);
+        if (preLockInvoice == null)
+        {
+            return CheckoutApiResult.NotFound(new ProcessPaymentResultDto
+            {
+                Success = false,
+                ErrorMessage = "Invoice not found."
+            });
+        }
+
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            preLockInvoice.BasketId ?? Guid.Empty,
+            () => ProcessPaymentLockedAsync(request, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<CheckoutApiResult> ProcessPaymentLockedAsync(
+        ProcessPaymentDto request,
+        CancellationToken cancellationToken)
+    {
+        // Reload fresh invoice inside basket lock
         var invoice = await invoiceService.GetInvoiceAsync(request.InvoiceId, cancellationToken);
 
         if (invoice == null)
@@ -2057,6 +2153,23 @@ public class CheckoutPaymentsOrchestrationService(
                 Success = false,
                 InvoiceId = request.InvoiceId,
                 ErrorMessage = processPricingError
+            });
+        }
+
+        var processSessionForParity = currentBasket != null
+            ? await checkoutSessionService.GetSessionAsync(currentBasket.Id, cancellationToken)
+            : null;
+        var processJurisdictionError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+            invoice,
+            currentBasket,
+            processSessionForParity);
+        if (processJurisdictionError != null)
+        {
+            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+            {
+                Success = false,
+                InvoiceId = request.InvoiceId,
+                ErrorMessage = processJurisdictionError
             });
         }
 
@@ -2810,7 +2923,9 @@ public class CheckoutPaymentsOrchestrationService(
             session.ShippingAddress = currentBasket.ShippingAddress;
         }
 
-        // Enforce authenticated ownership & server-side credit limit on Purchase Order submissions
+        // Enforce authenticated ownership on Purchase Order submissions; serialize credit-limit evaluation
+        // under CustomerCreditLocks (outer) -> BasketCheckoutLocks (inner) so concurrent PO calls cannot bypass CreditLimit.
+        Core.Customers.Models.Customer? creditLockedPoCustomer = null;
         if (string.Equals(request.ProviderAlias, Core.Constants.PaymentProviders.Aliases.Manual, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(resolvedMethodAlias, Core.Constants.PaymentProviders.Aliases.PurchaseOrder, StringComparison.OrdinalIgnoreCase))
         {
@@ -2843,16 +2958,7 @@ public class CheckoutPaymentsOrchestrationService(
 
                     if (poCustomer is { HasAccountTerms: true, CreditLimit: not null } && statementService != null)
                     {
-                        var balance = await statementService.GetOutstandingBalanceAsync(poCustomer.Id, cancellationToken);
-                        if (balance.CreditLimitExceeded ||
-                            balance.TotalOutstanding + currentBasket.Total > poCustomer.CreditLimit.Value)
-                        {
-                            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
-                            {
-                                Success = false,
-                                ErrorMessage = "This order exceeds your account credit limit. Please contact accounts or choose another payment method."
-                            });
-                        }
+                        creditLockedPoCustomer = poCustomer;
                     }
                 }
             }
@@ -2866,6 +2972,39 @@ public class CheckoutPaymentsOrchestrationService(
                 Success = false,
                 ErrorMessage = "Please select a shipping method before continuing."
             });
+        }
+
+        return await CustomerCreditLocks.ExecuteLockedAsync(
+            creditLockedPoCustomer?.Id ?? Guid.Empty,
+            () => BasketCheckoutLocks.ExecuteLockedAsync(
+                currentBasket.Id,
+                async () =>
+                {
+        if (!request.InvoiceId.HasValue || request.InvoiceId.Value == Guid.Empty)
+        {
+            var existingSettledDirect = await invoiceService.GetPaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+            if (existingSettledDirect != null && guardService.ValidateInvoicePayable(existingSettledDirect) != null)
+            {
+                var settledDirectCt = CancellationToken.None;
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledDirect.Id, settledDirectCt);
+                guardService.SetConfirmationToken(existingSettledDirect.Id);
+                guardService.ClearBasketCookieAndSession();
+
+                var settledDirectPayment = existingSettledDirect.Payments?
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                    .OrderByDescending(p => p.DateCreated)
+                    .FirstOrDefault();
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = true,
+                    InvoiceId = existingSettledDirect.Id,
+                    PaymentId = settledDirectPayment?.Id,
+                    TransactionId = settledDirectPayment?.TransactionId,
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{existingSettledDirect.Id}"),
+                    HasPostPurchaseOffers = false
+                });
+            }
         }
 
         // Get or create invoice. Always check GetUnpaidInvoiceForBasketAsync so basket changes
@@ -2922,6 +3061,20 @@ public class CheckoutPaymentsOrchestrationService(
                     });
                 }
 
+                var directJurisdictionError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+                    invoice,
+                    currentBasket,
+                    session);
+                if (directJurisdictionError != null)
+                {
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = directJurisdictionError
+                    });
+                }
+
                 // Guard legacy/unstamped invoices whose payment fee or discount differs from the synced DirectForm basket
                 var directPricingError = CheckoutInvoicePricingParityHelper.ValidateUnstampedInvoicePricing(invoice, currentBasket);
                 if (directPricingError != null)
@@ -2950,6 +3103,24 @@ public class CheckoutPaymentsOrchestrationService(
                     invoice.Id,
                     currentBasket.Id);
                 await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
+            }
+        }
+
+        // Re-verify B2B Purchase Order credit limit INSIDE CustomerCreditLocks immediately before committing a new invoice.
+        if (creditLockedPoCustomer?.CreditLimit is { } enforcedCreditLimit && statementService != null)
+        {
+            var balance = await statementService.GetOutstandingBalanceAsync(creditLockedPoCustomer.Id, cancellationToken);
+            var additionalExposure = invoice != null && invoice.CustomerId == creditLockedPoCustomer.Id
+                ? 0m
+                : currentBasket.Total;
+            if (balance.CreditLimitExceeded ||
+                balance.TotalOutstanding + additionalExposure > enforcedCreditLimit)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    ErrorMessage = "This order exceeds your account credit limit. Please contact accounts or choose another payment method."
+                });
             }
         }
 
@@ -3344,6 +3515,9 @@ public class CheckoutPaymentsOrchestrationService(
             RedirectUrl = redirectUrl,
             HasPostPurchaseOffers = IsPostPurchaseRedirect(redirectUrl)
         });
+                },
+                cancellationToken),
+            cancellationToken);
     }
 
     // =====================================================
@@ -3434,6 +3608,44 @@ public class CheckoutPaymentsOrchestrationService(
             {
                 Success = false,
                 ErrorMessage = "No items in basket."
+            });
+        }
+
+        // Serialize concurrent zero-total and 100%-gift-card submissions per basket so parallel clicks/retries
+        // cannot mint duplicate orders or debit a gift card balance twice.
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            currentBasket.Id,
+            () => CompleteZeroTotalCheckoutLockedAsync(currentBasket, request, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<CheckoutApiResult> CompleteZeroTotalCheckoutLockedAsync(
+        Basket currentBasket,
+        CompleteZeroTotalCheckoutDto? request,
+        CancellationToken cancellationToken)
+    {
+        // Idempotent guard: if an earlier concurrent call already settled this basket, return its confirmation.
+        var existingSettledZero = await invoiceService.GetPaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+        if (existingSettledZero != null && guardService.ValidateInvoicePayable(existingSettledZero) != null)
+        {
+            var settledZeroCt = CancellationToken.None;
+            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledZero.Id, settledZeroCt);
+            guardService.SetConfirmationToken(existingSettledZero.Id);
+            guardService.ClearBasketCookieAndSession();
+
+            var settledZeroPayment = existingSettledZero.Payments?
+                .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                .OrderByDescending(p => p.DateCreated)
+                .FirstOrDefault();
+
+            return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+            {
+                Success = true,
+                InvoiceId = existingSettledZero.Id,
+                PaymentId = settledZeroPayment?.Id,
+                TransactionId = settledZeroPayment?.TransactionId ?? $"zero-{existingSettledZero.Id:N}",
+                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{existingSettledZero.Id}"),
+                HasPostPurchaseOffers = false
             });
         }
 
@@ -3720,33 +3932,129 @@ public class CheckoutPaymentsOrchestrationService(
             await checkoutSessionService.SetInvoiceIdAsync(currentBasket.Id, invoice.Id, cancellationToken);
         }
 
-        // Belt-and-suspenders check against finalized invoice total (zero-total OR 100%-gift-card-covered)
-        if (invoice.Total != 0m && hasGiftCardsCoveringTotal && giftCardService != null)
+        // Belt-and-suspenders check against finalized invoice total (zero-total OR 100%-gift-card-covered),
+        // serialized under InvoicePaymentLocks so concurrent invoice-level settlement cannot double-redeem gift cards.
+        return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
         {
-            var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
-            var redeemed = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
-            var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
-                giftCardService,
-                paymentService,
-                invoice,
-                session,
-                redeemed,
-                authCustomerId,
-                cancellationToken);
-            if (!gcOutcome.Success || gcOutcome.RemainingBalanceDue > 0m)
+            var freshZeroInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, cancellationToken) ?? invoice;
+            var zeroPayableError = guardService.ValidateInvoicePayable(freshZeroInvoice);
+            if (zeroPayableError != null)
             {
-                await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                var existingPaid = await invoiceService.GetPaidInvoiceForBasketAsync(currentBasket.Id, cancellationToken);
+                if (existingPaid != null && existingPaid.Id == freshZeroInvoice.Id)
+                {
+                    await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPaid.Id, CancellationToken.None);
+                    guardService.SetConfirmationToken(existingPaid.Id);
+                    guardService.ClearBasketCookieAndSession();
+                    var existingPayment = existingPaid.Payments?
+                        .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                        .OrderByDescending(p => p.DateCreated)
+                        .FirstOrDefault();
+                    return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                    {
+                        Success = true,
+                        InvoiceId = existingPaid.Id,
+                        PaymentId = existingPayment?.Id,
+                        TransactionId = existingPayment?.TransactionId ?? $"zero-{existingPaid.Id:N}",
+                        RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{existingPaid.Id}"),
+                        HasPostPurchaseOffers = false
+                    });
+                }
+
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = freshZeroInvoice.Id,
+                    ErrorMessage = zeroPayableError
+                });
+            }
+
+            invoice = freshZeroInvoice;
+
+            if (invoice.Total != 0m && hasGiftCardsCoveringTotal && giftCardService != null)
+            {
+                var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(memberManager, customerService, cancellationToken);
+                var redeemed = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+                var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
                     giftCardService,
                     paymentService,
-                    logger,
-                    invoice.Id,
+                    invoice,
+                    session,
                     redeemed,
-                    CancellationToken.None);
+                    authCustomerId,
+                    cancellationToken);
+                if (!gcOutcome.Success || gcOutcome.RemainingBalanceDue > 0m)
+                {
+                    await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                        giftCardService,
+                        paymentService,
+                        logger,
+                        invoice.Id,
+                        redeemed,
+                        CancellationToken.None);
+                    return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card balance is no longer sufficient to cover the order total."
+                    });
+                }
+
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
+                guardService.SetConfirmationToken(invoice.Id);
+                guardService.ClearBasketCookieAndSession();
+
+                return CheckoutApiResult.Ok(new ProcessPaymentResultDto
+                {
+                    Success = true,
+                    InvoiceId = invoice.Id,
+                    PaymentId = redeemed.FirstOrDefault()?.PaymentId,
+                    TransactionId = $"gc-full-{invoice.Id:N}",
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
+                    HasPostPurchaseOffers = false
+                });
+            }
+
+            if (invoice.Total != 0m)
+            {
+                logger.LogWarning(
+                    "Rejected zero-total checkout for invoice {InvoiceId}: finalized invoice total is {Total}",
+                    invoice.Id,
+                    invoice.Total);
+
                 return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
                 {
                     Success = false,
                     InvoiceId = invoice.Id,
-                    ErrorMessage = gcOutcome.ErrorMessage ?? "Gift card balance is no longer sufficient to cover the order total."
+                    ErrorMessage = "Order total is not zero. Please select a payment method to complete your order."
+                });
+            }
+
+            var idempotencyKey = string.IsNullOrWhiteSpace(request?.IdempotencyKey)
+                ? $"zero-{invoice.Id:N}"
+                : request.IdempotencyKey.Trim();
+
+            var recordResult = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
+            {
+                InvoiceId = invoice.Id,
+                ProviderAlias = Core.Constants.PaymentProviders.Aliases.Zero,
+                MethodAlias = Core.Constants.PaymentProviders.Aliases.Zero,
+                MethodDisplayName = "No Payment Required",
+                TransactionId = $"zero-{invoice.Id:N}",
+                IdempotencyKey = idempotencyKey,
+                Amount = 0m,
+                CurrencyCode = invoice.CurrencyCode,
+                CaptureStatus = PaymentCaptureStatus.Captured
+            }, cancellationToken);
+
+            if (!recordResult.Success || recordResult.ResultObject == null)
+            {
+                var errorMsg = recordResult.Messages.FirstOrDefault()?.Message ?? "Failed to complete free order.";
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = errorMsg
                 });
             }
 
@@ -3754,74 +4062,17 @@ public class CheckoutPaymentsOrchestrationService(
             guardService.SetConfirmationToken(invoice.Id);
             guardService.ClearBasketCookieAndSession();
 
+            var redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
             return CheckoutApiResult.Ok(new ProcessPaymentResultDto
             {
                 Success = true,
                 InvoiceId = invoice.Id,
-                PaymentId = redeemed.FirstOrDefault()?.PaymentId,
-                TransactionId = $"gc-full-{invoice.Id:N}",
-                RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}"),
+                PaymentId = recordResult.ResultObject.Id,
+                TransactionId = recordResult.ResultObject.TransactionId,
+                RedirectUrl = redirectUrl,
                 HasPostPurchaseOffers = false
             });
-        }
-
-        if (invoice.Total != 0m)
-        {
-            logger.LogWarning(
-                "Rejected zero-total checkout for invoice {InvoiceId}: finalized invoice total is {Total}",
-                invoice.Id,
-                invoice.Total);
-
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
-            {
-                Success = false,
-                InvoiceId = invoice.Id,
-                ErrorMessage = "Order total is not zero. Please select a payment method to complete your order."
-            });
-        }
-
-        var idempotencyKey = string.IsNullOrWhiteSpace(request?.IdempotencyKey)
-            ? $"zero-{invoice.Id:N}"
-            : request.IdempotencyKey.Trim();
-
-        var recordResult = await paymentService.RecordPaymentAsync(new RecordPaymentParameters
-        {
-            InvoiceId = invoice.Id,
-            ProviderAlias = Core.Constants.PaymentProviders.Aliases.Zero,
-            MethodAlias = Core.Constants.PaymentProviders.Aliases.Zero,
-            MethodDisplayName = "No Payment Required",
-            TransactionId = $"zero-{invoice.Id:N}",
-            IdempotencyKey = idempotencyKey,
-            Amount = 0m,
-            CurrencyCode = invoice.CurrencyCode,
-            CaptureStatus = PaymentCaptureStatus.Captured
         }, cancellationToken);
-
-        if (!recordResult.Success || recordResult.ResultObject == null)
-        {
-            var errorMsg = recordResult.Messages.FirstOrDefault()?.Message ?? "Failed to complete free order.";
-            return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
-            {
-                Success = false,
-                InvoiceId = invoice.Id,
-                ErrorMessage = errorMsg
-            });
-        }
-
-        await invoiceService.PublishDeferredInvoiceNotificationsAsync(invoice.Id, CancellationToken.None);
-        guardService.SetConfirmationToken(invoice.Id);
-        guardService.ClearBasketCookieAndSession();
-
-        var redirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{invoice.Id}");
-        return CheckoutApiResult.Ok(new ProcessPaymentResultDto
-        {
-            Success = true,
-            InvoiceId = invoice.Id,
-            PaymentId = recordResult.ResultObject.Id,
-            TransactionId = recordResult.ResultObject.TransactionId,
-            RedirectUrl = redirectUrl,
-            HasPostPurchaseOffers = false
-        });
     }
 
     /// <summary>

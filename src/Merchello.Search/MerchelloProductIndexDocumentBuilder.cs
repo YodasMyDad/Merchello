@@ -74,7 +74,7 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
         }
 
         var skus = root.Products
-            .SelectMany(p => new[] { p.Sku, p.Gtin, p.SupplierSku })
+            .SelectMany(p => new[] { p.Sku, p.Gtin })
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Select(s => s!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)

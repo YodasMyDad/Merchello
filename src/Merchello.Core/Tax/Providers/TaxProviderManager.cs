@@ -206,6 +206,22 @@ public class TaxProviderManager(
                    string.Equals(p.Metadata.Alias, defaultProvider.Metadata.Alias, StringComparison.OrdinalIgnoreCase));
     }
 
+    public async Task<bool> HasFailedActiveProviderAsync(CancellationToken cancellationToken = default)
+    {
+        var cacheKey = ProviderStoreScopeHelper.ResolveCacheKey(storeContext);
+        var providers = await GetProvidersAsync(cancellationToken);
+        var active = (cacheKey != Guid.Empty
+                ? providers.FirstOrDefault(p => p.IsActive && p.Setting?.StoreId == cacheKey)
+                : null)
+            ?? providers.FirstOrDefault(p => p.IsActive);
+        if (active != null)
+        {
+            return false;
+        }
+
+        return await HasPersistedActiveProviderSettingAsync(cacheKey, cancellationToken);
+    }
+
     private async Task<bool> HasPersistedActiveProviderSettingAsync(
         Guid cacheKey,
         CancellationToken cancellationToken)

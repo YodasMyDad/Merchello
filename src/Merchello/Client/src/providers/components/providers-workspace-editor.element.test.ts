@@ -69,6 +69,17 @@ vi.mock("@localization/utils/localize.js", () => ({
 
 vi.mock("@stores/services/active-store.store.js", () => ({
   ALL_STORES_TOKEN: "all",
+  getAccessibleStores: vi.fn().mockResolvedValue({
+    loaded: true,
+    isMultiStore: true,
+    canSwitchStores: true,
+    canViewAllStores: true,
+    defaultStoreId: "default",
+    activeStoreId: "default",
+    activeStore: null,
+    stores: [],
+  }),
+  setActiveStore: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock("@stores/controllers/active-store.controller.js", () => ({

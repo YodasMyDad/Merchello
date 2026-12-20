@@ -294,6 +294,38 @@ public class MerchelloDbContext : DbContext
                 entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
             }
         }
+
+        foreach (var entry in ChangeTracker.Entries<GiftCard>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<Return>())
+        {
+            if (entry.State == EntityState.Modified)
+            {
+                var stampProp = entry.Property(x => x.ConcurrencyStamp);
+                if (string.Equals(stampProp.CurrentValue, stampProp.OriginalValue, StringComparison.Ordinal))
+                {
+                    stampProp.CurrentValue = Guid.NewGuid().ToString("N");
+                }
+            }
+            else if (entry.State == EntityState.Added && string.IsNullOrWhiteSpace(entry.Entity.ConcurrencyStamp))
+            {
+                entry.Entity.ConcurrencyStamp = Guid.NewGuid().ToString("N");
+            }
+        }
     }
 
     internal static DbContextOptions<MerchelloDbContext> ConfigureOptions(

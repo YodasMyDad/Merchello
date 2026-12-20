@@ -23,11 +23,18 @@ public class ReviewsDsarExportContributor(
         using var scope = efCoreScopeProvider.CreateScope();
         var (reviews, invitations) = await scope.ExecuteWithContextAsync(async db =>
         {
+            var customerInvoiceIds = await db.Invoices
+                .AsNoTracking()
+                .Where(i => i.CustomerId == customerId)
+                .Select(i => i.Id)
+                .ToListAsync(ct);
+
             var matchedReviews = await db.ProductReviews
                 .AsNoTracking()
                 .Where(r => !r.IsAnonymized &&
                             (r.CustomerId == customerId ||
-                             (normalizedEmail != null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedEmail)))
+                             (normalizedEmail != null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedEmail) ||
+                             (customerInvoiceIds.Count > 0 && r.InvoiceId.HasValue && customerInvoiceIds.Contains(r.InvoiceId.Value))))
                 .OrderByDescending(r => r.DateReviewedUtc)
                 .Select(r => new
                 {
@@ -54,7 +61,8 @@ public class ReviewsDsarExportContributor(
             var matchedInvitations = await db.ReviewInvitations
                 .AsNoTracking()
                 .Where(i => i.CustomerId == customerId ||
-                            (normalizedEmail != null && i.CustomerEmail.ToLower() == normalizedEmail))
+                            (normalizedEmail != null && i.CustomerEmail.ToLower() == normalizedEmail) ||
+                            (customerInvoiceIds.Count > 0 && customerInvoiceIds.Contains(i.InvoiceId)))
                 .OrderByDescending(i => i.DateCreatedUtc)
                 .Select(i => new
                 {

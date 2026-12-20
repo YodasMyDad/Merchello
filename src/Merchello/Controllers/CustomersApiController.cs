@@ -212,7 +212,7 @@ public class CustomersApiController(
     /// Revoke and delete a vaulted saved payment method belonging to a customer.
     /// </summary>
     [HttpDelete("customers/{id:guid}/payment-methods/{paymentMethodId:guid}")]
-    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
+    [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

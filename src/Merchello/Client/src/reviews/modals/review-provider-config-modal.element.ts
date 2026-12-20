@@ -4,7 +4,11 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import {
+  hasProviderConnectionTargetChanged,
+  isCreatingProviderStoreOverride,
+  isMaskedProviderSecret,
+} from "@shared/utils/provider-secret.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import type { ReviewProviderFieldDto } from "@reviews/types/review.types.js";
 import type {
@@ -25,6 +29,7 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
   @state() private _errorMessage: string | null = null;
 
   #notificationContext?: UmbNotificationContext;
+  #initialValues: Record<string, string> = {};
 
   constructor() {
     super();
@@ -53,18 +58,22 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
     }
 
     this._fields = data ?? [];
+    const isCreatingStoreOverride = isCreatingProviderStoreOverride(provider);
     const initial: Record<string, string> = {};
     const savedSecrets = new Set<string>();
     for (const field of this._fields) {
       const existing = provider.configuration?.[field.key];
       const isPasswordField = field.isSensitive || field.fieldType.toLowerCase() === "password";
       if (isPasswordField && isMaskedProviderSecret(existing)) {
-        savedSecrets.add(field.key);
+        if (!isCreatingStoreOverride) {
+          savedSecrets.add(field.key);
+        }
         initial[field.key] = "";
       } else {
         initial[field.key] = existing ?? field.defaultValue ?? "";
       }
     }
+    this.#initialValues = { ...initial };
     this._savedSecretKeys = savedSecrets;
     this._values = initial;
   }
@@ -73,10 +82,30 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
     this._values = { ...this._values, [key]: value };
   }
 
+  private _hasEffectiveSavedSecret(key: string): boolean {
+    if (!this._savedSecretKeys.has(key)) {
+      return false;
+    }
+
+    return !hasProviderConnectionTargetChanged(this._fields, this.#initialValues, this._values);
+  }
+
   private async _handleSubmit(e: Event): Promise<void> {
     e.preventDefault();
     const provider = this.data?.provider;
     if (!provider || this._isSaving) return;
+
+    for (const field of this._fields) {
+      if (field.isRequired && !this._values[field.key]?.trim() && !this._hasEffectiveSavedSecret(field.key)) {
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloProviders_fieldIsRequired",
+          "%0% is required",
+          field.label,
+        );
+        return;
+      }
+    }
 
     this._isSaving = true;
     this._errorMessage = null;
@@ -109,6 +138,29 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
             ? html`<uui-box><p class="instructions">${provider.setupInstructions}</p></uui-box>`
             : nothing}
           ${this._errorMessage ? html`<div class="error-banner">${this._errorMessage}</div>` : nothing}
+          ${isCreatingProviderStoreOverride(provider)
+            ? html`
+                <div class="info-banner" role="note">
+                  <uui-icon name="icon-info"></uui-icon>
+                  <div>
+                    <strong>
+                      ${localizeTerm(
+                        this,
+                        "merchelloProviders_storeOverrideSecretsHeadline",
+                        "Creating a store override",
+                      )}
+                    </strong>
+                    <p>
+                      ${localizeTerm(
+                        this,
+                        "merchelloProviders_storeOverrideSecretsMessage",
+                        "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+                      )}
+                    </p>
+                  </div>
+                </div>
+              `
+            : nothing}
           ${this._isLoading
             ? html`<div class="loading"><uui-loader></uui-loader></div>`
             : html`
@@ -181,17 +233,23 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
       `;
     }
 
-    const isSavedSecret = this._savedSecretKeys.has(field.key);
+    const isSavedSecret = this._hasEffectiveSavedSecret(field.key);
 
     return html`
       <uui-form-layout-item>
-        <uui-label slot="label" for="field-${field.key}" ?required=${field.isRequired}>${field.label}</uui-label>
+        <uui-label slot="label" for="field-${field.key}" ?required=${field.isRequired && !isSavedSecret}>${field.label}</uui-label>
         ${field.description ? html`<span slot="description">${field.description}</span>` : nothing}
         <uui-input
           id="field-${field.key}"
           type=${field.isSensitive || typeLower === "password" ? "password" : "text"}
           label=${field.label}
-          placeholder=${field.placeholder ?? (isSavedSecret ? "••••••••" : "")}
+          placeholder=${isSavedSecret
+            ? localizeTerm(
+                this,
+                "merchelloProviders_leaveBlankKeepSecret",
+                "Leave blank to keep existing secret",
+              )
+            : (field.placeholder ?? "")}
           ?required=${field.isRequired && !isSavedSecret}
           .value=${val}
           @input=${(e: Event) => this._updateField(field.key, (e.target as HTMLInputElement).value)}>
@@ -219,6 +277,27 @@ export class MerchelloReviewProviderConfigModalElement extends UmbModalBaseEleme
         background: color-mix(in srgb, var(--uui-color-danger) 12%, transparent);
         color: var(--uui-color-danger);
         border-radius: var(--uui-border-radius);
+      }
+
+      .info-banner {
+        display: flex;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3);
+        background: var(--uui-color-surface-alt);
+        border-radius: var(--uui-border-radius);
+        margin-bottom: var(--uui-size-space-4);
+        color: var(--uui-color-text);
+      }
+
+      .info-banner uui-icon {
+        font-size: 1.2rem;
+        color: var(--uui-color-interactive);
+      }
+
+      .info-banner p {
+        margin: 4px 0 0 0;
+        color: var(--uui-color-text-alt);
+        font-size: 0.875rem;
       }
     `,
   ];

@@ -110,4 +110,67 @@ public class TaxProviderManagerSecurityTests : IClassFixture<RealTaxProviderMana
         persisted.Any(s => !string.Equals(s.ProviderKey, "manual", StringComparison.OrdinalIgnoreCase) && s.IsEnabled)
             .ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task S03_02_WhenActiveExternalProviderFailsDecryption_TaxOrchestrationFailsClosedAndEstimatesForBasket()
+    {
+        await using (var setupDb = _fixture.Services.CreateDbContext())
+        {
+            setupDb.ProviderConfigurations.Add(new Merchello.Core.Tax.Models.TaxProviderSetting
+            {
+                Id = Guid.NewGuid(),
+                ProviderKey = "deterministic-external",
+                DisplayName = "Deterministic External",
+                IsEnabled = true,
+                SettingsJson = "enc::unreadable-key-ring-payload",
+                CreateDate = DateTime.UtcNow,
+                UpdateDate = DateTime.UtcNow
+            });
+            await setupDb.SaveChangesAsync();
+        }
+
+        var failingProtector = new Mock<IProviderSettingsProtector>();
+        failingProtector
+            .Setup(x => x.IsProtected(It.IsAny<string>()))
+            .Returns((string payload) => payload.StartsWith("enc::", StringComparison.Ordinal));
+        failingProtector
+            .Setup(x => x.Unprotect(It.IsAny<string>()))
+            .Throws(new System.Security.Cryptography.CryptographicException("The key was not found in the key ring."));
+
+        using var manager = _fixture.CreateTaxProviderManager(failingProtector.Object);
+
+        (await manager.GetActiveProviderAsync()).ShouldBeNull();
+        (await manager.HasFailedActiveProviderAsync()).ShouldBeTrue();
+
+        var orchestration = new Merchello.Core.Tax.Services.TaxOrchestrationService(
+            manager,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Merchello.Core.Tax.Services.TaxOrchestrationService>.Instance);
+
+        var authoritative = await orchestration.CalculateAsync(new Merchello.Core.Tax.Services.Models.TaxOrchestrationRequest
+        {
+            ShippingAddress = new Merchello.Core.Locality.Models.Address { CountryCode = "US" },
+            CurrencyCode = "USD",
+            LineItems = [],
+            ShippingAmount = 10m,
+            AllowEstimate = false
+        });
+
+        authoritative.Success.ShouldBeFalse();
+        authoritative.UseCentralizedCalculation.ShouldBeFalse();
+        authoritative.ErrorMessage.ShouldNotBeNullOrWhiteSpace();
+
+        var estimate = await orchestration.CalculateAsync(new Merchello.Core.Tax.Services.Models.TaxOrchestrationRequest
+        {
+            ShippingAddress = new Merchello.Core.Locality.Models.Address { CountryCode = "US" },
+            CurrencyCode = "USD",
+            LineItems = [],
+            ShippingAmount = 10m,
+            AllowEstimate = true
+        });
+
+        estimate.Success.ShouldBeTrue();
+        estimate.UseCentralizedCalculation.ShouldBeTrue();
+        estimate.IsEstimated.ShouldBeTrue();
+        estimate.EstimationReason.ShouldBe("ProviderUnavailable");
+    }
 }

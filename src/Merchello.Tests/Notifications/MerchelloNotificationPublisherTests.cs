@@ -212,6 +212,75 @@ public class MerchelloNotificationPublisherTests
         log.ShouldBe(["LateCancelableAsync:1500"]);
     }
 
+    [Fact]
+    public async Task S11_08_PublishCancelableAsync_FailClosedSecurityNotifications_CancelWhenHandlerThrows()
+    {
+        var services = new ServiceCollection();
+        services.AddTransient<
+            INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.ProtocolWebhookSendingNotification>,
+            ThrowingWebhookSendingHandler>();
+        services.AddTransient<
+            INotificationAsyncHandler<Merchello.Core.Notifications.CustomerNotifications.CustomerErasingNotification>,
+            ThrowingCustomerErasingHandler>();
+        services.AddTransient<
+            INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.ProtocolSessionCompletingNotification>,
+            ThrowingSessionCompletingHandler>();
+
+        await using var provider = services.BuildServiceProvider();
+        var publisher = CreatePublisher(provider);
+
+        var webhookNotification = new Merchello.Core.Protocols.Notifications.ProtocolWebhookSendingNotification(
+            "{}", "https://agent.example.com/hook", "order.created", "ucp");
+        var webhookCancelled = await publisher.PublishCancelableAsync(webhookNotification);
+        webhookCancelled.ShouldBeTrue();
+        webhookNotification.Cancel.ShouldBeTrue();
+        webhookNotification.CancelReason.ShouldNotBeNullOrWhiteSpace();
+
+        var erasingNotification = new Merchello.Core.Notifications.CustomerNotifications.CustomerErasingNotification(
+            new Merchello.Core.Customers.Models.Customer { Email = "test@example.com" },
+            new Merchello.Core.Customers.Services.Parameters.EraseCustomerParameters
+            {
+                CustomerId = Guid.NewGuid(),
+                Reason = "GDPR Art. 17 erasure request"
+            });
+        var erasingCancelled = await publisher.PublishCancelableAsync(erasingNotification);
+        erasingCancelled.ShouldBeTrue();
+        erasingNotification.Cancel.ShouldBeTrue();
+
+        var completingNotification = new Merchello.Core.Protocols.Notifications.ProtocolSessionCompletingNotification(
+            "sess-1", new { }, "ucp", null);
+        var completingCancelled = await publisher.PublishCancelableAsync(completingNotification);
+        completingCancelled.ShouldBeTrue();
+        completingNotification.Cancel.ShouldBeTrue();
+    }
+
+    private sealed class ThrowingWebhookSendingHandler
+        : INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.ProtocolWebhookSendingNotification>
+    {
+        public Task HandleAsync(
+            Merchello.Core.Protocols.Notifications.ProtocolWebhookSendingNotification notification,
+            CancellationToken cancellationToken)
+            => throw new InvalidOperationException("Webhook egress policy check crashed");
+    }
+
+    private sealed class ThrowingCustomerErasingHandler
+        : INotificationAsyncHandler<Merchello.Core.Notifications.CustomerNotifications.CustomerErasingNotification>
+    {
+        public Task HandleAsync(
+            Merchello.Core.Notifications.CustomerNotifications.CustomerErasingNotification notification,
+            CancellationToken cancellationToken)
+            => throw new InvalidOperationException("Legal hold service unavailable");
+    }
+
+    private sealed class ThrowingSessionCompletingHandler
+        : INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.ProtocolSessionCompletingNotification>
+    {
+        public Task HandleAsync(
+            Merchello.Core.Protocols.Notifications.ProtocolSessionCompletingNotification notification,
+            CancellationToken cancellationToken)
+            => throw new InvalidOperationException("Fraud check service unavailable");
+    }
+
     private static MerchelloNotificationPublisher CreatePublisher(IServiceProvider provider)
         => new(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<MerchelloNotificationPublisher>.Instance);
 

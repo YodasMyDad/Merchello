@@ -548,9 +548,9 @@ public class AuditTrailHandler(
         {
             EntityType = "Customer",
             EntityId = notification.Customer.Id,
-            EntityReference = notification.Customer.Email,
+            EntityReference = $"deleted-{notification.Customer.Id:N}@deleted.invalid",
             Action = AuditAction.Deleted,
-            ActionDescription = $"Customer '{notification.Customer.Email}' deleted."
+            ActionDescription = "Customer permanently deleted."
         }, ct);
 
     public Task HandleAsync(DiscountCreatedNotification notification, CancellationToken ct)

@@ -52,17 +52,25 @@ public class DefaultLocalityCatalog(
             return Array.Empty<SubdivisionInfo>();
         }
 
-        var cc = countryCode.ToUpperInvariant();
+        var cc = countryCode.Trim().ToUpperInvariant();
+        if (!IsValidIsoCountryCode(cc))
+        {
+            return Array.Empty<SubdivisionInfo>();
+        }
+
+        // LocalityData is already in-memory; never allocate 24h cache entries for unknown/invalid
+        // country codes or countries that have no static subdivisions (prevents unauthenticated cache flooding).
+        var staticMap = GetRegionMapFor(cc);
+        if (staticMap.Count == 0)
+        {
+            return Array.Empty<SubdivisionInfo>();
+        }
+
         var key = $"{Constants.CacheKeys.LocalityRegionsPrefix}{cc}";
         var tags = new[] { Constants.CacheTags.Locality };
-        var list = await cacheService.GetOrCreateAsync(key, cancel =>
+        var list = await cacheService.GetOrCreateAsync(key, _ =>
         {
-            var map = GetRegionMapFor(cc);
-            if (map.Count == 0)
-            {
-                return Task.FromResult<IReadOnlyCollection<SubdivisionInfo>>(Array.Empty<SubdivisionInfo>());
-            }
-            var items = map
+            var items = staticMap
                 .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
                 .Select(kv => new SubdivisionInfo(cc, kv.Key.ToUpperInvariant(), kv.Value))
                 .ToList()
@@ -76,9 +84,12 @@ public class DefaultLocalityCatalog(
     public Task<string?> TryGetCountryNameAsync(string countryCode, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(countryCode)) return Task.FromResult<string?>(null);
-        _countries.Value.TryGetValue(countryCode.ToUpperInvariant(), out var name);
+        _countries.Value.TryGetValue(countryCode.Trim().ToUpperInvariant(), out var name);
         return Task.FromResult<string?>(name);
     }
+
+    private static bool IsValidIsoCountryCode(string code) =>
+        code.Length == 2 && char.IsAsciiLetter(code[0]) && char.IsAsciiLetter(code[1]);
 
     public async Task<string?> TryGetRegionNameAsync(string countryCode, string regionCode, CancellationToken ct = default)
     {

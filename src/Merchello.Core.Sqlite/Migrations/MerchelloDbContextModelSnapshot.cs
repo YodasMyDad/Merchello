@@ -1652,6 +1652,7 @@ namespace Merchello.Core.Sqlite.Migrations
                     b.HasIndex("IsAnonymized");
 
                     b.HasIndex("MemberKey")
+                        .IsUnique()
                         .HasFilter("[MemberKey] IS NOT NULL");
 
                     b.ToTable("merchelloCustomers", (string)null);
@@ -4103,6 +4104,9 @@ namespace Merchello.Core.Sqlite.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RotatedRefreshTokenHashesJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ScopesJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -5816,12 +5820,22 @@ namespace Merchello.Core.Sqlite.Migrations
 
                     b.HasIndex("StoreId");
 
+                    b.HasIndex("ProductRootId", "CustomerId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProductReviews_ProductRootId_CustomerId_Global")
+                        .HasFilter("[StoreId] IS NULL AND [CustomerId] IS NOT NULL");
+
                     b.HasIndex("SourceProvider", "ExternalReviewId")
                         .IsUnique()
                         .HasDatabaseName("IX_merchelloProductReviews_SourceProvider_ExternalReviewId_Global")
                         .HasFilter("[StoreId] IS NULL AND [ExternalReviewId] IS NOT NULL");
 
                     b.HasIndex("ProductRootId", "Status", "DateReviewedUtc");
+
+                    b.HasIndex("StoreId", "ProductRootId", "CustomerId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_merchelloProductReviews_StoreId_ProductRootId_CustomerId")
+                        .HasFilter("[StoreId] IS NOT NULL AND [CustomerId] IS NOT NULL");
 
                     b.HasIndex("StoreId", "SourceProvider", "ExternalReviewId")
                         .IsUnique()

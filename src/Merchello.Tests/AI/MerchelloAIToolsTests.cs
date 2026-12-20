@@ -62,7 +62,9 @@ public class MerchelloAIToolsTests
         var mock = new Mock<IMerchelloAIToolAuthorizer>();
         mock.Setup(a => a.CanAccessMerchello()).Returns(allowed);
         mock.Setup(a => a.HasPermission(It.IsAny<string>())).Returns(allowed);
+        mock.Setup(a => a.IsAdministrator()).Returns(allowed);
         mock.Setup(a => a.HasStoreAccessAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(allowed);
+        mock.Setup(a => a.CanMutateGlobalResourceAsync(It.IsAny<CancellationToken>())).ReturnsAsync(allowed);
         return mock.Object;
     }
 

@@ -34,6 +34,7 @@ using Merchello.Core.Subscriptions.Helpers;
 using Merchello.Core.Subscriptions.Models;
 using Merchello.Core.Subscriptions.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
 
 namespace Merchello.Core.Storefront.Services;
@@ -61,7 +62,8 @@ public class StorefrontCatalogService(
     ITaxService? taxService = null,
     IExchangeRateCache? exchangeRateCache = null,
     IMarketService? marketService = null,
-    ISellingPlanService? sellingPlanService = null) : IStorefrontCatalogService
+    ISellingPlanService? sellingPlanService = null,
+    ILogger<StorefrontCatalogService>? logger = null) : IStorefrontCatalogService
 {
     private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromSeconds(60);
 
@@ -939,12 +941,18 @@ public class StorefrontCatalogService(
             if (!string.IsNullOrWhiteSpace(culture))
             {
                 translation = await catalogLocalizationService.GetProductRootTranslationAsync(root.Id, culture, ct);
-                foreach (var coll in root.Collections)
+                if (root.Collections.Count > 0)
                 {
-                    var collTr = await catalogLocalizationService.GetCollectionTranslationAsync(coll.Id, culture, ct);
-                    if (!string.IsNullOrWhiteSpace(collTr?.Name))
+                    var collectionTranslations = await catalogLocalizationService.GetCollectionTranslationsAsync(
+                        root.Collections.Select(c => c.Id),
+                        culture,
+                        ct);
+                    foreach (var (collId, collTr) in collectionTranslations)
                     {
-                        translatedCollectionNames[coll.Id] = collTr.Name;
+                        if (!string.IsNullOrWhiteSpace(collTr.Name))
+                        {
+                            translatedCollectionNames[collId] = collTr.Name;
+                        }
                     }
                 }
             }
@@ -1008,7 +1016,7 @@ public class StorefrontCatalogService(
         var activeSellingPlans = activeSellingPlanGroups
             .SelectMany(g => g.SellingPlans)
             .ToList();
-        var fxRateCacheByCurrency = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var fxRateCacheByCurrency = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
 
         var variants = new List<CatalogProductVariantDto>();
         var variantIncludesTax = new List<bool>();
@@ -1034,15 +1042,26 @@ public class StorefrontCatalogService(
             {
                 if (!fxRateCacheByCurrency.TryGetValue(variantCurrency.Code, out var variantFxRate))
                 {
-                    variantFxRate = 1m;
-                    if (!string.Equals(variantCurrency.Code, pricingCtx.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                        exchangeRateCache != null)
+                    if (string.Equals(variantCurrency.Code, pricingCtx.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        variantFxRate = 1m;
+                    }
+                    else if (exchangeRateCache != null)
                     {
                         var rate = await exchangeRateCache.GetRateAsync(pricingCtx.StoreCurrencyCode, variantCurrency.Code, ct);
-                        if (rate is > 0m)
+                        variantFxRate = rate is > 0m ? rate.Value : null;
+                        if (!variantFxRate.HasValue)
                         {
-                            variantFxRate = rate.Value;
+                            logger?.LogWarning(
+                                "Exchange rate unavailable from {StoreCurrency} to {TargetCurrency} while pricing selling plans for product {ProductId}; fixed-currency selling plans will be omitted rather than falling back to 1:1.",
+                                pricingCtx.StoreCurrencyCode,
+                                variantCurrency.Code,
+                                variant.Id);
                         }
+                    }
+                    else
+                    {
+                        variantFxRate = null;
                     }
 
                     fxRateCacheByCurrency[variantCurrency.Code] = variantFxRate;
@@ -1055,14 +1074,24 @@ public class StorefrontCatalogService(
                     ? await GetHomeTaxRateAsync(root.TaxGroupId, pricingCtx, ct)
                     : 0m;
 
-                var effectiveSellingPlanExchangeRate = SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
-                    variantFxRate,
-                    storePricesIncludeTax: pricingCtx.BaseStorePricesIncludeTax,
-                    targetPricesIncludeTax: resolved.IncludesTax,
-                    destinationTaxRate: destTaxRate,
-                    homeTaxRate: homeTaxRate);
+                var effectiveSellingPlanExchangeRate = variantFxRate.HasValue
+                    ? SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
+                        variantFxRate.Value,
+                        storePricesIncludeTax: pricingCtx.BaseStorePricesIncludeTax,
+                        targetPricesIncludeTax: resolved.IncludesTax,
+                        destinationTaxRate: destTaxRate,
+                        homeTaxRate: homeTaxRate)
+                    : 0m;
                 foreach (var plan in activeSellingPlans)
                 {
+                    var requiresStoreCurrencyFx =
+                        plan.PricingAdjustmentType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice;
+                    if (requiresStoreCurrencyFx && !variantFxRate.HasValue)
+                    {
+                        // Do not fabricate a 1:1 foreign-currency conversion for fixed store-currency adjustments.
+                        continue;
+                    }
+
                     var (upfront, recurring, savingsPct) = SellingPlanPricingHelper.ComputePrices(
                         resolved.Price,
                         plan.PricingAdjustmentType,
@@ -1071,7 +1100,7 @@ public class StorefrontCatalogService(
                         plan.IsZeroUpfrontTrial,
                         variantCurrency.Code,
                         currencyService,
-                        effectiveSellingPlanExchangeRate);
+                        requiresStoreCurrencyFx ? effectiveSellingPlanExchangeRate : 1m);
                     variantSellingPlanPrices.Add(new CatalogVariantSellingPlanPriceDto
                     {
                         SellingPlanId = plan.Id,
@@ -1146,15 +1175,33 @@ public class StorefrontCatalogService(
             ? variantIncludesTax.All(x => x)
             : pricingCtx.StorePricesIncludeTax;
 
-        var optionFxRate = 1m;
-        if (!string.Equals(detailCurrency.Code, pricingCtx.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-            exchangeRateCache != null)
+        decimal? optionFxRate;
+        if (string.Equals(detailCurrency.Code, pricingCtx.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            optionFxRate = 1m;
+        }
+        else if (fxRateCacheByCurrency.TryGetValue(detailCurrency.Code, out var cachedOptionFxRate))
+        {
+            optionFxRate = cachedOptionFxRate;
+        }
+        else if (exchangeRateCache != null)
         {
             var rate = await exchangeRateCache.GetRateAsync(pricingCtx.StoreCurrencyCode, detailCurrency.Code, ct);
-            if (rate is > 0m)
-            {
-                optionFxRate = rate.Value;
-            }
+            optionFxRate = rate is > 0m ? rate.Value : null;
+        }
+        else
+        {
+            optionFxRate = null;
+        }
+
+        if (!optionFxRate.HasValue &&
+            root.ProductOptions.Any(o => o.ProductOptionValues.Any(v => v.PriceAdjustment != 0m)))
+        {
+            logger?.LogWarning(
+                "Exchange rate unavailable from {StoreCurrency} to {TargetCurrency} while converting option price adjustments for product root {ProductRootId}; avoiding 1:1 foreign-currency fallback.",
+                pricingCtx.StoreCurrencyCode,
+                detailCurrency.Code,
+                root.Id);
         }
 
         var optionTaxRate = await GetApplicableTaxRateAsync(root.TaxGroupId, pricingCtx, ct);
@@ -1234,13 +1281,16 @@ public class StorefrontCatalogService(
                 Values = o.ProductOptionValues.OrderBy(v => v.SortOrder).Select(v =>
                 {
                     optionValueMap.TryGetValue(v.Id, out var valTr);
-                    var convertedAdjustment = ConvertOptionPriceAdjustment(
-                        v.PriceAdjustment,
-                        optionFxRate,
-                        optionTaxRate,
-                        pricingCtx.StorePricesIncludeTax,
-                        pricingCtx.DisplayPricesIncTax,
-                        detailCurrency.Code);
+                    var isFxUnavailable = v.PriceAdjustment != 0m && !optionFxRate.HasValue;
+                    var convertedAdjustment = isFxUnavailable
+                        ? 0m
+                        : ConvertOptionPriceAdjustment(
+                            v.PriceAdjustment,
+                            optionFxRate ?? 1m,
+                            optionTaxRate,
+                            pricingCtx.StorePricesIncludeTax,
+                            pricingCtx.DisplayPricesIncTax,
+                            detailCurrency.Code);
                     return new CatalogProductOptionValueDto
                     {
                         Id = v.Id,
@@ -1250,6 +1300,9 @@ public class StorefrontCatalogService(
                         HexValue = v.HexValue,
                         MediaKey = v.MediaKey,
                         PriceAdjustment = convertedAdjustment,
+                        PriceAdjustmentCurrencyCode = isFxUnavailable ? pricingCtx.StoreCurrencyCode : detailCurrency.Code,
+                        StoreCurrencyPriceAdjustment = v.PriceAdjustment != 0m ? v.PriceAdjustment : null,
+                        IsPriceAdjustmentFxUnavailable = isFxUnavailable,
                         SkuSuffix = v.SkuSuffix
                     };
                 }).ToList()
@@ -1267,7 +1320,7 @@ public class StorefrontCatalogService(
 
     public async Task<List<CatalogCollectionDto>> GetCollectionsAsync(string? culture, CancellationToken ct = default)
     {
-        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+        var normalizedCulture = NormalizeValidCulture(culture);
         var storeId = storeContext?.CurrentStoreId ?? Guid.Empty;
         if (cacheService != null)
         {
@@ -1558,7 +1611,7 @@ public class StorefrontCatalogService(
 
     public async Task<List<CatalogFilterGroupDto>> GetFiltersAsync(string? culture, CancellationToken ct = default)
     {
-        var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
+        var normalizedCulture = NormalizeValidCulture(culture);
         if (cacheService != null)
         {
             var suffix = string.IsNullOrEmpty(normalizedCulture)
@@ -2689,8 +2742,13 @@ public class StorefrontCatalogService(
             targetCurrency = storeCurrency;
         }
 
-        var trimmedRequestedCountry = !string.IsNullOrWhiteSpace(requestedCountryCode)
+        var rawRequestedCountry = !string.IsNullOrWhiteSpace(requestedCountryCode)
             ? requestedCountryCode.Trim().ToUpperInvariant()
+            : null;
+        var trimmedRequestedCountry = rawRequestedCountry is { Length: 2 } &&
+                                      char.IsAsciiLetter(rawRequestedCountry[0]) &&
+                                      char.IsAsciiLetter(rawRequestedCountry[1])
+            ? rawRequestedCountry
             : null;
         var displayCountryCode = displayCtx?.TaxCountryCode;
         var matchesDisplayCountry = trimmedRequestedCountry == null ||
@@ -2837,4 +2895,39 @@ public class StorefrontCatalogService(
         IReadOnlyList<string>? MemberGroupNames,
         Dictionary<Guid, decimal> TaxRateCache,
         Dictionary<Guid, decimal> HomeTaxRateCache);
+
+    private static string? NormalizeValidCulture(string? culture)
+    {
+        if (string.IsNullOrWhiteSpace(culture))
+        {
+            return null;
+        }
+
+        var trimmed = culture.Trim();
+        if (trimmed.Length is < 2 or > 20)
+        {
+            return null;
+        }
+
+        var segments = trimmed.Split('-');
+        if (segments.Length is < 1 or > 3)
+        {
+            return null;
+        }
+
+        if (segments[0].Length is < 2 or > 3 || !segments[0].All(char.IsAsciiLetter))
+        {
+            return null;
+        }
+
+        for (var i = 1; i < segments.Length; i++)
+        {
+            if (segments[i].Length is < 2 or > 8 || !segments[i].All(char.IsAsciiLetterOrDigit))
+            {
+                return null;
+            }
+        }
+
+        return trimmed;
+    }
 }

@@ -142,6 +142,7 @@ public class OrderOpsService(
                 var rawSources = await invoicesQuery
                     .Where(i => i.Source != null)
                     .Select(i => i.Source!)
+                    .Distinct()
                     .ToListAsync(ct);
 
                 var rawTags = await invoicesQuery

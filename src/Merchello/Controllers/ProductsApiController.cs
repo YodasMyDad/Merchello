@@ -40,10 +40,20 @@ public class ProductsApiController(
     IAuthorizationHelper? authorizationHelper = null,
     IProductCatalogOpsService? productCatalogOpsService = null,
     ISmartCollectionService? smartCollectionService = null,
-    IMediaUrlResolver? mediaUrlResolver = null) : MerchelloApiControllerBase
+    IMediaUrlResolver? mediaUrlResolver = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : MerchelloApiControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
+
+    private Task<bool> CanMutateGlobalCatalogAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
     #region Product Detail Endpoints
 
     /// <summary>
@@ -603,8 +613,14 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateProductType([FromBody] CreateProductTypeDto request, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.CreateProductType(request.Name, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -616,9 +632,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductTypeDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProductType(Guid id, [FromBody] UpdateProductTypeDto request, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.UpdateProductType(id, request.Name, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -630,9 +652,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProductType(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productTypeService.DeleteProductType(id, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -671,8 +699,14 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductCollectionDetailDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> CreateProductCollection([FromBody] CreateProductCollectionDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (string.IsNullOrWhiteSpace(dto.Name))
         {
             return BadRequest("Collection name is required");
@@ -741,9 +775,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<ProductCollectionDetailDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateProductCollection(Guid id, [FromBody] UpdateProductCollectionDto dto, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (string.IsNullOrWhiteSpace(dto.Name))
         {
             return BadRequest("Collection name is required");
@@ -790,9 +830,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogDelete)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteProductCollection(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await productCollectionService.DeleteProductCollection(id, ct);
         if (CrudError(result) is { } error) return error;
 
@@ -948,9 +994,15 @@ public class ProductsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CatalogWrite)]
     [ProducesResponseType<SmartCollectionRefreshResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RefreshSmartCollection(Guid id, CancellationToken ct)
     {
+        if (!await CanMutateGlobalCatalogAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (smartCollectionService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Smart collection service is not available.");

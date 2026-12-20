@@ -378,9 +378,13 @@ public class ReturnsApiController(
                 : Math.Max(0m, itemsTotal - restockingFee));
 
         // Pre-validate cumulative per-group store-currency refund cap for ANY monetary settlement (Refund, StoreCredit, or Exchange with positive difference)
-        if (refundAuthorizationService != null &&
-            (effectiveType is ReturnType.Refund or ReturnType.StoreCredit || requestedAmount > 0m))
+        if (effectiveType is ReturnType.Refund or ReturnType.StoreCredit || requestedAmount > 0m)
         {
+            if (refundAuthorizationService == null)
+            {
+                return Forbid();
+            }
+
             if (currentUser == null)
             {
                 return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");

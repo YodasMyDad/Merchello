@@ -239,13 +239,13 @@ public class SettingsApiController(
         }
 
         StoreConfigurationDto? existingConfigBeforeSave = null;
-        if (configuration != null && (permissionEvaluator != null || auditTrailService != null))
+        if (configuration != null)
         {
             existingConfigBeforeSave = await storeSettingsService.GetStoreConfigurationAsync(ct);
         }
 
         // Modifying Checkout.CustomScriptUrl injects executable JS onto PCI checkout pages and requires Umbraco Administrator.
-        if (permissionEvaluator != null && configuration?.Checkout != null)
+        if (configuration?.Checkout != null)
         {
             var existingScriptUrl = (existingConfigBeforeSave?.Checkout?.CustomScriptUrl ?? string.Empty).Trim();
             var requestedScriptUrl = (configuration.Checkout.CustomScriptUrl ?? string.Empty).Trim();
@@ -262,8 +262,7 @@ public class SettingsApiController(
 
         // Modifying MCP server governance settings (enabling MCP, write proposals, scopes, quotas, or public base URL)
         // requires an authenticated Umbraco Administrator session (rejects non-admins and all M2M API keys).
-        if (permissionEvaluator != null &&
-            configuration?.Mcp != null &&
+        if (configuration?.Mcp != null &&
             HasMcpConfigurationChanged(existingConfigBeforeSave?.Mcp, configuration.Mcp) &&
             !GlobalResourceAuthorizationHelper.IsAdministrator(
                 permissionEvaluator,

@@ -125,8 +125,13 @@ public class MerchelloP2AiAndAutomateTests : IClassFixture<ServiceTestFixture>
         getDraftJson.ShouldContain("\"hasActivePaymentLink\":true");
         getDraftJson.ShouldNotContain(rawLinkToken);
 
-        var searchDraftJson = JsonSerializer.Serialize(await ((IAITool)new SearchDraftOrdersTool(allowScopeFactory))
+        // Without Customers.Read, searching by email is blocked (S12-03 email oracle defense), while searching by DraftNumber succeeds
+        var emailSearchWithoutCustomersJson = JsonSerializer.Serialize(await ((IAITool)new SearchDraftOrdersTool(allowScopeFactory))
             .ExecuteAsync(new SearchDraftOrdersArgs { Search = "b2b@example.com" }, CancellationToken.None));
+        emailSearchWithoutCustomersJson.ShouldContain("\"totalItems\":0");
+
+        var searchDraftJson = JsonSerializer.Serialize(await ((IAITool)new SearchDraftOrdersTool(allowScopeFactory))
+            .ExecuteAsync(new SearchDraftOrdersArgs { Search = draft.DraftNumber }, CancellationToken.None));
         searchDraftJson.ShouldContain(draft.DraftNumber);
         searchDraftJson.ShouldNotContain(rawLinkToken);
     }

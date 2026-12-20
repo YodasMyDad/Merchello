@@ -5,8 +5,10 @@ using Merchello.Core.Authorization;
 using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Mcp.Models;
 using Merchello.Core.Mcp.Security;
+using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Providers;
 using Merchello.Core.Tax.Providers.Interfaces;
 
 namespace Merchello.Core.Mcp.Proposals.Handlers;
@@ -30,7 +32,37 @@ public class TaxSetupProposalHandler(
 
     public bool RequiresTypedConfirm => true;
 
+    public bool RequiresGlobalResourceAuthorization(JsonElement payload, IStoreContext? storeContext)
+    {
+        if (ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null)
+        {
+            return true;
+        }
+
+        // TaxGroups, TaxGroupRates, and ShippingTaxOverrides are global cross-store entities.
+        return HasNonEmptyArrayProperty(payload, "taxGroups") ||
+               HasNonEmptyArrayProperty(payload, "shippingTaxOverrides");
+    }
+
     public string? BuildConfirmationPhrase(McpProposalPreview preview) => "APPLY TAX";
+
+    private static bool HasNonEmptyArrayProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (prop.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                return prop.Value.ValueKind == JsonValueKind.Array && prop.Value.GetArrayLength() > 0;
+            }
+        }
+
+        return false;
+    }
 
     public async Task<CrudResult<McpStagedProposalData>> StageAsync(
         McpProposalStageContext context,

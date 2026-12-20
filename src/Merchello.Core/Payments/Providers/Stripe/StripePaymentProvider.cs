@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -108,6 +109,8 @@ public class StripePaymentProvider(
                - `payment_intent.succeeded`
                - `payment_intent.payment_failed`
                - `charge.refunded`
+               - `refund.created`
+               - `refund.updated`
                - `charge.dispute.created`
             5. Click **"Add endpoint"**
             6. Click **"Reveal"** under "Signing secret" and copy the `whsec_...` value
@@ -447,6 +450,7 @@ public class StripePaymentProvider(
 
             // Build metadata for webhook correlation
             var metadata = BuildMetadata(request);
+            metadata["expressCheckout"] = "true";
 
             // $0 upfront free trials collect a reusable off-session payment method via Stripe Checkout "setup" mode
             if (request.Amount <= 0m && request.SavePaymentMethod && request.CustomerId.HasValue && request.CustomerId.Value != Guid.Empty)
@@ -537,6 +541,7 @@ public class StripePaymentProvider(
             var paymentIntentService = new PaymentIntentService(client);
 
             var metadata = BuildMetadata(request);
+            metadata["expressCheckout"] = "true";
 
             // $0 upfront free trial: create an off-session SetupIntent instead of a zero-amount PaymentIntent
             if (request.Amount <= 0m && request.SavePaymentMethod)
@@ -645,6 +650,7 @@ public class StripePaymentProvider(
             var paymentIntentService = new PaymentIntentService(client);
 
             var metadata = BuildMetadata(request);
+            metadata["expressCheckout"] = "true";
 
             // $0 upfront free trial: create an off-session SetupIntent for Card Elements
             if (request.Amount <= 0m && request.SavePaymentMethod)
@@ -750,6 +756,7 @@ public class StripePaymentProvider(
             var paymentIntentService = new PaymentIntentService(client);
 
             var metadata = BuildMetadata(request);
+            metadata["expressCheckout"] = "true";
 
             var options = new PaymentIntentCreateOptions
             {
@@ -1245,6 +1252,19 @@ public class StripePaymentProvider(
                     }
                 }
 
+                // Prevent replaying an express PaymentIntent minted for a different basket
+                if (request.BasketId != Guid.Empty &&
+                    paymentIntent.Metadata != null &&
+                    paymentIntent.Metadata.TryGetValue("basketId", out var intentBasketId) &&
+                    Guid.TryParse(intentBasketId, out var parsedBasketId) &&
+                    parsedBasketId != Guid.Empty &&
+                    parsedBasketId != request.BasketId)
+                {
+                    return ExpressCheckoutResult.Failed(
+                        "PaymentIntent belongs to a different basket.",
+                        errorCode: "basket_mismatch");
+                }
+
                 if (paymentIntent.Status is "succeeded" or "requires_capture" or "processing" &&
                     !hasIntentInvoiceId && hasExpectedInvoiceId)
                 {
@@ -1343,6 +1363,83 @@ public class StripePaymentProvider(
             return ExpressCheckoutResult.Failed(
                 error: SanitizeStripeError(ex),
                 errorCode: ex.StripeError?.Code);
+        }
+    }
+
+    /// <summary>
+    /// Verifies that a Stripe PaymentIntent belongs to a Merchello express checkout session for the specified
+    /// basket (and store, when bound) before automatic compensation void/refund may execute. Fails closed.
+    /// </summary>
+    public async Task<bool> VerifyExpressIntentOwnershipForCompensationAsync(
+        string paymentIntentId,
+        Guid expectedBasketId,
+        Guid? expectedStoreId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var config = _config;
+        if (config is null ||
+            string.IsNullOrWhiteSpace(paymentIntentId) ||
+            !paymentIntentId.StartsWith("pi_", StringComparison.Ordinal) ||
+            expectedBasketId == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            var paymentIntentService = new PaymentIntentService(CreateStripeClient(config));
+            var paymentIntent = await paymentIntentService.GetAsync(
+                paymentIntentId,
+                cancellationToken: cancellationToken);
+
+            var metadata = paymentIntent?.Metadata;
+            if (metadata is null)
+            {
+                return false;
+            }
+
+            if (!metadata.TryGetValue("source", out var source) ||
+                !string.Equals(source, "merchello", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (!metadata.TryGetValue("expressCheckout", out var expressFlag) ||
+                !string.Equals(expressFlag, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (!metadata.TryGetValue("basketId", out var basketIdStr) ||
+                !Guid.TryParse(basketIdStr, out var intentBasketId) ||
+                intentBasketId != expectedBasketId)
+            {
+                return false;
+            }
+
+            if (expectedStoreId is Guid storeId &&
+                storeId != Guid.Empty &&
+                metadata.TryGetValue("storeId", out var storeIdStr) &&
+                Guid.TryParse(storeIdStr, out var intentStoreId) &&
+                intentStoreId != Guid.Empty &&
+                intentStoreId != storeId)
+            {
+                return false;
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                ex,
+                "Failed to verify Stripe Express PaymentIntent {PaymentIntentId} ownership for compensation; failing closed.",
+                paymentIntentId);
+            return false;
         }
     }
 
@@ -1496,12 +1593,31 @@ public class StripePaymentProvider(
         {
             var client = CreateStripeClient(config);
             var refundService = new RefundService(client);
-            var isChargeId = request.TransactionId.StartsWith("ch_", StringComparison.Ordinal);
+            var effectiveTransactionId = request.TransactionId.Trim();
+
+            // Backward-compatible fallback for historical subscription renewals whose Payment.TransactionId
+            // was stored as the Stripe invoice ID (in_*) instead of the underlying PaymentIntent (pi_*) or Charge (ch_*).
+            if (effectiveTransactionId.StartsWith("in_", StringComparison.Ordinal))
+            {
+                var resolvedTarget = await ResolveRefundTargetFromInvoiceIdAsync(
+                    client,
+                    effectiveTransactionId,
+                    cancellationToken);
+                if (string.IsNullOrWhiteSpace(resolvedTarget))
+                {
+                    return RefundResult.Failure(
+                        $"Unable to resolve a refundable PaymentIntent or Charge for Stripe invoice '{effectiveTransactionId}'.");
+                }
+
+                effectiveTransactionId = resolvedTarget;
+            }
+
+            var isChargeId = effectiveTransactionId.StartsWith("ch_", StringComparison.Ordinal);
 
             var refundOptions = new RefundCreateOptions
             {
-                Charge = isChargeId ? request.TransactionId : null,
-                PaymentIntent = isChargeId ? null : request.TransactionId,
+                Charge = isChargeId ? effectiveTransactionId : null,
+                PaymentIntent = isChargeId ? null : effectiveTransactionId,
                 Reason = MapRefundReason(request.Reason)
             };
 
@@ -1514,14 +1630,14 @@ public class StripePaymentProvider(
                     if (isChargeId)
                     {
                         var chargeService = new ChargeService(client);
-                        var charge = await chargeService.GetAsync(request.TransactionId, cancellationToken: cancellationToken);
+                        var charge = await chargeService.GetAsync(effectiveTransactionId, cancellationToken: cancellationToken);
                         effectiveCurrency = charge.Currency;
                     }
                     else
                     {
                         var paymentIntentService = new PaymentIntentService(client);
                         var paymentIntent = await paymentIntentService.GetAsync(
-                            request.TransactionId,
+                            effectiveTransactionId,
                             cancellationToken: cancellationToken);
                         effectiveCurrency = paymentIntent.Currency;
                     }
@@ -1884,10 +2000,10 @@ public class StripePaymentProvider(
                 return HandleDisputeClosed(stripeEvent);
 
             case "invoice.paid":
-                return HandleStripeSubscriptionInvoiceEvent(stripeEvent, isFailed: false);
+                return await HandleStripeSubscriptionInvoiceEventAsync(config, stripeEvent, isFailed: false, cancellationToken);
 
             case "invoice.payment_failed":
-                return HandleStripeSubscriptionInvoiceEvent(stripeEvent, isFailed: true);
+                return await HandleStripeSubscriptionInvoiceEventAsync(config, stripeEvent, isFailed: true, cancellationToken);
 
             case "customer.subscription.deleted":
                 return HandleStripeSubscriptionLifecycleEvent(stripeEvent, WebhookEventType.SubscriptionCancelled);
@@ -1913,7 +2029,11 @@ public class StripePaymentProvider(
         }
     }
 
-    private WebhookProcessingResult HandleStripeSubscriptionInvoiceEvent(Event stripeEvent, bool isFailed)
+    private async Task<WebhookProcessingResult> HandleStripeSubscriptionInvoiceEventAsync(
+        StripeConfig config,
+        Event stripeEvent,
+        bool isFailed,
+        CancellationToken cancellationToken)
     {
         if (stripeEvent.Data.Object is not global::Stripe.Invoice stripeInvoice)
         {
@@ -1950,14 +2070,170 @@ public class StripePaymentProvider(
             NextBillingDateUtc = firstLine?.Period?.End ?? stripeInvoice.PeriodEnd
         };
 
+        // Resolve the underlying refundable PaymentIntent (pi_*) or Charge (ch_*) ID so backoffice/RMA refunds
+        // and Stripe charge.refunded / charge.dispute.* webhooks correlate directly, while preserving in_* on ProviderInvoiceId.
+        var paymentTransactionId = ExtractPaymentTransactionIdFromInvoice(stripeInvoice);
+        if (string.IsNullOrWhiteSpace(paymentTransactionId) &&
+            !isFailed &&
+            !string.IsNullOrWhiteSpace(stripeInvoice.Id) &&
+            !string.IsNullOrWhiteSpace(config.SecretKey))
+        {
+            try
+            {
+                var client = CreateStripeClient(config);
+                paymentTransactionId = await ResolveRefundTargetFromInvoiceIdAsync(client, stripeInvoice.Id, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    ex,
+                    "Unable to resolve PaymentIntent/Charge ID for Stripe subscription invoice {StripeInvoiceId}; falling back to invoice ID.",
+                    stripeInvoice.Id);
+            }
+        }
+
         return WebhookProcessingResult.Successful(
             eventType: isFailed ? WebhookEventType.SubscriptionPaymentFailed : WebhookEventType.SubscriptionRenewed,
-            transactionId: stripeInvoice.Id ?? stripeEvent.Id,
+            transactionId: paymentTransactionId ?? stripeInvoice.Id ?? stripeEvent.Id,
             subscriptionData: subData,
             amount: majorAmount,
             eventId: stripeEvent.Id,
             currencyCode: currency,
             reason: isFailed ? stripeInvoice.LastFinalizationError?.Message : null);
+    }
+
+    private static string? ExtractPaymentTransactionIdFromInvoice(global::Stripe.Invoice stripeInvoice)
+    {
+        var invoicePayments = stripeInvoice.Payments?.Data;
+        if (invoicePayments is { Count: > 0 })
+        {
+            var paidPayment = invoicePayments
+                .Where(p => string.Equals(p.Status, "paid", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(p => p.IsDefault)
+                .FirstOrDefault()
+                ?? invoicePayments.OrderByDescending(p => p.IsDefault).FirstOrDefault();
+
+            var candidate = paidPayment?.Payment?.PaymentIntentId ?? paidPayment?.Payment?.ChargeId;
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        // Legacy Stripe webhook API versions (< 2025-03-31) include top-level payment_intent / charge on the invoice JSON.
+        var rawPaymentIntent = ExtractRawStripeId(stripeInvoice.RawJsonElement, "payment_intent");
+        if (!string.IsNullOrWhiteSpace(rawPaymentIntent))
+        {
+            return rawPaymentIntent;
+        }
+
+        var rawCharge = ExtractRawStripeId(stripeInvoice.RawJsonElement, "charge");
+        if (!string.IsNullOrWhiteSpace(rawCharge))
+        {
+            return rawCharge;
+        }
+
+        return null;
+    }
+
+    private async Task<string?> ResolveRefundTargetFromInvoiceIdAsync(
+        StripeClient client,
+        string stripeInvoiceId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var invoicePaymentService = new InvoicePaymentService(client);
+            var paidPayments = await invoicePaymentService.ListAsync(
+                new InvoicePaymentListOptions
+                {
+                    Invoice = stripeInvoiceId,
+                    Status = "paid",
+                    Limit = 5
+                },
+                cancellationToken: cancellationToken);
+
+            var paidEntry = paidPayments?.Data?
+                .OrderByDescending(p => p.IsDefault)
+                .FirstOrDefault();
+            var fromInvoicePayments = paidEntry?.Payment?.PaymentIntentId ?? paidEntry?.Payment?.ChargeId;
+            if (!string.IsNullOrWhiteSpace(fromInvoicePayments))
+            {
+                return fromInvoicePayments;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (StripeException ex)
+        {
+            logger.LogDebug(
+                ex,
+                "Stripe InvoicePaymentService lookup for invoice {StripeInvoiceId} failed; falling back to InvoiceService.GetAsync.",
+                stripeInvoiceId);
+        }
+
+        var invoiceService = new InvoiceService(client);
+        var fetchedInvoice = await invoiceService.GetAsync(
+            stripeInvoiceId,
+            new InvoiceGetOptions
+            {
+                Expand = ["payments"]
+            },
+            cancellationToken: cancellationToken);
+
+        return fetchedInvoice != null ? ExtractPaymentTransactionIdFromInvoice(fetchedInvoice) : null;
+    }
+
+    private static string? ExtractRawStripeId(JsonElement? raw, string propertyName)
+    {
+        if (raw is not { ValueKind: JsonValueKind.Object } obj ||
+            !obj.TryGetProperty(propertyName, out var prop))
+        {
+            return null;
+        }
+
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            var value = prop.GetString();
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+
+        if (prop.ValueKind == JsonValueKind.Object &&
+            prop.TryGetProperty("id", out var idProp) &&
+            idProp.ValueKind == JsonValueKind.String)
+        {
+            var nestedValue = idProp.GetString();
+            return string.IsNullOrWhiteSpace(nestedValue) ? null : nestedValue.Trim();
+        }
+
+        return null;
+    }
+
+    private static IReadOnlyList<string>? BuildFallbackOriginalTransactionIds(params string?[] candidates)
+    {
+        List<string>? result = null;
+        foreach (var candidate in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(candidate))
+            {
+                continue;
+            }
+
+            var trimmed = candidate.Trim();
+            result ??= [];
+            if (!result.Contains(trimmed, StringComparer.Ordinal))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result;
     }
 
     private WebhookProcessingResult HandleStripeSubscriptionLifecycleEvent(Event stripeEvent, WebhookEventType eventType)
@@ -2375,13 +2651,22 @@ public class StripePaymentProvider(
             invoiceId = parsedInvoiceId;
         }
 
-        // Get the latest succeeded refund when the legacy refunds list is expanded
-        var refund = charge.Refunds?.Data?
-            .FirstOrDefault(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase));
+        var primaryOriginalTxId = charge.PaymentIntentId ?? charge.Id;
+        var legacyStripeInvoiceId = ExtractRawStripeId(charge.RawJsonElement, "invoice");
+        var fallbackOriginalTxIds = BuildFallbackOriginalTransactionIds(
+            !string.IsNullOrWhiteSpace(charge.PaymentIntentId) ? charge.Id : null,
+            legacyStripeInvoiceId);
 
-        // Modern Stripe API (>= 2022-11-15) omits charge.refunds by default; query RefundService to resolve the
-        // canonical re_* refund ID so charge.refunded arriving before refund.created deduplicates cleanly.
-        if (refund is null &&
+        // Gather all succeeded refunds when the legacy refunds list is expanded
+        List<Refund> succeededRefunds = charge.Refunds?.Data?
+            .Where(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
+            .ToList() ?? [];
+        var hasMoreRefunds = charge.Refunds?.HasMore == true;
+
+        // Modern Stripe API (>= 2022-11-15) omits charge.refunds by default; query RefundService to resolve all
+        // canonical re_* refund IDs so rapid/out-of-order partial refunds are never dropped and deduplicate cleanly
+        // with backoffice-initiated refunds and refund.created webhooks.
+        if (succeededRefunds.Count == 0 &&
             charge.AmountRefunded > 0 &&
             !string.IsNullOrWhiteSpace(charge.Id) &&
             !string.IsNullOrWhiteSpace(config.SecretKey))
@@ -2393,11 +2678,13 @@ public class StripePaymentProvider(
                     new RefundListOptions
                     {
                         Charge = charge.Id,
-                        Limit = 10
+                        Limit = 100
                     },
                     cancellationToken: cancellationToken);
-                refund = refundList?.Data?
-                    .FirstOrDefault(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase));
+                succeededRefunds = refundList?.Data?
+                    .Where(r => string.Equals(r.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
+                    .ToList() ?? [];
+                hasMoreRefunds = refundList?.HasMore == true;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -2412,19 +2699,66 @@ public class StripePaymentProvider(
             }
         }
 
-        if (refund is not null)
+        if (succeededRefunds.Count == 1 && !hasMoreRefunds && succeededRefunds[0].Amount == charge.AmountRefunded)
         {
-            var refundCurrency = refund.Currency ?? charge.Currency;
-            return WebhookProcessingResult.Successful(
-                eventType: WebhookEventType.RefundCompleted,
-                transactionId: refund.Id,
-                invoiceId: invoiceId,
-                amount: ConvertFromStripeAmount(refund.Amount, refundCurrency),
-                eventId: stripeEvent.Id,
-                currencyCode: refundCurrency,
-                originalTransactionId: charge.PaymentIntentId ?? charge.Id,
-                reason: refund.Reason,
-                isCumulativeRefundAmount: false);
+            var singleRefund = succeededRefunds[0];
+            var refundCurrency = singleRefund.Currency ?? charge.Currency;
+            return new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = WebhookEventType.RefundCompleted,
+                TransactionId = singleRefund.Id,
+                InvoiceId = invoiceId,
+                Amount = ConvertFromStripeAmount(singleRefund.Amount, refundCurrency),
+                EventId = stripeEvent.Id,
+                CurrencyCode = string.IsNullOrWhiteSpace(refundCurrency) ? null : refundCurrency.Trim().ToUpperInvariant(),
+                OriginalTransactionId = primaryOriginalTxId,
+                FallbackOriginalTransactionIds = fallbackOriginalTxIds,
+                Reason = singleRefund.Reason,
+                IsCumulativeRefundAmount = false
+            };
+        }
+
+        if (succeededRefunds.Count > 0)
+        {
+            var orderedEntries = succeededRefunds
+                .OrderBy(r => r.Created)
+                .ThenBy(r => r.Id, StringComparer.Ordinal)
+                .Select(r =>
+                {
+                    var entryCurrency = r.Currency ?? charge.Currency;
+                    return new WebhookRefundEntry
+                    {
+                        TransactionId = r.Id,
+                        Amount = ConvertFromStripeAmount(r.Amount, entryCurrency),
+                        CurrencyCode = string.IsNullOrWhiteSpace(entryCurrency) ? null : entryCurrency.Trim().ToUpperInvariant(),
+                        Reason = r.Reason
+                    };
+                })
+                .ToList();
+
+            var fetchedMinorSum = succeededRefunds.Sum(r => r.Amount);
+            var needsCumulativeFallback = hasMoreRefunds || fetchedMinorSum < charge.AmountRefunded;
+            var latestEntry = orderedEntries[^1];
+            var summaryCurrency = needsCumulativeFallback ? charge.Currency : (latestEntry.CurrencyCode ?? charge.Currency);
+
+            return new WebhookProcessingResult
+            {
+                Success = true,
+                EventType = WebhookEventType.RefundCompleted,
+                TransactionId = needsCumulativeFallback ? $"ch-ref-{stripeEvent.Id}" : latestEntry.TransactionId,
+                InvoiceId = invoiceId,
+                Amount = needsCumulativeFallback
+                    ? ConvertFromStripeAmount(charge.AmountRefunded, charge.Currency)
+                    : latestEntry.Amount,
+                EventId = stripeEvent.Id,
+                CurrencyCode = string.IsNullOrWhiteSpace(summaryCurrency) ? null : summaryCurrency.Trim().ToUpperInvariant(),
+                OriginalTransactionId = primaryOriginalTxId,
+                FallbackOriginalTransactionIds = fallbackOriginalTxIds,
+                Reason = latestEntry.Reason,
+                IsCumulativeRefundAmount = needsCumulativeFallback,
+                RefundEntries = orderedEntries
+            };
         }
 
         if (charge.AmountRefunded <= 0)
@@ -2434,20 +2768,24 @@ public class StripePaymentProvider(
                 transactionId: $"ch-ref-{stripeEvent.Id}",
                 invoiceId: invoiceId,
                 eventId: stripeEvent.Id,
-                originalTransactionId: charge.PaymentIntentId ?? charge.Id);
+                originalTransactionId: primaryOriginalTxId);
         }
 
         // Fallback when Stripe refunds list could not be fetched: use a unique per-event
         // transaction ID with cumulative amount so 2nd+ partial refunds are never deduplicated as duplicates.
-        return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.RefundCompleted,
-            transactionId: $"ch-ref-{stripeEvent.Id}",
-            invoiceId: invoiceId,
-            amount: ConvertFromStripeAmount(charge.AmountRefunded, charge.Currency),
-            eventId: stripeEvent.Id,
-            currencyCode: charge.Currency,
-            originalTransactionId: charge.PaymentIntentId ?? charge.Id,
-            isCumulativeRefundAmount: true);
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.RefundCompleted,
+            TransactionId = $"ch-ref-{stripeEvent.Id}",
+            InvoiceId = invoiceId,
+            Amount = ConvertFromStripeAmount(charge.AmountRefunded, charge.Currency),
+            EventId = stripeEvent.Id,
+            CurrencyCode = string.IsNullOrWhiteSpace(charge.Currency) ? null : charge.Currency.Trim().ToUpperInvariant(),
+            OriginalTransactionId = primaryOriginalTxId,
+            FallbackOriginalTransactionIds = fallbackOriginalTxIds,
+            IsCumulativeRefundAmount = true
+        };
     }
 
     private WebhookProcessingResult HandleDisputeCreated(Event stripeEvent)
@@ -2458,14 +2796,22 @@ public class StripePaymentProvider(
             return WebhookProcessingResult.Failure("Could not parse dispute.");
         }
 
-        return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.DisputeOpened,
-            transactionId: dispute.Id,
-            amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
-            eventId: stripeEvent.Id,
-            currencyCode: dispute.Currency,
-            originalTransactionId: dispute.PaymentIntentId ?? dispute.ChargeId,
-            reason: dispute.Reason);
+        var fallbackOriginalTxIds = BuildFallbackOriginalTransactionIds(
+            !string.IsNullOrWhiteSpace(dispute.PaymentIntentId) ? dispute.ChargeId : null,
+            ExtractRawStripeId(dispute.Charge?.RawJsonElement, "invoice"));
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.DisputeOpened,
+            TransactionId = dispute.Id,
+            Amount = ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
+            EventId = stripeEvent.Id,
+            CurrencyCode = string.IsNullOrWhiteSpace(dispute.Currency) ? null : dispute.Currency.Trim().ToUpperInvariant(),
+            OriginalTransactionId = dispute.PaymentIntentId ?? dispute.ChargeId,
+            FallbackOriginalTransactionIds = fallbackOriginalTxIds,
+            Reason = dispute.Reason
+        };
     }
 
     private WebhookProcessingResult HandleDisputeClosed(Event stripeEvent)
@@ -2476,15 +2822,23 @@ public class StripePaymentProvider(
             return WebhookProcessingResult.Failure("Could not parse dispute.");
         }
 
-        return WebhookProcessingResult.Successful(
-            eventType: WebhookEventType.DisputeResolved,
-            transactionId: dispute.Id,
-            amount: ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
-            eventId: stripeEvent.Id,
-            currencyCode: dispute.Currency,
-            originalTransactionId: dispute.PaymentIntentId ?? dispute.ChargeId,
-            reason: dispute.Reason,
-            disputeOutcome: dispute.Status);
+        var fallbackOriginalTxIds = BuildFallbackOriginalTransactionIds(
+            !string.IsNullOrWhiteSpace(dispute.PaymentIntentId) ? dispute.ChargeId : null,
+            ExtractRawStripeId(dispute.Charge?.RawJsonElement, "invoice"));
+
+        return new WebhookProcessingResult
+        {
+            Success = true,
+            EventType = WebhookEventType.DisputeResolved,
+            TransactionId = dispute.Id,
+            Amount = ConvertFromStripeAmount(dispute.Amount, dispute.Currency),
+            EventId = stripeEvent.Id,
+            CurrencyCode = string.IsNullOrWhiteSpace(dispute.Currency) ? null : dispute.Currency.Trim().ToUpperInvariant(),
+            OriginalTransactionId = dispute.PaymentIntentId ?? dispute.ChargeId,
+            FallbackOriginalTransactionIds = fallbackOriginalTxIds,
+            Reason = dispute.Reason,
+            DisputeOutcome = dispute.Status
+        };
     }
 
     // =====================================================

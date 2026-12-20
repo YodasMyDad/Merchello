@@ -411,16 +411,16 @@ public class EmailNotificationHandler(
     #region Checkout
 
     public Task HandleAsync(CheckoutAbandonedNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandoned, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedFirstNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedFirst, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedReminderNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedReminder, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutAbandonedFinalNotification notification, CancellationToken ct)
-        => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
+        => ProcessAbandonedCheckoutEmailsAsync(Constants.EmailTopics.CheckoutAbandonedFinal, notification, notification.AbandonedCheckoutId, notification.CustomerEmail, ct);
 
     public Task HandleAsync(CheckoutRecoveredNotification notification, CancellationToken ct)
         => ProcessEmailsScopedAsync(Constants.EmailTopics.CheckoutRecovered, notification, notification.AbandonedCheckoutId, "AbandonedCheckout", token => ResolveAbandonedCheckoutStoreScopeTargetAsync(notification.AbandonedCheckoutId, token), ct);
@@ -797,6 +797,44 @@ public class EmailNotificationHandler(
         string entityType,
         CancellationToken ct) where TNotification : MerchelloNotification
         => ProcessEmailsScopedAsync(topic, notification, entityId, entityType, ResolveAmbientOrDefaultStoreScopeTargetAsync, ct);
+
+    private async Task ProcessAbandonedCheckoutEmailsAsync<TNotification>(
+        string topic,
+        TNotification notification,
+        Guid abandonedCheckoutId,
+        string? customerEmail,
+        CancellationToken ct) where TNotification : MerchelloNotification
+    {
+        try
+        {
+            var storeScopeTarget = await ResolveAbandonedCheckoutStoreScopeTargetAsync(abandonedCheckoutId, ct);
+            using var storeScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
+
+            if (abandonedCheckoutService != null)
+            {
+                var suppressionReason = await abandonedCheckoutService.GetEmailSuppressionReasonAsync(
+                    abandonedCheckoutId,
+                    customerEmail,
+                    ct);
+                if (!string.IsNullOrWhiteSpace(suppressionReason))
+                {
+                    logger.LogInformation(
+                        "Suppressed email for topic {Topic} on abandoned checkout {AbandonedCheckoutId}: {Reason}",
+                        topic,
+                        abandonedCheckoutId,
+                        suppressionReason);
+                    return;
+                }
+            }
+
+            await ProcessEmailsInActiveScopeAsync(topic, notification, abandonedCheckoutId, "AbandonedCheckout", ct);
+        }
+        catch (Exception ex)
+        {
+            // Never let email failures break the main operation
+            logger.LogError(ex, "Failed to process emails for topic {Topic}", topic);
+        }
+    }
 
     private async Task ProcessEmailsScopedAsync<TNotification>(
         string topic,

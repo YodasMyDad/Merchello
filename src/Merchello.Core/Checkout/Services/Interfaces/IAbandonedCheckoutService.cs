@@ -162,6 +162,17 @@ public interface IAbandonedCheckoutService
     /// </summary>
     Task<AbandonedCheckoutUnsubscribeResult> UnsubscribeAsync(string token, CancellationToken ct = default);
 
+    /// <summary>
+    /// Evaluates whether recovery or abandoned-checkout emails for the specified checkout must be
+    /// suppressed due to unsubscribe status, store marketing-consent policy, live customer opt-out,
+    /// or GDPR anonymization. Returns a non-null reason when suppressed, or <c>null</c> when allowed.
+    /// </summary>
+    Task<string?> GetEmailSuppressionReasonAsync(
+        Guid abandonedCheckoutId,
+        string? fallbackEmail = null,
+        CancellationToken ct = default)
+        => Task.FromResult<string?>(null);
+
     // =====================================================
     // Analytics
     // =====================================================

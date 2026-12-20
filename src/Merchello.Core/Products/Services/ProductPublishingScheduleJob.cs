@@ -121,17 +121,11 @@ public class ProductPublishingScheduleJob(
 
         var nowUtc = DateTime.UtcNow;
 
-        var (publishedRoots, archivedRoots, newlyDueActiveRoots, saleTransitionedRootIds, pendingObservedSaleStatuses, activeScheduledVariantIds, activeStores, assignmentsByProduct) =
+        var (publishedRoots, archivedRoots) =
             await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
             {
                 List<ProductRoot> published = [];
                 List<ProductRoot> archived = [];
-                List<(Guid Id, DateTime PublishAtUtc)> dueActive = [];
-                HashSet<Guid> saleTransitionedRoots = [];
-                Dictionary<Guid, ProductSaleScheduleStatus> observedSaleSnapshots = [];
-                HashSet<Guid> scheduledVariantIdSet = [];
-                List<MerchelloStore> stores = [];
-                Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
 
                 // Step 1: Lightweight read-only check so idle ticks never acquire a SQLite write lock.
                 bool hasPendingTransitions;
@@ -193,14 +187,29 @@ public class ProductPublishingScheduleJob(
                     writeScope.Complete();
                 }
 
-                // Step 3: Read-only scan for newly due active products, scheduled sales, and store assignments.
+                return (published, archived);
+            }, logger, "product publishing schedule write", ct);
+
+        // Step 3: Separate SQLite-retried read-only scan using the already-committed published/archived roots
+        // so a transient Step 3 lock error can NEVER discard committed transitions or drop notifications/search updates (S01-04).
+        var publishedIds = publishedRoots.Select(p => p.Id).ToHashSet();
+        var transitionedIds = publishedRoots.Concat(archivedRoots).Select(p => p.Id).Distinct().ToList();
+        var (newlyDueActiveRoots, saleTransitionedRootIds, pendingObservedSaleStatuses, activeScheduledVariantIds, activeStores, assignmentsByProduct) =
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                List<(Guid Id, DateTime PublishAtUtc)> dueActive = [];
+                HashSet<Guid> saleTransitionedRoots = [];
+                Dictionary<Guid, ProductSaleScheduleStatus> observedSaleSnapshots = [];
+                HashSet<Guid> scheduledVariantIdSet = [];
+                List<MerchelloStore> stores = [];
+                Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
+
                 var isStartupSaleReconciliation = _observedSaleStatuses.IsEmpty;
                 using (var readScope = efCoreScopeProvider.CreateScope())
                 {
                     await readScope.ExecuteWithContextAsync(async db =>
                     {
                         // Detect Active products whose future PublishAtUtc has now arrived so incremental search indexes pick them up (S09-07)
-                        var publishedIds = published.Select(p => p.Id).ToHashSet();
                         var activeScheduledCandidates = await db.RootProducts
                             .AsNoTracking()
                             .Where(p => !p.NoIndex &&
@@ -282,7 +291,6 @@ public class ProductPublishingScheduleJob(
                             observedSaleSnapshots[sv.Id] = currentStatus;
                         }
 
-                        var transitionedIds = published.Concat(archived).Select(p => p.Id).Distinct().ToList();
                         if (transitionedIds.Count > 0)
                         {
                             stores = await db.MerchelloStores
@@ -318,8 +326,8 @@ public class ProductPublishingScheduleJob(
                     readScope.Complete();
                 }
 
-                return (published, archived, dueActive, saleTransitionedRoots.ToList(), observedSaleSnapshots, scheduledVariantIdSet, stores, storeIdsByProduct);
-            }, logger, "product publishing schedule check", ct);
+                return (dueActive, saleTransitionedRoots.ToList(), observedSaleSnapshots, scheduledVariantIdSet, stores, storeIdsByProduct);
+            }, logger, "product publishing schedule read", ct);
 
         var changedCount = publishedRoots.Count + archivedRoots.Count;
         var isMultiStoreActive = activeStores.Count > 1;

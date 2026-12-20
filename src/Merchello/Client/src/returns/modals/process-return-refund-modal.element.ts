@@ -458,7 +458,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       ret.storeCurrencyCode.toUpperCase() !== ret.currencyCode.toUpperCase() &&
       Boolean(ret.pricingExchangeRate && ret.pricingExchangeRate > 0);
     const estimatedStoreCurrencyAmount = showStoreCurrencyEstimate
-      ? roundCurrency(netAmount / ret.pricingExchangeRate!, ret.storeCurrencyCode)
+      ? roundCurrency(netAmount * ret.pricingExchangeRate!, ret.storeCurrencyCode)
       : null;
     const isLiveGatewayRefund =
       showPaymentControls &&

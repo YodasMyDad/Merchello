@@ -19,6 +19,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
+using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -313,7 +314,21 @@ public class BackInStockService(
     {
         if (storeContext?.IsAllStoresScope == true && multiStoreService != null)
         {
+            var scopeFilter = storeContext.GetScopeFilter();
             var stores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+            if (!scopeFilter.IsUnrestrictedAllStores && scopeFilter.AllowedStoreIds != null)
+            {
+                var allowedStoreIds = scopeFilter.AllowedStoreIds;
+                stores = stores
+                    .Where(s => allowedStoreIds.Contains(s.Id) || (scopeFilter.AllowedIncludesDefault && s.IsDefault))
+                    .ToList();
+
+                if (stores.Count == 0)
+                {
+                    return 0;
+                }
+            }
+
             if (stores.Count > 0)
             {
                 var totalNotified = 0;
@@ -324,7 +339,7 @@ public class BackInStockService(
                         break;
                     }
 
-                    using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+                    using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault, isMultiStoreActive: true))
                     {
                         totalNotified += await ProcessRestockNotificationsForCurrentStoreAsync(ct);
                     }
@@ -553,6 +568,47 @@ public class BackInStockService(
                     unsubUrl,
                     subscription.StoreId ?? activeStoreId);
 
+                // Atomically claim the subscription in DB BEFORE external notification dispatch so retries
+                // or transient SQLite lock failures after dispatch can NEVER send duplicate customer emails (S01-05).
+                var claimedAtUtc = DateTime.UtcNow;
+                bool claimed;
+                try
+                {
+                    claimed = await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+                    {
+                        using var claimScope = efCoreScopeProvider.CreateScope();
+                        var updated = await claimScope.ExecuteWriteWithContextAsync(async db =>
+                            await db.BackInStockSubscriptions
+                                .Where(s => s.Id == subscription.Id &&
+                                            s.Status == BackInStockSubscriptionStatus.Active &&
+                                            s.NotificationAttempts < MaxNotificationAttempts)
+                                .ExecuteUpdateAsync(setters => setters
+                                    .SetProperty(s => s.Status, BackInStockSubscriptionStatus.Notified)
+                                    .SetProperty(s => s.NotifiedAtUtc, claimedAtUtc)
+                                    .SetProperty(s => s.NotificationAttempts, s => s.NotificationAttempts + 1)
+                                    .SetProperty(s => s.LastError, (string?)null), ct));
+                        claimScope.Complete();
+                        return updated == 1;
+                    }, logger, $"claim back-in-stock subscription {subscription.Id}", ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception claimEx)
+                {
+                    logger.LogWarning(
+                        claimEx,
+                        "Failed to claim BackInStockSubscription {SubscriptionId} before dispatch; skipping to avoid duplicates.",
+                        subscription.Id);
+                    continue;
+                }
+
+                if (!claimed)
+                {
+                    continue;
+                }
+
                 try
                 {
                     // Publish strictly outside any EFCoreScope
@@ -570,46 +626,24 @@ public class BackInStockService(
                                 "Skipping marking BackInStockSubscription {SubscriptionId} as Notified because no enabled '{Topic}' email configuration or notification handler dispatched a message. Enable the Back in Stock email template under Merchello > Emails.",
                                 subscription.Id,
                                 Constants.EmailTopics.InventoryBackInStock);
-                            // Do not burn NotificationAttempts or mark Notified when template is disabled
+
+                            // Revert pre-dispatch claim without burning NotificationAttempts when template is disabled.
+                            await TryRevertUnnotifiedClaimAsync(
+                                subscription.Id,
+                                claimedAtUtc,
+                                decrementAttempt: true,
+                                lastError: null);
                             break;
                         }
 
-                        // Template is enabled but failed to queue an email -> record attempt so retries happen cleanly
-                        using var failScope = efCoreScopeProvider.CreateScope();
-                        await failScope.ExecuteWriteWithContextAsync(async db =>
-                        {
-                            var tracked = await db.BackInStockSubscriptions
-                                .FirstOrDefaultAsync(s => s.Id == subscription.Id && s.Status == BackInStockSubscriptionStatus.Active, CancellationToken.None);
-                            if (tracked != null)
-                            {
-                                tracked.NotificationAttempts += 1;
-                                tracked.LastError = "No email delivery was queued for the configured back-in-stock template.";
-                                await db.SaveChangesAsync(CancellationToken.None);
-                            }
-
-                            return true;
-                        });
-                        failScope.Complete();
+                        // Template is enabled but failed to queue an email -> revert to Active keeping incremented NotificationAttempts so retries happen cleanly.
+                        await TryRevertUnnotifiedClaimAsync(
+                            subscription.Id,
+                            claimedAtUtc,
+                            decrementAttempt: false,
+                            lastError: "No email delivery was queued for the configured back-in-stock template.");
                         continue;
                     }
-
-                    using var markScope = efCoreScopeProvider.CreateScope();
-                    await markScope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        var tracked = await db.BackInStockSubscriptions
-                            .FirstOrDefaultAsync(s => s.Id == subscription.Id && s.Status == BackInStockSubscriptionStatus.Active, CancellationToken.None);
-                        if (tracked != null)
-                        {
-                            tracked.Status = BackInStockSubscriptionStatus.Notified;
-                            tracked.NotifiedAtUtc = DateTime.UtcNow;
-                            tracked.NotificationAttempts += 1;
-                            tracked.LastError = null;
-                            await db.SaveChangesAsync(CancellationToken.None);
-                        }
-
-                        return true;
-                    });
-                    markScope.Complete();
 
                     totalNotified++;
                 }
@@ -621,22 +655,25 @@ public class BackInStockService(
                         subscription.Id,
                         product.Id);
 
+                    var emailsQueued = notification.State.TryGetValue(EmailsQueuedStateKey, out var eq) && eq is int eqCount ? eqCount : 0;
+                    var webhooksQueued = notification.State.TryGetValue(WebhooksQueuedStateKey, out var wq) && wq is int wqCount ? wqCount : 0;
+                    var customHandled = notification.State.TryGetValue(BackInStockHandledStateKey, out var bh) && bh is bool handled && handled;
                     var errText = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
-                    using var errScope = efCoreScopeProvider.CreateScope();
-                    await errScope.ExecuteWriteWithContextAsync(async db =>
-                    {
-                        var tracked = await db.BackInStockSubscriptions
-                            .FirstOrDefaultAsync(s => s.Id == subscription.Id, CancellationToken.None);
-                        if (tracked != null)
-                        {
-                            tracked.NotificationAttempts += 1;
-                            tracked.LastError = errText;
-                            await db.SaveChangesAsync(CancellationToken.None);
-                        }
 
-                        return true;
-                    });
-                    errScope.Complete();
+                    if (emailsQueued > 0 || webhooksQueued > 0 || customHandled)
+                    {
+                        // A delivery already occurred before a later handler failed: keep Status = Notified to prevent duplicate emails.
+                        totalNotified++;
+                        await TryRecordPostDispatchWarningAsync(subscription.Id, errText);
+                    }
+                    else
+                    {
+                        await TryRevertUnnotifiedClaimAsync(
+                            subscription.Id,
+                            claimedAtUtc,
+                            decrementAttempt: false,
+                            lastError: errText);
+                    }
                 }
             }
         }
@@ -650,6 +687,78 @@ public class BackInStockService(
         }
 
         return totalNotified;
+    }
+
+    private async Task TryRevertUnnotifiedClaimAsync(
+        Guid subscriptionId,
+        DateTime claimedAtUtc,
+        bool decrementAttempt,
+        string? lastError)
+    {
+        try
+        {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                using var revertScope = efCoreScopeProvider.CreateScope();
+                await revertScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var tracked = await db.BackInStockSubscriptions
+                        .FirstOrDefaultAsync(
+                            s => s.Id == subscriptionId &&
+                                 s.Status == BackInStockSubscriptionStatus.Notified &&
+                                 s.NotifiedAtUtc == claimedAtUtc,
+                            CancellationToken.None);
+                    if (tracked != null)
+                    {
+                        tracked.Status = BackInStockSubscriptionStatus.Active;
+                        tracked.NotifiedAtUtc = null;
+                        if (decrementAttempt && tracked.NotificationAttempts > 0)
+                        {
+                            tracked.NotificationAttempts -= 1;
+                        }
+
+                        tracked.LastError = lastError;
+                        await db.SaveChangesAsync(CancellationToken.None);
+                    }
+
+                    return true;
+                });
+                revertScope.Complete();
+            }, logger, $"revert back-in-stock claim {subscriptionId}", CancellationToken.None);
+        }
+        catch (Exception dbEx)
+        {
+            logger.LogWarning(
+                dbEx,
+                "Failed to revert BackInStockSubscription {SubscriptionId} after non-dispatched notification; isolating from outer job retry.",
+                subscriptionId);
+        }
+    }
+
+    private async Task TryRecordPostDispatchWarningAsync(Guid subscriptionId, string errorText)
+    {
+        try
+        {
+            await HostedServiceRuntimeGate.ExecuteWithSqliteLockRetryAsync(async () =>
+            {
+                using var warnScope = efCoreScopeProvider.CreateScope();
+                await warnScope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    await db.BackInStockSubscriptions
+                        .Where(s => s.Id == subscriptionId)
+                        .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.LastError, errorText), CancellationToken.None);
+                    return true;
+                });
+                warnScope.Complete();
+            }, logger, $"record back-in-stock post-dispatch warning {subscriptionId}", CancellationToken.None);
+        }
+        catch (Exception dbEx)
+        {
+            logger.LogWarning(
+                dbEx,
+                "Failed to record post-dispatch warning on BackInStockSubscription {SubscriptionId}; keeping Notified status to prevent duplicates.",
+                subscriptionId);
+        }
     }
 
     /// <inheritdoc />

@@ -19,6 +19,7 @@ using Merchello.Core.Webhooks.Models.Enums;
 using Merchello.Core.Webhooks.Services.Interfaces;
 using Merchello.Core.Webhooks.Services.Parameters;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -36,7 +37,8 @@ public class WebhookService(
     ILogger<WebhookService> logger,
     IProviderSettingsProtector? providerSettingsProtector = null,
     IStoreContext? storeContext = null,
-    AuditTrailEntryFactory? auditTrailEntryFactory = null) : IWebhookService
+    AuditTrailEntryFactory? auditTrailEntryFactory = null,
+    IServiceScopeFactory? serviceScopeFactory = null) : IWebhookService
 {
     private readonly WebhookSettings _settings = options.Value;
     private readonly IProviderSettingsProtector _settingsProtector =
@@ -806,7 +808,11 @@ public class WebhookService(
                 var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
                 var capturedStoreKey = storeContext?.CurrentStoreKey;
                 var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
+                var capturedIsMultiStoreActive = storeContext?.IsMultiStoreActive ?? false;
                 var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
+                var capturedFilter = storeContext?.GetScopeFilter();
+                var capturedAllowedStoreIds = capturedFilter?.AllowedStoreIds;
+                var capturedAllowedIncludesDefault = capturedFilter?.AllowedIncludesDefault ?? false;
 
                 using var semaphore = new SemaphoreSlim(MaxInlineConcurrency);
                 List<Task> tasks;
@@ -817,11 +823,50 @@ public class WebhookService(
                         var acquired = false;
                         try
                         {
-                            using var workerStoreScope = hasStoreContext
+                            if (serviceScopeFactory != null)
+                            {
+                                using var workerDiScope = serviceScopeFactory.CreateScope();
+                                var workerStoreContext = workerDiScope.ServiceProvider.GetService<IStoreContext>();
+                                var workerWebhookService = workerDiScope.ServiceProvider.GetService<IWebhookService>() as WebhookService;
+                                using var workerStoreScope = hasStoreContext && workerStoreContext != null
+                                    ? (capturedIsAllStoresScope
+                                        ? workerStoreContext.BeginAllStoresScope()
+                                        : workerStoreContext.BeginScope(
+                                            capturedStoreId,
+                                            capturedStoreKey,
+                                            capturedIsDefaultStore,
+                                            capturedIsMultiStoreActive))
+                                    : null;
+
+                                if (capturedIsAllStoresScope &&
+                                    workerStoreContext != null &&
+                                    capturedAllowedStoreIds != null)
+                                {
+                                    workerStoreContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                                }
+
+                                await semaphore.WaitAsync(inlineCts.Token);
+                                acquired = true;
+                                await (workerWebhookService ?? this).TryDeliverInlineAsync(item.Delivery.Id, inlineCts.Token, ct);
+                                return;
+                            }
+
+                            using var fallbackStoreScope = hasStoreContext
                                 ? (capturedIsAllStoresScope
                                     ? storeContext!.BeginAllStoresScope()
-                                    : storeContext!.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefaultStore))
+                                    : storeContext!.BeginScope(
+                                        capturedStoreId,
+                                        capturedStoreKey,
+                                        capturedIsDefaultStore,
+                                        capturedIsMultiStoreActive))
                                 : null;
+
+                            if (capturedIsAllStoresScope &&
+                                storeContext != null &&
+                                capturedAllowedStoreIds != null)
+                            {
+                                storeContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                            }
 
                             await semaphore.WaitAsync(inlineCts.Token);
                             acquired = true;

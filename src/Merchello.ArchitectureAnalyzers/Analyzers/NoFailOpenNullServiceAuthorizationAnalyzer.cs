@@ -16,11 +16,17 @@ public sealed class NoFailOpenNullServiceAuthorizationAnalyzer : DiagnosticAnaly
         StringComparer.Ordinal,
         "IMerchelloCurrentUserPermissionService",
         "MerchelloCurrentUserPermissionService",
+        "IMerchelloPermissionEvaluator",
+        "MerchelloPermissionEvaluator",
         "IRefundAuthorizationService",
         "RefundAuthorizationService",
         "IAuthorizationService",
         "ICustomerService",
-        "IMerchelloMultiStoreService");
+        "IMerchelloMultiStoreService",
+        "StorefrontCsrfValidator",
+        "ICommerceApiKeyService",
+        "ICheckoutGuardService",
+        "CheckoutGuardService");
 
     private static readonly string[] AuthMethodNamePrefixes =
     [
@@ -700,6 +706,9 @@ public sealed class NoFailOpenNullServiceAuthorizationAnalyzer : DiagnosticAnaly
         var name = type.Name;
         return name.EndsWith("Service", StringComparison.Ordinal) ||
                name.EndsWith("Authorizer", StringComparison.Ordinal) ||
+               name.EndsWith("Evaluator", StringComparison.Ordinal) ||
+               name.EndsWith("Validator", StringComparison.Ordinal) ||
+               name.EndsWith("Guard", StringComparison.Ordinal) ||
                name.EndsWith("Provider", StringComparison.Ordinal) ||
                name.EndsWith("Manager", StringComparison.Ordinal) ||
                name.EndsWith("Limiter", StringComparison.Ordinal);

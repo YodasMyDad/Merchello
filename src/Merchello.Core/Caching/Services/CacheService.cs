@@ -12,15 +12,17 @@ namespace Merchello.Core.Caching.Services;
 /// Cache service backed by Umbraco's <see cref="AppCaches"/> with async stampede coalescing,
 /// bounded TTL-aware tag tracking, and distributed cache invalidation via <see cref="DistributedCache"/>.
 /// </summary>
-public class CacheService(
-    AppCaches appCaches,
-    IOptions<CacheOptions> options,
-    DistributedCache? distributedCache = null) : ICacheService
+public class CacheService : ICacheService
 {
-    private const int MaxTrackedKeys = 50_000;
+    private const int DefaultMaxTrackedKeys = 50_000;
     private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(1);
+    private static readonly IComparer<DateTime> DescendingDateTimeComparer =
+        Comparer<DateTime>.Create(static (a, b) => b.CompareTo(a));
 
-    private readonly CacheOptions _options = options.Value;
+    private readonly AppCaches _appCaches;
+    private readonly DistributedCache? _distributedCache;
+    private readonly int _maxTrackedKeys;
+    private readonly CacheOptions _options;
     private readonly object _tagLock = new();
     private readonly Dictionary<string, HashSet<string>> _tagToKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _keyToTags = new(StringComparer.Ordinal);
@@ -29,6 +31,26 @@ public class CacheService(
     private DateTime _lastPruneUtc = DateTime.UtcNow;
     private long _metaVersion;
     private long _tagRegistrationWrites;
+
+    public CacheService(
+        AppCaches appCaches,
+        IOptions<CacheOptions> options,
+        DistributedCache? distributedCache = null)
+        : this(appCaches, options, distributedCache, DefaultMaxTrackedKeys)
+    {
+    }
+
+    internal CacheService(
+        AppCaches appCaches,
+        IOptions<CacheOptions> options,
+        DistributedCache? distributedCache,
+        int maxTrackedKeys)
+    {
+        _appCaches = appCaches;
+        _distributedCache = distributedCache;
+        _options = options.Value;
+        _maxTrackedKeys = Math.Max(10, maxTrackedKeys);
+    }
 
     internal long TagRegistrationWriteCount => Volatile.Read(ref _tagRegistrationWrites);
 
@@ -56,7 +78,7 @@ public class CacheService(
         var timeout = ttl ?? TimeSpan.FromSeconds(_options.DefaultTtlSeconds);
 
         // Fast path: cache hit without acquiring per-key semaphore or blocking
-        var existing = appCaches.RuntimeCache.Get(key);
+        var existing = _appCaches.RuntimeCache.Get(key);
         if (existing is T hit)
         {
             RegisterTags(key, tags, timeout, isCacheMiss: false);
@@ -70,7 +92,7 @@ public class CacheService(
             await lockEntry.Semaphore.WaitAsync(cancellationToken);
             try
             {
-                existing = appCaches.RuntimeCache.Get(key);
+                existing = _appCaches.RuntimeCache.Get(key);
                 if (existing is T secondHit)
                 {
                     RegisterTags(key, tags, timeout, isCacheMiss: false);
@@ -80,7 +102,7 @@ public class CacheService(
                 var created = await factory(cancellationToken);
                 if (created is not null)
                 {
-                    appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
+                    _appCaches.RuntimeCache.Insert(key, () => created, timeout, isSliding: false);
                     RegisterTags(key, tags, timeout, isCacheMiss: true);
                 }
 
@@ -105,7 +127,7 @@ public class CacheService(
             return Task.CompletedTask;
         }
 
-        appCaches.RuntimeCache.ClearByKey(key);
+        _appCaches.RuntimeCache.ClearByKey(key);
         RemoveKeyMappings(key);
         TryBroadcastKeyClear(key);
         return Task.CompletedTask;
@@ -120,6 +142,74 @@ public class CacheService(
         }
 
         var normalizedTag = tag.Trim();
+        var keysToRemove = RemoveTrackedTagKeysLocally(normalizedTag);
+
+        // Backward-compatible fallback for legacy key schemes that treated tags as prefixes,
+        // plus explicit prefix mapping (global AND store-partitioned merchello:s:{storeId}:...).
+        MerchelloCacheRefresher.ClearByTagPatterns(_appCaches.RuntimeCache, normalizedTag);
+
+        string[]? broadcastKeys = null;
+        if (keysToRemove.Count > 0)
+        {
+            broadcastKeys = new string[keysToRemove.Count];
+            for (var i = 0; i < keysToRemove.Count; i++)
+            {
+                broadcastKeys[i] = keysToRemove[i];
+            }
+        }
+
+        TryBroadcastTagClear(normalizedTag, broadcastKeys);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Synchronizes local tag-tracking indexes and evicts remote-only tagged entries when a
+    /// distributed <see cref="MerchelloCacheRefresher"/> payload arrives on a subscriber node.
+    /// </summary>
+    internal void ClearLocalTrackingForDistributedPayloads(MerchelloCachePayload[] payloads)
+    {
+        foreach (var payload in payloads)
+        {
+            if (payload.ClearAll)
+            {
+                lock (_tagLock)
+                {
+                    _tagToKeys.Clear();
+                    _keyToTags.Clear();
+                    _keyMeta.Clear();
+                }
+
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(payload.Tag))
+            {
+                _ = RemoveTrackedTagKeysLocally(payload.Tag.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(payload.Key))
+            {
+                RemoveKeyMappings(payload.Key);
+            }
+
+            if (payload.Keys is { Length: > 0 })
+            {
+                lock (_tagLock)
+                {
+                    foreach (var key in payload.Keys)
+                    {
+                        if (!string.IsNullOrWhiteSpace(key))
+                        {
+                            RemoveKeyMappingsLocked(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private List<string> RemoveTrackedTagKeysLocally(string normalizedTag)
+    {
         List<(string Key, long? Version)> keysToRemove;
 
         lock (_tagLock)
@@ -145,7 +235,7 @@ public class CacheService(
 
         foreach (var (key, _) in keysToRemove)
         {
-            appCaches.RuntimeCache.ClearByKey(key);
+            _appCaches.RuntimeCache.ClearByKey(key);
         }
 
         if (keysToRemove.Count > 0)
@@ -163,22 +253,13 @@ public class CacheService(
             }
         }
 
-        // Backward-compatible fallback for legacy key schemes that treated tags as prefixes,
-        // plus explicit prefix mapping (global AND store-partitioned merchello:s:{storeId}:...).
-        MerchelloCacheRefresher.ClearByTagPatterns(appCaches.RuntimeCache, normalizedTag);
-
-        string[]? broadcastKeys = null;
-        if (keysToRemove.Count > 0)
+        var result = new List<string>(keysToRemove.Count);
+        for (var i = 0; i < keysToRemove.Count; i++)
         {
-            broadcastKeys = new string[keysToRemove.Count];
-            for (var i = 0; i < keysToRemove.Count; i++)
-            {
-                broadcastKeys[i] = keysToRemove[i].Key;
-            }
+            result.Add(keysToRemove[i].Key);
         }
 
-        TryBroadcastTagClear(normalizedTag, broadcastKeys);
-        return Task.CompletedTask;
+        return result;
     }
 
     private KeyLockEntry AcquireKeyLockEntry(string key)
@@ -219,14 +300,14 @@ public class CacheService(
 
     private void TryBroadcastKeyClear(string key)
     {
-        if (distributedCache == null)
+        if (_distributedCache == null)
         {
             return;
         }
 
         try
         {
-            distributedCache.ClearMerchelloCacheKey(key);
+            _distributedCache.ClearMerchelloCacheKey(key);
         }
         catch
         {
@@ -236,14 +317,14 @@ public class CacheService(
 
     private void TryBroadcastTagClear(string tag, string[]? keys)
     {
-        if (distributedCache == null)
+        if (_distributedCache == null)
         {
             return;
         }
 
         try
         {
-            distributedCache.ClearMerchelloCacheByTag(tag, keys);
+            _distributedCache.ClearMerchelloCacheByTag(tag, keys);
         }
         catch
         {
@@ -314,15 +395,18 @@ public class CacheService(
         }
 
         var expiryUtc = timeout > TimeSpan.Zero ? now.Add(timeout) : now;
+        List<string>? evictedKeys = null;
 
         lock (_tagLock)
         {
             var isNewKey = !_keyMeta.ContainsKey(key);
-            PruneExpiredLocked(now, force: isNewKey && _keyMeta.Count >= MaxTrackedKeys);
+            PruneExpiredLocked(now, force: isNewKey && _keyMeta.Count >= _maxTrackedKeys);
 
-            if (isNewKey && _keyMeta.Count >= MaxTrackedKeys)
+            if (isNewKey && _keyMeta.Count >= _maxTrackedKeys)
             {
-                EvictOldestTrackedKeysLocked(_keyMeta.Count - (MaxTrackedKeys * 9 / 10));
+                var targetRetained = Math.Max(1, _maxTrackedKeys * 9 / 10);
+                var evictCount = Math.Max(1, _keyMeta.Count - targetRetained + 1);
+                evictedKeys = EvictOldestTrackedKeysLocked(evictCount, key);
             }
 
             if (!_keyToTags.TryGetValue(key, out var existingTags))
@@ -349,6 +433,16 @@ public class CacheService(
             existingTags.CopyTo(trackedArray);
             _keyMeta[key] = new KeyTagMeta(expiryUtc, trackedArray, ++_metaVersion);
             Interlocked.Increment(ref _tagRegistrationWrites);
+        }
+
+        // Keep RuntimeCache strictly synchronized with tag tracking so evicted keys can never become
+        // orphaned from tag invalidation or trigger cascading cache-hit re-registration thrash.
+        if (evictedKeys is { Count: > 0 })
+        {
+            for (var i = 0; i < evictedKeys.Count; i++)
+            {
+                _appCaches.RuntimeCache.ClearByKey(evictedKeys[i]);
+            }
         }
     }
 
@@ -490,22 +584,42 @@ public class CacheService(
         }
     }
 
-    private void EvictOldestTrackedKeysLocked(int count)
+    private List<string> EvictOldestTrackedKeysLocked(int count, string keyToKeep)
     {
         if (count <= 0)
         {
-            return;
+            return [];
         }
 
-        var oldestKeys = _keyMeta
-            .OrderBy(kvp => kvp.Value.ExpiryUtc)
-            .Take(count)
-            .Select(kvp => kvp.Key)
-            .ToList();
+        var evicted = new List<string>(Math.Min(count, _keyMeta.Count));
 
-        for (var i = 0; i < oldestKeys.Count; i++)
+        // Use a bounded max-heap of size `count` to pick the `count` earliest-expiring keys in O(N log K)
+        // without allocating a full sorted copy of all 50,000 tracked entries under _tagLock.
+        var earliestHeap = new PriorityQueue<string, DateTime>(Math.Min(count, _keyMeta.Count) + 1, DescendingDateTimeComparer);
+        foreach (var kvp in _keyMeta)
         {
-            RemoveKeyMappingsLocked(oldestKeys[i]);
+            if (string.Equals(kvp.Key, keyToKeep, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (earliestHeap.Count < count)
+            {
+                earliestHeap.Enqueue(kvp.Key, kvp.Value.ExpiryUtc);
+            }
+            else if (earliestHeap.TryPeek(out _, out var maxExpiryInHeap) && kvp.Value.ExpiryUtc < maxExpiryInHeap)
+            {
+                earliestHeap.EnqueueDequeue(kvp.Key, kvp.Value.ExpiryUtc);
+            }
         }
+
+        while (earliestHeap.Count > 0)
+        {
+            var key = earliestHeap.Dequeue();
+            RemoveKeyMappingsLocked(key);
+            evicted.Add(key);
+        }
+
+        return evicted;
     }
 }

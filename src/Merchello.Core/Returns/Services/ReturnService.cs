@@ -1164,10 +1164,69 @@ public class ReturnService(
             return result;
         }
 
+        // Multi-node atomic DB claim BEFORE calling IInventoryService.ReverseAllocationAsync:
+        // verifies Return.ConcurrencyStamp and increments ReturnLineItem.QuantityRestocked atomically
+        // under QuantityRestocked + qty <= QuantityReceived so concurrent nodes cannot double-restock.
+        var expectedRestockStamp = existing.ConcurrencyStamp;
+        var claimedRestockStamp = Guid.NewGuid().ToString("N");
+        var restockClaimed = false;
+        using (var claimScope = efCoreScopeProvider.CreateScope())
+        {
+            restockClaimed = await claimScope.ExecuteWriteWithContextAsync(async db =>
+            {
+                var now = DateTime.UtcNow;
+                var returnUpdated = await db.Returns
+                    .Where(r => r.Id == parameters.ReturnId && r.ConcurrencyStamp == expectedRestockStamp)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(r => r.ConcurrencyStamp, claimedRestockStamp)
+                        .SetProperty(r => r.DateUpdated, now),
+                        cancellationToken);
+                if (returnUpdated != 1)
+                {
+                    return false;
+                }
+
+                foreach (var (item, qty, _) in plannedRestocks)
+                {
+                    var lineUpdated = await db.ReturnLineItems
+                        .Where(li => li.Id == item.Id &&
+                                     li.ReturnId == parameters.ReturnId &&
+                                     li.QuantityRestocked + qty <= li.QuantityReceived)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(li => li.QuantityRestocked, li => li.QuantityRestocked + qty),
+                            cancellationToken);
+                    if (lineUpdated != 1)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+
+            if (restockClaimed)
+            {
+                claimScope.Complete();
+            }
+        }
+
+        if (!restockClaimed)
+        {
+            result.AddErrorMessage("This return was modified concurrently or items were already restocked. Please reload and try again.");
+            return result;
+        }
+
         // Execute inventory reversals OUTSIDE DB scope (IInventoryService manages its own locks & scopes)
-        var restockedByLineId = new Dictionary<Guid, int>();
+        var unreversedByLineId = new Dictionary<Guid, int>();
+        var reversalFailed = false;
         foreach (var (item, qty, warehouseId) in plannedRestocks)
         {
+            if (reversalFailed)
+            {
+                unreversedByLineId[item.Id] = unreversedByLineId.GetValueOrDefault(item.Id) + qty;
+                continue;
+            }
+
             var stockRes = await inventoryService.ReverseAllocationAsync(
                 item.ProductId!.Value,
                 warehouseId,
@@ -1178,18 +1237,17 @@ public class ReturnService(
             {
                 var errMsg = stockRes.Messages.FirstOrDefault()?.Message ?? "Failed to reverse inventory allocation.";
                 result.AddErrorMessage($"Failed to restock '{item.Name ?? item.Sku}': {errMsg}");
-                break;
+                unreversedByLineId[item.Id] = unreversedByLineId.GetValueOrDefault(item.Id) + qty;
+                reversalFailed = true;
             }
-
-            restockedByLineId[item.Id] = restockedByLineId.GetValueOrDefault(item.Id) + qty;
         }
 
-        if (restockedByLineId.Count > 0)
+        if (unreversedByLineId.Count > 0)
         {
-            // Persist restocked quantities with CancellationToken.None because inventory has already been incremented
-            using (var writeScope = efCoreScopeProvider.CreateScope())
+            // Compensate any claimed line quantities that were NOT reversed in warehouse stock
+            using (var rollbackScope = efCoreScopeProvider.CreateScope())
             {
-                await writeScope.ExecuteWriteWithContextAsync(async db =>
+                await rollbackScope.ExecuteWriteWithContextAsync(async db =>
                 {
                     var tracked = await db.Returns
                         .Include(r => r.LineItems)
@@ -1198,9 +1256,9 @@ public class ReturnService(
                     {
                         foreach (var li in tracked.LineItems ?? [])
                         {
-                            if (restockedByLineId.TryGetValue(li.Id, out var added))
+                            if (unreversedByLineId.TryGetValue(li.Id, out var unreversed))
                             {
-                                li.QuantityRestocked = Math.Min(li.QuantityReceived, li.QuantityRestocked + added);
+                                li.QuantityRestocked = Math.Max(0, li.QuantityRestocked - unreversed);
                             }
                         }
 
@@ -1211,7 +1269,7 @@ public class ReturnService(
 
                     return true;
                 });
-                writeScope.Complete();
+                rollbackScope.Complete();
             }
         }
 
@@ -1284,6 +1342,7 @@ public class ReturnService(
                     return;
                 }
 
+                var expectedReturnStamp = existing.ConcurrencyStamp;
                 invoice = existing.Invoice;
                 var currencyCode = existing.CurrencyCode;
                 var idempotencyKey = $"return-refund-{existing.Id:N}";
@@ -1386,6 +1445,12 @@ public class ReturnService(
                         existing.Id,
                         existing.RmaNumber);
                     updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+                    return;
+                }
+
+                if (IsActiveSettlementClaim(existing.ConcurrencyStamp, existing.DateUpdated, DateTime.UtcNow))
+                {
+                    result.AddErrorMessage("A settlement is already in progress for this return. Please wait a moment and reload.");
                     return;
                 }
 
@@ -1510,20 +1575,26 @@ public class ReturnService(
                     }
 
                     var targetStoreId = existing.StoreId ?? invoice.StoreId;
-                    bool exchangeExists;
+                    Guid? defaultStoreId = multiStoreService != null
+                        ? (await multiStoreService.GetDefaultStoreAsync(cancellationToken))?.Id
+                        : (storeContext is { IsDefaultStore: true, CurrentStoreId: { } sid } && sid != Guid.Empty ? sid : null);
+
+                    (bool Found, Guid? StoreId) exchangeInfo;
                     using (var checkScope = efCoreScopeProvider.CreateScope())
                     {
-                        exchangeExists = await checkScope.ExecuteWithContextAsync(async db =>
-                            await db.Invoices
+                        exchangeInfo = await checkScope.ExecuteWithContextAsync(async db =>
+                        {
+                            var match = await db.Invoices
                                 .AsNoTracking()
-                                .Where(i => i.Id == parameters.ExchangeInvoiceId.Value &&
-                                            !i.IsDeleted &&
-                                            i.StoreId == targetStoreId)
-                                .AnyAsync(cancellationToken));
+                                .Where(i => i.Id == parameters.ExchangeInvoiceId.Value && !i.IsDeleted)
+                                .Select(i => new { i.StoreId })
+                                .FirstOrDefaultAsync(cancellationToken);
+                            return match == null ? (false, (Guid?)null) : (true, match.StoreId);
+                        });
                         checkScope.Complete();
                     }
 
-                    if (!exchangeExists)
+                    if (!exchangeInfo.Found || !AreSameStore(exchangeInfo.StoreId, targetStoreId, defaultStoreId))
                     {
                         result.AddErrorMessage("Linked exchange invoice was not found.");
                         return;
@@ -1556,6 +1627,36 @@ public class ReturnService(
                     cancellationToken);
                 using var entityStoreScope = storeContext.BeginResolvedStoreScope(storeScopeTarget);
 
+                // Multi-node atomic DB claim BEFORE invoking external payment gateways or minting store credit:
+                // prevents two nodes from settling the same RMA concurrently (including Refund vs StoreCredit races).
+                var settlementClaimStamp = $"{SettlementClaimPrefix}{Guid.NewGuid():N}";
+                int settlementClaimedRows;
+                using (var claimScope = efCoreScopeProvider.CreateScope())
+                {
+                    settlementClaimedRows = await claimScope.ExecuteWriteWithContextAsync(async db =>
+                        await db.Returns
+                            .Where(r => r.Id == existing.Id &&
+                                        r.ConcurrencyStamp == expectedReturnStamp &&
+                                        (r.Status == ReturnStatus.Received || r.Status == ReturnStatus.Processing) &&
+                                        r.RefundPaymentId == null &&
+                                        r.GiftCardId == null)
+                            .ExecuteUpdateAsync(s => s
+                                .SetProperty(r => r.Status, ReturnStatus.Processing)
+                                .SetProperty(r => r.ConcurrencyStamp, settlementClaimStamp)
+                                .SetProperty(r => r.DateUpdated, DateTime.UtcNow),
+                                cancellationToken));
+                    claimScope.Complete();
+                }
+
+                if (settlementClaimedRows != 1)
+                {
+                    result.AddErrorMessage("This return is already being settled or was modified concurrently. Please reload and try again.");
+                    return;
+                }
+
+                var settlementPersisted = false;
+                try
+                {
                 if (requiresPaymentRefund)
                 {
                     var targetPayment = ResolveRefundablePayment(invoice.Payments ?? [], parameters.PaymentId, currencyCode);
@@ -1837,7 +1938,28 @@ public class ReturnService(
                     writeScope.Complete();
                 }
 
+                settlementPersisted = true;
                 updated = await LoadHydratedReturnAsync(parameters.ReturnId, CancellationToken.None);
+                }
+                finally
+                {
+                    if (!settlementPersisted && createdRefundPayment == null && creditedGiftCard == null)
+                    {
+                        using var releaseScope = efCoreScopeProvider.CreateScope();
+                        await releaseScope.ExecuteWriteWithContextAsync(async db =>
+                            await db.Returns
+                                .Where(r => r.Id == existing.Id &&
+                                            r.ConcurrencyStamp == settlementClaimStamp &&
+                                            r.RefundPaymentId == null &&
+                                            r.GiftCardId == null)
+                                .ExecuteUpdateAsync(s => s
+                                    .SetProperty(r => r.Status, oldStatus)
+                                    .SetProperty(r => r.ConcurrencyStamp, Guid.NewGuid().ToString("N"))
+                                    .SetProperty(r => r.DateUpdated, DateTime.UtcNow),
+                                    CancellationToken.None));
+                        releaseScope.Complete();
+                    }
+                }
             }, cancellationToken);
 
             if (updated == null)
@@ -3667,6 +3789,37 @@ public class ReturnService(
         {
             entry.Semaphore.Dispose();
         }
+    }
+
+    private const string SettlementClaimPrefix = "settle:";
+    private static readonly TimeSpan SettlementClaimLease = TimeSpan.FromMinutes(5);
+
+    private static bool IsActiveSettlementClaim(string? concurrencyStamp, DateTime dateUpdatedUtc, DateTime nowUtc)
+    {
+        if (string.IsNullOrWhiteSpace(concurrencyStamp) ||
+            !concurrencyStamp.StartsWith(SettlementClaimPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return nowUtc - dateUpdatedUtc < SettlementClaimLease;
+    }
+
+    private static bool AreSameStore(Guid? storeA, Guid? storeB, Guid? defaultStoreId)
+    {
+        var normalizedA = NormalizeStoreId(storeA, defaultStoreId);
+        var normalizedB = NormalizeStoreId(storeB, defaultStoreId);
+        return normalizedA == normalizedB;
+    }
+
+    private static Guid? NormalizeStoreId(Guid? storeId, Guid? defaultStoreId)
+    {
+        if (!storeId.HasValue || storeId.Value == Guid.Empty)
+        {
+            return defaultStoreId is { } def && def != Guid.Empty ? def : null;
+        }
+
+        return storeId.Value;
     }
 
     private sealed class RefCountedSemaphore

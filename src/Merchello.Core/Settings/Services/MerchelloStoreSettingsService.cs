@@ -271,6 +271,13 @@ public class MerchelloStoreSettingsService(
         var runtimeUcp = CloneUcpSettings(ucpSection);
         runtimeUcp.TermsUrl = effectiveTermsUrl;
         runtimeUcp.PrivacyUrl = effectivePrivacyUrl;
+        if (isErrorFallback)
+        {
+            // Fail closed on transient DB/cache read failures so a store with DB-configured UCP
+            // AllowedAgents restrictions cannot silently fall open to wildcard appsettings defaults.
+            runtimeUcp.AllowedAgents = [];
+            effectiveProtocols.Ucp.AllowedAgents = [];
+        }
 
         var runtimeSettings = new MerchelloStoreRuntimeSettings
         {
@@ -1263,7 +1270,7 @@ public class MerchelloStoreSettingsService(
                 PrivacyUrl = effectivePrivacyUrl,
                 PublicBaseUrl = NullIfWhiteSpace(ucp?.PublicBaseUrl)
                     ?? (!existsInDb ? NullIfWhiteSpace(effectiveProtocols.PublicBaseUrl) : null),
-                AllowedAgents = ucp?.AllowedAgents is { Count: > 0 }
+                AllowedAgents = ucp?.AllowedAgents != null
                     ? [.. ucp.AllowedAgents]
                     : [.. effectiveProtocols.Ucp.AllowedAgents],
                 CapabilityCheckout = ucp?.CapabilityCheckout ?? effectiveProtocols.Ucp.Capabilities.Checkout,
@@ -1943,7 +1950,7 @@ public class MerchelloStoreSettingsService(
         }
     }
 
-    private static bool IsAllowedCheckoutUrl(
+    internal static bool IsAllowedCheckoutUrl(
         string value,
         HashSet<string> allowedStoreHosts,
         bool requireHttpsForAbsolute)
@@ -2056,7 +2063,7 @@ public class MerchelloStoreSettingsService(
             TermsUrl = resolvedTermsUrl,
             PrivacyUrl = resolvedPrivacyUrl,
             PublicBaseUrl = NullIfWhiteSpace(ucp.PublicBaseUrl),
-            AllowedAgents = sanitizedAllowedAgents is { Count: > 0 } ? sanitizedAllowedAgents : null,
+            AllowedAgents = sanitizedAllowedAgents,
             CapabilityCheckout = ucp.CapabilityCheckout,
             CapabilityOrder = ucp.CapabilityOrder,
             CapabilityIdentityLinking = ucp.CapabilityIdentityLinking,
@@ -2496,9 +2503,9 @@ public class MerchelloStoreSettingsService(
         var baseCapabilities = baseUcp.Capabilities ?? new UcpCapabilitySettings();
         var baseExtensions = baseUcp.Extensions ?? new UcpExtensionSettings();
 
-        var allowedAgents = ucpOverrides?.AllowedAgents is { Count: > 0 }
+        var allowedAgents = ucpOverrides?.AllowedAgents != null
             ? new List<string>(ucpOverrides.AllowedAgents)
-            : baseUcp.AllowedAgents is { Count: > 0 }
+            : baseUcp.AllowedAgents != null
                 ? new List<string>(baseUcp.AllowedAgents)
                 : ["*"];
 

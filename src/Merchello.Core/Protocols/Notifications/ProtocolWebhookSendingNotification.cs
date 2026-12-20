@@ -45,4 +45,7 @@ public class ProtocolWebhookSendingNotification : MerchelloCancelableNotificatio
     /// Set this to change the payload.
     /// </summary>
     public string? ModifiedPayload { get; set; }
+
+    /// <inheritdoc />
+    public override bool FailClosedOnHandlerError => true;
 }

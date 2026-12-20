@@ -667,6 +667,7 @@ public class GuestOnlyCheckoutPolicyTests : IClassFixture<ServiceTestFixture>
 
         var httpContext = new DefaultHttpContext();
         httpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
+        httpContext.Request.Headers["X-Requested-With"] = "fetch";
         if (cookies is { Count: > 0 })
         {
             httpContext.Request.Headers.Cookie = string.Join("; ", cookies.Select(kvp => $"{kvp.Key}={kvp.Value}"));

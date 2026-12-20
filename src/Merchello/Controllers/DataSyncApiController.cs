@@ -379,7 +379,7 @@ public class DataSyncApiController(
             cancellationToken);
 
         // When querying across all entity types, filter out runs belonging to domains the user cannot read.
-        if (!entityType.HasValue && currentUserPermissionService != null)
+        if (!entityType.HasValue)
         {
             runs.Items = runs.Items.Where(r => CanReadEntityType(r.EntityType)).ToList();
         }
@@ -531,7 +531,7 @@ public class DataSyncApiController(
         }
 
         var presets = await dataSyncService.GetMappingPresetsAsync(entityType, cancellationToken);
-        if (!entityType.HasValue && currentUserPermissionService != null)
+        if (!entityType.HasValue)
         {
             presets = presets.Where(p => CanReadEntityType(p.EntityType)).ToList();
         }

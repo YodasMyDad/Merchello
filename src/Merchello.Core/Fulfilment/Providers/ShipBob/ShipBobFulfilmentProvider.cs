@@ -654,6 +654,15 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                         QuantityShipped = p.Quantity
                     }).ToList();
 
+                    var shipmentMappedStatus = ShipBobStatusMapper.MapShipmentStatus(shipment.Status);
+                    var shippedDate = shipment.Tracking.ShippingDate ?? shipment.ActualFulfillmentDate;
+                    if (!shippedDate.HasValue &&
+                        (mappedStatus is OrderStatus.Shipped or OrderStatus.Completed ||
+                         shipmentMappedStatus is OrderStatus.Shipped or OrderStatus.Completed))
+                    {
+                        shippedDate = payload.Data.UpdatedDate ?? DateTime.UtcNow;
+                    }
+
                     shipmentUpdates.Add(new FulfilmentShipmentUpdate
                     {
                         ProviderReference = providerReference,
@@ -661,7 +670,7 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
                         TrackingNumber = shipment.Tracking.TrackingNumber,
                         TrackingUrl = shipment.Tracking.TrackingUrl,
                         Carrier = shipment.Tracking.Carrier,
-                        ShippedDate = shipment.Tracking.ShippingDate ?? shipment.ActualFulfillmentDate,
+                        ShippedDate = shippedDate,
                         Items = items
                     });
                 }
@@ -921,14 +930,45 @@ public sealed class ShipBobFulfilmentProvider : FulfilmentProviderBase, IDisposa
         var status = order.Status ?? "Processing";
         var mappedStatus = ShipBobStatusMapper.MapOrderStatus(status);
 
-        var latestShipment = order.Shipments?
-            .OrderByDescending(s => s.LastUpdatedAt ?? s.CreatedDate)
-            .FirstOrDefault();
-
-        if (latestShipment != null)
+        if (order.Shipments is { Count: > 0 })
         {
-            var detailId = latestShipment.StatusDetails?.FirstOrDefault()?.Id;
-            mappedStatus = ShipBobStatusMapper.MapShipmentStatus(latestShipment.Status, detailId);
+            var shipmentStatuses = order.Shipments
+                .Select(s => (
+                    Shipment: s,
+                    Mapped: ShipBobStatusMapper.MapShipmentStatus(s.Status, s.StatusDetails?.FirstOrDefault()?.Id)))
+                .ToList();
+
+            var activeShipments = shipmentStatuses
+                .Where(x => x.Mapped != OrderStatus.Cancelled)
+                .ToList();
+
+            if (activeShipments.Count == 0)
+            {
+                mappedStatus = OrderStatus.Cancelled;
+            }
+            else if (activeShipments.All(x => x.Mapped == OrderStatus.Completed))
+            {
+                mappedStatus = OrderStatus.Completed;
+            }
+            else if (activeShipments.Any(x => x.Mapped == OrderStatus.OnHold))
+            {
+                mappedStatus = OrderStatus.OnHold;
+            }
+            else if (activeShipments.All(x => x.Mapped is OrderStatus.Shipped or OrderStatus.Completed))
+            {
+                mappedStatus = OrderStatus.Shipped;
+            }
+            else if (activeShipments.Any(x => x.Mapped is OrderStatus.Shipped or OrderStatus.Completed or OrderStatus.PartiallyShipped))
+            {
+                mappedStatus = OrderStatus.PartiallyShipped;
+            }
+            else
+            {
+                var latestActive = activeShipments
+                    .OrderByDescending(x => x.Shipment.LastUpdatedAt ?? x.Shipment.CreatedDate)
+                    .First();
+                mappedStatus = latestActive.Mapped;
+            }
         }
 
         return new FulfilmentStatusUpdate

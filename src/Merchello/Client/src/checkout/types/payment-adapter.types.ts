@@ -206,6 +206,15 @@ export interface PaymentHostApi {
   getVaultSettings(): VaultSettings;
   getCustomerContext(): PaymentCustomerContext;
   flushPendingCheckoutData?(): Promise<boolean>;
+  /**
+   * Acquires the checkout submission lock when a widget-owned payment flow (PayPal, Shop Pay, Braintree local)
+   * initiates capture/confirmation outside CheckoutEngine.submitOrder(). Returns false if another submission is active.
+   */
+  beginExternalSubmit?(): boolean;
+  /**
+   * Releases the submission lock acquired via beginExternalSubmit() when the flow ends without redirecting.
+   */
+  endExternalSubmit?(): void;
   fetchWithTimeout(url: string, options?: RequestInit, timeoutMs?: number): Promise<Response>;
   loadScript(src: string): Promise<void>;
   handlePaymentFlow(session: PaymentSessionResultDto, options?: PaymentFlowOptions): Promise<void>;

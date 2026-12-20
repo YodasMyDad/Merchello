@@ -41,7 +41,7 @@ export class MerchelloReviewsCarouselElement extends LitElement {
   culture = "";
 
   @property({ type: String })
-  credentials: RequestCredentials = "include";
+  credentials: RequestCredentials = "same-origin";
 
   @state() private _data: StoreReviewCarouselDto | null = null;
   @state() private _isLoading = false;

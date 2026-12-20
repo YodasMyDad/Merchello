@@ -88,7 +88,10 @@ public class MolliePaymentProvider(
 
     private static readonly Lazy<HttpClient> FallbackHttpClient = new(() => new HttpClient(new SocketsHttpHandler
     {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+        PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+        UseProxy = false,
+        Proxy = null,
+        AllowAutoRedirect = false
     })
     {
         Timeout = TimeSpan.FromSeconds(30)
@@ -661,6 +664,11 @@ public class MolliePaymentProvider(
             var capturedAmount = ParseMollieAmount(capture?.Amount?.Value) ?? amount ?? 0m;
             var captureResponseId = capture?.Id;
             var captureId = !string.IsNullOrWhiteSpace(captureResponseId) ? captureResponseId : transactionId;
+
+            if (string.Equals(capture?.Status, "pending", StringComparison.OrdinalIgnoreCase))
+            {
+                return PaymentCaptureResult.Pending(captureId, capturedAmount);
+            }
 
             return PaymentCaptureResult.Successful(captureId, capturedAmount);
         }

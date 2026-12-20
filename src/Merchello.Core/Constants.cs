@@ -162,6 +162,7 @@ public static class Constants
         public const string GiftCardPersonalMessage = "GiftCardPersonalMessage";
         public const string DraftOrderId = "DraftOrderId";
         public const string DraftOrderNumber = "DraftOrderNumber";
+        public const string DraftOrderQuoteRevision = "DraftOrderQuoteRevision";
         public const string DraftShippingAmount = "DraftShippingAmount";
         public const string DraftCurrencyCode = "DraftCurrencyCode";
         public const string DraftPricesLocked = "DraftPricesLocked";

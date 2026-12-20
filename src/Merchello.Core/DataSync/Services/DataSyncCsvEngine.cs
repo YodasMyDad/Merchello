@@ -497,15 +497,25 @@ public partial class DataSyncCsvEngine : IDataSyncCsvEngine
         }
 
         var first = value[0];
-        if (first is '=' or '@' or '\t' or '\r')
+        if (first is '=' or '@' or '\t' or '\r' or '\n')
         {
             return true;
         }
 
-        if (first is '+' or '-')
+        var trimmedStart = value.TrimStart();
+        if (trimmedStart.Length > 0)
         {
-            // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
-            return !decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            var trimmedFirst = trimmedStart[0];
+            if (trimmedFirst is '=' or '@')
+            {
+                return true;
+            }
+
+            if (trimmedFirst is '+' or '-')
+            {
+                // Allow plain signed numbers (e.g. "-12.50") without breaking spreadsheet numeric columns
+                return !decimal.TryParse(trimmedStart, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
+            }
         }
 
         return false;

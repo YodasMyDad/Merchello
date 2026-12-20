@@ -785,6 +785,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Protocols:RequireHttps` / `MinimumTlsVersion` | `true` / `"1.3"` | Transport security enforcement. |
 | `Protocols:Ucp:Version` / `SigningKeyRotationDays` | `"2026-08-25"` / `90` | UCP protocol version and ES256 key rotation cadence (`0` disables). |
 | `Mcp:AllowEnable` | `true` | Host kill-switch (`McpOptions`): `false` disables `/merchello/mcp`, `/merchello/oauth/*`, and proposal execution regardless of Backoffice toggles. |
+| `Mcp:AllowCopilotWriteProposals` | `false` | Opt-in host gate required for `Merchello.AI` Copilot tools to stage write proposals (`StageStoreSetup`, `StageProviderHandoff`, `StageProductImport`) even when MCP is disabled. |
 | `Mcp:ProposalTtlMinutes` / `AuthorizeRequestTtlMinutes` / `AuthCodeTtlSeconds` | `15` / `5` / `60` | Lifetimes for pending proposals, OAuth consent requests, and PKCE codes. |
 | `Mcp:AccessTokenTtlMinutes` / `RefreshTokenTtlDays` | `60` / `30` | OAuth `mch_mcp_*` access and rotating `mch_rt_*` refresh token lifetimes. |
 | `Mcp:MaxPayloadBytes` / `MaxImportCsvBytes` | `524288` (512 KB) / `5242880` (5 MB) | JSON-RPC request and `stage_product_import` CSV size caps. |
@@ -7267,7 +7268,7 @@ Powered by `StorefrontCatalogApiController` for SPA / Next.js / Nuxt / Astro / m
 All endpoints (including `/providers`) require Umbraco member authentication (`401` if unauthenticated). Customers can only access their own methods within the active store's provider scope (`404` otherwise).
 
 !!! note "CSRF protection on mutating calls"
-    Every `POST`/`DELETE` to `/api/merchello/storefront/payment-methods/*` (`/setup`, `/confirm`, `/{id}/set-default`, `DELETE /{id}`) enforces the same CSRF protection as `/api/merchello/account/*`: headless callers must send `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`), otherwise the endpoint returns `403`. The `<merchello-account-portal>` widget adds this header automatically.
+    Every `POST`/`DELETE` to `/api/merchello/storefront/payment-methods/*` (`/setup`, `/confirm`, `/{id}/set-default`, `DELETE /{id}`), as well as simple-POST / checkout session endpoints (`POST /api/merchello/storefront/basket/clear`, `POST /api/merchello/storefront/reviews/upload-photo`, `POST /api/merchello/checkout/sign-out`, `POST /api/merchello/checkout/complete-free-order`, `POST /api/merchello/checkout/process-saved-payment`, `POST /api/merchello/checkout/payment-session/vault`, `POST /api/merchello/checkout/gift-cards/apply-store-credit`, `DELETE /api/merchello/checkout/gift-cards/store-credit`, and `POST /api/merchello/checkout/post-purchase/*`), enforces the same CSRF protection as `/api/merchello/account/*`: headless callers must send `X-Requested-With: XMLHttpRequest` (or `fetch`) or `X-Merchello-Csrf: 1` from a trusted `Origin`/`Referer` (the API host, the store's **Website URL** origin, or an origin allowed by your CORS policy with `.AllowCredentials()`), otherwise the endpoint returns `403`. Built-in checkout adapters and storefront widgets add this header automatically.
 
 | Method | Route | Request | Response |
 | --- | --- | --- | --- |

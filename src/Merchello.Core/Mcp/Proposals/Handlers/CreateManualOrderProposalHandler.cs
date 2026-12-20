@@ -204,10 +204,12 @@ public class CreateManualOrderProposalHandler(
         CancellationToken ct = default)
     {
         var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
+        var payloadHash = McpCryptoHelper.ComputeSha256Hex(payload.GetRawText());
         return McpCryptoHelper.ComputeSha256Hex(JsonSerializer.Serialize(new
         {
             runtime.Merchello.StoreCurrencyCode,
-            runtime.DefaultWarehouseId
+            runtime.DefaultWarehouseId,
+            PayloadHash = payloadHash
         }, JsonOptions));
     }
 

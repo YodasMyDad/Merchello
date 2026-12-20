@@ -27,6 +27,11 @@
       "GroupTitle": "Companion Packages"
     },
     {
+      "PackageId": "Umbraco.Community.Merchello.Search",
+      "Description": "Native Umbraco Search (Umbraco.Cms.Search.Core) provider indexing products in store currency with multi-store isolation, localized variations, merchandising sorts, and incremental updates across Examine, Elasticsearch, Typesense, Algolia, and Umbraco.AI.Search.",
+      "GroupTitle": "Companion Packages"
+    },
+    {
       "PackageId": "Umbraco.Community.Merchello.uSync",
       "Description": "Sync deterministic, zero-PII, zero-secret Merchello store configurations into uSync/v{17,18,19}/Merchello folders for Git Dev -> Prod deployments.",
       "GroupTitle": "DevOps & Testing"

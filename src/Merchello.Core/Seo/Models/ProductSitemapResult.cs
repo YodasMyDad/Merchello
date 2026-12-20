@@ -11,4 +11,5 @@ public sealed class ProductSitemapResult
     public bool IsSitemapIndex { get; init; }
     public int UrlCount { get; init; }
     public int TotalPages { get; init; }
+    public bool IsTrustedOrigin { get; init; } = true;
 }

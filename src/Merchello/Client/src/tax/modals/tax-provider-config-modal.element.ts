@@ -14,7 +14,11 @@ import type {
 import { MERCHELLO_TAX_GROUP_MODAL } from "@tax/modals/tax-group-modal.token.js";
 import { MERCHELLO_SHIPPING_TAX_OVERRIDE_MODAL } from "@tax/modals/shipping-tax-override-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { isMaskedProviderSecret } from "@shared/utils/provider-secret.js";
+import {
+  hasProviderConnectionTargetChanged,
+  isCreatingProviderStoreOverride,
+  isMaskedProviderSecret,
+} from "@shared/utils/provider-secret.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type TabType = "product" | "shipping";
@@ -50,6 +54,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
   @state() private _mappings: Record<string, string> = {};
 
   #isConnected = false;
+  #initialValues: Record<string, string> = {};
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
 
@@ -109,18 +114,22 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     // Initialize values from existing configuration or defaults
     const existingConfig = provider.configuration ?? {};
+    const isCreatingStoreOverride = isCreatingProviderStoreOverride(provider);
     this._values = {};
     const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
       const rawValue = existingConfig[field.key];
       if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
-        savedSecrets.add(field.key);
+        if (!isCreatingStoreOverride) {
+          savedSecrets.add(field.key);
+        }
         this._values[field.key] = "";
       } else {
         this._values[field.key] = rawValue ?? field.defaultValue ?? "";
       }
     }
+    this.#initialValues = { ...this._values };
     this._savedSecretKeys = savedSecrets;
 
     this._isLoading = false;
@@ -462,6 +471,14 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
     `;
   }
 
+  private _hasEffectiveSavedSecret(key: string): boolean {
+    if (!this._savedSecretKeys.has(key)) {
+      return false;
+    }
+
+    return !hasProviderConnectionTargetChanged(this._fields, this.#initialValues, this._values);
+  }
+
   // Save handler
   private async _handleSave(): Promise<void> {
     const provider = this.data?.provider;
@@ -473,7 +490,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
     // Validate required fields (saved masked secrets remain valid when left blank to preserve existing value)
     for (const field of this._fields) {
-      if (field.isRequired && !this._values[field.key] && !this._savedSecretKeys.has(field.key)) {
+      if (field.isRequired && !this._values[field.key] && !this._hasEffectiveSavedSecret(field.key)) {
         this._errorMessage = localizeTerm(
           this,
           "merchelloProviders_fieldIsRequired",
@@ -601,7 +618,7 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
-        const hasSavedSecret = this._savedSecretKeys.has(field.key);
+        const hasSavedSecret = this._hasEffectiveSavedSecret(field.key);
         return html`
           <div class="form-field">
             <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
@@ -1108,6 +1125,30 @@ export class MerchelloTaxProviderConfigModalElement extends UmbModalBaseElement<
       localizeTerm(this, "merchelloProviders_thisProviderFallback", "this provider");
 
     return html`
+      ${isCreatingProviderStoreOverride(provider)
+        ? html`
+            <div class="info-box" role="note">
+              <uui-icon name="icon-info"></uui-icon>
+              <div>
+                <strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_storeOverrideSecretsHeadline",
+                    "Creating a store override",
+                  )}
+                </strong>
+                <div>
+                  ${localizeTerm(
+                    this,
+                    "merchelloProviders_storeOverrideSecretsMessage",
+                    "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+                  )}
+                </div>
+              </div>
+            </div>
+          `
+        : nothing}
+
       ${provider?.setupInstructions
         ? html`
             <div class="info-box">

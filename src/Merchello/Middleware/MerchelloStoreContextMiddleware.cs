@@ -66,8 +66,13 @@ public class MerchelloStoreContextMiddleware(
 
         try
         {
-            var explicitHeader = context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
-            var explicitQuery = context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
+            var isPublicSitemapPath = IsPublicSitemapPath(path);
+            var explicitHeader = isPublicSitemapPath
+                ? null
+                : context.Request.Headers[Constants.MultiStore.StoreHeaderName].FirstOrDefault();
+            var explicitQuery = isPublicSitemapPath
+                ? null
+                : context.Request.Query[Constants.MultiStore.StoreQueryParam].FirstOrDefault();
             var explicitToken = !string.IsNullOrWhiteSpace(explicitHeader) ? explicitHeader.Trim() : explicitQuery?.Trim();
             hasExplicitRequestToken = !string.IsNullOrWhiteSpace(explicitToken);
 
@@ -274,12 +279,11 @@ public class MerchelloStoreContextMiddleware(
                         else if (accessible.Count >= 2)
                         {
                             var includesDefaultStore = accessible.Any(s => s.IsDefault);
-                            if (!includesDefaultStore &&
-                                IsMutatingProviderManagementRequest(context.Request.Method, path))
+                            if (IsMutatingProviderManagementRequest(context.Request.Method, path))
                             {
                                 await WriteForbiddenAsync(
                                     context,
-                                    "Select a specific store to manage store provider overrides. Modifying global provider defaults requires Default Store access.");
+                                    "Select a specific store to manage store provider overrides. Modifying global provider defaults requires access to all active stores or Administrator privileges.");
                                 return;
                             }
 
@@ -513,6 +517,47 @@ public class MerchelloStoreContextMiddleware(
         await context.Response.WriteAsync(
             """{"error":"The requested store was not found or is inactive."}""",
             context.RequestAborted);
+    }
+
+    private static bool IsPublicSitemapPath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var trimmed = path.TrimEnd('/');
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return false;
+        }
+
+        var lastSlash = trimmed.LastIndexOf('/');
+        var segment = lastSlash >= 0 ? trimmed.AsSpan(lastSlash + 1) : trimmed.AsSpan();
+        if (segment.Equals("sitemap-products.xml", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        const string prefix = "sitemap-products-";
+        const string suffix = ".xml";
+        if (segment.Length > prefix.Length + suffix.Length &&
+            segment.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            segment.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            var digits = segment.Slice(prefix.Length, segment.Length - prefix.Length - suffix.Length);
+            foreach (var ch in digits)
+            {
+                if (!char.IsAsciiDigit(ch))
+                {
+                    return false;
+                }
+            }
+
+            return digits.Length > 0;
+        }
+
+        return false;
     }
 
     private static bool ShouldSkipPath(string path)

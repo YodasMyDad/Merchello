@@ -68,7 +68,7 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
             requestedStoreId = await ResolveStoreIdAsync(requestedStore, cancellationToken);
             if (!requestedStoreId.HasValue || requestedStoreId.Value == Guid.Empty)
             {
-                var reason = $"Requested store '{requestedStore}' was not found.";
+                var reason = $"Requested store '{requestedStore}' was not found or is inactive.";
                 context.LogError(reason);
                 return ActionResult.Failed(
                     new UnauthorizedAccessException(reason),
@@ -167,7 +167,20 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
     {
         if (Guid.TryParse(storeIdOrKey, out var parsedId) && parsedId != Guid.Empty)
         {
-            return parsedId;
+            if (serviceScopeFactory is null)
+            {
+                return parsedId;
+            }
+
+            using var idScope = serviceScopeFactory.CreateScope();
+            var idMultiStoreService = idScope.ServiceProvider.GetService<IMerchelloMultiStoreService>();
+            if (idMultiStoreService is null)
+            {
+                return parsedId;
+            }
+
+            var storeById = await idMultiStoreService.GetStoreByIdAsync(parsedId, cancellationToken);
+            return storeById is { IsActive: true } ? storeById.Id : null;
         }
 
         if (serviceScopeFactory is null)
@@ -183,7 +196,7 @@ public sealed class MerchelloAutomateAuthorizationMiddleware(
         }
 
         var store = await multiStoreService.GetStoreByKeyAsync(storeIdOrKey, cancellationToken);
-        return store?.Id;
+        return store is { IsActive: true } ? store.Id : null;
     }
 
     private async Task<Guid?> ResolveDefaultStoreIdAsync(CancellationToken cancellationToken)

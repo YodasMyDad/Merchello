@@ -2,6 +2,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Dtos;
 using Merchello.Core.Checkout.Models;
+using Merchello.Core.Checkout.Services;
 using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Checkout.Services.Parameters;
 using Merchello.Core.Customers.Services.Interfaces;
@@ -44,18 +45,6 @@ public class CheckoutSavedPaymentService(
     ICheckoutDiscountService? checkoutDiscountService = null,
     IHttpContextAccessor? httpContextAccessor = null) : ICheckoutSavedPaymentService
 {
-    private static readonly SemaphoreSlim[] SavedCheckoutBasketLocks =
-        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static readonly SemaphoreSlim[] SavedCheckoutInvoiceLocks =
-        Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
-
-    private static SemaphoreSlim GetSavedCheckoutBasketLock(Guid basketId) =>
-        SavedCheckoutBasketLocks[(basketId.GetHashCode() & int.MaxValue) % SavedCheckoutBasketLocks.Length];
-
-    private static SemaphoreSlim GetSavedCheckoutInvoiceLock(Guid invoiceId) =>
-        SavedCheckoutInvoiceLocks[(invoiceId.GetHashCode() & int.MaxValue) % SavedCheckoutInvoiceLocks.Length];
-
     /// <inheritdoc />
     public async Task<CheckoutApiResult> GetPaymentOptionsAsync(CancellationToken cancellationToken = default)
     {
@@ -224,32 +213,21 @@ public class CheckoutSavedPaymentService(
         // Resolve the storefront method alias matching this saved payment method type (e.g. "cards")
         var resolvedSavedMethodAlias = ResolveSavedMethodAlias(savedProvider, savedMethod.MethodType);
 
-        // Serialize saved-payment invoice creation/charging per basket when InvoiceId is omitted so
-        // concurrent or timeout-retry requests on the same basket cannot mint a second invoice & double-charge.
-        SemaphoreSlim? heldBasketLock = null;
-        if ((!request.InvoiceId.HasValue || request.InvoiceId.Value == Guid.Empty) &&
-            currentBasket != null &&
-            currentBasket.Id != Guid.Empty)
-        {
-            heldBasketLock = GetSavedCheckoutBasketLock(currentBasket.Id);
-            await heldBasketLock.WaitAsync(cancellationToken);
-        }
-
-        try
-        {
-            return await ProcessSavedPaymentCoreAsync(
+        // Serialize saved-payment invoice lookup, creation, and charging per basket using the shared
+        // BasketCheckoutLocks so concurrent or cross-flow checkout requests cannot mint duplicate invoices
+        // or supersede an active invoice mid-charge.
+        var lockBasketId = currentBasket?.Id ?? Guid.Empty;
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            lockBasketId,
+            () => ProcessSavedPaymentCoreAsync(
                 request,
                 customer,
                 savedMethod,
                 savedProvider,
                 resolvedSavedMethodAlias,
                 currentBasket,
-                cancellationToken);
-        }
-        finally
-        {
-            heldBasketLock?.Release();
-        }
+                cancellationToken),
+            cancellationToken);
     }
 
     private async Task<CheckoutApiResult> ProcessSavedPaymentCoreAsync(
@@ -332,6 +310,20 @@ public class CheckoutSavedPaymentService(
                         ErrorMessage = savedPricingError
                     });
                 }
+            }
+
+            var savedJurisdictionParityError = CheckoutInvoicePricingParityHelper.ValidateBasketInvoiceJurisdictionAndTotalsParity(
+                invoice,
+                currentBasket,
+                session);
+            if (savedJurisdictionParityError != null)
+            {
+                return CheckoutApiResult.BadRequest(new ProcessPaymentResultDto
+                {
+                    Success = false,
+                    InvoiceId = invoice.Id,
+                    ErrorMessage = savedJurisdictionParityError
+                });
             }
         }
         else
@@ -720,11 +712,11 @@ public class CheckoutSavedPaymentService(
         var fallbackTransactionId = "saved_" + Convert.ToHexString(fallbackHashBytes)[..16].ToLowerInvariant();
         var paymentRecordDescription = $"Saved payment for Invoice #{invoice.InvoiceNumber}";
 
-        var savedInvoiceLock = GetSavedCheckoutInvoiceLock(invoiceId);
-        await savedInvoiceLock.WaitAsync(cancellationToken);
-        CrudResult<Payment> recordResult;
-        string transactionId;
+        CrudResult<Payment> recordResult = null!;
+        string transactionId = string.Empty;
         var primaryPaymentCommitted = false;
+        var earlyLockedResult = await InvoicePaymentLocks.ExecuteLockedAsync<CheckoutApiResult?>(invoiceId, async () =>
+        {
         try
         {
             // $0 upfront balance on a subscription order (free trial, 100%-off promo, or gift-card-covered upfront charges)
@@ -1024,9 +1016,12 @@ public class CheckoutSavedPaymentService(
 
             throw;
         }
-        finally
+        return null;
+        }, cancellationToken);
+
+        if (earlyLockedResult != null)
         {
-            savedInvoiceLock.Release();
+            return earlyLockedResult;
         }
 
         if (!recordResult.Success || recordResult.ResultObject == null)

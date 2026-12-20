@@ -211,6 +211,56 @@ public class DraftOrderService(
                 return result;
             }
 
+            // Block editing a draft that already has an active or paid checkout invoice;
+            // capture any stale unpaid payment-free checkout invoice to cancel on update.
+            Guid? staleUnpaidCheckoutInvoiceId = null;
+            List<(Guid ProductId, Guid WarehouseId, int Quantity)> staleInvoiceReservationsToRelease = [];
+            if (existing.ConvertedInvoiceId.HasValue)
+            {
+                Invoice? activeCheckoutInv;
+                using (var priorCheckScope = efCoreScopeProvider.CreateScope())
+                {
+                    activeCheckoutInv = await priorCheckScope.ExecuteWithContextAsync(async db =>
+                        await db.Invoices
+                            .AsNoTracking()
+                            .Include(i => i.Payments)
+                            .Include(i => i.Orders!)
+                                .ThenInclude(o => o.LineItems)
+                            .AsSplitQuery()
+                            .FirstOrDefaultAsync(i => i.Id == existing.ConvertedInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct));
+                    priorCheckScope.Complete();
+                }
+
+                if (activeCheckoutInv != null)
+                {
+                    var hasFulfilledOrders = (activeCheckoutInv.Orders ?? [])
+                        .Any(o => o.Status is OrderStatus.Shipped or OrderStatus.PartiallyShipped or OrderStatus.Completed);
+                    if (hasFulfilledOrders ||
+                        GetConvertedInvoicePaymentState(activeCheckoutInv) != DraftOrderCheckoutPaymentState.None)
+                    {
+                        result.AddErrorMessage("Cannot edit a draft order that already has an active payment in progress or has been completed.");
+                        return result;
+                    }
+
+                    staleUnpaidCheckoutInvoiceId = activeCheckoutInv.Id;
+                    foreach (var order in activeCheckoutInv.Orders ?? [])
+                    {
+                        if (order.WarehouseId == Guid.Empty)
+                        {
+                            continue;
+                        }
+
+                        foreach (var li in order.LineItems ?? [])
+                        {
+                            if (li.ProductId.HasValue && li.Quantity > 0 && li.LineItemType == LineItemType.Product)
+                            {
+                                staleInvoiceReservationsToRelease.Add((li.ProductId.Value, order.WarehouseId, li.Quantity));
+                            }
+                        }
+                    }
+                }
+            }
+
             var (storeCurrency, _, defaultCountry) = await ResolveStoreDefaultsAsync(ct);
             var currencyCode = string.IsNullOrWhiteSpace(dto.CurrencyCode)
                 ? existing.CurrencyCode
@@ -319,6 +369,24 @@ public class DraftOrderService(
                             db.DraftOrderLineItems.Add(li);
                         }
 
+                        if (staleUnpaidCheckoutInvoiceId.HasValue)
+                        {
+                            var staleInv = await db.Invoices
+                                .FirstOrDefaultAsync(i => i.Id == staleUnpaidCheckoutInvoiceId.Value && !i.IsDeleted && !i.IsCancelled, ct);
+                            if (staleInv != null)
+                            {
+                                staleInv.IsCancelled = true;
+                                staleInv.CancellationReason = "Draft order quote updated";
+                                staleInv.DateCancelled = DateTime.UtcNow;
+                                staleInv.DateUpdated = DateTime.UtcNow;
+                            }
+
+                            if (tracked.ConvertedInvoiceId == staleUnpaidCheckoutInvoiceId.Value)
+                            {
+                                tracked.ConvertedInvoiceId = null;
+                            }
+                        }
+
                         await db.SaveChangesAsync(ct);
                         return tracked;
                     });
@@ -333,6 +401,25 @@ public class DraftOrderService(
                 }
 
                 throw;
+            }
+
+            if (updated != null && staleInvoiceReservationsToRelease.Count > 0)
+            {
+                foreach (var (productId, warehouseId, quantity) in staleInvoiceReservationsToRelease)
+                {
+                    try
+                    {
+                        await inventoryService.ReleaseReservationAsync(productId, warehouseId, quantity, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Failed to release reservation on cancelled stale draft invoice {InvoiceId} for product {ProductId}",
+                            staleUnpaidCheckoutInvoiceId,
+                            productId);
+                    }
+                }
             }
 
             if (updated == null)
@@ -413,11 +500,20 @@ public class DraftOrderService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
-                query = query.Where(d =>
-                    d.DraftNumber.ToLower().Contains(term) ||
-                    (d.CustomerEmail != null && d.CustomerEmail.ToLower().Contains(term)) ||
-                    (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)) ||
-                    (d.BillingAddress.Name != null && d.BillingAddress.Name.ToLower().Contains(term)));
+                if (parameters.CanSearchCustomerEmail)
+                {
+                    query = query.Where(d =>
+                        d.DraftNumber.ToLower().Contains(term) ||
+                        (d.CustomerEmail != null && d.CustomerEmail.ToLower().Contains(term)) ||
+                        (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)) ||
+                        (d.BillingAddress.Name != null && d.BillingAddress.Name.ToLower().Contains(term)));
+                }
+                else
+                {
+                    query = query.Where(d =>
+                        d.DraftNumber.ToLower().Contains(term) ||
+                        (d.PurchaseOrder != null && d.PurchaseOrder.ToLower().Contains(term)));
+                }
             }
 
             var totalCount = await query.CountAsync(ct);

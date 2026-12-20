@@ -124,12 +124,12 @@ public static class GlobalResourceAuthorizationHelper
 
         return storeContext != null &&
             !existingProviderStoreId.HasValue &&
-            (storeContext.IsAllStoresScope || (!storeContext.IsDefaultStore && storeContext.CurrentStoreId == Guid.Empty));
+            ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
     }
 
     public static bool RequiresGlobalMutationAuthorization(IStoreContext? storeContext)
     {
         return storeContext != null &&
-            (storeContext.IsAllStoresScope || (!storeContext.IsDefaultStore && storeContext.CurrentStoreId == Guid.Empty));
+            ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext) == null;
     }
 }

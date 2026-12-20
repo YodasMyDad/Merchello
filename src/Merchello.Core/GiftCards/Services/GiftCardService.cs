@@ -1422,7 +1422,23 @@ public class GiftCardService(
                 var term = parameters.Search.Trim().ToLowerInvariant();
                 if (parameters.ExcludeSensitiveCodeSearch)
                 {
+                    if (parameters.CanSearchCustomerEmail)
+                    {
+                        query = query.Where(g =>
+                            (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
+                            (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
+                    }
+                    else
+                    {
+                        query = query.Where(g =>
+                            g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term));
+                    }
+                }
+                else if (parameters.CanSearchCustomerEmail)
+                {
                     query = query.Where(g =>
+                        g.Code.ToLower().Contains(term) ||
+                        (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
                         (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
                 }
@@ -1430,8 +1446,6 @@ public class GiftCardService(
                 {
                     query = query.Where(g =>
                         g.Code.ToLower().Contains(term) ||
-                        (g.RecipientEmail != null && g.RecipientEmail.ToLower().Contains(term)) ||
-                        (g.RecipientName != null && g.RecipientName.ToLower().Contains(term)) ||
                         (g.BatchNumber != null && g.BatchNumber.ToLower().Contains(term)));
                 }
             }

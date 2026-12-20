@@ -297,7 +297,20 @@ public class CheckoutSessionService(
     public async Task SetInvoiceIdAsync(Guid basketId, Guid invoiceId, CancellationToken ct = default)
     {
         var checkoutSession = await GetSessionAsync(basketId, ct);
-        checkoutSession.InvoiceId = invoiceId;
+        checkoutSession.InvoiceId = invoiceId == Guid.Empty ? null : invoiceId;
+        await SaveSessionAsync(basketId, checkoutSession, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task ClearInvoiceIdAsync(Guid basketId, CancellationToken ct = default)
+    {
+        var checkoutSession = await GetSessionAsync(basketId, ct);
+        if (checkoutSession.InvoiceId == null)
+        {
+            return;
+        }
+
+        checkoutSession.InvoiceId = null;
         await SaveSessionAsync(basketId, checkoutSession, ct);
     }
 

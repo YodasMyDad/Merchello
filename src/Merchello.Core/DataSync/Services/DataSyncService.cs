@@ -374,6 +374,12 @@ public class DataSyncService(
             return result;
         }
 
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
+        }
+
         var entityChanged = request.EntityType.HasValue && request.EntityType.Value != session.EntityType;
         var adapterChanged = !string.IsNullOrWhiteSpace(request.SourceAdapterAlias) &&
                              !string.Equals(request.SourceAdapterAlias, session.SourceAdapterAlias, StringComparison.OrdinalIgnoreCase);
@@ -413,18 +419,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWriteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -449,6 +451,12 @@ public class DataSyncService(
         if (session == null)
         {
             result.AddErrorMessage("Session not found.");
+            return result;
+        }
+
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
             return result;
         }
 
@@ -485,18 +493,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWriteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -526,6 +530,12 @@ public class DataSyncService(
         if (session == null)
         {
             result.AddErrorMessage("Session not found.");
+            return result;
+        }
+
+        if (session.Status == DataSyncSessionStatus.Committed)
+        {
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
             return result;
         }
 
@@ -559,18 +569,14 @@ public class DataSyncService(
         }
 
         await RevalidateAndPersistSessionAsync(session, document, mappings, options, overrides, cancellationToken);
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        var updatedSession = await TryPersistMutableSessionUpdateAsync(sessionId, session, cancellationToken);
+        if (updatedSession == null)
         {
-            await writeScope.ExecuteWriteWithContextAsync(async db =>
-            {
-                db.DataSyncSessions.Update(session);
-                await db.SaveChangesAsync(cancellationToken);
-                return true;
-            });
-            writeScope.Complete();
+            result.AddErrorMessage("Cannot modify a session that has already been committed.");
+            return result;
         }
 
-        result.ResultObject = MapSessionDto(session);
+        result.ResultObject = MapSessionDto(updatedSession);
         return result;
     }
 
@@ -772,7 +778,15 @@ public class DataSyncService(
             return result;
         }
 
-        var run = runFactory.CreateImportRun(session, session.OptionsJson, requestedByUserId, requestedByUserName);
+        var committedSnapshotJson = JsonSerializer.Serialize(
+            new DataSyncCommittedRunSnapshot(
+                IsSnapshot: true,
+                Options: options,
+                ColumnMappings: mappings,
+                CellOverrides: overrides),
+            JsonOptions);
+
+        var run = runFactory.CreateImportRun(session, committedSnapshotJson, requestedByUserId, requestedByUserName);
         run.StoreId ??= storeContext?.GetStampStoreId();
         var nowUtc = DateTime.UtcNow;
 
@@ -1938,6 +1952,16 @@ public class DataSyncService(
         DataSyncEntityType? entityType,
         CancellationToken cancellationToken = default)
     {
+        Guid? defaultStoreId = null;
+        if (storeContext is { IsAllStoresScope: true } && multiStoreService != null)
+        {
+            var filter = storeContext.GetScopeFilter();
+            if (!filter.IsUnrestrictedAllStores && filter.AllowedStoreIds != null)
+            {
+                defaultStoreId = (await multiStoreService.GetDefaultStoreAsync(cancellationToken))?.Id;
+            }
+        }
+
         using var scope = efCoreScopeProvider.CreateScope();
         var presets = await scope.ExecuteWithContextAsync(async db =>
         {
@@ -1952,7 +1976,7 @@ public class DataSyncService(
         scope.Complete();
 
         return presets
-            .Where(p => MatchesPresetStoreScope(p.Name, storeContext))
+            .Where(p => MatchesPresetStoreScope(p.Name, storeContext, defaultStoreId))
             .Select(p => new DataSyncMappingPresetDto
             {
                 Id = p.Id,
@@ -1984,6 +2008,12 @@ public class DataSyncService(
         }
 
         var trimmedName = request.Name.Trim();
+        if (TryParsePresetStoreOwner(trimmedName, out _))
+        {
+            result.AddErrorMessage("Preset name cannot start with a reserved store prefix.");
+            return result;
+        }
+
         var scopedStorageName = ApplyPresetStorePrefix(trimmedName, storeContext);
         if (scopedStorageName.Length > 200)
         {
@@ -2083,11 +2113,24 @@ public class DataSyncService(
                Guid.TryParseExact(storageName.AsSpan(2, 32), "N", out storeId);
     }
 
-    private static bool MatchesPresetStoreScope(string storageName, IStoreContext? ctx)
+    private static bool MatchesPresetStoreScope(string storageName, IStoreContext? ctx, Guid? defaultStoreId = null)
     {
         if (ctx is { IsAllStoresScope: true })
         {
-            return true;
+            var filter = ctx.GetScopeFilter();
+            if (filter.IsUnrestrictedAllStores || filter.AllowedStoreIds == null)
+            {
+                return true;
+            }
+
+            if (TryParsePresetStoreOwner(storageName, out var ownerStoreId))
+            {
+                return filter.AllowedStoreIds.Contains(ownerStoreId);
+            }
+
+            // Unprefixed presets belong to the default store
+            return filter.AllowedIncludesDefault ||
+                   (defaultStoreId.HasValue && filter.AllowedStoreIds.Contains(defaultStoreId.Value));
         }
 
         var prefix = ResolvePresetStorePrefix(ctx);
@@ -2107,8 +2150,16 @@ public class DataSyncService(
         return prefix != null ? $"{prefix}{clean}" : clean;
     }
 
-    private static string StripPresetStorePrefix(string storageName) =>
-        TryParsePresetStoreOwner(storageName, out _) ? storageName[35..] : storageName;
+    private static string StripPresetStorePrefix(string storageName)
+    {
+        var current = storageName;
+        while (TryParsePresetStoreOwner(current, out _))
+        {
+            current = current[35..];
+        }
+
+        return current;
+    }
 
     public (byte[] Bytes, string FileName) GenerateTemplateCsv(DataSyncEntityType entityType)
     {
@@ -2685,9 +2736,60 @@ public class DataSyncService(
         session.FileHealthJson = JsonSerializer.Serialize(document.FileHealth, JsonOptions);
         session.LastValidationJson = JsonSerializer.Serialize(validation, JsonOptions);
         session.DryRunPreviewJson = JsonSerializer.Serialize(preview, JsonOptions);
-        session.Status = DataSyncSessionStatus.Validated;
+        if (session.Status != DataSyncSessionStatus.Committed)
+        {
+            session.Status = DataSyncSessionStatus.Validated;
+        }
+
         session.DateUpdatedUtc = DateTime.UtcNow;
     }
+
+    private async Task<DataSyncSession?> TryPersistMutableSessionUpdateAsync(
+        Guid sessionId,
+        DataSyncSession updatedState,
+        CancellationToken cancellationToken)
+    {
+        using var writeScope = efCoreScopeProvider.CreateScope();
+        var persisted = await writeScope.ExecuteWriteWithContextAsync(async db =>
+        {
+            var tracked = await db.DataSyncSessions
+                .ApplyStoreScope(storeContext, s => s.StoreId)
+                .FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
+
+            if (tracked == null || tracked.Status == DataSyncSessionStatus.Committed)
+            {
+                return null;
+            }
+
+            tracked.EntityType = updatedState.EntityType;
+            tracked.SourceAdapterAlias = updatedState.SourceAdapterAlias;
+            tracked.DetectedEncoding = updatedState.DetectedEncoding;
+            tracked.HasBom = updatedState.HasBom;
+            tracked.DetectedDelimiter = updatedState.DetectedDelimiter;
+            tracked.TotalRows = updatedState.TotalRows;
+            tracked.DistinctEntityCount = updatedState.DistinctEntityCount;
+            tracked.HeadersJson = updatedState.HeadersJson;
+            tracked.ColumnMappingsJson = updatedState.ColumnMappingsJson;
+            tracked.CellOverridesJson = updatedState.CellOverridesJson;
+            tracked.OptionsJson = updatedState.OptionsJson;
+            tracked.FileHealthJson = updatedState.FileHealthJson;
+            tracked.LastValidationJson = updatedState.LastValidationJson;
+            tracked.DryRunPreviewJson = updatedState.DryRunPreviewJson;
+            tracked.Status = updatedState.Status;
+            tracked.DateUpdatedUtc = updatedState.DateUpdatedUtc;
+
+            await db.SaveChangesAsync(cancellationToken);
+            return tracked;
+        });
+        writeScope.Complete();
+        return persisted;
+    }
+
+    private sealed record DataSyncCommittedRunSnapshot(
+        bool IsSnapshot,
+        DataSyncImportOptionsDto? Options,
+        List<DataSyncColumnMappingDto>? ColumnMappings,
+        List<DataSyncCellOverrideDto>? CellOverrides);
 
     private async Task ExecuteImportRunAsync(DataSyncRun run, CancellationToken ct)
     {
@@ -2706,9 +2808,22 @@ public class DataSyncService(
             scope.Complete();
         }
 
-        var options = DeserializeOrDefault<DataSyncImportOptionsDto>(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
-        var overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session?.CellOverridesJson) ?? [];
-        var mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
+        var committedSnapshot = DeserializeOrDefault<DataSyncCommittedRunSnapshot>(run.OptionsJson);
+        DataSyncImportOptionsDto options;
+        List<DataSyncCellOverrideDto> overrides;
+        List<DataSyncColumnMappingDto> mappings;
+        if (committedSnapshot is { IsSnapshot: true })
+        {
+            options = committedSnapshot.Options ?? new DataSyncImportOptionsDto();
+            overrides = committedSnapshot.CellOverrides ?? [];
+            mappings = committedSnapshot.ColumnMappings ?? [];
+        }
+        else
+        {
+            options = DeserializeOrDefault<DataSyncImportOptionsDto>(session?.OptionsJson ?? run.OptionsJson) ?? new DataSyncImportOptionsDto();
+            overrides = DeserializeOrDefault<List<DataSyncCellOverrideDto>>(session?.CellOverridesJson) ?? [];
+            mappings = DeserializeOrDefault<List<DataSyncColumnMappingDto>>(session?.ColumnMappingsJson) ?? [];
+        }
 
         var document = await LoadAndParseSessionDocumentAsync(run.InputFilePath ?? session?.ArtifactFilePath, options, overrides, ct);
         if (document == null)

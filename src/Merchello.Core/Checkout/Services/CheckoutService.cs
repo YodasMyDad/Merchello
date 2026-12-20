@@ -414,14 +414,22 @@ public class CheckoutService(
             }
         }
 
-        // Automatically propagate authenticated member CustomerId when caller did not specify one
-        var resolvedCustomerId = parameters.CustomerId ?? await ResolveAuthenticatedCustomerIdAsync(httpContext, cancellationToken);
-
         var basketCookieName = StorefrontCookieHelper.ResolveCookieName(Constants.Cookies.BasketId, storeContext);
         var basketIdCookie = httpContext?.Request.Cookies[basketCookieName];
         Guid? parsedCookieBasketId = !string.IsNullOrEmpty(basketIdCookie) && Guid.TryParse(basketIdCookie, out var parsedId)
             ? parsedId
             : null;
+
+        // Under GuestCheckoutPolicy.GuestOnly, never bind or merge an ambient host-site Umbraco member
+        // onto a physical basket (digital and subscription items still require an authenticated member).
+        var isGuestOnlyAmbientLookup = !parameters.CustomerId.HasValue &&
+            await IsGuestOnlyCheckoutPolicyAsync(cancellationToken);
+
+        // Automatically propagate authenticated member CustomerId when caller did not specify one
+        Guid? resolvedCustomerId = parameters.CustomerId
+            ?? (isGuestOnlyAmbientLookup
+                ? null
+                : await ResolveAuthenticatedCustomerIdAsync(httpContext, cancellationToken));
 
         Basket? anonBasket = null;
         Basket? userBasket = null;
@@ -429,6 +437,54 @@ public class CheckoutService(
         var mergedIntoUserBasket = false;
         var linkedAnonymousBasketToCustomer = false;
         var needsMerge = false;
+        var rejectedUnauthenticatedOwnedCookie = false;
+
+        if (isGuestOnlyAmbientLookup)
+        {
+            if (parsedCookieBasketId.HasValue)
+            {
+                using (var guestReadScope = efCoreScopeProvider.CreateScope())
+                {
+                    anonBasket = await guestReadScope.ExecuteWithContextAsync(async db =>
+                        await db.Baskets
+                            .AsNoTracking()
+                            .ApplyStoreScope(storeContext, b => b.StoreId)
+                            .FirstOrDefaultAsync(b => b.Id == parsedCookieBasketId.Value, cancellationToken));
+                    guestReadScope.Complete();
+                }
+
+                if (anonBasket != null &&
+                    !IsDraftLockedBasket(anonBasket) &&
+                    await BasketRequiresMemberAccountAsync(anonBasket, cancellationToken))
+                {
+                    resolvedCustomerId = await ResolveAuthenticatedCustomerIdAsync(httpContext, cancellationToken);
+                }
+            }
+            else
+            {
+                var candidateCustomerId = await ResolveAuthenticatedCustomerIdAsync(httpContext, cancellationToken);
+                if (candidateCustomerId.HasValue)
+                {
+                    Basket? candidateUserBasket;
+                    using (var candidateScope = efCoreScopeProvider.CreateScope())
+                    {
+                        candidateUserBasket = await candidateScope.ExecuteWithContextAsync(async db =>
+                            await db.Baskets
+                                .AsNoTracking()
+                                .ApplyStoreScope(storeContext, b => b.StoreId)
+                                .FirstOrDefaultAsync(b => b.CustomerId == candidateCustomerId.Value, cancellationToken));
+                        candidateScope.Complete();
+                    }
+
+                    if (candidateUserBasket != null &&
+                        await BasketRequiresMemberAccountAsync(candidateUserBasket, cancellationToken))
+                    {
+                        resolvedCustomerId = candidateCustomerId;
+                        userBasket = candidateUserBasket;
+                    }
+                }
+            }
+        }
 
         // Pure WAL-concurrent read scope: 99.9% of GetBasket calls never write and should never take a SQLite write lock.
         using (var readScope = efCoreScopeProvider.CreateScope())
@@ -437,27 +493,27 @@ public class CheckoutService(
             {
                 var scopedBaskets = db.Baskets.AsNoTracking().ApplyStoreScope(storeContext, b => b.StoreId);
 
-                if (resolvedCustomerId.HasValue)
+                if (resolvedCustomerId.HasValue && userBasket == null)
                 {
                     userBasket = await scopedBaskets
                         .FirstOrDefaultAsync(b => b.CustomerId == resolvedCustomerId, cancellationToken);
                 }
 
-                if (parsedCookieBasketId.HasValue)
+                if (parsedCookieBasketId.HasValue && anonBasket == null)
                 {
                     anonBasket = await scopedBaskets
                         .FirstOrDefaultAsync(b => b.Id == parsedCookieBasketId.Value, cancellationToken);
+                }
 
-                    // Never allow an authenticated customer to read, claim, merge, or delete another customer's basket
-                    // via a stale or cross-account MerchBasketId cookie. Preserve guest recovery when resolvedCustomerId is null,
-                    // and preserve explicit Draft Order payment link baskets so opening /checkout/draft/{token} while signed in works.
-                    if (resolvedCustomerId.HasValue &&
-                        anonBasket?.CustomerId.HasValue == true &&
-                        anonBasket.CustomerId != resolvedCustomerId &&
-                        !IsDraftLockedBasket(anonBasket))
-                    {
-                        anonBasket = null;
-                    }
+                // Never allow an unauthenticated caller OR a different authenticated customer to read, claim,
+                // merge, or delete a customer-owned basket via a stale or leaked MerchBasketId cookie.
+                // Preserve explicit Draft Order payment link baskets so /checkout/draft/{token} works.
+                if (anonBasket?.CustomerId.HasValue == true &&
+                    anonBasket.CustomerId != resolvedCustomerId &&
+                    !IsDraftLockedBasket(anonBasket))
+                {
+                    rejectedUnauthenticatedOwnedCookie = !resolvedCustomerId.HasValue;
+                    anonBasket = null;
                 }
 
                 // If the cookie explicitly points to a Draft Order checkout basket, prefer it over any regular member basket
@@ -476,6 +532,16 @@ public class CheckoutService(
             });
 
             readScope.Complete();
+        }
+
+        if (rejectedUnauthenticatedOwnedCookie && httpContext != null && !httpContext.Response.HasStarted)
+        {
+            httpContext.Response.Cookies.Delete(
+                basketCookieName,
+                StorefrontCookieHelper.BuildDeleteOptions(
+                    _settings.Cookies,
+                    httpContext,
+                    httpOnly: true));
         }
 
         // Only acquire a promoted SQLite write scope when an anonymous basket actually needs linking/merging into a member basket.
@@ -917,9 +983,18 @@ public class CheckoutService(
             return;
         }
 
-        // 1. Resolve authenticated customer and get existing basket info (may be from session with stale ConcurrencyStamp)
-        var effectiveCustomerId = parameters.CustomerId
-            ?? await ResolveAuthenticatedCustomerIdAsync(httpContextAccessor.HttpContext, cancellationToken);
+        // 1. Resolve authenticated customer and get existing basket info (may be from session with stale ConcurrencyStamp).
+        // Under GuestCheckoutPolicy.GuestOnly, avoid binding physical baskets to an ambient host-site Umbraco member;
+        // digital and subscription items still bind to the authenticated member.
+        Guid? effectiveCustomerId = parameters.CustomerId;
+        if (!effectiveCustomerId.HasValue)
+        {
+            var isGuestOnlyAdd = await IsGuestOnlyCheckoutPolicyAsync(cancellationToken);
+            if (!isGuestOnlyAdd || await LineItemRequiresMemberAccountAsync(parameters.ItemToAdd, cancellationToken))
+            {
+                effectiveCustomerId = await ResolveAuthenticatedCustomerIdAsync(httpContextAccessor.HttpContext, cancellationToken);
+            }
+        }
         var existingBasket = await GetBasket(new GetBasketParameters { CustomerId = effectiveCustomerId }, cancellationToken);
         var existingBasketId = existingBasket?.Id;
 
@@ -3414,7 +3489,7 @@ public class CheckoutService(
 
                 if (!isDraftLockedFull)
                 {
-                    await SyncUnpaidCheckoutInvoiceAddressesAsync(fullUpdatedBasket.Id, cancellationToken);
+                    await SyncUnpaidCheckoutInvoiceAddressesAsync(fullUpdatedBasket, cancellationToken);
                 }
 
                 result.ResultObject = fullUpdatedBasket;
@@ -3669,6 +3744,19 @@ public class CheckoutService(
                     : new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates);
                 workingSession.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts);
 
+                // Draft-locked baskets carry a merchant-quoted shipping amount and fulfillment address.
+                // Never allow switching fulfillment mode to Local Pickup via shipping selection keys.
+                var isDraftLockedShippingBasket = IsDraftLockedBasket(updatedBasket);
+                if (isDraftLockedShippingBasket && finalSelections.Values.Any(SelectionKeyExtensions.IsLocalPickup))
+                {
+                    earlyResult.Messages.Add(new ResultMessage
+                    {
+                        ResultMessageType = ResultMessageType.Error,
+                        Message = "This checkout session is locked to a quoted draft order. Local pickup cannot be selected."
+                    });
+                    return earlyResult;
+                }
+
                 // Detect pickup selection keys so pickup location switches keep session mode, warehouse ID, and tax jurisdiction aligned.
                 // Validate AllowLocalPickup up front and defer mutating updatedBasket.ShippingAddress until group validation succeeds.
                 Guid? selectedPickupWarehouseId = null;
@@ -3904,14 +3992,20 @@ public class CheckoutService(
                     updatedBasket.SetProtectedExtendedData(pickupProtectedData);
                 }
 
-                // Recalculate totals with the selected shipping amount
+                // Recalculate totals with the selected shipping amount (preserving quoted draft shipping on draft-locked baskets)
+                var effectiveShippingAmountForCalc = isDraftLockedShippingBasket
+                    ? (TryGetDraftLockedShipping(updatedBasket) ?? totalShipping)
+                    : totalShipping;
+                var effectiveTaxableShippingForCalc = isDraftLockedShippingBasket
+                    ? effectiveShippingAmountForCalc
+                    : taxableShipping;
                 await CalculateBasketAsync(new CalculateBasketParameters
                 {
                     Basket = updatedBasket,
                     CountryCode = workingSession.ShippingAddress.CountryCode,
                     RegionCode = workingSession.ShippingAddress.CountyState?.RegionCode,
-                    ShippingAmountOverride = totalShipping,
-                    TaxableShippingAmountOverride = taxableShipping,
+                    ShippingAmountOverride = effectiveShippingAmountForCalc,
+                    TaxableShippingAmountOverride = effectiveTaxableShippingForCalc,
                     OriginWarehouseIdOverride = selectedPickupWarehouseId
                 }, cancellationToken);
 
@@ -5724,12 +5818,15 @@ public class CheckoutService(
 
     /// <summary>
     /// Payment forms that load inside the checkout page (hosted fields, widgets) create the invoice as soon as
-    /// the form mounts and reuse it when the shopper presses Pay. Anything corrected in between (street, phone,
-    /// a different billing address) reaches the basket and the session but not that invoice, so the final
-    /// addresses are mirrored onto it here, before the charge. Only this basket's own unpaid invoice is touched.
+    /// the form mounts and reuse it when the shopper presses Pay. Purely cosmetic/contact corrections (name, street,
+    /// phone, or a separate same-country/region billing address on a physical order) are mirrored onto this basket's
+    /// unpaid invoice. Any tax-, shipping-, region-, pickup-location-, or email-significant change MUST NOT mutate
+    /// the invoice in place: instead it clears <c>session.InvoiceId</c> and cancels the unpaid payment-free invoice
+    /// so checkout creates a freshly priced invoice with recalculated tax, shipping, and serviceability.
     /// </summary>
-    private async Task SyncUnpaidCheckoutInvoiceAddressesAsync(Guid basketId, CancellationToken cancellationToken)
+    private async Task SyncUnpaidCheckoutInvoiceAddressesAsync(Basket basket, CancellationToken cancellationToken)
     {
+        var basketId = basket.Id;
         try
         {
             var session = await checkoutSessionService.GetSessionAsync(basketId, cancellationToken);
@@ -5742,18 +5839,65 @@ public class CheckoutService(
             if (invoice == null ||
                 invoice.BasketId != basketId ||
                 invoice.IsCancelled ||
+                invoice.IsDeleted ||
+                !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
                 invoice.Payments?.Any(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment) == true)
             {
                 return;
             }
 
-            if (!CheckoutAddressesMatch(invoice.BillingAddress, session.BillingAddress))
+            static bool SameIgnoreCase(string? a, string? b) =>
+                string.Equals(a?.Trim() ?? string.Empty, b?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+            var requiresShipping = await BasketRequiresPhysicalShippingAsync(basket, cancellationToken);
+
+            var shippingJurisdictionChanged =
+                !SameIgnoreCase(invoice.ShippingAddress?.CountryCode, session.ShippingAddress?.CountryCode) ||
+                !SameIgnoreCase(invoice.ShippingAddress?.CountyState?.RegionCode, session.ShippingAddress?.CountyState?.RegionCode) ||
+                !SameIgnoreCase(invoice.ShippingAddress?.PostalCode, session.ShippingAddress?.PostalCode);
+
+            var billingIdentityOrJurisdictionChanged =
+                !SameIgnoreCase(invoice.BillingAddress?.Email, session.BillingAddress?.Email) ||
+                !SameIgnoreCase(invoice.BillingAddress?.CountryCode, session.BillingAddress?.CountryCode) ||
+                !SameIgnoreCase(invoice.BillingAddress?.CountyState?.RegionCode, session.BillingAddress?.CountyState?.RegionCode) ||
+                (!requiresShipping && !SameIgnoreCase(invoice.BillingAddress?.PostalCode, session.BillingAddress?.PostalCode));
+
+            var hasLocalPickupOrder = invoice.Orders?.Any(o => o.FulfillmentType == Shipping.Models.ShipmentType.LocalPickup) == true;
+            var localPickupLocationChanged = hasLocalPickupOrder &&
+                (!SameIgnoreCase(invoice.ShippingAddress?.AddressOne, session.ShippingAddress?.AddressOne) ||
+                 !SameIgnoreCase(invoice.ShippingAddress?.AddressTwo, session.ShippingAddress?.AddressTwo) ||
+                 !SameIgnoreCase(invoice.ShippingAddress?.TownCity, session.ShippingAddress?.TownCity) ||
+                 !SameIgnoreCase(invoice.ShippingAddress?.CountyState?.RegionCode, session.ShippingAddress?.CountyState?.RegionCode) ||
+                 !SameIgnoreCase(invoice.ShippingAddress?.PostalCode, session.ShippingAddress?.PostalCode) ||
+                 !SameIgnoreCase(invoice.ShippingAddress?.CountryCode, session.ShippingAddress?.CountryCode));
+
+            if (shippingJurisdictionChanged || billingIdentityOrJurisdictionChanged || localPickupLocationChanged)
+            {
+                logger.LogInformation(
+                    "Invalidating unpaid checkout invoice {InvoiceId} for basket {BasketId} after pricing/jurisdiction/email address change.",
+                    invoiceId,
+                    basketId);
+
+                await checkoutSessionService.ClearInvoiceIdAsync(basketId, cancellationToken);
+
+                var cancelResult = await invoiceService.CancelInvoiceAsync(
+                    new Accounting.Services.Parameters.CancelInvoiceParameters
+                    {
+                        InvoiceId = invoiceId,
+                        Reason = "Checkout address jurisdiction, pickup location, or billing email changed before payment."
+                    },
+                    cancellationToken);
+                cancelResult.LogErrorMessages(logger);
+                return;
+            }
+
+            if (session.BillingAddress != null && !CheckoutAddressesMatch(invoice.BillingAddress, session.BillingAddress))
             {
                 (await invoiceService.UpdateBillingAddressAsync(invoiceId, session.BillingAddress, cancellationToken))
                     .LogErrorMessages(logger);
             }
 
-            if (!CheckoutAddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
+            if (session.ShippingAddress != null && !CheckoutAddressesMatch(invoice.ShippingAddress, session.ShippingAddress))
             {
                 (await invoiceService.UpdateShippingAddressAsync(invoiceId, session.ShippingAddress, cancellationToken))
                     .LogErrorMessages(logger);
@@ -5764,6 +5908,26 @@ public class CheckoutService(
             // The addresses themselves are saved; a failed mirror must not block the shopper from paying.
             logger.LogError(ex, "Failed to sync checkout addresses to the unpaid invoice for basket {BasketId}", basketId);
         }
+    }
+
+    private async Task<bool> BasketRequiresPhysicalShippingAsync(Basket basket, CancellationToken cancellationToken)
+    {
+        var sellableItems = basket.LineItems
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom)
+            .ToList();
+        if (sellableItems.Count == 0)
+        {
+            return false;
+        }
+
+        // Populate IsDigital/IsPhysicalProduct flags if product items exist
+        _ = await BasketHasDigitalProductsAsync(
+            new BasketHasDigitalProductsParameters { Basket = basket },
+            cancellationToken);
+
+        return sellableItems.Any(li =>
+            !li.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsPhysicalProduct, out var isPhys) ||
+            isPhys.UnwrapJsonElement() is not false);
     }
 
     /// <inheritdoc />
@@ -6861,6 +7025,69 @@ public class CheckoutService(
         var unwrapped = value.UnwrapJsonElement();
         return unwrapped is true ||
                (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
+    }
+
+    private async Task<bool> IsGuestOnlyCheckoutPolicyAsync(CancellationToken cancellationToken)
+    {
+        if (_storeSettingsService == null)
+        {
+            return false;
+        }
+
+        var runtimeSettings = await _storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+        return runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly;
+    }
+
+    private async Task<bool> BasketRequiresMemberAccountAsync(Basket? basket, CancellationToken cancellationToken)
+    {
+        if (basket == null || basket.LineItems.Count == 0)
+        {
+            return false;
+        }
+
+        if (basket.LineItems.Any(IsSubscriptionLineItem))
+        {
+            return true;
+        }
+
+        return await BasketHasDigitalProductsAsync(
+            new BasketHasDigitalProductsParameters { Basket = basket },
+            cancellationToken);
+    }
+
+    private async Task<bool> LineItemRequiresMemberAccountAsync(LineItem lineItem, CancellationToken cancellationToken)
+    {
+        if (IsSubscriptionLineItem(lineItem))
+        {
+            return true;
+        }
+
+        if (lineItem.ExtendedData.TryGetValue("IsDigital", out var isDigitalVal))
+        {
+            var unwrapped = isDigitalVal.UnwrapJsonElement();
+            if (unwrapped is true || (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed))
+            {
+                return true;
+            }
+        }
+
+        if (lineItem.ProductId.HasValue)
+        {
+            var product = await productService.GetProduct(
+                new Products.Services.Parameters.GetProductParameters
+                {
+                    ProductId = lineItem.ProductId.Value,
+                    IncludeProductRoot = true,
+                    NoTracking = true
+                },
+                cancellationToken);
+            if (product?.ProductRoot?.IsDigitalProduct == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

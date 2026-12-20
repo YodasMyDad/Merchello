@@ -37,6 +37,7 @@ using Merchello.Core.Upsells.Services.Interfaces;
 using Merchello.Extensions;
 using Merchello.Filters;
 using Merchello.Services;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -91,7 +92,8 @@ public class CheckoutApiController(
     IPendingDiscountCodeService? pendingDiscountCodeService = null,
     IGiftCardService? giftCardService = null,
     IDiscountService? discountService = null,
-    IOrderStatusLookupService? orderStatusLookupService = null) : ControllerBase
+    IOrderStatusLookupService? orderStatusLookupService = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     private readonly MerchelloSettings _settings = merchelloSettings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -336,7 +338,7 @@ public class CheckoutApiController(
             ? await invoiceService.GetInvoiceAsync(invoiceId, ct)
             : null;
 
-        if (invoice != null && guardService != null && !guardService.IsInvoiceInActiveStore(invoice))
+        if (invoice != null && (guardService != null ? !guardService.IsInvoiceInActiveStore(invoice) : invoice.StoreId.HasValue))
         {
             logger.LogWarning(
                 "Cross-store confirmation API access blocked for invoice {InvoiceId}.",
@@ -1829,6 +1831,17 @@ public class CheckoutApiController(
 
         var requestedSelections = request.Selections ?? [];
 
+        if (basket.GetProtectedExtendedData().TryGetValue(Core.Constants.ExtendedDataKeys.DraftOrderId, out var draftLockVal) &&
+            !string.IsNullOrWhiteSpace(draftLockVal) &&
+            requestedSelections.Values.Any(Core.Shipping.Extensions.SelectionKeyExtensions.IsLocalPickup))
+        {
+            return BadRequest(new SelectShippingResponseDto
+            {
+                Success = false,
+                Message = "This checkout session is locked to a quoted draft order. Local pickup cannot be selected."
+            });
+        }
+
         // Validate that all groups have a valid shipping selection
         var errors = checkoutValidator.ValidateShippingSelections(groupingResult.Groups, requestedSelections);
         if (errors.Count > 0)
@@ -2399,6 +2412,11 @@ public class CheckoutApiController(
     [HttpPost("sign-out")]
     public async Task<IActionResult> SignOut(CancellationToken ct)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, _storeSettingsService, corsPolicyProvider, ct) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         var currentBasket = await checkoutService.GetBasket(new GetBasketParameters(), ct);
         if (await IsGuestOnlyCheckoutAsync(currentBasket, ct: ct))
         {

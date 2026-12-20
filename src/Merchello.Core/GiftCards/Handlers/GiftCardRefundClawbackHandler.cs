@@ -78,7 +78,11 @@ public class GiftCardRefundClawbackHandler(
         {
             await InvoicePaymentLocks.ExecuteLockedAsync(invoiceId, async () =>
             {
-                var issuedCards = await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken);
+                // Exclude Store Credit cards (such as RMA-issued store credit refunds):
+                // only genuine purchased gift cards are subject to purchase-invoice refund/dispute clawback.
+                var issuedCards = (await giftCardService.GetGiftCardsBySourceInvoiceAsync(invoiceId, cancellationToken))
+                    .Where(c => c.CardType != GiftCardType.StoreCredit)
+                    .ToList();
                 if (issuedCards.Count == 0)
                 {
                     return;

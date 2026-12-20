@@ -89,13 +89,7 @@ internal static partial class MerchelloBuilderExtensions
         // Protocol infrastructure settings (UCP, TLS, manifest caching)
         builder.Services.Configure<ProtocolSettings>(builder.Config.GetSection("Merchello:Protocols"));
         builder.Services.PostConfigure<ProtocolSettings>(options =>
-        {
-            var configuredAgents = builder.Config.GetSection("Merchello:Protocols:Ucp:AllowedAgents").Get<List<string>>();
-            if (configuredAgents is { Count: > 0 })
-            {
-                options.Ucp.AllowedAgents = configuredAgents;
-            }
-        });
+            ApplyConfiguredUcpAllowedAgents(builder.Config, options));
         // Fulfilment provider settings (retries, polling intervals)
         builder.Services.Configure<Core.Fulfilment.FulfilmentSettings>(builder.Config.GetSection("Merchello:Fulfilment"));
         builder.Services.PostConfigure<Core.Fulfilment.FulfilmentSettings>(options =>
@@ -176,6 +170,16 @@ internal static partial class MerchelloBuilderExtensions
         if (configured is { Length: > 0 })
         {
             apply(configured);
+        }
+    }
+
+    internal static void ApplyConfiguredUcpAllowedAgents(IConfiguration configuration, ProtocolSettings options)
+    {
+        var section = configuration.GetSection("Merchello:Protocols:Ucp:AllowedAgents");
+        if (section.Exists())
+        {
+            // Preserve explicit empty arrays ([]) as deny-all instead of falling back to wildcard ["*"].
+            options.Ucp.AllowedAgents = section.Get<List<string>>() ?? [];
         }
     }
 }

@@ -2,10 +2,12 @@ using Merchello.Automate.Bridge.Notifications;
 using Merchello.Automate.Configuration;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
+using Merchello.Core.Checkout.Services.Interfaces;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.DigitalProducts.Notifications;
 using Merchello.Core.DigitalProducts.Services.Interfaces;
 using Merchello.Core.ExchangeRates.Notifications;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Fulfilment.Notifications;
 using Merchello.Core.Notifications;
 using Merchello.Core.Notifications.CheckoutNotifications;
@@ -764,6 +766,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             notification.CustomerEmail,
             notification.CustomerName,
             notification.BasketTotal,
+            notification.BasketTotalInStoreCurrency,
             notification.CurrencyCode,
             notification.FormattedTotal,
             notification.ItemCount,
@@ -791,6 +794,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
             notification.CustomerEmail,
             notification.CustomerName,
             notification.BasketTotal,
+            notification.BasketTotalInStoreCurrency,
             notification.CurrencyCode,
             notification.FormattedTotal,
             notification.ItemCount,
@@ -805,6 +809,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
         string? customerEmail,
         string? customerName,
         decimal basketTotal,
+        decimal? basketTotalInStoreCurrency,
         string? currencyCode,
         string formattedTotal,
         int itemCount,
@@ -828,6 +833,50 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                 storeCurrency = runtimeSettings.Merchello.StoreCurrencyCode;
             }
 
+            decimal resolvedStoreTotal;
+            if (basketTotalInStoreCurrency.HasValue)
+            {
+                resolvedStoreTotal = basketTotalInStoreCurrency.Value;
+            }
+            else if (string.IsNullOrWhiteSpace(currencyCode) ||
+                     string.Equals(currencyCode, storeCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                resolvedStoreTotal = basketTotal;
+            }
+            else
+            {
+                decimal? persistedOrConverted = null;
+
+                var abandonedCheckoutService = scope.ServiceProvider.GetService<IAbandonedCheckoutService>();
+                if (abandonedCheckoutService is not null && abandonedCheckoutId != Guid.Empty)
+                {
+                    var checkout = await abandonedCheckoutService.GetByIdAsync(abandonedCheckoutId, cancellationToken);
+                    if (checkout?.BasketTotalInStoreCurrency is { } persistedTotal)
+                    {
+                        persistedOrConverted = persistedTotal;
+                    }
+                }
+
+                if (!persistedOrConverted.HasValue)
+                {
+                    var exchangeRateCache = scope.ServiceProvider.GetService<IExchangeRateCache>();
+                    if (exchangeRateCache is not null)
+                    {
+                        var storeToPresentmentRate = await exchangeRateCache.GetRateAsync(storeCurrency, currencyCode, cancellationToken);
+                        if (storeToPresentmentRate is > 0m)
+                        {
+                            var rawConverted = basketTotal / storeToPresentmentRate.Value;
+                            var currencyService = scope.ServiceProvider.GetService<ICurrencyService>();
+                            persistedOrConverted = currencyService is not null
+                                ? currencyService.Round(rawConverted, storeCurrency)
+                                : Math.Round(rawConverted, 2, MidpointRounding.AwayFromZero);
+                        }
+                    }
+                }
+
+                resolvedStoreTotal = persistedOrConverted ?? 0m;
+            }
+
             await PublishBridgedAsync(
                 new MerchelloAutomateCheckoutAbandonedNotification
                 {
@@ -839,7 +888,7 @@ public sealed class MerchelloAutomateNotificationBridgeHandler(
                     CustomerName = customerName,
                     BasketTotal = basketTotal,
                     CurrencyCode = currencyCode ?? storeCurrency,
-                    BasketTotalInStoreCurrency = basketTotal,
+                    BasketTotalInStoreCurrency = resolvedStoreTotal,
                     StoreCurrencyCode = storeCurrency,
                     FormattedTotal = formattedTotal,
                     ItemCount = itemCount,

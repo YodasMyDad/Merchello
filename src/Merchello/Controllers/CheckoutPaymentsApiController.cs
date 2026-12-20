@@ -9,6 +9,7 @@ using Merchello.Filters;
 using Merchello.Routing;
 using Merchello.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -29,7 +30,8 @@ public class CheckoutPaymentsApiController(
     ICheckoutPaymentsOrchestrationService checkoutPaymentsOrchestrationService,
     IOptions<MerchelloSettings>? merchelloSettings = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
-    IRateLimiter? rateLimiter = null) : ControllerBase
+    IRateLimiter? rateLimiter = null,
+    ICorsPolicyProvider? corsPolicyProvider = null) : ControllerBase
 {
     private const int MaxPaymentRequestsPerMinute = 30;
     private static readonly TimeSpan PaymentRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -422,6 +424,11 @@ public class CheckoutPaymentsApiController(
         [FromBody] ProcessSavedPaymentMethodDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, cancellationToken) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquirePaymentRateLimit("saved-pay"))
         {
             return TooManyPaymentRequests();
@@ -439,6 +446,11 @@ public class CheckoutPaymentsApiController(
         [FromBody] CompleteZeroTotalCheckoutDto? request = null,
         CancellationToken cancellationToken = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, cancellationToken) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquirePaymentRateLimit("free-order"))
         {
             return TooManyPaymentRequests();
@@ -478,6 +490,11 @@ public class CheckoutPaymentsApiController(
         [FromBody] UpdatePaymentSessionVaultDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await StorefrontCsrfValidator.ValidateAsync(HttpContext, storeSettingsService, corsPolicyProvider, cancellationToken) is { } csrfError)
+        {
+            return csrfError;
+        }
+
         if (!TryAcquirePaymentRateLimit("payment-session-vault"))
         {
             return TooManyPaymentRequests();

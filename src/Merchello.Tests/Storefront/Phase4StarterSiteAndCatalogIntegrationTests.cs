@@ -642,6 +642,8 @@ public class Phase4StarterSiteAndCatalogIntegrationTests : IClassFixture<Service
                 .Setup(r => r.TryAcquire(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>()))
                 .Returns(() => allowRateLimit ? RateLimitResult.Allowed(1, 10) : RateLimitResult.RateLimited(11, 10, TimeSpan.FromSeconds(30)));
 
+            var uploadHttpContext = new DefaultHttpContext();
+            uploadHttpContext.Request.Headers["X-Requested-With"] = "fetch";
             var controller = new StorefrontApiController(
                 _fixture.GetService<ICheckoutService>(),
                 _fixture.GetService<ICheckoutDiscountService>(),
@@ -656,7 +658,7 @@ public class Phase4StarterSiteAndCatalogIntegrationTests : IClassFixture<Service
                 storeContext: storeContextMock.Object,
                 multiStoreService: multiStoreMock.Object)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                ControllerContext = new ControllerContext { HttpContext = uploadHttpContext }
             };
 
             static IFormFile MakeFormFile(byte[] bytes, string fileName, string contentType = "image/png")

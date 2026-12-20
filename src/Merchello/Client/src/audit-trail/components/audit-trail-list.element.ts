@@ -26,6 +26,7 @@ import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.sto
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getAuditEntityHref } from "@shared/utils/navigation.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
@@ -320,16 +321,7 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
         return;
       }
 
-      const objectUrl = URL.createObjectURL(data.blob);
-      try {
-        const anchor = document.createElement("a");
-        anchor.href = objectUrl;
-        anchor.download = data.filename;
-        anchor.setAttribute("data-router-slot", "disabled");
-        anchor.click();
-      } finally {
-        URL.revokeObjectURL(objectUrl);
-      }
+      triggerBlobDownload(data.blob, data.filename);
 
       this.#notificationContext?.peek("positive", {
         data: {

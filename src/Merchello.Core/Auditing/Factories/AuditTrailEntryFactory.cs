@@ -18,6 +18,7 @@ public class AuditTrailEntryFactory
     private static readonly JsonSerializerOptions ChangesJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
         WriteIndented = false
     };
 
@@ -168,18 +169,30 @@ public class AuditTrailEntryFactory
         try
         {
             var parsed = JsonSerializer.Deserialize<List<FieldChange>>(rawJson, ChangesJsonOptions);
-            if (parsed is { Count: > 0 })
+            if (parsed == null)
             {
-                var sanitized = parsed.Select(c => SanitizeFieldChange(c, sensitiveFields)).ToList();
-                return JsonSerializer.Serialize(sanitized, ChangesJsonOptions);
+                return RedactedValue;
             }
+
+            if (parsed.Count == 0)
+            {
+                return "[]";
+            }
+
+            // Reject unrecognized JSON object arrays that bound no FieldChange properties (fail closed)
+            if (parsed.All(c => string.IsNullOrWhiteSpace(c.FieldName) && c.OldValue == null && c.NewValue == null))
+            {
+                return RedactedValue;
+            }
+
+            var sanitized = parsed.Select(c => SanitizeFieldChange(c, sensitiveFields)).ToList();
+            return JsonSerializer.Serialize(sanitized, ChangesJsonOptions);
         }
         catch (JsonException)
         {
-            // Fall through to truncated raw string if non-standard JSON
+            // Fail closed on malformed or non-standard JSON so raw unredacted secrets are never persisted.
+            return RedactedValue;
         }
-
-        return Truncate(rawJson, 8000);
     }
 
     private static bool IsSafePrimitive(object value) =>

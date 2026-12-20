@@ -17,6 +17,8 @@ public class DsarCustomerProfileDto
 
     public string? Phone { get; set; }
 
+    public string? PreferredCulture { get; set; }
+
     public bool AcceptsMarketing { get; set; }
 
     public DateTime? AcceptsMarketingUpdatedAtUtc { get; set; }

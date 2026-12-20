@@ -71,7 +71,12 @@ import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortc
 import { formatCurrency } from "@shared/utils/formatting.js";
 import { calculateGrossVatPreview } from "@markets/types/market.types.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
-import { ALL_STORES_TOKEN, getActiveStoreId, setActiveStore } from "@stores/services/active-store.store.js";
+import {
+  ALL_STORES_TOKEN,
+  getAccessibleStores,
+  getActiveStoreId,
+  setActiveStore,
+} from "@stores/services/active-store.store.js";
 import { formatStoreModeLabel } from "@stores/types/store.types.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -214,6 +219,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
+  #pendingDeepLinkStoreId: string | null = null;
   #loadRequestId = 0;
   #invoicePreviewRequestId = 0;
   #loadedDataTypeKey: string | null = null;
@@ -232,8 +238,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       this.#modalManager = context;
       if (this.#pendingDeepLinkProposalId && this.#modalManager) {
         const proposalId = this.#pendingDeepLinkProposalId;
+        const storeId = this.#pendingDeepLinkStoreId;
         this.#pendingDeepLinkProposalId = null;
-        void this._openDeepLinkProposal(proposalId);
+        this.#pendingDeepLinkStoreId = null;
+        void this._openDeepLinkProposal(proposalId, storeId);
       }
     });
   }
@@ -470,6 +478,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get("tab")?.trim().toLowerCase();
     const proposalId = params.get("mcpProposal")?.trim();
+    const storeId = params.get("storeId")?.trim() || null;
 
     if (proposalId) {
       this._activeTab = "mcp";
@@ -488,17 +497,40 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       handledDeepLinkProposalIds.add(proposalId);
 
       if (this.#modalManager) {
-        void this._openDeepLinkProposal(proposalId);
+        void this._openDeepLinkProposal(proposalId, storeId);
       } else {
         this.#pendingDeepLinkProposalId = proposalId;
+        this.#pendingDeepLinkStoreId = storeId;
       }
     }
   }
 
-  private async _openDeepLinkProposal(proposalId: string): Promise<void> {
+  private async _openDeepLinkProposal(
+    proposalId: string,
+    requestedStoreId: string | null,
+  ): Promise<void> {
     if (!this.#modalManager) return;
+
     const { data } = await MerchelloApi.getMcpProposal(proposalId);
     if (!this.isConnected || !this.#modalManager) return;
+
+    const targetStore = requestedStoreId || data?.storeId || data?.storeKey || null;
+    if (targetStore) {
+      const storeState = await getAccessibleStores();
+      if (!this.isConnected || !this.#modalManager) return;
+      if (storeState.isMultiStore) {
+        const activeId = getActiveStoreId();
+        const targetMatched = storeState.stores.find(
+          (s) =>
+            s.id.toLowerCase() === targetStore.toLowerCase() ||
+            s.storeKey.toLowerCase() === targetStore.toLowerCase(),
+        );
+        if (targetMatched && (!activeId || activeId.toLowerCase() !== targetMatched.id.toLowerCase())) {
+          await setActiveStore(targetMatched.id);
+          if (!this.isConnected || !this.#modalManager) return;
+        }
+      }
+    }
 
     await this.updateComplete;
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -520,8 +552,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     } finally {
       if (this.isConnected) {
         const params = new URLSearchParams(window.location.search);
-        if (params.has("mcpProposal")) {
+        if (params.has("mcpProposal") || params.has("storeId")) {
           params.delete("mcpProposal");
+          params.delete("storeId");
           const nextSearch = params.toString();
           const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
           window.history.replaceState({}, "", nextUrl);

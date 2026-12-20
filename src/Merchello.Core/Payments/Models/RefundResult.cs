@@ -26,6 +26,12 @@ public class RefundResult
     public string? RefundTransactionId { get; init; }
 
     /// <summary>
+    /// Optional component provider refund transaction IDs when a single logical refund spans
+    /// multiple underlying charges (e.g., Nets Easy multi-charge split refunds).
+    /// </summary>
+    public IReadOnlyList<string>? ComponentRefundTransactionIds { get; init; }
+
+    /// <summary>
     /// Amount that was refunded.
     /// </summary>
     public decimal? AmountRefunded { get; init; }

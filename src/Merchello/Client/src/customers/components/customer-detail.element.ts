@@ -898,7 +898,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   // =====================================================
 
   private async _handleRevokePaymentMethod(pm: CustomerSavedPaymentMethodDto): Promise<void> {
-    if (!this._customer?.id || this._isReadOnly || this._revokingPaymentMethodId) return;
+    if (!this._customer?.id || !this._canErase || this._isAnonymized || this._revokingPaymentMethodId) return;
 
     if (this.#modalManager) {
       const confirmModal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
@@ -2072,7 +2072,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_expiry", "Expiry")}</uui-table-head-cell>
                     <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
                     <uui-table-head-cell>${localizeTerm(this, "merchelloCustomers_lastUsed", "Last used")}</uui-table-head-cell>
-                    ${!this._isReadOnly ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>` : nothing}
+                    ${this._canErase && !this._isAnonymized ? html`<uui-table-head-cell class="actions-col">${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>` : nothing}
                   </uui-table-head>
                   ${c.savedPaymentMethods.map((pm) => html`
                     <uui-table-row>
@@ -2095,7 +2095,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         </div>
                       </uui-table-cell>
                       <uui-table-cell>${pm.dateLastUsed ? formatShortDate(pm.dateLastUsed) : "—"}</uui-table-cell>
-                      ${!this._isReadOnly
+                      ${this._canErase && !this._isAnonymized
                         ? html`
                             <uui-table-cell class="actions-col">
                               <div class="actions-cell">

@@ -243,7 +243,11 @@ public class PaymentProviderManager(
 
         foreach (var setting in effectiveSettings)
         {
-            setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+            setting.Configuration = TryUnprotectSettingsJson(
+                setting.Configuration,
+                setting.ProviderAlias,
+                out var decryptionFailed);
+            setting.HasUnreadableConfiguration = decryptionFailed;
         }
 
         return effectiveSettings;
@@ -275,7 +279,11 @@ public class PaymentProviderManager(
             return null;
         }
 
-        setting.Configuration = TryUnprotectSettingsJson(setting.Configuration, setting.ProviderAlias);
+        setting.Configuration = TryUnprotectSettingsJson(
+            setting.Configuration,
+            setting.ProviderAlias,
+            out var decryptionFailed);
+        setting.HasUnreadableConfiguration = decryptionFailed;
         return setting;
     }
 
@@ -316,7 +324,11 @@ public class PaymentProviderManager(
             return result;
         }
 
-        var protectedConfiguration = ProtectSettingsJson(plaintextConfiguration);
+        var preserveExistingConfiguration = setting.PreserveExistingConfiguration ||
+                                            (setting.HasUnreadableConfiguration && plaintextConfiguration == null);
+        var protectedConfiguration = preserveExistingConfiguration
+            ? null
+            : ProtectSettingsJson(plaintextConfiguration);
         var ambientTargetStoreId = ProviderStoreScopeHelper.ResolveTargetStoreId(storeContext);
         var targetStoreId = ambientTargetStoreId ?? setting.StoreId;
 
@@ -353,7 +365,10 @@ public class PaymentProviderManager(
                     existing.IsEnabled = setting.IsEnabled;
                     existing.IsTestMode = setting.IsTestMode;
                     existing.IsVaultingEnabled = setting.IsVaultingEnabled;
-                    existing.Configuration = protectedConfiguration;
+                    if (!preserveExistingConfiguration)
+                    {
+                        existing.Configuration = protectedConfiguration;
+                    }
                     existing.SortOrder = setting.SortOrder;
                     existing.DateUpdated = DateTime.UtcNow;
                     result.ResultObject = existing;
@@ -375,7 +390,9 @@ public class PaymentProviderManager(
                     }
 
                     setting.StoreId = targetStoreId;
-                    setting.Configuration = protectedConfiguration;
+                    setting.Configuration = preserveExistingConfiguration
+                        ? ProtectSettingsJson(plaintextConfiguration)
+                        : protectedConfiguration;
                     setting.DateCreated = DateTime.UtcNow;
                     setting.DateUpdated = DateTime.UtcNow;
                     db.ProviderConfigurations.Add(setting);
@@ -391,7 +408,19 @@ public class PaymentProviderManager(
         // Restore unprotected JSON on the detached return value so callers (e.g. controllers) can mask fields
         if (result.ResultObject != null)
         {
-            result.ResultObject.Configuration = plaintextConfiguration;
+            if (preserveExistingConfiguration)
+            {
+                result.ResultObject.Configuration = TryUnprotectSettingsJson(
+                    result.ResultObject.Configuration,
+                    result.ResultObject.ProviderAlias,
+                    out var resultDecryptionFailed);
+                result.ResultObject.HasUnreadableConfiguration = resultDecryptionFailed;
+            }
+            else
+            {
+                result.ResultObject.Configuration = plaintextConfiguration;
+                result.ResultObject.HasUnreadableConfiguration = false;
+            }
         }
 
         // Refresh cache so provider gets reconfigured
@@ -849,14 +878,16 @@ public class PaymentProviderManager(
         }
     }
 
-    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias)
+    private string? TryUnprotectSettingsJson(string? settingsJson, string providerAlias, out bool decryptionFailed)
     {
+        decryptionFailed = false;
         try
         {
             return UnprotectSettingsJson(settingsJson, providerAlias);
         }
         catch
         {
+            decryptionFailed = true;
             return null;
         }
     }

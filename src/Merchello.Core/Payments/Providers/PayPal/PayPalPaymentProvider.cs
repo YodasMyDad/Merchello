@@ -1386,6 +1386,14 @@ public class PayPalPaymentProvider(
                 ? amt
                 : amount ?? 0;
 
+            if (capture.Status == CaptureStatus.Pending)
+            {
+                return PaymentCaptureResult.Pending(
+                    transactionId: capture.Id ?? transactionId,
+                    amount: capturedAmount,
+                    replacePaymentTransactionId: true);
+            }
+
             return PaymentCaptureResult.Successful(
                 transactionId: capture.Id ?? transactionId,
                 amount: capturedAmount,
@@ -1980,6 +1988,7 @@ public class PayPalPaymentProvider(
         var resource = webhookEvent.Resource;
         var captureId = resource?.Id;
         var invoiceId = TryParseGuid(resource?.CustomId);
+        var originalAuthorizationId = ExtractUpAuthorizationId(resource?.Links);
         var amount = ParseWebhookDecimal(resource?.Amount?.EffectiveValue);
         var reason = !string.IsNullOrWhiteSpace(resource?.StatusDetails?.Reason)
             ? resource.StatusDetails.Reason
@@ -1992,7 +2001,8 @@ public class PayPalPaymentProvider(
             amount: amount,
             eventId: webhookEvent.Id,
             currencyCode: resource?.Amount?.EffectiveCurrencyCode,
-            reason: reason);
+            reason: reason,
+            originalTransactionId: originalAuthorizationId);
     }
 
     private WebhookProcessingResult HandleCaptureRefunded(PayPalWebhookEvent webhookEvent)

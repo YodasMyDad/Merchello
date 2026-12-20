@@ -411,7 +411,8 @@ public class StorefrontCatalogApiController(
     {
         if (!string.IsNullOrWhiteSpace(explicitCulture))
         {
-            return explicitCulture.Trim();
+            var trimmed = explicitCulture.Trim();
+            return IsValidBcp47Culture(trimmed) ? trimmed : null;
         }
 
         var acceptLanguage = Request?.Headers.AcceptLanguage.ToString();
@@ -435,11 +436,45 @@ public class StorefrontCatalogApiController(
 
             if (best?.Value.HasValue == true)
             {
-                return best.Value.Value.Trim();
+                var candidate = best.Value.Value.Trim();
+                return IsValidBcp47Culture(candidate) ? candidate : null;
             }
         }
 
         var primary = acceptLanguage.Split(',')[0].Split(';')[0].Trim();
-        return string.IsNullOrWhiteSpace(primary) || primary == "*" ? null : primary;
+        return string.IsNullOrWhiteSpace(primary) || primary == "*" || !IsValidBcp47Culture(primary)
+            ? null
+            : primary;
+    }
+
+    private static bool IsValidBcp47Culture(string culture)
+    {
+        if (culture.Length is < 2 or > 20)
+        {
+            return false;
+        }
+
+        var segments = culture.Split('-');
+        if (segments.Length is < 1 or > 3)
+        {
+            return false;
+        }
+
+        var primary = segments[0];
+        if (primary.Length is < 2 or > 3 || !primary.All(char.IsAsciiLetter))
+        {
+            return false;
+        }
+
+        for (var i = 1; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            if (seg.Length is < 2 or > 8 || !seg.All(char.IsAsciiLetterOrDigit))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

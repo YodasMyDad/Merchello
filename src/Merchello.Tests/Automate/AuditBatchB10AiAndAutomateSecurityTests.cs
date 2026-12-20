@@ -218,21 +218,28 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
             await searchTool.ExecuteAsync(new SearchGiftCardsArgs(Search: "alice.secret@example.com"), CancellationToken.None));
         emailProbeJson.GetProperty("totalItems").GetInt32().ShouldBe(0);
 
-        // Searching by recipient name succeeds, with recipientEmail masked and recipientName wrapped
+        // Probing by recipient name without Customers.Read also returns 0 matches (S12-03 PII oracle defense)
         var nameSearchJson = JsonSerializer.SerializeToElement(
             await searchTool.ExecuteAsync(new SearchGiftCardsArgs(Search: "Alice Buyer"), CancellationToken.None));
-        nameSearchJson.GetProperty("totalItems").GetInt32().ShouldBe(1);
-        var searchItem = nameSearchJson.GetProperty("items")[0];
-        searchItem.GetProperty("recipientEmail").GetString().ShouldBe("a***@example.com");
-        searchItem.GetProperty("recipientName").GetString().ShouldBe("<untrusted>Alice Buyer</untrusted>");
+        nameSearchJson.GetProperty("totalItems").GetInt32().ShouldBe(0);
 
-        // GetGiftCardTool also masks recipientEmail without Customers.Read
+        // Unfiltered search without Customers.Read masks recipientEmail and redacts recipientName to null
+        var unfilteredJson = JsonSerializer.SerializeToElement(
+            await searchTool.ExecuteAsync(new SearchGiftCardsArgs(), CancellationToken.None));
+        unfilteredJson.GetProperty("totalItems").GetInt32().ShouldBe(1);
+        var searchItem = unfilteredJson.GetProperty("items")[0];
+        searchItem.GetProperty("recipientEmail").GetString().ShouldBe("a***@example.com");
+        searchItem.GetProperty("recipientName").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        // GetGiftCardTool also masks recipientEmail and redacts recipientName without Customers.Read
         var getTool = (IAITool)new GetGiftCardTool(sf1);
         var getCardJson = JsonSerializer.SerializeToElement(
             await getTool.ExecuteAsync(new GetGiftCardArgs(card.Id), CancellationToken.None));
         getCardJson.GetProperty("recipientEmail").GetString().ShouldBe("a***@example.com");
+        getCardJson.GetProperty("recipientName").ValueKind.ShouldBe(JsonValueKind.Null);
 
-        // With Customers.Read granted, GetGiftCardTool may return unmasked recipientEmail
+        // With Customers.Read granted, SearchGiftCardsTool allows recipient name search and returns wrapped recipientName,
+        // and GetGiftCardTool returns unmasked recipientEmail + wrapped recipientName
         var withCustomersAuth = new Mock<IMerchelloAIToolAuthorizer>();
         withCustomersAuth.Setup(a => a.HasPermission(MerchelloPermissions.Discounts.Read)).Returns(true);
         withCustomersAuth.Setup(a => a.HasPermission(MerchelloPermissions.Customers.Read)).Returns(true);
@@ -241,10 +248,19 @@ public class AuditBatchB10AiAndAutomateSecurityTests : IClassFixture<ServiceTest
         sc2.AddScoped(_ => withCustomersAuth.Object);
         sc2.AddScoped(_ => giftCardService);
         await using var sp2 = sc2.BuildServiceProvider();
-        var getToolWithCustomers = (IAITool)new GetGiftCardTool(sp2.GetRequiredService<IServiceScopeFactory>());
+        var sf2 = sp2.GetRequiredService<IServiceScopeFactory>();
+
+        var searchWithCustomers = (IAITool)new SearchGiftCardsTool(sf2);
+        var nameSearchAllowedJson = JsonSerializer.SerializeToElement(
+            await searchWithCustomers.ExecuteAsync(new SearchGiftCardsArgs(Search: "Alice Buyer"), CancellationToken.None));
+        nameSearchAllowedJson.GetProperty("totalItems").GetInt32().ShouldBe(1);
+        nameSearchAllowedJson.GetProperty("items")[0].GetProperty("recipientName").GetString().ShouldBe("<untrusted>Alice Buyer</untrusted>");
+
+        var getToolWithCustomers = (IAITool)new GetGiftCardTool(sf2);
         var getCardWithEmailJson = JsonSerializer.SerializeToElement(
             await getToolWithCustomers.ExecuteAsync(new GetGiftCardArgs(card.Id), CancellationToken.None));
         getCardWithEmailJson.GetProperty("recipientEmail").GetString().ShouldBe("alice.secret@example.com");
+        getCardWithEmailJson.GetProperty("recipientName").GetString().ShouldBe("<untrusted>Alice Buyer</untrusted>");
     }
 
     [Fact]

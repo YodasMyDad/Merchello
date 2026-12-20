@@ -488,6 +488,8 @@ export class CheckoutEngine extends EventTarget {
       }),
       getCustomerContext: (): PaymentCustomerContext => this.getPaymentCustomerContext(),
       flushPendingCheckoutData: (): Promise<boolean> => this.flushOrderNotes(),
+      beginExternalSubmit: (): boolean => this.beginExternalSubmit(),
+      endExternalSubmit: (): void => this.endExternalSubmit(),
     });
     installGlobalPaymentHost(this._paymentHost);
 
@@ -588,7 +590,35 @@ export class CheckoutEngine extends EventTarget {
   public get isWidgetOwnedSubmit(): boolean {
     if (this.isZeroTotalOrder) return false;
     const method = this.selectedPaymentMethod;
-    return Boolean(method && method.integrationType === IntegrationType.Widget);
+    if (!method || method.integrationType !== IntegrationType.Widget) {
+      return false;
+    }
+    // If a Widget method dynamically resolved to Redirect (e.g. PayPal $0 trial vault setup),
+    // render the standard submit button so submitOrder() validates mandatory consent first.
+    const activeSession = this._state.paymentSession;
+    if (
+      activeSession &&
+      activeSession.providerAlias === method.providerAlias &&
+      (activeSession.methodAlias || "") === (method.methodAlias || "") &&
+      activeSession.integrationType === IntegrationType.Redirect
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  public beginExternalSubmit(): boolean {
+    if (this._isSubmittingOrRedirecting() || this._isExpressBusy()) {
+      return false;
+    }
+    this._patch({ phase: "submitting", paymentError: null });
+    return true;
+  }
+
+  public endExternalSubmit(): void {
+    if (this._state.phase === "submitting") {
+      this._patch({ phase: "idle" });
+    }
   }
 
   public get isBusy(): boolean {
@@ -3020,12 +3050,53 @@ export class CheckoutEngine extends EventTarget {
       }
 
       if (!session.success) {
+        if (session.integrationType === IntegrationType.Redirect) {
+          // Provider dynamically switched a Widget/HostedFields method to Redirect and deferred redirect
+          // until the shopper grants mandatory consent and clicks the standard submit button.
+          await this._paymentHost.teardownCurrentAdapter(false);
+          if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
+            this._patch({
+              paymentSession: {
+                ...session,
+                providerAlias: session.providerAlias || method.providerAlias,
+                methodAlias: session.methodAlias || method.methodAlias || "",
+                redirectUrl: null,
+              },
+              invoiceId: session.invoiceId ?? this._state.invoiceId,
+              phase: "idle",
+              isPaymentFormInitializing: false,
+              paymentError: null,
+            });
+          }
+          return null;
+        }
         this._patch({
           phase: this._isSubmittingOrRedirecting() ? this._state.phase : "idle",
           isPaymentFormInitializing: false,
           paymentError: session.errorMessage || this.t("checkout.initializePaymentError", "Unable to initialize payment form."),
         });
         return null;
+      }
+
+      if (session.integrationType === IntegrationType.Redirect) {
+        // Never trigger an unsolicited off-site redirect during background form initialization.
+        // Store the session as Redirect (without navigating) so the standard submit button renders
+        // and submitOrder() enforces mandatory terms/recurring consent before redirecting.
+        await this._paymentHost.teardownCurrentAdapter(false);
+        if (requestId === this._paymentInitRequestId && !this._isSubmittingOrRedirecting()) {
+          this._patch({
+            paymentSession: {
+              ...session,
+              providerAlias: session.providerAlias || method.providerAlias,
+              methodAlias: session.methodAlias || method.methodAlias || "",
+              redirectUrl: null,
+            },
+            invoiceId: session.invoiceId ?? null,
+            phase: "idle",
+            isPaymentFormInitializing: false,
+          });
+        }
+        return session;
       }
 
       this._patch({
@@ -3815,9 +3886,13 @@ export class CheckoutEngine extends EventTarget {
         (activeSession.methodAlias || "") === (method.methodAlias || "");
 
       let session = matchesSession ? activeSession : null;
+      const needsRedirectRefresh =
+        session !== null &&
+        session.integrationType === IntegrationType.Redirect &&
+        (!session.success || !session.redirectUrl);
       const needsFlowInit = !session || !this._paymentHost.currentAdapter;
 
-      if (!session) {
+      if (!session || needsRedirectRefresh) {
         session = await this._api.initiatePayment({
           providerAlias: method.providerAlias,
           methodAlias: method.methodAlias || null,
@@ -3899,7 +3974,7 @@ export class CheckoutEngine extends EventTarget {
     const engine = this;
     return {
       get isProcessing(): boolean {
-        return engine._isExpressBusy();
+        return engine._isExpressBusy() || engine._isSubmittingOrRedirecting();
       },
       set isProcessing(value: boolean) {
         engine._isExpressProcessing = value;

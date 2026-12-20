@@ -328,7 +328,21 @@ async function handlePaymentConfirmationRequested(
     return;
   }
 
+  if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+    const busyMessage = "Another payment is already in progress.";
+    showInlineError(busyMessage);
+    try {
+      await shopPaySession.completePaymentConfirmationRequest?.({
+        errors: [{ type: "generalError", message: busyMessage }],
+      });
+    } catch {
+      // Ignore SDK error notification failures
+    }
+    return;
+  }
+
   isCapturing = true;
+  let didCompleteOrRedirect = false;
   clearInlineError();
 
   try {
@@ -393,6 +407,7 @@ async function handlePaymentConfirmationRequested(
         // Ignore SDK confirmation callback errors after successful capture
       }
 
+      didCompleteOrRedirect = true;
       if (typeof currentHostCallbacks?.onPaymentSuccess === "function") {
         currentHostCallbacks.onPaymentSuccess(result);
       } else {
@@ -411,6 +426,7 @@ async function handlePaymentConfirmationRequested(
       const actionUrl =
         readNonEmptyString(result.actionUrl) || readNonEmptyString(result.actionRequired?.redirectUrl);
       if (actionUrl) {
+        didCompleteOrRedirect = true;
         try {
           await shopPaySession.completePaymentConfirmationRequest?.({});
         } catch {
@@ -444,6 +460,9 @@ async function handlePaymentConfirmationRequested(
     currentHostCallbacks?.onPaymentError?.(message);
   } finally {
     isCapturing = false;
+    if (!didCompleteOrRedirect) {
+      window.MerchelloPayment?.endExternalSubmit?.();
+    }
   }
 }
 

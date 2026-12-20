@@ -11,6 +11,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Providers.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.DraftOrders.Helpers;
 using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services;
 using Merchello.Core.DraftOrders.Services.Interfaces;
@@ -221,26 +222,32 @@ public class InvoiceService(
             linkedDraftOrderId = parsedDraftId;
         }
 
-        // Serialize concurrent checkout attempts for the same DraftOrder so at most one active
-        // invoice can ever claim the draft and inventory holds transfer atomically.
-        return linkedDraftOrderId.HasValue
-            ? DraftOrderLocks.ExecuteLockedAsync(
-                linkedDraftOrderId.Value,
-                () => CreateOrderFromBasketCoreAsync(
+        // Serialize concurrent checkout attempts per basket (outer) and per DraftOrder (inner) so at most
+        // one active invoice can ever be minted/settled for a basket or claim a draft's inventory holds.
+        Task<CrudResult<Invoice>> ExecuteWithDraftLock() =>
+            linkedDraftOrderId.HasValue
+                ? DraftOrderLocks.ExecuteLockedAsync(
+                    linkedDraftOrderId.Value,
+                    () => CreateOrderFromBasketCoreAsync(
+                        basket,
+                        checkoutSession,
+                        source,
+                        cancellationToken,
+                        purchaseOrder,
+                        suppressNotifications),
+                    cancellationToken)
+                : CreateOrderFromBasketCoreAsync(
                     basket,
                     checkoutSession,
                     source,
                     cancellationToken,
                     purchaseOrder,
-                    suppressNotifications),
-                cancellationToken)
-            : CreateOrderFromBasketCoreAsync(
-                basket,
-                checkoutSession,
-                source,
-                cancellationToken,
-                purchaseOrder,
-                suppressNotifications);
+                    suppressNotifications);
+
+        return BasketCheckoutLocks.ExecuteLockedAsync(
+            basket.Id,
+            ExecuteWithDraftLock,
+            cancellationToken);
     }
 
     private async Task<CrudResult<Invoice>> CreateOrderFromBasketCoreAsync(
@@ -364,6 +371,12 @@ public class InvoiceService(
             if (linkedDraft.PaymentLinkExpiresAtUtc.HasValue && linkedDraft.PaymentLinkExpiresAtUtc.Value <= DateTime.UtcNow)
             {
                 result.AddErrorMessage("This draft order quote has expired. Please request a new quote.");
+                return result;
+            }
+
+            if (!DraftOrderQuoteFingerprint.BasketMatchesDraftQuote(basket, linkedDraft))
+            {
+                result.AddErrorMessage("This draft order quote has been updated since checkout started. Please reload your payment link to review the latest total.");
                 return result;
             }
 
@@ -543,8 +556,8 @@ public class InvoiceService(
                     ShippingAddress = checkoutSession.ShippingAddress,
                     SelectedShippingOptions = checkoutSession.SelectedShippingOptions,
                     ReleasableReservations = releasableReservations,
-                    FulfillmentMode = checkoutSession.FulfillmentMode,
-                    SelectedPickupWarehouseId = checkoutSession.SelectedPickupWarehouseId
+                    FulfillmentMode = linkedDraft == null ? checkoutSession.FulfillmentMode : null,
+                    SelectedPickupWarehouseId = linkedDraft == null ? checkoutSession.SelectedPickupWarehouseId : null
                 },
                 cancellationToken)
             : new ShippingSelectionResult
@@ -1116,7 +1129,8 @@ public class InvoiceService(
 
             // Copy promoted customer note, delivery instructions, and gift options from session/basket onto invoice.
             // Suppress courier delivery instructions on local pickup orders so stale shipping notes never leak.
-            var isPickupCheckout = string.Equals(checkoutSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
+            var isPickupCheckout = linkedDraft == null &&
+                string.Equals(checkoutSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase);
             var effectiveCustomerNote = !string.IsNullOrWhiteSpace(checkoutSession.CustomerNote)
                 ? checkoutSession.CustomerNote.Trim()
                 : (!string.IsNullOrWhiteSpace(basket.CustomerNote) ? basket.CustomerNote.Trim() : null);
@@ -1207,6 +1221,14 @@ public class InvoiceService(
             // Create one order per warehouse shipping group
             List<Order> preparedOrders = [];
             var preparationSucceeded = true;
+
+            var basketLineItemsById = basket.LineItems.ToDictionary(li => li.Id);
+            var effectiveShippingSettings = runtimeSettings?.Merchello ?? _settings;
+            var shippingHomeTaxRatesByGroup = await Shipping.Services.ShippingGroupMetricsHelper.ResolveHomeTaxRatesByGroupAsync(
+                basket,
+                effectiveShippingSettings,
+                taxService,
+                cancellationToken);
 
             // Track cumulative allocated quantities and discount amounts per split basket line item
             // so rounding remainders are reconciled on the final split chunk with zero cent loss.
@@ -1341,24 +1363,26 @@ public class InvoiceService(
 
                     orderShippingOptionId = shippingOptionId.Value;
                     orderProviderKey = shippingOption.ProviderKey;
-                    var groupWeightKg = CalculateGroupTotalWeightKg(group, basket, products);
-                    var groupQuantity = group.LineItems.Sum(li => li.Quantity);
-                    var groupSubTotal = group.LineItems.Sum(li => currencyService.Round(li.Amount * li.Quantity, storeCurrency));
-                    var groupTax = group.LineItems.Sum(li =>
-                    {
-                        var bl = basket.LineItems.FirstOrDefault(x => x.Id == li.LineItemId);
-                        return bl is { IsTaxable: true } && !preparedInvoice.PricesIncludeTax
-                            ? currencyService.Round(li.Amount * li.Quantity * (bl.TaxRate / 100m), storeCurrency)
-                            : 0m;
-                    });
+                    var groupMetrics = Shipping.Services.ShippingGroupMetricsHelper.ComputeGroupMetrics(
+                        group.LineItems,
+                        li => li.LineItemId,
+                        li => li.Quantity,
+                        li => li.Amount,
+                        basket,
+                        basketLineItemsById,
+                        products,
+                        storeCurrency,
+                        currencyService,
+                        effectiveShippingSettings.EnableCrossBorderDynamicVat,
+                        shippingHomeTaxRatesByGroup);
                     var resolvedShippingCost = CalculateShippingCost(
                         shippingOption,
                         checkoutSession.ShippingAddress,
                         storeCurrency,
-                        groupWeightKg,
-                        groupSubTotal,
-                        groupTax,
-                        groupQuantity);
+                        groupMetrics.WeightKg,
+                        groupMetrics.NetSubTotal,
+                        groupMetrics.TaxAmount,
+                        groupMetrics.Quantity);
                     if (!resolvedShippingCost.HasValue)
                     {
                         logger.LogWarning(
@@ -2207,13 +2231,20 @@ public class InvoiceService(
 
                                     // Supersede older unpaid checkout invoices for this basket (and any prior unpaid invoice on the linked DraftOrder)
                                     // collecting their stock releases to run AFTER scope.Complete() so InventoryService never nests inside this transaction.
-                                    var (supersededIds, pendingReleases) = await SupersedePreviousUnpaidInvoicesAsync(
+                                    // Abort immediately if the basket already has a paid/confirmed invoice or was deleted after checkout.
+                                    var (supersededIds, pendingReleases, blockedBySettledBasket) = await SupersedePreviousUnpaidInvoicesAsync(
                                         db,
                                         preparedInvoice.BasketId,
                                         preparedInvoice.Id,
                                         preparedInvoice.InvoiceNumber,
                                         cancellationToken,
                                         extraInvoiceIdToSupersede: priorUnpaidDraftInvoiceId);
+
+                                    if (blockedBySettledBasket)
+                                    {
+                                        result.AddErrorMessage("This basket has already been checked out.");
+                                        return (null, [], []);
+                                    }
 
                                     // Atomically enforce and stage promotional discount usage limits BEFORE persisting/committing
                                     // (DiscountUsageLocks are held outside this scope until after commit).
@@ -2550,40 +2581,6 @@ public class InvoiceService(
         }
 
         return finalCost;
-    }
-
-    private static decimal CalculateGroupTotalWeightKg(
-        WarehouseShippingGroup group,
-        Basket basket,
-        Dictionary<Guid, Product> products)
-    {
-        var totalWeightKg = 0m;
-
-        foreach (var shippingLineItem in group.LineItems)
-        {
-            var basketLineItem = basket.LineItems.FirstOrDefault(li => li.Id == shippingLineItem.LineItemId);
-            if (basketLineItem?.ProductId == null ||
-                !products.TryGetValue(basketLineItem.ProductId.Value, out var product))
-            {
-                continue;
-            }
-
-            var effectivePackages = product.PackageConfigurations.Count > 0
-                ? product.PackageConfigurations
-                : product.ProductRoot?.DefaultPackageConfigurations ?? [];
-            var productWeightPerUnit = effectivePackages.Sum(pkg => pkg.Weight);
-
-            var addonWeightPerUnit = basket.LineItems
-                .Where(li => li.IsAddonLinkedToParent(basketLineItem))
-                .Select(addon => GetDecimalFromExtendedData(addon.ExtendedData, "WeightKg"))
-                .Where(weight => weight > 0m)
-                .Sum();
-
-            var quantity = Math.Max(shippingLineItem.Quantity, 1);
-            totalWeightKg += (productWeightPerUnit + addonWeightPerUnit) * quantity;
-        }
-
-        return totalWeightKg;
     }
 
     private static decimal GetDecimalFromExtendedData(Dictionary<string, object> extendedData, string key)
@@ -4233,15 +4230,24 @@ public class InvoiceService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var search = parameters.Search.ToLower().Trim();
-                query = query.Where(i =>
-                    i.InvoiceNumber.ToLower().Contains(search) ||
-                    (i.PurchaseOrder != null && i.PurchaseOrder.ToLower().Contains(search)) ||
-                    (i.BillingAddress.Name != null && i.BillingAddress.Name.ToLower().Contains(search)) ||
-                    (i.BillingAddress.PostalCode != null && i.BillingAddress.PostalCode.ToLower().Contains(search)) ||
-                    (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(search)) ||
-                    (i.ShippingAddress.Name != null && i.ShippingAddress.Name.ToLower().Contains(search)) ||
-                    (i.ShippingAddress.PostalCode != null && i.ShippingAddress.PostalCode.ToLower().Contains(search)) ||
-                    (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower().Contains(search)));
+                if (parameters.CanSearchCustomerEmail)
+                {
+                    query = query.Where(i =>
+                        i.InvoiceNumber.ToLower().Contains(search) ||
+                        (i.PurchaseOrder != null && i.PurchaseOrder.ToLower().Contains(search)) ||
+                        (i.BillingAddress.Name != null && i.BillingAddress.Name.ToLower().Contains(search)) ||
+                        (i.BillingAddress.PostalCode != null && i.BillingAddress.PostalCode.ToLower().Contains(search)) ||
+                        (i.BillingAddress.Email != null && i.BillingAddress.Email.ToLower().Contains(search)) ||
+                        (i.ShippingAddress.Name != null && i.ShippingAddress.Name.ToLower().Contains(search)) ||
+                        (i.ShippingAddress.PostalCode != null && i.ShippingAddress.PostalCode.ToLower().Contains(search)) ||
+                        (i.ShippingAddress.Email != null && i.ShippingAddress.Email.ToLower().Contains(search)));
+                }
+                else
+                {
+                    query = query.Where(i =>
+                        i.InvoiceNumber.ToLower().Contains(search) ||
+                        (i.PurchaseOrder != null && i.PurchaseOrder.ToLower().Contains(search)));
+                }
             }
 
             // Apply customer filter
@@ -4437,6 +4443,7 @@ public class InvoiceService(
 
             // Hydrate full entity graph ONLY for the current page using split queries
             IQueryable<Invoice> hydrateQuery = db.Invoices
+                .ApplyStoreScope(storeContext, i => i.StoreId)
                 .Where(i => invoiceIds.Contains(i.Id))
                 .Include(i => i.Orders)!
                     .ThenInclude(o => o.LineItems)
@@ -4516,65 +4523,67 @@ public class InvoiceService(
         IEnumerable<Guid> invoiceIds,
         CancellationToken cancellationToken = default)
     {
-        var idList = invoiceIds.ToList();
-        if (idList.Count == 0)
+        var distinctIds = invoiceIds
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+        if (distinctIds.Count == 0)
         {
             return 0;
         }
 
-        // Load invoices before deletion for notifications and releasing reserved inventory
-        List<Invoice> invoicesToDelete;
-        using (var readScope = efCoreScopeProvider.CreateScope())
-        {
-            invoicesToDelete = await readScope.ExecuteWithContextAsync(async db =>
-                await db.Invoices
-                    .AsNoTracking()
-                    .ApplyStoreScope(storeContext, i => i.StoreId)
-                    .Include(i => i.Orders)!
-                        .ThenInclude(o => o.LineItems)
-                    .Include(i => i.Orders)!
-                        .ThenInclude(o => o.Shipments)
-                    .AsSplitQuery()
-                    .Where(i => idList.Contains(i.Id) && !i.IsDeleted)
-                    .ToListAsync(cancellationToken));
-            readScope.Complete();
-        }
+        var actuallyDeletedInvoices = new List<Invoice>();
+        var deletedCount = 0;
 
-        if (invoicesToDelete.Count == 0)
+        // Acquire per-invoice locks BEFORE reading invoice/order/cancellation state so concurrent
+        // cancellation, expiration, or soft-delete calls cannot double-release stock or bulk coupons.
+        await InvoicePaymentLocks.ExecuteLockedAllAsync(distinctIds, async () =>
         {
-            return 0;
-        }
-
-        // Publish "Before" notifications - handlers can cancel individual invoices
-        var idsToDelete = new List<Guid>();
-        var deletedInvoices = new List<Invoice>();
-
-        foreach (var invoice in invoicesToDelete)
-        {
-            var deletingNotification = new InvoiceDeletingNotification(invoice);
-            if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+            List<Invoice> invoicesToDelete;
+            using (var readScope = efCoreScopeProvider.CreateScope())
             {
-                logger.LogInformation("Invoice {InvoiceId} deletion cancelled: {Reason}",
-                    invoice.Id, deletingNotification.CancelReason);
-                continue;
+                invoicesToDelete = await readScope.ExecuteWithContextAsync(async db =>
+                    await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.Shipments)
+                        .AsSplitQuery()
+                        .Where(i => distinctIds.Contains(i.Id) && !i.IsDeleted)
+                        .ToListAsync(cancellationToken));
+                readScope.Complete();
             }
 
-            idsToDelete.Add(invoice.Id);
-            deletedInvoices.Add(invoice);
-        }
+            if (invoicesToDelete.Count == 0)
+            {
+                return;
+            }
 
-        if (idsToDelete.Count == 0)
-        {
-            return 0;
-        }
+            // Publish "Before" notifications outside any open EFCoreScope - handlers can cancel individual invoices
+            var idsToDelete = new List<Guid>();
+            foreach (var invoice in invoicesToDelete)
+            {
+                var deletingNotification = new InvoiceDeletingNotification(invoice);
+                if (await notificationPublisher.PublishCancelableAsync(deletingNotification, cancellationToken))
+                {
+                    logger.LogInformation("Invoice {InvoiceId} deletion cancelled: {Reason}",
+                        invoice.Id, deletingNotification.CancelReason);
+                    continue;
+                }
 
-        var pendingStockReleases = new List<StockReleaseItem>();
-        var pendingStockReversals = new List<StockReversalItem>();
-        var actuallyDeletedInvoices = new List<Invoice>();
+                idsToDelete.Add(invoice.Id);
+            }
 
-        var deletedCount = 0;
-        await InvoicePaymentLocks.ExecuteLockedAllAsync(idsToDelete, async () =>
-        {
+            if (idsToDelete.Count == 0)
+            {
+                return;
+            }
+
+            var pendingStockReleases = new List<StockReleaseItem>();
+            var pendingStockReversals = new List<StockReversalItem>();
+
             using (var scope = efCoreScopeProvider.CreateScope())
             {
                 deletedCount = await scope.ExecuteWriteWithContextAsync(async db =>
@@ -4583,7 +4592,20 @@ public class InvoiceService(
                     var nonCancelledDeletedInvoiceIds = new List<Guid>();
                     var count = 0;
 
-                    foreach (var invoice in deletedInvoices)
+                    // Reload fresh non-deleted state inside the write scope so stock & coupon release
+                    // decisions always reflect the committed IsCancelled and Order.Status values.
+                    var freshInvoices = await db.Invoices
+                        .AsNoTracking()
+                        .ApplyStoreScope(storeContext, i => i.StoreId)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.LineItems)
+                        .Include(i => i.Orders)!
+                            .ThenInclude(o => o.Shipments)
+                        .AsSplitQuery()
+                        .Where(i => idsToDelete.Contains(i.Id) && !i.IsDeleted)
+                        .ToListAsync(cancellationToken);
+
+                    foreach (var invoice in freshInvoices)
                     {
                         var claimed = await db.Invoices
                             .Where(i => i.Id == invoice.Id && !i.IsDeleted)
@@ -4635,10 +4657,8 @@ public class InvoiceService(
             await ReverseStockItemsOutsideScopeAsync(pendingStockReversals, "invoice soft-delete", CancellationToken.None);
         }, cancellationToken);
 
-        deletedInvoices = actuallyDeletedInvoices;
-
         // Publish "After" notifications
-        foreach (var invoice in deletedInvoices)
+        foreach (var invoice in actuallyDeletedInvoices)
         {
             await notificationPublisher.PublishAsync(
                 new InvoiceDeletedNotification(invoice),
@@ -5149,7 +5169,7 @@ public class InvoiceService(
         {
             supersededCount = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var (ids, releases) = await SupersedePreviousUnpaidInvoicesAsync(
+                var (ids, releases, _) = await SupersedePreviousUnpaidInvoicesAsync(
                     db,
                     basketId != Guid.Empty ? basketId : null,
                     Guid.Empty,
@@ -8034,11 +8054,13 @@ public class InvoiceService(
             return null;
         }
 
-        // Check if invoice has already been paid
-        if (HasSuccessfulPayment(invoice.Payments))
+        // Check if invoice has already been paid or confirmed (e.g. Purchase Order or published confirmation)
+        if (HasSuccessfulPayment(invoice.Payments) ||
+            !string.IsNullOrWhiteSpace(invoice.PurchaseOrder) ||
+            invoice.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished))
         {
             logger.LogInformation(
-                "Invoice {InvoiceId} for basket {BasketId} already has successful payment. Will create new invoice.",
+                "Invoice {InvoiceId} for basket {BasketId} is already paid or confirmed.",
                 invoice.Id, basketId);
             return null;
         }
@@ -8088,7 +8110,10 @@ public class InvoiceService(
                 .ToListAsync(cancellationToken));
         scope.Complete();
 
-        return candidates.FirstOrDefault(inv => HasSuccessfulPayment(inv.Payments));
+        return candidates.FirstOrDefault(inv =>
+            HasSuccessfulPayment(inv.Payments) ||
+            !string.IsNullOrWhiteSpace(inv.PurchaseOrder) ||
+            inv.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished));
     }
 
     /// <inheritdoc />
@@ -8286,7 +8311,7 @@ public class InvoiceService(
         }
     }
 
-    private async Task<(List<Guid> SupersededIds, List<StockReleaseItem> PendingStockReleases)> SupersedePreviousUnpaidInvoicesAsync(
+    private async Task<(List<Guid> SupersededIds, List<StockReleaseItem> PendingStockReleases, bool BlockedBySettledBasket)> SupersedePreviousUnpaidInvoicesAsync(
         MerchelloDbContext db,
         Guid? basketId,
         Guid currentInvoiceId,
@@ -8296,7 +8321,7 @@ public class InvoiceService(
     {
         if (!basketId.HasValue && !extraInvoiceIdToSupersede.HasValue)
         {
-            return ([], []);
+            return ([], [], false);
         }
 
         var supersededAt = DateTime.UtcNow;
@@ -8318,7 +8343,51 @@ public class InvoiceService(
 
         if (staleInvoices.Count == 0)
         {
-            return ([], []);
+            // If this basket already had an earlier invoice AND its basket row has been deleted,
+            // refuse to mint a duplicate invoice from a stale in-memory basket snapshot.
+            if (basketId.HasValue && basketId.Value != Guid.Empty)
+            {
+                var basketStillExists = await db.Baskets
+                    .AsNoTracking()
+                    .AnyAsync(b => b.Id == basketId.Value, cancellationToken);
+                if (!basketStillExists)
+                {
+                    var hadPriorInvoiceForBasket = await db.Invoices
+                        .AsNoTracking()
+                        .AnyAsync(i => i.BasketId == basketId.Value && i.Id != currentInvoiceId, cancellationToken);
+                    if (hadPriorInvoiceForBasket)
+                    {
+                        logger.LogWarning(
+                            "Blocking duplicate invoice creation for basket {BasketId}: basket row was already deleted after prior checkout.",
+                            basketId.Value);
+                        return ([], [], true);
+                    }
+                }
+            }
+
+            return ([], [], false);
+        }
+
+        // Abort invoice creation if any non-deleted, non-cancelled invoice for this basket is already paid,
+        // confirmed via Purchase Order, or has published confirmation notifications — never mint a second order for a settled basket.
+        foreach (var existing in staleInvoices)
+        {
+            if (basketId.HasValue && existing.BasketId == basketId)
+            {
+                var isSettledOrConfirmed =
+                    HasSuccessfulPayment(existing.Payments) ||
+                    !string.IsNullOrWhiteSpace(existing.PurchaseOrder) ||
+                    existing.ExtendedData.ContainsKey(Constants.ExtendedDataKeys.NotificationsPublished);
+
+                if (isSettledOrConfirmed)
+                {
+                    logger.LogWarning(
+                        "Blocking duplicate invoice creation for basket {BasketId}: invoice {InvoiceId} is already paid or confirmed.",
+                        basketId.Value,
+                        existing.Id);
+                    return ([], [], true);
+                }
+            }
         }
 
         var supersededIds = new List<Guid>();
@@ -8399,7 +8468,7 @@ public class InvoiceService(
             await ReleaseBulkCouponCodesForInvoicesAsync(db, supersededIds, cancellationToken);
         }
 
-        return (supersededIds, pendingReleases);
+        return (supersededIds, pendingReleases, false);
     }
 
     private static async Task<List<Guid>> CancelPreparingShipmentsAndCollectReversalsAsync(

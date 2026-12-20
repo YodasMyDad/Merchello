@@ -25,6 +25,7 @@ public class McpProposalsApiController(
     IMerchelloStoreSettingsService storeSettingsService,
     IMerchelloCurrentUserPermissionService currentUserPermissionService) : MerchelloApiControllerBase
 {
+    private readonly IMerchelloStoreSettingsService _storeSettingsService = storeSettingsService;
     [HttpGet("mcp/proposals")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.AnyMerchelloCapability)]
     [ProducesResponseType<McpProposalPageDto>(StatusCodes.Status200OK)]
@@ -108,10 +109,11 @@ public class McpProposalsApiController(
             return Unauthorized();
         }
 
-        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var baseUrl = McpUrlHelper.ResolveBaseUrl(runtime, Request?.Scheme, Request?.Host.Value, Request?.PathBase.Value);
+        // Pass only request-origin fallback; McpProposalService resolves the proposal store's PublicBaseUrl inside proposalStoreScope.
+        _ = _storeSettingsService;
+        var requestBaseUrl = McpUrlHelper.ResolveBaseUrl(null, Request?.Scheme, Request?.Host.Value, Request?.PathBase.Value);
 
-        var outcome = await proposalService.ExecuteAsync(id, request?.TypedConfirmation, user, baseUrl, ct);
+        var outcome = await proposalService.ExecuteAsync(id, request?.TypedConfirmation, user, requestBaseUrl, ct);
         if (!outcome.Succeeded)
         {
             return StatusCode(outcome.StatusCode, new
@@ -189,14 +191,14 @@ public class McpProposalsApiController(
             return Unauthorized();
         }
 
-        var runtime = await storeSettingsService.GetRuntimeSettingsAsync(ct);
-        var baseUrl = McpUrlHelper.ResolveBaseUrl(runtime, Request?.Scheme, Request?.Host.Value, Request?.PathBase.Value);
+        // Pass only request-origin fallback; McpProposalService resolves the proposal store's PublicBaseUrl inside handoffStoreScope.
+        var requestBaseUrl = McpUrlHelper.ResolveBaseUrl(null, Request?.Scheme, Request?.Host.Value, Request?.PathBase.Value);
 
         var outcome = await proposalService.CompleteProviderHandoffAsync(
             id,
             request ?? new CompleteProviderHandoffDto(),
             user,
-            baseUrl,
+            requestBaseUrl,
             ct);
 
         if (!outcome.Succeeded)

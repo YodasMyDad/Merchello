@@ -2352,11 +2352,17 @@ public class DiscountService(
             }
         }
 
-        // Check per-customer usage limit (enforced consistently across customer ID and billing email)
+        // Check per-customer usage limit (enforced consistently across customer ID, billing email, and shipping email).
+        // When FirstOrderOnly is enabled, cap active concurrent usages to at most 1 even if PerCustomerUsageLimit is null,
+        // preventing concurrent multi-basket unpaid checkouts from staging the same FirstOrderOnly discount multiple times.
         var effectiveCustomerId = customerId is { } cid && cid != Guid.Empty ? cid : (Guid?)null;
-        var trimmedEmail = billingEmail?.Trim();
+        var trimmedEmail = string.IsNullOrWhiteSpace(billingEmail) ? null : billingEmail.Trim();
+        var trimmedShippingEmail = string.IsNullOrWhiteSpace(shippingEmail) ? null : shippingEmail.Trim();
+        var effectivePerCustomerLimit = firstOrderOnly
+            ? Math.Min(perCustomerLimit ?? 1, 1)
+            : perCustomerLimit;
 
-        if (perCustomerLimit.HasValue)
+        if (effectivePerCustomerLimit.HasValue)
         {
             if (effectiveCustomerId.HasValue)
             {
@@ -2372,10 +2378,10 @@ public class DiscountService(
                 }
 
                 var customerCount = await customerQuery.CountAsync(ct);
-                if (customerCount >= perCustomerLimit.Value)
+                if (customerCount >= effectivePerCustomerLimit.Value)
                 {
                     logger.LogInformation("Customer {CustomerId} has reached usage limit of {Limit} for discount {DiscountId}",
-                        effectiveCustomerId.Value, perCustomerLimit.Value, discountId);
+                        effectiveCustomerId.Value, effectivePerCustomerLimit.Value, discountId);
                     return false;
                 }
 
@@ -2383,23 +2389,52 @@ public class DiscountService(
                 {
                     var emailCount = await CountUsageByEmailInContextAsync(
                         db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
-                    if (emailCount >= perCustomerLimit.Value)
+                    if (emailCount >= effectivePerCustomerLimit.Value)
                     {
                         logger.LogInformation("Customer email has reached usage limit of {Limit} for discount {DiscountId}",
-                            perCustomerLimit.Value, discountId);
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(trimmedShippingEmail) &&
+                    !string.Equals(trimmedShippingEmail, trimmedEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    var shippingEmailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedShippingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (shippingEmailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Customer shipping email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
                         return false;
                     }
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(trimmedEmail))
+            else if (!string.IsNullOrWhiteSpace(trimmedEmail) || !string.IsNullOrWhiteSpace(trimmedShippingEmail))
             {
-                var emailCount = await CountUsageByEmailInContextAsync(
-                    db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
-                if (emailCount >= perCustomerLimit.Value)
+                if (!string.IsNullOrWhiteSpace(trimmedEmail))
                 {
-                    logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
-                        perCustomerLimit.Value, discountId);
-                    return false;
+                    var emailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (emailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Guest email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(trimmedShippingEmail) &&
+                    !string.Equals(trimmedShippingEmail, trimmedEmail, StringComparison.OrdinalIgnoreCase))
+                {
+                    var shippingEmailCount = await CountUsageByEmailInContextAsync(
+                        db, discountId, trimmedShippingEmail.ToLowerInvariant(), excludeUnpaidBasketId: null, excludedIds, ct);
+                    if (shippingEmailCount >= effectivePerCustomerLimit.Value)
+                    {
+                        logger.LogInformation("Guest shipping email has reached usage limit of {Limit} for discount {DiscountId}",
+                            effectivePerCustomerLimit.Value, discountId);
+                        return false;
+                    }
                 }
             }
             else
@@ -2414,7 +2449,6 @@ public class DiscountService(
 
         if (firstOrderOnly)
         {
-            var trimmedShippingEmail = string.IsNullOrWhiteSpace(shippingEmail) ? null : shippingEmail.Trim();
             if (!effectiveCustomerId.HasValue &&
                 string.IsNullOrWhiteSpace(trimmedEmail) &&
                 string.IsNullOrWhiteSpace(trimmedShippingEmail))
@@ -2537,7 +2571,16 @@ public class DiscountService(
             from u in db.DiscountUsages.AsNoTracking()
             join i in db.Invoices.AsNoTracking() on u.InvoiceId equals i.Id
             where u.DiscountId == discountId && !i.IsDeleted && !i.IsCancelled
-            select new { u.CustomerId, InvoiceId = i.Id, InvoiceCustomerId = i.CustomerId, i.BasketId, i.BillingAddress };
+            select new
+            {
+                u.CustomerId,
+                InvoiceId = i.Id,
+                InvoiceCustomerId = i.CustomerId,
+                i.BasketId,
+                i.PurchaseOrder,
+                i.BillingAddress,
+                i.ShippingAddress
+            };
 
         if (excludedInvoiceIds is { Count: > 0 })
         {
@@ -2549,6 +2592,7 @@ public class DiscountService(
             var basketId = excludeUnpaidBasketId.Value;
             query = query.Where(x =>
                 !(x.BasketId == basketId &&
+                  string.IsNullOrWhiteSpace(x.PurchaseOrder) &&
                   !db.Payments.Any(p => p.InvoiceId == x.InvoiceId && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
         }
 
@@ -2557,7 +2601,8 @@ public class DiscountService(
         return usages.Count(x =>
             (x.CustomerId.HasValue && customerIdSet.Contains(x.CustomerId.Value)) ||
             (x.InvoiceCustomerId != Guid.Empty && customerIdSet.Contains(x.InvoiceCustomerId)) ||
-            string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
+            string.Equals(x.BillingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(x.ShippingAddress?.Email?.Trim(), normalizedEmail, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? ValidateBuyXGetYConfig(CreateBuyXGetYParameters config)
@@ -3196,8 +3241,10 @@ public class DiscountService(
 
             // Exclude any abandoned/unpaid, payment-free checkout invoice (not just the current basket)
             // so a shopper who previously abandoned checkout before paying is not falsely blocked from FirstOrderOnly.
+            // Confirmed Purchase Orders (non-empty PurchaseOrder) always count as prior orders even before invoice settlement.
             invoiceQuery = invoiceQuery.Where(i =>
                 !(i.BasketId != null &&
+                  string.IsNullOrWhiteSpace(i.PurchaseOrder) &&
                   !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
 
             if (matchedCustomerIds.Count > 0 && normalizedEmail != null)
@@ -3304,9 +3351,11 @@ public class DiscountService(
             invoiceQuery = invoiceQuery.Where(i => !excludedInvoiceIds.Contains(i.Id));
         }
 
-        // Exclude any abandoned/unpaid, payment-free checkout invoice (not just the current basket)
+        // Exclude any abandoned/unpaid, payment-free checkout invoice (not just the current basket),
+        // while keeping confirmed Purchase Orders (non-empty PurchaseOrder) counted as prior orders.
         invoiceQuery = invoiceQuery.Where(i =>
             !(i.BasketId != null &&
+              string.IsNullOrWhiteSpace(i.PurchaseOrder) &&
               !db.Payments.Any(p => p.InvoiceId == i.Id && p.PaymentSuccess && p.PaymentType == PaymentType.Payment)));
 
         if (matchedCustomerIds.Count > 0 && normalizedEmail1 != null)

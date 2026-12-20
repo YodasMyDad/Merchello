@@ -106,6 +106,8 @@ export interface FulfilmentProviderConfigurationDto {
   providerKey: string;
   displayName: string;
   isEnabled: boolean;
+  isStoreOverride?: boolean;
+  inheritsGlobal?: boolean;
   inventorySyncMode: InventorySyncMode;
   configuration?: Record<string, string>;
   sortOrder: number;

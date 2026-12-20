@@ -195,6 +195,92 @@ public class PostPurchaseUpsellServiceTests : IClassFixture<ServiceTestFixture>
     }
 
     [Fact]
+    public async Task XB_03_AddToOrderAsync_PublishesPaymentCreatedNotificationOnlyAfterInvoiceEditPersists()
+    {
+        var (invoice, upsellProduct, upsellRuleId) = await CreatePostPurchaseScenarioAsync();
+        var savedMethodId = Guid.NewGuid();
+        var savedMethodServiceMock = CreateSavedMethodServiceMock(
+            invoice.CustomerId,
+            savedMethodId,
+            chargeTransactionId: "pp_txn_ordered");
+
+        var callOrder = new List<string>();
+        RecordPaymentParameters? capturedRecordParameters = null;
+
+        var invoiceEditServiceMock = new Mock<IInvoiceEditService>();
+        invoiceEditServiceMock
+            .Setup(x => x.PreviewInvoiceEditAsync(
+                invoice.Id,
+                It.IsAny<EditInvoiceDto>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreatePreviewResult(invoice));
+        invoiceEditServiceMock
+            .Setup(x => x.EditInvoiceAsync(
+                It.IsAny<EditInvoiceParameters>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("EditInvoice"))
+            .ReturnsAsync(OperationResult<EditInvoiceResultDto>.Ok(new EditInvoiceResultDto
+            {
+                IsSuccessful = true
+            }));
+
+        var paymentServiceMock = new Mock<IPaymentService>();
+        var recordedPayment = new Payment
+        {
+            Id = Guid.NewGuid(),
+            InvoiceId = invoice.Id,
+            TransactionId = "pp_txn_ordered",
+            Amount = 12m,
+            CurrencyCode = invoice.CurrencyCode,
+            PaymentSuccess = true
+        };
+        paymentServiceMock
+            .Setup(x => x.RecordPaymentAsync(
+                It.IsAny<RecordPaymentParameters>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<RecordPaymentParameters, CancellationToken>((parameters, _) =>
+            {
+                capturedRecordParameters = parameters;
+                callOrder.Add("RecordPayment");
+            })
+            .ReturnsAsync(new CrudResult<Payment> { ResultObject = recordedPayment });
+        paymentServiceMock
+            .Setup(x => x.PublishPaymentCreatedNotificationAsync(
+                recordedPayment,
+                It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("PublishPaymentCreatedNotification"))
+            .Returns(Task.CompletedTask);
+
+        var analyticsServiceMock = new Mock<IUpsellAnalyticsService>();
+        analyticsServiceMock
+            .Setup(x => x.RecordConversionAsync(
+                It.IsAny<RecordUpsellConversionParameters>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var service = CreateService(
+            invoiceEditServiceMock.Object,
+            savedMethodServiceMock.Object,
+            paymentServiceMock.Object,
+            analyticsServiceMock.Object);
+
+        var result = await service.AddToOrderAsync(new AddPostPurchaseUpsellParameters
+        {
+            InvoiceId = invoice.Id,
+            ProductId = upsellProduct.Id,
+            Quantity = 1,
+            UpsellRuleId = upsellRuleId,
+            SavedPaymentMethodId = savedMethodId,
+            IdempotencyKey = "post-purchase-idem-order"
+        });
+
+        result.Success.ShouldBeTrue();
+        capturedRecordParameters.ShouldNotBeNull();
+        capturedRecordParameters!.DeferCreatedNotification.ShouldBeTrue();
+        callOrder.ShouldBe(["RecordPayment", "EditInvoice", "PublishPaymentCreatedNotification"]);
+    }
+
+    [Fact]
     public async Task AddToOrderAsync_WhenUpsellOfferIsIneligible_RejectsBeforeCharging()
     {
         var (invoice, upsellProduct, _) = await CreatePostPurchaseScenarioAsync();

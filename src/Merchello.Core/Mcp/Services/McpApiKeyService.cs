@@ -291,30 +291,39 @@ public class McpApiKeyService(
         var keyHash = McpCryptoHelper.ComputeSha256Hex(rawToken);
         var now = DateTime.UtcNow;
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var key = await scope.ExecuteWriteWithContextAsync(async db =>
+        McpApiKey? entity;
+        using (var readScope = efCoreScopeProvider.CreateScope())
         {
-            var entity = await db.McpApiKeys
-                .FirstOrDefaultAsync(k => k.KeyHash == keyHash, ct);
-            if (entity == null ||
-                entity.RevokedAtUtc != null ||
-                (entity.ExpiresAtUtc.HasValue && entity.ExpiresAtUtc.Value <= now))
-            {
-                return null;
-            }
+            entity = await readScope.ExecuteWithContextAsync(async db =>
+                await db.McpApiKeys
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(k => k.KeyHash == keyHash, ct));
+            readScope.Complete();
+        }
 
-            if (!entity.LastUsedAtUtc.HasValue || (now - entity.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1))
-            {
-                entity.LastUsedAtUtc = now;
-                entity.LastUsedIpHash = clientIpHash;
-                await db.SaveChangesAsync(ct);
-            }
+        if (entity == null ||
+            entity.RevokedAtUtc != null ||
+            (entity.ExpiresAtUtc.HasValue && entity.ExpiresAtUtc.Value <= now))
+        {
+            return null;
+        }
 
-            return entity;
-        });
-        scope.Complete();
+        if (!entity.LastUsedAtUtc.HasValue || (now - entity.LastUsedAtUtc.Value) >= TimeSpan.FromMinutes(1))
+        {
+            using var writeScope = efCoreScopeProvider.CreateScope();
+            await writeScope.ExecuteWriteWithContextAsync(async db =>
+                await db.McpApiKeys
+                    .Where(k => k.Id == entity.Id)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(k => k.LastUsedAtUtc, now)
+                        .SetProperty(k => k.LastUsedIpHash, clientIpHash), ct));
+            writeScope.Complete();
 
-        return key;
+            entity.LastUsedAtUtc = now;
+            entity.LastUsedIpHash = clientIpHash;
+        }
+
+        return entity;
     }
 
     internal static List<string> DeserializeScopes(string? scopesJson)

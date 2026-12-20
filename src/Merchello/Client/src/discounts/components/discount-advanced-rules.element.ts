@@ -7,6 +7,7 @@ import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backo
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
+import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -177,18 +178,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       return;
     }
 
-    const url = URL.createObjectURL(data.blob);
-    try {
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = data.filename;
-      link.setAttribute("data-router-slot", "disabled");
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    triggerBlobDownload(data.blob, data.filename);
   }
 
   private async _copyCouponCode(code: string): Promise<void> {

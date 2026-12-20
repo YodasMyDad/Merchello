@@ -19,6 +19,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers.Interfaces;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
+using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Providers.Interfaces;
@@ -166,8 +167,9 @@ public class BasketCalculationService(
         var hasDraftShippingOverride =
             protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId) &&
             TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.DraftShippingAmount, out draftLockedShipping);
-        var effectiveShippingOverride = parameters.ShippingAmountOverride
-            ?? (hasDraftShippingOverride ? draftLockedShipping : (decimal?)null);
+        var effectiveShippingOverride = hasDraftShippingOverride
+            ? draftLockedShipping
+            : parameters.ShippingAmountOverride;
 
         decimal shippingCost;
         decimal taxableShippingCost;
@@ -961,6 +963,18 @@ public class BasketCalculationService(
             return (false, null);
         }
 
+        // Enforce GuestCheckoutPolicy.GuestOnly consistently with InvoiceService: physical baskets
+        // under GuestOnly never apply ambient Umbraco member TaxExempt status.
+        if (storeSettingsService != null && !protectedData.ContainsKey(Constants.ExtendedDataKeys.DraftOrderId))
+        {
+            var runtimeSettings = await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken);
+            if (runtimeSettings.Checkout.GuestCheckoutPolicy == GuestCheckoutPolicy.GuestOnly &&
+                !HasDigitalOrSubscriptionLineItems(basket))
+            {
+                return (false, null);
+            }
+        }
+
         var customer = await customerService.GetByIdAsync(basket.CustomerId.Value, cancellationToken);
         if (customer == null || !customer.TaxExempt || !customer.MemberKey.HasValue)
         {
@@ -970,6 +984,32 @@ public class BasketCalculationService(
         return (true, string.IsNullOrWhiteSpace(customer.TaxExemptionNumber)
             ? null
             : customer.TaxExemptionNumber.Trim());
+    }
+
+    private static bool HasDigitalOrSubscriptionLineItems(Basket basket)
+    {
+        foreach (var lineItem in basket.LineItems)
+        {
+            if (IsBooleanExtendedFlag(lineItem, Constants.ExtendedDataKeys.IsSubscription) ||
+                IsBooleanExtendedFlag(lineItem, "IsDigital"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsBooleanExtendedFlag(LineItem lineItem, string key)
+    {
+        if (!lineItem.ExtendedData.TryGetValue(key, out var value))
+        {
+            return false;
+        }
+
+        var unwrapped = value.UnwrapJsonElement();
+        return unwrapped is true ||
+               (unwrapped is string s && bool.TryParse(s, out var parsed) && parsed);
     }
 
     private List<TaxableLineItem> StripEmbeddedHomeVatFromTaxableLineItems(

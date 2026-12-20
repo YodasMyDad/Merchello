@@ -19,6 +19,7 @@ using Merchello.Core.Payments.Models;
 using Merchello.Core.Returns.Factories;
 using Merchello.Core.Settings.Factories;
 using Merchello.Core.Settings.Models;
+using Merchello.Core.Settings.Services;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
@@ -437,7 +438,8 @@ public partial class StoreConfigSyncService(
                 if (request.IncludeStoreSettings && snapshot.StoreSettings != null)
                 {
                     var sDto = snapshot.StoreSettings;
-                    if (!ValidateStoreSettingsSnapshot(sDto, crud))
+                    var allowedStoreHosts = await ResolveAllowedStoreHostsAsync(db, store, ct);
+                    if (!ValidateStoreSettingsSnapshot(sDto, allowedStoreHosts, crud))
                     {
                         return report;
                     }
@@ -1188,8 +1190,47 @@ public partial class StoreConfigSyncService(
         return crud;
     }
 
+    private static async Task<HashSet<string>> ResolveAllowedStoreHostsAsync(
+        MerchelloDbContext db,
+        MerchelloStore? store,
+        CancellationToken ct)
+    {
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (store != null)
+        {
+            if (!string.IsNullOrWhiteSpace(store.StoreWebsiteUrl) &&
+                Uri.TryCreate(store.StoreWebsiteUrl.Trim(), UriKind.Absolute, out var websiteUri) &&
+                !string.IsNullOrWhiteSpace(websiteUri.Host))
+            {
+                hosts.Add(websiteUri.Host);
+            }
+
+            if (store.Id != Guid.Empty)
+            {
+                var domainHosts = await db.MerchelloStoreDomains
+                    .AsNoTracking()
+                    .Where(d => d.StoreId == store.Id)
+                    .Select(d => d.Hostname)
+                    .ToListAsync(ct);
+
+                foreach (var host in domainHosts)
+                {
+                    var trimmed = host?.Trim();
+                    if (!string.IsNullOrEmpty(trimmed))
+                    {
+                        hosts.Add(trimmed);
+                    }
+                }
+            }
+        }
+
+        return hosts;
+    }
+
     private static bool ValidateStoreSettingsSnapshot(
         StoreConfigSettingsSnapshotDto dto,
+        HashSet<string> allowedStoreHosts,
         CrudResult<ConfigSyncDiffResultDto> crud)
     {
         var isValid = true;
@@ -1318,16 +1359,22 @@ public partial class StoreConfigSyncService(
             }
 
             if (!string.IsNullOrWhiteSpace(checkout.ConfirmationRedirectUrl) &&
-                !IsSafeHttpOrRelativeUrl(checkout.ConfirmationRedirectUrl.Trim(), requireHttpsForAbsolute: false))
+                !MerchelloStoreSettingsService.IsAllowedCheckoutUrl(
+                    checkout.ConfirmationRedirectUrl.Trim(),
+                    allowedStoreHosts,
+                    requireHttpsForAbsolute: false))
             {
-                crud.AddErrorMessage("Checkout confirmation redirect URL must be a valid relative path starting with '/' or an HTTP/HTTPS URL.");
+                crud.AddErrorMessage("Confirmation redirect URL must be a same-origin relative path starting with '/' or a URL on a configured store domain.");
                 isValid = false;
             }
 
             if (!string.IsNullOrWhiteSpace(checkout.CustomScriptUrl) &&
-                !IsSafeHttpOrRelativeUrl(checkout.CustomScriptUrl.Trim(), requireHttpsForAbsolute: true))
+                !MerchelloStoreSettingsService.IsAllowedCheckoutUrl(
+                    checkout.CustomScriptUrl.Trim(),
+                    allowedStoreHosts,
+                    requireHttpsForAbsolute: true))
             {
-                crud.AddErrorMessage("Checkout custom script URL must be a valid relative path starting with '/' or an HTTPS URL.");
+                crud.AddErrorMessage("Custom script URL must be a same-origin relative path starting with '/' or an HTTPS URL on a configured store domain.");
                 isValid = false;
             }
         }

@@ -325,38 +325,40 @@ public class PaymentsApiController(
 
         // Enforce per-group refund cap (in store currency) before touching any payment provider.
         // Authoritative re-evaluation also runs inside PaymentService's per-invoice refund lock.
-        if (refundAuthorizationService != null)
+        if (refundAuthorizationService == null)
         {
-            if (currentUser == null)
+            return Forbid();
+        }
+
+        if (currentUser == null)
+        {
+            return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
+        }
+
+        var decision = await refundAuthorizationService.AuthorizeRefundAsync(
+            new AuthorizeRefundParameters
             {
-                return Unauthorized("Unable to resolve authenticated backoffice user to verify refund authorization.");
-            }
+                User = currentUser,
+                PaymentId = id,
+                RequestedAmount = request.Amount
+            },
+            cancellationToken);
 
-            var decision = await refundAuthorizationService.AuthorizeRefundAsync(
-                new AuthorizeRefundParameters
-                {
-                    User = currentUser,
-                    PaymentId = id,
-                    RequestedAmount = request.Amount
-                },
-                cancellationToken);
-
-            if (!decision.IsAllowed)
+        if (!decision.IsAllowed)
+        {
+            var problem = new ProblemDetails
             {
-                var problem = new ProblemDetails
-                {
-                    Status = StatusCodes.Status403Forbidden,
-                    Title = "Refund limit exceeded",
-                    Detail = decision.DenialReason ?? "You are not authorized to issue a refund of this amount."
-                };
-                problem.Extensions["requestedAmountInStoreCurrency"] = decision.RequestedAmountInStoreCurrency;
-                problem.Extensions["existingRefundedInStoreCurrency"] = decision.ExistingRefundedInStoreCurrency;
-                problem.Extensions["maxRefundAmount"] = decision.EffectiveCap.MaxRefundAmount;
-                problem.Extensions["storeCurrencyCode"] = decision.StoreCurrencyCode;
-                problem.Extensions["enforcePerInvoiceCumulative"] = decision.EffectiveCap.EnforcePerInvoiceCumulative;
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Refund limit exceeded",
+                Detail = decision.DenialReason ?? "You are not authorized to issue a refund of this amount."
+            };
+            problem.Extensions["requestedAmountInStoreCurrency"] = decision.RequestedAmountInStoreCurrency;
+            problem.Extensions["existingRefundedInStoreCurrency"] = decision.ExistingRefundedInStoreCurrency;
+            problem.Extensions["maxRefundAmount"] = decision.EffectiveCap.MaxRefundAmount;
+            problem.Extensions["storeCurrencyCode"] = decision.StoreCurrencyCode;
+            problem.Extensions["enforcePerInvoiceCumulative"] = decision.EffectiveCap.EnforcePerInvoiceCumulative;
 
-                return StatusCode(StatusCodes.Status403Forbidden, problem);
-            }
+            return StatusCode(StatusCodes.Status403Forbidden, problem);
         }
 
         // Reason validation is handled by PaymentService (business rule - single source of truth)
@@ -364,28 +366,12 @@ public class PaymentsApiController(
 
         if (request.IsManualRefund)
         {
-            // Manual refund - just record it without calling provider
-            decimal amount;
-            if (request.Amount.HasValue)
-            {
-                amount = request.Amount.Value;
-            }
-            else
-            {
-                // Get original payment to determine full refund amount
-                var payment = await paymentService.GetPaymentAsync(id, cancellationToken);
-                if (payment == null)
-                {
-                    return NotFound($"Payment '{id}' not found.");
-                }
-
-                amount = payment.GetRefundableAmount();
-            }
-
+            // Manual refund - delegate full remaining ceiling calculation to PaymentService inside the refund lock
             result = await paymentService.RecordManualRefundAsync(new RecordManualRefundParameters
             {
                 PaymentId = id,
-                Amount = amount,
+                Amount = request.Amount ?? 0m,
+                RefundRemainingBalance = !request.Amount.HasValue,
                 Reason = request.Reason,
                 IdempotencyKey = request.IdempotencyKey,
                 AuthorizingUser = currentUser

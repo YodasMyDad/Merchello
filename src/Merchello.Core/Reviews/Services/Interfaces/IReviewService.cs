@@ -73,4 +73,12 @@ public interface IReviewService
         CancellationToken cancellationToken = default);
 
     Task InvalidateReviewsCacheAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the public visibility state of a locally uploaded review photo token across all stores.
+    /// </summary>
+    Task<ReviewPhotoAccessState> GetPhotoAccessStateAsync(
+        string token,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ReviewPhotoAccessState.Unreferenced);
 }

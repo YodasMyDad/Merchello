@@ -714,4 +714,84 @@ describe("Storefront review widgets", () => {
       expect(select!.value).toBe("HighestRated");
     });
   });
+
+  describe("S06-07: review widgets default credentials to same-origin", () => {
+    it("sends credentials: 'same-origin' by default on star-rating, product-reviews, and reviews-carousel and honors credentials='include'", async () => {
+      const seenCredentials: Array<{ url: string; credentials: RequestCredentials | undefined }> = [];
+      const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seenCredentials.push({ url, credentials: init?.credentials });
+        if (url.includes("/localization")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ culture: "en", dir: "ltr", strings: {} }), { status: 200 }),
+          );
+        }
+        if (url.includes("/reviews/store")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ averageRating: 4.9, totalReviews: 5, providerAlias: "merchello", enabled: true, reviews: [] }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/summary")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                productRootId: "prod-cred",
+                averageRating: 4.8,
+                totalReviews: 2,
+                verifiedReviews: 2,
+                photoReviewsCount: 0,
+                ratingCounts: { 5: 2 },
+                providerAlias: "merchello",
+                isNativeProvider: true,
+                enabled: true,
+                allowsSubmissions: true,
+                allowsPhotoUploads: false,
+                maxPhotosPerReview: 0,
+                maxPhotoSizeMb: 5,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [], pageIndex: 1, totalPages: 1, totalItems: 0, hasPreviousPage: false, hasNextPage: false }),
+            { status: 200 },
+          ),
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const star = document.createElement("merchello-star-rating") as MerchelloStarRatingElement;
+      star.setAttribute("product-root-id", "prod-cred");
+      const reviews = document.createElement("merchello-product-reviews") as MerchelloProductReviewsElement;
+      reviews.setAttribute("product-root-id", "prod-cred");
+      const carousel = document.createElement("merchello-reviews-carousel") as MerchelloReviewsCarouselElement;
+      document.body.append(star, reviews, carousel);
+
+      await flushMicrotasks();
+      await Promise.all([star.updateComplete, reviews.updateComplete, carousel.updateComplete]);
+
+      expect(star.credentials).toBe("same-origin");
+      expect(reviews.credentials).toBe("same-origin");
+      expect(carousel.credentials).toBe("same-origin");
+      expect(seenCredentials.length).toBeGreaterThan(0);
+      expect(seenCredentials.every((c) => c.credentials === "same-origin")).toBe(true);
+
+      // Explicit opt-in attribute must still be honored for cross-origin headless hosts
+      seenCredentials.length = 0;
+      const optIn = document.createElement("merchello-star-rating") as MerchelloStarRatingElement;
+      optIn.setAttribute("product-root-id", "prod-cred-include");
+      optIn.setAttribute("credentials", "include");
+      document.body.appendChild(optIn);
+      await flushMicrotasks();
+      await optIn.updateComplete;
+
+      expect(optIn.credentials).toBe("include");
+      expect(seenCredentials.some((c) => c.url.includes("prod-cred-include") && c.credentials === "include")).toBe(true);
+    });
+  });
 });

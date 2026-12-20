@@ -61,23 +61,41 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         }
 
         // Step 3: Check for overlap between buy and get items
+        var totalPositiveGetQty = getItems.Where(g => g.UnitPrice > 0m).Sum(g => (long)g.Quantity);
+        if (totalPositiveGetQty <= 0)
+        {
+            return result;
+        }
+
         var buyItemIds = buyItems.Select(b => b.LineItemId).ToHashSet();
         var getItemIds = getItems.Select(g => g.LineItemId).ToHashSet();
         var hasOverlap = getItems.Any(g => buyItemIds.Contains(g.LineItemId));
 
-        // Step 4: Calculate raw triggers earned before overlap reservation
-        var rawTriggers = config.BuyTriggerType switch
+        // Step 4: Calculate raw triggers earned before overlap reservation using overflow-safe decimal/long math.
+        // A BXGY deal can never discount more than totalPositiveGetQty units, so triggers beyond
+        // ceil(totalPositiveGetQty / GetQuantity) can never increase effective discounted quantity.
+        var maxUsefulTriggers = (totalPositiveGetQty + config.GetQuantity - 1L) / config.GetQuantity;
+        decimal rawTriggersDecimal = config.BuyTriggerType switch
         {
             BuyXTriggerType.MinimumQuantity =>
-                (int)Math.Floor(buyItems.Sum(i => i.Quantity) / config.BuyTriggerValue),
+                Math.Floor(buyItems.Sum(i => (decimal)i.Quantity) / config.BuyTriggerValue),
             BuyXTriggerType.MinimumPurchaseAmount =>
-                (int)Math.Floor(buyItems.Sum(i => i.LineTotal) / config.BuyTriggerValue),
-            _ => 0
+                Math.Floor(buyItems.Sum(i => i.LineTotal) / config.BuyTriggerValue),
+            _ => 0m
         };
+
+        if (rawTriggersDecimal <= 0m)
+        {
+            return result;
+        }
+
+        var rawTriggers = rawTriggersDecimal >= maxUsefulTriggers
+            ? maxUsefulTriggers
+            : (long)rawTriggersDecimal;
 
         if (discount.PerOrderUsageLimit.HasValue)
         {
-            rawTriggers = Math.Min(rawTriggers, Math.Max(0, discount.PerOrderUsageLimit.Value));
+            rawTriggers = Math.Min(rawTriggers, Math.Max(0L, discount.PerOrderUsageLimit.Value));
         }
 
         if (rawTriggers <= 0)
@@ -92,7 +110,8 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         if (!hasOverlap)
         {
             availableGetItems = getItems.ToList();
-            maxDiscountableQuantity = rawTriggers * config.GetQuantity;
+            var uncappedQty = Math.Min(totalPositiveGetQty, rawTriggers * (long)config.GetQuantity);
+            maxDiscountableQuantity = (int)Math.Min(int.MaxValue, uncappedQty);
         }
         else
         {
@@ -135,7 +154,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         HashSet<Guid> buyItemIds,
         HashSet<Guid> getItemIds,
         DiscountBuyXGetYConfig config,
-        int maxTriggers)
+        long maxTriggers)
     {
         var nonOverlappingBuyItems = buyItems.Where(b => !getItemIds.Contains(b.LineItemId)).ToList();
         var nonOverlappingGetItems = getItems.Where(g => !buyItemIds.Contains(g.LineItemId)).ToList();
@@ -154,45 +173,177 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                 .ThenBy(i => i.UnitPrice)
                 .ToList();
 
-        var bestEffectiveGetQty = 0;
-        var bestMaxDiscountableQty = 0;
-        List<DiscountContextLineItem> bestAvailable = [];
+        var nonOverlapBuyQty = nonOverlappingBuyItems.Sum(i => (long)i.Quantity);
+        var nonOverlapBuyAmount = nonOverlappingBuyItems.Sum(i => i.LineTotal);
+        var nonOverlapPositiveGetQty = nonOverlappingGetItems.Where(i => i.UnitPrice > 0m).Sum(i => (long)i.Quantity);
+        long getQtyPerTrigger = config.GetQuantity;
 
-        // Search trigger counts 1..maxTriggers to find the deal count that maximizes discountable get items
-        // (properly handles GetQuantity > 1, partial deals, and MinimumPurchaseAmount spend reservation).
-        for (var triggers = 1; triggers <= maxTriggers; triggers++)
+        // Remaining positive-price get quantity A(t) is monotonically non-increasing in trigger count t,
+        // while trigger cap C(t) = t * GetQuantity is strictly increasing.
+        // Binary search finds the largest t* in [1..maxTriggers] with A(t*) >= C(t*) in O(log(maxTriggers))
+        // with zero per-iteration list/item allocations. The exact global optimum (including ties preferring
+        // smaller t so fewer overlapping items are consumed) is guaranteed to be t* or t* + 1.
+        long lo = 1;
+        long hi = maxTriggers;
+        long lastFullTrigger = 0;
+
+        while (lo <= hi)
         {
-            var available = ReserveBuyItemsAndCollectGetItems(
-                nonOverlappingBuyItems,
-                nonOverlappingGetItems,
+            var mid = lo + ((hi - lo) / 2);
+            var availableQty = CountRemainingPositiveGetQty(
+                nonOverlapBuyQty,
+                nonOverlapBuyAmount,
+                nonOverlapPositiveGetQty,
                 sortedOverlapping,
                 config,
-                triggers);
+                mid);
 
-            if (available == null)
+            if (availableQty >= mid * getQtyPerTrigger)
             {
-                break;
+                lastFullTrigger = mid;
+                lo = mid + 1;
             }
-
-            var discountableQty = available.Where(i => i.UnitPrice > 0).Sum(i => i.Quantity);
-            if (discountableQty == 0)
+            else
             {
-                // More triggers only consume more buy items and can never increase remaining get items
-                break;
-            }
-
-            var triggerCap = triggers * config.GetQuantity;
-            var effectiveGetQty = Math.Min(triggerCap, discountableQty);
-
-            if (effectiveGetQty > bestEffectiveGetQty)
-            {
-                bestEffectiveGetQty = effectiveGetQty;
-                bestMaxDiscountableQty = triggerCap;
-                bestAvailable = available;
+                hi = mid - 1;
             }
         }
 
-        return (bestAvailable, bestMaxDiscountableQty);
+        long bestTriggers = 0;
+        long bestEffectiveGetQty = 0;
+
+        if (lastFullTrigger >= 1)
+        {
+            bestTriggers = lastFullTrigger;
+            bestEffectiveGetQty = lastFullTrigger * getQtyPerTrigger;
+        }
+
+        var partialCandidate = lastFullTrigger + 1;
+        if (partialCandidate <= maxTriggers)
+        {
+            var partialAvailableQty = CountRemainingPositiveGetQty(
+                nonOverlapBuyQty,
+                nonOverlapBuyAmount,
+                nonOverlapPositiveGetQty,
+                sortedOverlapping,
+                config,
+                partialCandidate);
+
+            if (partialAvailableQty > 0)
+            {
+                var partialEffectiveQty = Math.Min(partialCandidate * getQtyPerTrigger, partialAvailableQty);
+                if (partialEffectiveQty > bestEffectiveGetQty)
+                {
+                    bestTriggers = partialCandidate;
+                    bestEffectiveGetQty = partialEffectiveQty;
+                }
+            }
+        }
+
+        if (bestTriggers <= 0 || bestEffectiveGetQty <= 0)
+        {
+            return ([], 0);
+        }
+
+        var bestAvailable = ReserveBuyItemsAndCollectGetItems(
+            nonOverlappingBuyItems,
+            nonOverlappingGetItems,
+            sortedOverlapping,
+            config,
+            bestTriggers);
+
+        if (bestAvailable == null)
+        {
+            return ([], 0);
+        }
+
+        var maxDiscountableQty = (int)Math.Min(int.MaxValue, bestTriggers * getQtyPerTrigger);
+        return (bestAvailable, maxDiscountableQty);
+    }
+
+    private static long CountRemainingPositiveGetQty(
+        long nonOverlapBuyQty,
+        decimal nonOverlapBuyAmount,
+        long nonOverlapPositiveGetQty,
+        List<DiscountContextLineItem> sortedOverlapping,
+        DiscountBuyXGetYConfig config,
+        long triggers)
+    {
+        var remainingPositiveGetQty = nonOverlapPositiveGetQty;
+
+        if (config.BuyTriggerType == BuyXTriggerType.MinimumQuantity)
+        {
+            var buyQtyNeededDecimal = Math.Ceiling(triggers * config.BuyTriggerValue);
+            var remainingBuyQty = buyQtyNeededDecimal > nonOverlapBuyQty
+                ? buyQtyNeededDecimal - nonOverlapBuyQty
+                : 0m;
+
+            foreach (var item in sortedOverlapping)
+            {
+                if (remainingBuyQty <= 0m)
+                {
+                    if (item.UnitPrice > 0m)
+                    {
+                        remainingPositiveGetQty += item.Quantity;
+                    }
+
+                    continue;
+                }
+
+                var quantityUsedForBuy = remainingBuyQty >= item.Quantity
+                    ? item.Quantity
+                    : (int)remainingBuyQty;
+                remainingBuyQty -= quantityUsedForBuy;
+
+                var remainingQuantity = item.Quantity - quantityUsedForBuy;
+                if (remainingQuantity > 0 && item.UnitPrice > 0m)
+                {
+                    remainingPositiveGetQty += remainingQuantity;
+                }
+            }
+
+            return remainingBuyQty > 0m ? -1 : remainingPositiveGetQty;
+        }
+
+        if (config.BuyTriggerType == BuyXTriggerType.MinimumPurchaseAmount)
+        {
+            var buyAmountNeeded = triggers * config.BuyTriggerValue;
+            var remainingBuyAmount = Math.Max(0m, buyAmountNeeded - nonOverlapBuyAmount);
+
+            foreach (var item in sortedOverlapping)
+            {
+                if (remainingBuyAmount <= 0m)
+                {
+                    if (item.UnitPrice > 0m)
+                    {
+                        remainingPositiveGetQty += item.Quantity;
+                    }
+
+                    continue;
+                }
+
+                if (item.UnitPrice <= 0m)
+                {
+                    continue;
+                }
+
+                var unitsNeededDecimal = Math.Ceiling(remainingBuyAmount / item.UnitPrice);
+                var quantityUsedForBuy = unitsNeededDecimal >= item.Quantity
+                    ? item.Quantity
+                    : (int)unitsNeededDecimal;
+                remainingBuyAmount = Math.Max(0m, remainingBuyAmount - (quantityUsedForBuy * item.UnitPrice));
+
+                var remainingQuantity = item.Quantity - quantityUsedForBuy;
+                if (remainingQuantity > 0)
+                {
+                    remainingPositiveGetQty += remainingQuantity;
+                }
+            }
+
+            return remainingBuyAmount > 0m ? -1 : remainingPositiveGetQty;
+        }
+
+        return -1;
     }
 
     private static List<DiscountContextLineItem>? ReserveBuyItemsAndCollectGetItems(
@@ -200,25 +351,29 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
         List<DiscountContextLineItem> nonOverlappingGetItems,
         List<DiscountContextLineItem> sortedOverlapping,
         DiscountBuyXGetYConfig config,
-        int triggers)
+        long triggers)
     {
         List<DiscountContextLineItem> adjustedGetItems = [.. nonOverlappingGetItems];
 
         if (config.BuyTriggerType == BuyXTriggerType.MinimumQuantity)
         {
-            var buyQtyNeeded = (int)Math.Ceiling(triggers * config.BuyTriggerValue);
-            var nonOverlapBuyQty = nonOverlappingBuyItems.Sum(i => i.Quantity);
-            var remainingBuyQty = Math.Max(0, buyQtyNeeded - nonOverlapBuyQty);
+            var buyQtyNeededDecimal = Math.Ceiling(triggers * config.BuyTriggerValue);
+            var nonOverlapBuyQty = nonOverlappingBuyItems.Sum(i => (long)i.Quantity);
+            var remainingBuyQty = buyQtyNeededDecimal > nonOverlapBuyQty
+                ? buyQtyNeededDecimal - nonOverlapBuyQty
+                : 0m;
 
             foreach (var item in sortedOverlapping)
             {
-                if (remainingBuyQty <= 0)
+                if (remainingBuyQty <= 0m)
                 {
                     adjustedGetItems.Add(item);
                     continue;
                 }
 
-                var quantityUsedForBuy = Math.Min(item.Quantity, remainingBuyQty);
+                var quantityUsedForBuy = remainingBuyQty >= item.Quantity
+                    ? item.Quantity
+                    : (int)remainingBuyQty;
                 remainingBuyQty -= quantityUsedForBuy;
 
                 var remainingQuantity = item.Quantity - quantityUsedForBuy;
@@ -228,7 +383,7 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                 }
             }
 
-            return remainingBuyQty > 0 ? null : adjustedGetItems;
+            return remainingBuyQty > 0m ? null : adjustedGetItems;
         }
 
         if (config.BuyTriggerType == BuyXTriggerType.MinimumPurchaseAmount)
@@ -252,8 +407,10 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                     continue;
                 }
 
-                var unitsNeeded = (int)Math.Ceiling(remainingBuyAmount / item.UnitPrice);
-                var quantityUsedForBuy = Math.Min(item.Quantity, unitsNeeded);
+                var unitsNeededDecimal = Math.Ceiling(remainingBuyAmount / item.UnitPrice);
+                var quantityUsedForBuy = unitsNeededDecimal >= item.Quantity
+                    ? item.Quantity
+                    : (int)unitsNeededDecimal;
                 remainingBuyAmount = Math.Max(0m, remainingBuyAmount - (quantityUsedForBuy * item.UnitPrice));
 
                 var remainingQuantity = item.Quantity - quantityUsedForBuy;

@@ -166,6 +166,9 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
   }
 
   const providerAlias = session.providerAlias || "paypal";
+  const consentCtx = getCustomerContext();
+  const returnUrl = new URL(resolveAdapterCheckoutPath("return"), window.location.origin).toString();
+  const cancelUrl = new URL(resolveAdapterCheckoutPath("cancel"), window.location.origin).toString();
 
   const response = await fetchWithTimeout(`/api/merchello/checkout/${providerAlias}/create-order`, {
     method: "POST",
@@ -174,6 +177,10 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
       sessionId: session.sessionId,
       methodAlias: session.methodAlias,
       savePaymentMethod: vault.savePaymentMethod,
+      returnUrl,
+      cancelUrl,
+      acceptedTerms: consentCtx?.acceptedTerms,
+      acceptedRecurringBilling: consentCtx?.acceptedRecurringBilling,
     }),
   });
 
@@ -190,7 +197,7 @@ async function createStandardOrder(session: PaymentSessionResultDto): Promise<st
     if (!session.invoiceId && result.invoiceId) {
       session.invoiceId = result.invoiceId;
     }
-    window.location.href = result.redirectUrl;
+    safeAdapterRedirect(result.redirectUrl);
     // Keep the PayPal SDK promise pending while the browser navigates to the vault approval URL
     return new Promise<string>(() => {});
   }
@@ -240,8 +247,15 @@ async function handleStandardApproval(
   data: { orderID?: string },
   session: PaymentSessionResultDto,
 ): Promise<ProcessPaymentResultDto> {
+  if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+    const busyMsg = "Another payment is already in progress.";
+    showInlineError(busyMsg);
+    return { success: false, error: busyMsg, errorMessage: busyMsg };
+  }
+
   const providerAlias = session.providerAlias || "paypal";
   const vault = getVaultSettings();
+  let didRedirect = false;
 
   try {
     const consentCtx = getCustomerContext();
@@ -274,6 +288,7 @@ async function handleStandardApproval(
 
     const result = parsed.data;
     if (result.success) {
+      didRedirect = true;
       safeAdapterRedirect(
         result.redirectUrl || resolveAdapterCheckoutPath(`confirmation/${result.invoiceId || session.invoiceId}`),
       );
@@ -285,6 +300,10 @@ async function handleStandardApproval(
     const msg = error instanceof Error ? error.message : "PayPal payment capture failed.";
     showInlineError(msg);
     return { success: false, error: msg, errorMessage: msg };
+  } finally {
+    if (!didRedirect) {
+      window.MerchelloPayment?.endExternalSubmit?.();
+    }
   }
 }
 
@@ -459,6 +478,9 @@ async function renderExpressButton(
         height: expressStyle.buttonHeight,
       },
       createOrder: async () => {
+        if (checkout?.isProcessing) {
+          throw new Error("Another payment is already in progress.");
+        }
         const orderId = await createExpressOrder(method, config);
         activeOrderId = orderId;
         return orderId;

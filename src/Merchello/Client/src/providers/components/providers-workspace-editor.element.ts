@@ -4,7 +4,11 @@ import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { MERCHELLO_MCP_PROVIDER_HANDOFF_MODAL } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { MerchelloActiveStoreController } from "@stores/controllers/active-store.controller.js";
-import { ALL_STORES_TOKEN } from "@stores/services/active-store.store.js";
+import {
+  ALL_STORES_TOKEN,
+  getAccessibleStores,
+  setActiveStore,
+} from "@stores/services/active-store.store.js";
 import { getStoresListHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -16,6 +20,7 @@ const handledProviderHandoffIds = new Set<string>();
 export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   #modalManager?: UmbModalManagerContext;
   #pendingHandoffProposalId: string | null = null;
+  #pendingHandoffStoreId: string | null = null;
   #storeController = new MerchelloActiveStoreController(this);
   #permissions = new MerchelloPermissionsController(this);
 
@@ -25,8 +30,10 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
       this.#modalManager = context;
       if (this.#pendingHandoffProposalId && this.#modalManager) {
         const proposalId = this.#pendingHandoffProposalId;
+        const storeId = this.#pendingHandoffStoreId;
         this.#pendingHandoffProposalId = null;
-        void this._openHandoffModal(proposalId);
+        this.#pendingHandoffStoreId = null;
+        void this._openHandoffModal(proposalId, storeId);
       }
     });
   }
@@ -39,19 +46,31 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
   private _checkHandoffQueryParam(): void {
     const params = new URLSearchParams(window.location.search);
     const proposalId = params.get("mcpHandoff")?.trim();
+    const storeId = params.get("storeId")?.trim() || null;
     if (!proposalId || handledProviderHandoffIds.has(proposalId)) return;
 
     handledProviderHandoffIds.add(proposalId);
 
     if (this.#modalManager) {
-      void this._openHandoffModal(proposalId);
+      void this._openHandoffModal(proposalId, storeId);
     } else {
       this.#pendingHandoffProposalId = proposalId;
+      this.#pendingHandoffStoreId = storeId;
     }
   }
 
-  private async _openHandoffModal(proposalId: string): Promise<void> {
+  private async _openHandoffModal(proposalId: string, requestedStoreId: string | null): Promise<void> {
     if (!this.#modalManager) return;
+
+    if (requestedStoreId) {
+      const storeState = await getAccessibleStores();
+      if (!this.isConnected || !this.#modalManager) return;
+      if (storeState.isMultiStore) {
+        await setActiveStore(requestedStoreId);
+        if (!this.isConnected || !this.#modalManager) return;
+      }
+    }
+
     await this.updateComplete;
     await new Promise((resolve) => setTimeout(resolve, 150));
     if (!this.isConnected || !this.#modalManager) return;
@@ -68,10 +87,9 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
     } finally {
       if (this.isConnected) {
         const params = new URLSearchParams(window.location.search);
-        const hadParam = params.has("mcpHandoff");
-        if (hadParam) {
-          params.delete("mcpHandoff");
-        }
+        const hadParam = params.has("mcpHandoff") || params.has("storeId");
+        params.delete("mcpHandoff");
+        params.delete("storeId");
         const nextSearch = params.toString();
         const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
         if (completed) {

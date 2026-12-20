@@ -75,6 +75,8 @@ export interface PaymentHostCallbacks {
   getVaultSettings: () => VaultSettings;
   getCustomerContext: () => PaymentCustomerContext;
   flushPendingCheckoutData?: () => Promise<boolean>;
+  beginExternalSubmit?: () => boolean;
+  endExternalSubmit?: () => void;
 }
 
 export class PaymentHost implements PaymentHostApi {
@@ -140,6 +142,26 @@ export class PaymentHost implements PaymentHostApi {
       return this._callbacks.flushPendingCheckoutData();
     }
     return true;
+  }
+
+  public beginExternalSubmit(): boolean {
+    if (typeof this._callbacks.beginExternalSubmit === "function") {
+      const acquired = this._callbacks.beginExternalSubmit();
+      if (acquired) {
+        this.isProcessing = true;
+      }
+      return acquired;
+    }
+    if (this.isProcessing) {
+      return false;
+    }
+    this.isProcessing = true;
+    return true;
+  }
+
+  public endExternalSubmit(): void {
+    this.isProcessing = false;
+    this._callbacks.endExternalSubmit?.();
   }
 
   public fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 30000): Promise<Response> {

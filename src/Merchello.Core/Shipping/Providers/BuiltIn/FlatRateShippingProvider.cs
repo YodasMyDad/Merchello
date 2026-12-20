@@ -176,7 +176,7 @@ public class FlatRateShippingProvider(
                 request.CountryCode,
                 request.RegionCode,
                 request.PostalCode,
-                request.CurrencyCode);
+                storeCurrency);
 
             errors.AddRange(itemErrors);
 

@@ -96,7 +96,7 @@ export class MerchelloProductReviewsElement extends LitElement {
   culture = "";
 
   @property({ type: String })
-  credentials: RequestCredentials = "include";
+  credentials: RequestCredentials = "same-origin";
 
   @state() private _summary: ReviewSummaryDto | null = null;
   @state() private _page: ProductReviewPageDto | null = null;

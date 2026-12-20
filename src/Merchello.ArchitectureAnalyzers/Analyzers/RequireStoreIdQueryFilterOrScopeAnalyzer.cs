@@ -14,12 +14,20 @@ namespace Merchello.ArchitectureAnalyzers.Analyzers;
 public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyzer
 {
     // A DbSet is store-scoped when its entity declares (or inherits) a `StoreId` property. These names additionally
-    // cover entities scoped through a parent (e.g. Payments via Invoice) that carry no StoreId of their own.
+    // cover entities scoped through a parent (e.g. Payments/Shipments/LineItems via Invoice/Order) that carry no StoreId of their own.
     private static readonly ImmutableHashSet<string> StoreScopedDbSetNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         "Invoices",
         "Orders",
         "Payments",
+        "Shipments",
+        "LineItems",
+        "ReturnLineItems",
+        "GiftCardTransactions",
+        "SubscriptionInvoices",
+        "DiscountUsages",
+        "OutboundDeliveries",
+        "DownloadLinks",
         "Baskets",
         "AbandonedCheckouts",
         "Discounts",
@@ -118,32 +126,26 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
             return;
         }
 
-        // Only check store-aware public list/query methods on services/controllers that inject IStoreContext
         if (owningMethod.DeclaredAccessibility != Accessibility.Public ||
-            !IsListQueryMethodName(owningMethod.Name) ||
-            !TypeInjectsStoreContext(containingType))
+            !IsListQueryMethodName(owningMethod.Name))
         {
             return;
         }
 
-        // Collect explicit StoreId filters per entity type (e.g., `x.StoreId == storeId` or `x.StoreId.MatchesStoreScope(...)`).
-        // Query-chain helpers (`ApplyStoreScope` / `ApplyStoreScopeFilter`) are tracked strictly per IQueryable chain so
-        // scoping one DbSet query in a method never exempts other unscoped queries in the same method.
-        var storeFilteredTypes = new List<ITypeSymbol>();
-        foreach (var root in context.OperationBlocks)
+        var injectsStoreContext = TypeInjectsStoreContext(containingType);
+        var isCoreDomainService = !injectsStoreContext && IsCoreDomainService(containingType);
+        if (!injectsStoreContext && !isCoreDomainService)
         {
-            foreach (var op in root.DescendantsAndSelf())
-            {
-                if (op is IPropertyReferenceOperation { Property.Name: "StoreId" } propRef &&
-                    IsUsedAsStoreFilter(propRef))
-                {
-                    storeFilteredTypes.Add(propRef.Instance?.Type ?? propRef.Property.ContainingType);
-                }
-            }
+            return;
         }
 
-        // Track local IQueryable variables originating from store-scoped DbSets across multi-line query builds
+        // Track local IQueryable variables originating from store-scoped DbSets across multi-line query builds.
+        // Both ApplyStoreScope* AND explicit x.StoreId predicates are tracked strictly PER IQueryable chain so
+        // scoping one query in a method never exempts an unrelated unscoped query on the same or another DbSet.
         var localDbSetOrigins = BuildLocalDbSetOriginMap(context.OperationBlocks);
+
+        // Track locals whose materialized results are immediately post-filtered in memory by StoreId / MatchesStoreScope.
+        var postFilteredResultLocals = CollectPostFilteredResultLocals(context.OperationBlocks);
 
         foreach (var root in context.OperationBlocks)
         {
@@ -161,9 +163,27 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
                 }
 
                 var origin = FindSourceStoreScopedDbSet(invocation, localDbSetOrigins);
-                if (origin is null ||
-                    origin.Value.IsScoped ||
-                    storeFilteredTypes.Any(filtered => AnalyzerUtilities.InheritsFromOrEquals(origin.Value.EntityType, filtered)))
+                if (origin is null || origin.Value.IsScoped)
+                {
+                    continue;
+                }
+
+                // For non-IStoreContext-injecting Core services, only flag entities that themselves carry StoreId
+                // (avoids false positives on parent-ID-filtered child lookups in dedicated sub-services).
+                if (isCoreDomainService && !HasStoreIdProperty(origin.Value.EntityType))
+                {
+                    continue;
+                }
+
+                // Check if the terminal invocation itself carries a StoreId predicate (e.g. AnyAsync(x => x.StoreId == ...))
+                if (InvocationHasStoreFilterPredicate(invocation))
+                {
+                    continue;
+                }
+
+                // Check if the materialized local is immediately filtered by StoreId/MatchesStoreScope on that exact local
+                var resultLocal = FindAssignedResultLocal(invocation);
+                if (resultLocal is not null && postFilteredResultLocals.Contains(resultLocal))
                 {
                     continue;
                 }
@@ -175,6 +195,95 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
                     $"{containingType.Name}.{owningMethod.Name}"));
             }
         }
+    }
+
+    private static bool IsCoreDomainService(INamedTypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class || !type.Name.EndsWith("Service", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? string.Empty;
+        return ns.StartsWith("Merchello.Core.", StringComparison.Ordinal) &&
+               ns.Contains(".Services", StringComparison.Ordinal);
+    }
+
+    private static HashSet<ILocalSymbol> CollectPostFilteredResultLocals(ImmutableArray<IOperation> roots)
+    {
+        var filtered = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        foreach (var root in roots)
+        {
+            foreach (var op in root.DescendantsAndSelf())
+            {
+                if (op is not IInvocationOperation inv)
+                {
+                    continue;
+                }
+
+                var name = (inv.TargetMethod.ReducedFrom ?? inv.TargetMethod).Name;
+                if (name is "Where" or "FindAll" or "RemoveAll" &&
+                    InvocationHasStoreFilterPredicate(inv))
+                {
+                    var receiver = GetQueryReceiver(inv);
+                    if (receiver is not null &&
+                        AnalyzerUtilities.UnwrapConversions(receiver) is ILocalReferenceOperation localRef)
+                    {
+                        filtered.Add(localRef.Local);
+                    }
+                }
+            }
+        }
+
+        return filtered;
+    }
+
+    private static ILocalSymbol? FindAssignedResultLocal(IInvocationOperation terminalInvocation)
+    {
+        var current = terminalInvocation.Parent;
+        while (current is IConversionOperation or IParenthesizedOperation or IAwaitOperation)
+        {
+            current = current.Parent;
+        }
+
+        return current switch
+        {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator } => declarator.Symbol,
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation localRef } => localRef.Local,
+            _ => null
+        };
+    }
+
+    private static bool InvocationHasStoreFilterPredicate(IInvocationOperation invocation)
+    {
+        var methodName = (invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod).Name;
+        if (methodName == "Select")
+        {
+            return false;
+        }
+
+        foreach (var arg in invocation.Arguments)
+        {
+            foreach (var op in arg.Value.DescendantsAndSelf())
+            {
+                if (op is IPropertyReferenceOperation { Property.Name: "StoreId" } propRef &&
+                    IsUsedAsStoreFilter(propRef))
+                {
+                    return true;
+                }
+
+                if (op is IInvocationOperation nestedInv)
+                {
+                    var nestedName = (nestedInv.TargetMethod.ReducedFrom ?? nestedInv.TargetMethod).Name;
+                    if (nestedName is "MatchesStoreScope" or "ApplyStoreScope" or "ApplyStoreScopeFilter" or "HasStoreAccess")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool IsUsedAsStoreFilter(IPropertyReferenceOperation storeIdPropRef)
@@ -320,7 +429,8 @@ public sealed class RequireStoreIdQueryFilterOrScopeAnalyzer : DiagnosticAnalyze
             if (current is IInvocationOperation chained)
             {
                 var methodName = (chained.TargetMethod.ReducedFrom ?? chained.TargetMethod).Name;
-                if (QueryChainStoreScopeMethods.Contains(methodName))
+                if (QueryChainStoreScopeMethods.Contains(methodName) ||
+                    InvocationHasStoreFilterPredicate(chained))
                 {
                     sawStoreScopeOnChain = true;
                 }

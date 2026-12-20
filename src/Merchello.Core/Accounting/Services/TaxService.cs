@@ -289,7 +289,19 @@ public class TaxService(
             return 0m;
 
         var normalizedCountryCode = NormalizeCountryCode(countryCode);
-        var normalizedRegionCode = NormalizeRegionCode(regionCode);
+        if (normalizedCountryCode.Length != 2 ||
+            !char.IsAsciiLetter(normalizedCountryCode[0]) ||
+            !char.IsAsciiLetter(normalizedCountryCode[1]))
+        {
+            return 0m;
+        }
+
+        var rawRegionCode = NormalizeRegionCode(regionCode);
+        var normalizedRegionCode = !string.IsNullOrWhiteSpace(rawRegionCode) &&
+                                   rawRegionCode.Length <= 10 &&
+                                   rawRegionCode.All(c => char.IsAsciiLetterOrDigit(c) || c == '-')
+            ? rawRegionCode
+            : null;
         var cacheKey = $"{Constants.CacheKeys.TaxRatePrefix}{taxGroupId}:{normalizedCountryCode}:{normalizedRegionCode ?? "_"}";
         return await cacheService.GetOrCreateAsync(
             cacheKey,

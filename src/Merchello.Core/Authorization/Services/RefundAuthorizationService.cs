@@ -48,12 +48,13 @@ public sealed class RefundAuthorizationService(
 
         Payment? originalPayment;
         Invoice? invoice;
+        List<Payment> invoicePayments;
         List<Payment> invoiceRefunds;
         List<Return> storeCreditReturns;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            (originalPayment, invoice, invoiceRefunds, storeCreditReturns) = await scope.ExecuteWithContextAsync(async db =>
+            (originalPayment, invoice, invoicePayments, invoiceRefunds, storeCreditReturns) = await scope.ExecuteWithContextAsync(async db =>
             {
                 var payment = await db.Payments
                     .AsNoTracking()
@@ -62,19 +63,22 @@ public sealed class RefundAuthorizationService(
 
                 if (payment == null)
                 {
-                    return ((Payment?)null, (Invoice?)null, new List<Payment>(), new List<Return>());
+                    return ((Payment?)null, (Invoice?)null, new List<Payment>(), new List<Payment>(), new List<Return>());
                 }
 
                 var inv = await db.Invoices
                     .AsNoTracking()
                     .FirstOrDefaultAsync(i => i.Id == payment.InvoiceId, ct);
 
-                var refunds = await db.Payments
+                var allInvPayments = await db.Payments
                     .AsNoTracking()
                     .Where(p => p.InvoiceId == payment.InvoiceId &&
-                                (p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund) &&
                                 (p.PaymentSuccess || p.CaptureStatus != PaymentCaptureStatus.Voided))
                     .ToListAsync(ct);
+
+                var refunds = allInvPayments
+                    .Where(p => p.PaymentType == PaymentType.Refund || p.PaymentType == PaymentType.PartialRefund)
+                    .ToList();
 
                 var creditReturns = await db.Returns
                     .AsNoTracking()
@@ -84,7 +88,7 @@ public sealed class RefundAuthorizationService(
                                 r.RefundPaymentId == null)
                     .ToListAsync(ct);
 
-                return (payment, inv, refunds, creditReturns);
+                return (payment, inv, allInvPayments, refunds, creditReturns);
             });
             scope.Complete();
         }
@@ -144,9 +148,40 @@ public sealed class RefundAuthorizationService(
         var existingPaymentRefunds = currencyService.Round(
             originalPayment.Refunds?.Where(r => r.PaymentSuccess).Sum(r => Math.Abs(r.Amount)) ?? 0m,
             paymentCurrency);
-        var refundableAmount = currencyService.Round(
+        var paymentRefundable = currencyService.Round(
             Math.Max(0m, originalPayment.Amount - existingPaymentRefunds),
             paymentCurrency);
+
+        // Mirror PaymentService.CalculateRefundableCeilingAsync so null RequestedAmount (full remaining refund)
+        // never double-counts completed Store Credit RMAs or invoice-level reversals against refund caps.
+        var refundableAmount = paymentRefundable;
+        var invoiceCurrency = invoice?.CurrencyCode;
+        var sameCurrency = string.IsNullOrWhiteSpace(invoiceCurrency) ||
+                           string.Equals(invoiceCurrency, paymentCurrency, StringComparison.OrdinalIgnoreCase);
+        if (paymentRefundable > 0m && sameCurrency && invoicePayments.Count > 0)
+        {
+            var invoiceTotalPaid = currencyService.Round(
+                invoicePayments
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment && p.CaptureStatus == PaymentCaptureStatus.Captured)
+                    .Sum(p => p.Amount),
+                paymentCurrency);
+            if (invoiceTotalPaid > 0m)
+            {
+                var invoiceTotalReversed = currencyService.Round(
+                    invoicePayments
+                        .Where(p => p.PaymentSuccess && p.PaymentType is PaymentType.Refund or PaymentType.PartialRefund or PaymentType.Chargeback)
+                        .Sum(p => Math.Abs(p.Amount)),
+                    paymentCurrency);
+                var priorStoreCreditSettled = currencyService.Round(
+                    storeCreditReturns.Sum(r => r.RefundAmount),
+                    paymentCurrency);
+                var invoiceNetRemaining = currencyService.Round(
+                    Math.Max(0m, invoiceTotalPaid - invoiceTotalReversed - priorStoreCreditSettled),
+                    paymentCurrency);
+                refundableAmount = Math.Min(paymentRefundable, invoiceNetRemaining);
+            }
+        }
+
         var requestedPresentmentAmount = currencyService.Round(
             parameters.RequestedAmount ?? refundableAmount,
             paymentCurrency);

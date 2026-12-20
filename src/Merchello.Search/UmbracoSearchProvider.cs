@@ -47,6 +47,7 @@ public class UmbracoSearchProvider(
     /// </summary>
     private const int MaxCustomMetricSortCandidates = 10_000;
     private const int MaxPostFilterRefillPasses = 3;
+    private const int MaxSearchQueryLength = 256;
     private const decimal InclusiveUpperBoundEpsilon = 0.0001m;
 
     private readonly ILogger<UmbracoSearchProvider> _logger = logger ?? NullLogger<UmbracoSearchProvider>.Instance;
@@ -144,12 +145,12 @@ public class UmbracoSearchProvider(
 
         var filters = BuildFilters(query, restrictToStoreId, allowedWarehouseIds);
         var facets = query.IncludeFacets ? BuildFacets() : null;
-        var hasTextQuery = !string.IsNullOrWhiteSpace(query.Query);
+        var trimmedQuery = NormalizeSearchText(query.Query);
+        var hasTextQuery = !string.IsNullOrEmpty(trimmedQuery);
         var normalizedSort = SearchSortOptions.Normalize(
             query.SortBy,
             hasTextQuery ? SearchSortOptions.Relevance : SearchSortOptions.NameAsc);
         var sorters = BuildSorters(normalizedSort, hasTextQuery);
-        var trimmedQuery = hasTextQuery ? query.Query!.Trim() : null;
 
         var isCollectionFeaturedSort =
             normalizedSort == SearchSortOptions.Featured &&
@@ -192,6 +193,7 @@ public class UmbracoSearchProvider(
                 rawDocIds,
                 umbracoResult.Facets,
                 query,
+                allowedProductRootIds,
                 allowedWarehouseIds,
                 ct);
 
@@ -229,6 +231,7 @@ public class UmbracoSearchProvider(
                         nextBatchIds,
                         [],
                         query,
+                        allowedProductRootIds,
                         allowedWarehouseIds,
                         ct);
 
@@ -261,6 +264,7 @@ public class UmbracoSearchProvider(
                 sorters,
                 normalizedSort,
                 query.StoreId,
+                allowedProductRootIds,
                 primaryCollectionId: query.CollectionIds is { Count: > 0 } ? query.CollectionIds[0] : null,
                 page,
                 pageSize,
@@ -271,6 +275,7 @@ public class UmbracoSearchProvider(
                 orderedDocIds,
                 rawFacets,
                 query,
+                allowedProductRootIds,
                 allowedWarehouseIds,
                 ct);
         }
@@ -336,7 +341,11 @@ public class UmbracoSearchProvider(
             ];
         }
 
-        var trimmedPrefix = prefix.Trim();
+        var trimmedPrefix = NormalizeSearchText(prefix);
+        if (string.IsNullOrEmpty(trimmedPrefix))
+        {
+            return [];
+        }
         var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
         var neutralCulture = normalizedCulture?.Split('-')[0];
 
@@ -999,6 +1008,7 @@ public class UmbracoSearchProvider(
         List<Sorter> sorters,
         string normalizedSort,
         Guid? storeId,
+        HashSet<Guid>? allowedProductRootIds,
         Guid? primaryCollectionId,
         int page,
         int pageSize,
@@ -1015,7 +1025,11 @@ public class UmbracoSearchProvider(
             take: MaxCustomMetricSortCandidates);
 
         var totalCount = (int)Math.Min(int.MaxValue, initial.Total);
-        var candidateIds = initial.Documents.Select(d => d.Id).Distinct().ToList();
+        var rawCandidateIds = initial.Documents.Select(d => d.Id).Distinct().ToList();
+        var candidateIds = allowedProductRootIds != null
+            ? rawCandidateIds.Where(allowedProductRootIds.Contains).ToList()
+            : rawCandidateIds;
+        var unauthorizedCount = rawCandidateIds.Count - candidateIds.Count;
         if (candidateIds.Count == 0)
         {
             return ([], 0, initial.Facets);
@@ -1093,9 +1107,10 @@ public class UmbracoSearchProvider(
             scope.Complete();
         }
 
-        if (staleRemovedCount > 0)
+        var totalRemovedCount = staleRemovedCount + unauthorizedCount;
+        if (totalRemovedCount > 0)
         {
-            totalCount = Math.Max(ordered.Count, totalCount - staleRemovedCount);
+            totalCount = Math.Max(ordered.Count, totalCount - totalRemovedCount);
         }
 
         var skip = (page - 1) * pageSize;
@@ -1107,10 +1122,14 @@ public class UmbracoSearchProvider(
         List<Guid> orderedDocIds,
         IEnumerable<FacetResult> rawFacets,
         SearchQuery query,
+        HashSet<Guid>? allowedProductRootIds,
         HashSet<Guid>? allowedWarehouseIds,
         CancellationToken ct)
     {
-        var uniqueDocIds = orderedDocIds.Distinct().ToList();
+        var uniqueDocIds = orderedDocIds
+            .Distinct()
+            .Where(id => allowedProductRootIds == null || allowedProductRootIds.Contains(id))
+            .ToList();
         var facetResults = rawFacets?.ToList() ?? [];
         if (uniqueDocIds.Count == 0 && facetResults.Count == 0)
         {
@@ -1380,5 +1399,18 @@ public class UmbracoSearchProvider(
         }
 
         return result;
+    }
+
+    private static string? NormalizeSearchText(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return null;
+        }
+
+        var trimmed = input.Trim();
+        return trimmed.Length > MaxSearchQueryLength
+            ? trimmed[..MaxSearchQueryLength]
+            : trimmed;
     }
 }

@@ -135,10 +135,19 @@ public class SubscriptionService(
             if (!string.IsNullOrWhiteSpace(parameters.Search))
             {
                 var term = parameters.Search.Trim().ToLowerInvariant();
-                query = query.Where(s =>
-                    s.PlanName.ToLower().Contains(term) ||
-                    s.ProviderSubscriptionId.ToLower().Contains(term) ||
-                    (s.Customer != null && s.Customer.Email.ToLower().Contains(term)));
+                if (parameters.CanSearchCustomerEmail)
+                {
+                    query = query.Where(s =>
+                        s.PlanName.ToLower().Contains(term) ||
+                        s.ProviderSubscriptionId.ToLower().Contains(term) ||
+                        (s.Customer != null && s.Customer.Email.ToLower().Contains(term)));
+                }
+                else
+                {
+                    query = query.Where(s =>
+                        s.PlanName.ToLower().Contains(term) ||
+                        s.ProviderSubscriptionId.ToLower().Contains(term));
+                }
             }
 
             var totalCount = await query.CountAsync(ct);
@@ -1489,11 +1498,11 @@ public class SubscriptionService(
             var pricesIncludeTax = runtime?.Merchello.PricesIncludeTax ?? false;
             var enableCrossBorderDynamicVat = runtime?.Merchello.EnableCrossBorderDynamicVat ?? false;
 
-            // Guard cross-tax-jurisdiction moves when recurring billing embeds destination tax on a fixed gateway plan
+            // Guard cross-tax-jurisdiction moves whenever destination tax affects renewal pricing
+            // (including 0%-tax / VAT-stripped initial subscriptions moving to a taxable jurisdiction).
             decimal? repricedManualAmount = null;
             bool? updatedTaxIncludedFlag = null;
-            if (HasSubscriptionTaxIncludedInRenewal(existing) &&
-                (!pricesIncludeTax || enableCrossBorderDynamicVat) &&
+            if ((!pricesIncludeTax || enableCrossBorderDynamicVat) &&
                 existing.Customer?.TaxExempt != true &&
                 existing.Product?.ProductRoot?.TaxGroupId is { } taxGroupId &&
                 taxGroupId != Guid.Empty &&
@@ -1520,16 +1529,14 @@ public class SubscriptionService(
                         return result;
                     }
 
-                    var baseNet = previousTaxRate > 0m
+                    var wasTaxIncluded = HasSubscriptionTaxIncludedInRenewal(existing);
+                    var baseNet = wasTaxIncluded && previousTaxRate > 0m
                         ? existing.Amount / (1m + (previousTaxRate / 100m))
                         : existing.Amount;
                     repricedManualAmount = newTaxRate > 0m
                         ? currencyService.Round(baseNet * (1m + (newTaxRate / 100m)), existing.CurrencyCode)
                         : currencyService.Round(baseNet, existing.CurrencyCode);
-                    if (!pricesIncludeTax)
-                    {
-                        updatedTaxIncludedFlag = newTaxRate > 0m;
-                    }
+                    updatedTaxIncludedFlag = newTaxRate > 0m;
                 }
             }
 
@@ -2807,6 +2814,10 @@ public class SubscriptionService(
                             payment.WebhookEventId = !string.IsNullOrWhiteSpace(data.ProviderInvoiceId)
                                 ? $"{alias}:subinv:{data.ProviderInvoiceId}"
                                 : transactionId;
+                            if (!string.IsNullOrWhiteSpace(data.ProviderInvoiceId))
+                            {
+                                inv.ExtendedData["ProviderInvoiceId"] = data.ProviderInvoiceId;
+                            }
                             inv.Payments ??= [];
                             inv.Payments.Add(payment);
 

@@ -60,6 +60,10 @@ export interface PaymentProviderSettingDto {
   isTestMode: boolean;
   /** Whether vaulting is enabled for this provider */
   isVaultingEnabled: boolean;
+  /** Whether this setting is a store-specific override */
+  isStoreOverride?: boolean;
+  /** Whether this store inherits the global provider setting */
+  inheritsGlobal?: boolean;
   configuration?: Record<string, string>;
   sortOrder: number;
   dateCreated: string;

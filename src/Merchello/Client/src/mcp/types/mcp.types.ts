@@ -193,6 +193,9 @@ export interface McpProposalListItemDto {
 }
 
 export interface McpProposalDetailDto extends McpProposalListItemDto {
+  storeId?: string | null;
+  storeKey?: string | null;
+  storeDisplayName?: string | null;
   preview?: McpProposalPreviewDto | null;
   targetIds: string[];
   requiredPermissions: string[];

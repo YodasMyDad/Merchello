@@ -33,6 +33,10 @@ public class CustomerDsarExportDto
 
     public List<DsarOutboundCommunicationDto> OutboundCommunications { get; set; } = [];
 
+    public List<DsarAuditTrailEntryDto> MarketingConsentHistory { get; set; } = [];
+
+    public List<DsarAuditTrailEntryDto> AuditTrail { get; set; } = [];
+
     public CustomerMemberAccountSummaryDto? UmbracoMemberAccount { get; set; }
 
     public List<ExternalProcessorChecklistItemDto> ExternalSystemsNotice { get; set; } = [];

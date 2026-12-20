@@ -26,6 +26,7 @@ using Merchello.Core.Payments.Dtos;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
 using Merchello.Core.Payments.Providers.Interfaces;
+using Merchello.Core.Payments.Providers.Stripe;
 using Merchello.Core.Payments.Services;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
@@ -81,8 +82,28 @@ public class CheckoutExpressPaymentService(
     ITaxOrchestrationService? taxOrchestrationService = null,
     IWarehouseService? warehouseService = null,
     ICheckoutDiscountService? checkoutDiscountService = null,
-    ISubscriptionService? subscriptionService = null) : ICheckoutExpressPaymentService
+    ISubscriptionService? subscriptionService = null,
+    IStoreContext? storeContext = null) : ICheckoutExpressPaymentService
 {
+    private const int CompensationLockStripes = 64;
+    private static readonly SemaphoreSlim[] ExpressCompensationLocks = CreateCompensationLockStripes();
+
+    private static SemaphoreSlim[] CreateCompensationLockStripes()
+    {
+        var locks = new SemaphoreSlim[CompensationLockStripes];
+        for (var i = 0; i < locks.Length; i++)
+        {
+            locks[i] = new SemaphoreSlim(1, 1);
+        }
+
+        return locks;
+    }
+
+    private static SemaphoreSlim GetCompensationLock(string transactionId)
+    {
+        var hash = StringComparer.Ordinal.GetHashCode(transactionId);
+        return ExpressCompensationLocks[(hash & int.MaxValue) % CompensationLockStripes];
+    }
     private static readonly Regex PayPalOrderIdRegex = new(
         @"^[A-Za-z0-9_-]{8,64}$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -445,10 +466,7 @@ public class CheckoutExpressPaymentService(
 
         if (request.CustomerData == null)
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected due to missing CustomerData");
+            // Never void or refund an unauthenticated/unbound PaymentToken before basket + session ownership is verified.
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -458,10 +476,6 @@ public class CheckoutExpressPaymentService(
 
         if (string.IsNullOrWhiteSpace(request.CustomerData.Email))
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected due to missing email");
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -473,10 +487,6 @@ public class CheckoutExpressPaymentService(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected due to empty basket");
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -484,14 +494,42 @@ public class CheckoutExpressPaymentService(
             });
         }
 
-        // Reject express checkout early while the session is in Click & Collect (local pickup) mode
+        // Serialize concurrent express, standard, saved-card, and direct checkout attempts per basket
+        // so parallel requests cannot mint duplicate invoices or double-charge the customer.
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            basket.Id,
+            () => ProcessExpressCheckoutLockedAsync(request, basket, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<CheckoutApiResult> ProcessExpressCheckoutLockedAsync(
+        ExpressCheckoutRequestDto request,
+        Basket basket,
+        CancellationToken cancellationToken)
+    {
+
+        // Load session and verify constant-time ownership binding before any pre-confirmed express token
+        // (e.g., Stripe pi_*) can ever be eligible for automatic compensation void/refund.
         var preCheckSession = await checkoutSessionService.GetSessionAsync(basket.Id, cancellationToken);
+        var isSessionBoundPreConfirmedToken = IsVerifiedSessionExpressToken(
+            preCheckSession,
+            request.ProviderAlias,
+            request.PaymentToken);
+
+        // Reject express checkout early while the session is in Click & Collect (local pickup) mode
         if (string.Equals(preCheckSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected while basket is in local pickup mode");
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.MethodAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected while basket is in local pickup mode");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -502,10 +540,17 @@ public class CheckoutExpressPaymentService(
 
         if (guardService.BasketHasSubscriptionProducts(basket))
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected because basket contains subscription products");
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.MethodAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected because basket contains subscription products");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -519,10 +564,17 @@ public class CheckoutExpressPaymentService(
         {
             if (!await guardService.IsAuthenticatedCustomerAsync())
             {
-                await TryCompensatePreConfirmedByAliasAsync(
-                    request.ProviderAlias,
-                    request.PaymentToken,
-                    "Express checkout rejected because digital products require sign-in");
+                if (isSessionBoundPreConfirmedToken)
+                {
+                    await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.MethodAlias,
+                        request.PaymentToken,
+                        "Express checkout rejected because digital products require sign-in");
+                }
+
                 return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
                 {
                     Success = false,
@@ -540,10 +592,17 @@ public class CheckoutExpressPaymentService(
             cancellationToken);
         if (expressConsentError != null)
         {
-            await TryCompensatePreConfirmedByAliasAsync(
-                request.ProviderAlias,
-                request.PaymentToken,
-                "Express checkout rejected due to missing consent or terms acceptance");
+            if (isSessionBoundPreConfirmedToken)
+            {
+                await TryCompensateSessionBoundPreConfirmedByAliasAsync(
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
+                    request.MethodAlias,
+                    request.PaymentToken,
+                    "Express checkout rejected due to missing consent or terms acceptance");
+            }
+
             return CheckoutApiResult.BadRequest(new ExpressCheckoutResponseDto
             {
                 Success = false,
@@ -571,10 +630,13 @@ public class CheckoutExpressPaymentService(
             requireExpress: true);
         if (authorizedExpressMethod == null)
         {
-            if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+            if (isSessionBoundPreConfirmedToken)
             {
-                await TryCompensateFailedExpressPaymentAsync(
+                await TryCompensateSessionBoundPreConfirmedAsync(
                     provider,
+                    basket,
+                    preCheckSession,
+                    request.ProviderAlias,
                     request.PaymentToken,
                     "Express checkout rejected due to unauthorized payment method");
             }
@@ -606,10 +668,13 @@ public class CheckoutExpressPaymentService(
 
             if (billingAddress == null)
             {
-                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                if (isSessionBoundPreConfirmedToken)
                 {
-                    await TryCompensateFailedExpressPaymentAsync(
+                    await TryCompensateSessionBoundPreConfirmedAsync(
                         provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
                         request.PaymentToken,
                         "Express checkout rejected due to missing address");
                 }
@@ -631,10 +696,13 @@ public class CheckoutExpressPaymentService(
                 expressRuntimeCheckout.CompanyFieldMode == CheckoutFieldRequirement.Required &&
                 string.IsNullOrWhiteSpace(billingAddress.Company))
             {
-                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                if (isSessionBoundPreConfirmedToken)
                 {
-                    await TryCompensateFailedExpressPaymentAsync(
+                    await TryCompensateSessionBoundPreConfirmedAsync(
                         provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
                         request.PaymentToken,
                         "Express checkout rejected due to missing required company field");
                 }
@@ -664,10 +732,13 @@ public class CheckoutExpressPaymentService(
             if (requiresShipping &&
                 string.Equals(existingSession.FulfillmentMode, "pickup", StringComparison.OrdinalIgnoreCase))
             {
-                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                if (isSessionBoundPreConfirmedToken)
                 {
-                    await TryCompensateFailedExpressPaymentAsync(
+                    await TryCompensateSessionBoundPreConfirmedAsync(
                         provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
                         request.PaymentToken,
                         "Express checkout rejected while basket is in local pickup mode");
                 }
@@ -745,10 +816,13 @@ public class CheckoutExpressPaymentService(
                         groupingResult.StockErrors.Count,
                         groupingResult.Errors.Count - groupingResult.StockErrors.Count);
 
-                    if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                    if (isSessionBoundPreConfirmedToken)
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
+                        await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
+                            basket,
+                            preCheckSession,
+                            request.ProviderAlias,
                             request.PaymentToken,
                             "Express checkout rejected due to shipping/stock grouping failure");
                     }
@@ -826,10 +900,13 @@ public class CheckoutExpressPaymentService(
                         "Express checkout: No shipping options available for basket {BasketId}. Address not persisted.",
                         basket.Id);
 
-                    if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                    if (isSessionBoundPreConfirmedToken)
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
+                        await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
+                            basket,
+                            preCheckSession,
+                            request.ProviderAlias,
                             request.PaymentToken,
                             "Express checkout rejected because no shipping methods were available");
                     }
@@ -972,6 +1049,38 @@ public class CheckoutExpressPaymentService(
                 await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
             }
 
+            // Guard against concurrent double-submissions where an earlier request already settled this basket
+            var existingSettledExpress = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            if (existingSettledExpress != null && guardService.ValidateInvoicePayable(existingSettledExpress) != null)
+            {
+                logger.LogInformation(
+                    "Express checkout: Basket {BasketId} already has settled invoice {InvoiceId}. Returning existing confirmation.",
+                    basket.Id,
+                    existingSettledExpress.Id);
+
+                var settledCt = CancellationToken.None;
+                primaryPaymentCommitted = true;
+                await checkoutSessionService.SaveActiveExpressOrderAsync(basket.Id, null, null, settledCt);
+                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingSettledExpress.Id, settledCt);
+                guardService.SetConfirmationToken(existingSettledExpress.Id);
+                guardService.ClearBasketCookieAndSession();
+
+                var settledPayment = existingSettledExpress.Payments?
+                    .Where(p => p.PaymentSuccess && p.PaymentType == PaymentType.Payment)
+                    .OrderByDescending(p => p.DateCreated)
+                    .FirstOrDefault();
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = true,
+                    InvoiceId = existingSettledExpress.Id,
+                    PaymentId = settledPayment?.Id,
+                    TransactionId = settledPayment?.TransactionId,
+                    RedirectUrl = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, $"confirmation/{existingSettledExpress.Id}"),
+                    Status = "completed"
+                });
+            }
+
             var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
             Invoice invoice;
             if (existingInvoice != null && guardService.ExpressInvoiceMatchesSession(existingInvoice, session, expectedShippingTotal, basket.Currency))
@@ -990,10 +1099,13 @@ public class CheckoutExpressPaymentService(
                     var errorMsg = createResult.Messages.FirstOrDefault()?.Message ?? "Failed to create invoice";
                     logger.LogError("Express checkout invoice creation failed for basket {BasketId}: {Error}", basket.Id, errorMsg);
 
-                    if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                    if (isSessionBoundPreConfirmedToken)
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
+                        await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
+                            basket,
+                            preCheckSession,
+                            request.ProviderAlias,
                             request.PaymentToken,
                             "Express checkout invoice creation failed");
                     }
@@ -1015,6 +1127,45 @@ public class CheckoutExpressPaymentService(
             // Express pricing never carries a standard method fee and the session selection was cleared above, so record
             // the express provider/method on the invoice: invoice-id payment paths then cannot pay it with another method.
             await StampExpressPaymentMethodAsync(invoice, request.ProviderAlias, authorizedExpressMethod.Alias, cancellationToken);
+
+            // Serialize gift-card redemption, payable guard, gateway charge, and payment recording per invoice
+            // so Express Checkout cannot race with standard /process-payment, saved-card checkout, or webhooks.
+            return await InvoicePaymentLocks.ExecuteLockedAsync(invoice.Id, async () =>
+            {
+            var freshExpressInvoice = await invoiceService.GetInvoiceAsync(invoice.Id, cancellationToken) ?? invoice;
+            var expressPayableError = guardService.ValidateInvoicePayable(freshExpressInvoice);
+            if (expressPayableError != null)
+            {
+                logger.LogWarning("Express checkout blocked for invoice {InvoiceId}: {Reason}", freshExpressInvoice.Id, expressPayableError);
+
+                var alreadyRecordedForToken = !string.IsNullOrWhiteSpace(request.PaymentToken) &&
+                    freshExpressInvoice.Payments?.Any(p =>
+                        p.PaymentSuccess &&
+                        p.PaymentType == PaymentType.Payment &&
+                        string.Equals(p.TransactionId, request.PaymentToken, StringComparison.Ordinal)) == true;
+
+                if (isSessionBoundPreConfirmedToken && !alreadyRecordedForToken)
+                {
+                    await TryCompensateSessionBoundPreConfirmedAsync(
+                        provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
+                        request.PaymentToken,
+                        "Express checkout blocked because invoice is no longer payable",
+                        invoiceId: freshExpressInvoice.Id);
+                }
+
+                return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
+                {
+                    Success = false,
+                    InvoiceId = freshExpressInvoice.Id,
+                    ErrorMessage = expressPayableError
+                });
+            }
+
+            invoice = freshExpressInvoice;
+            trackedInvoice = invoice;
 
             var expressChargeAmount = invoice.Total;
             if (giftCardService != null && session.AppliedGiftCards.Count > 0)
@@ -1038,12 +1189,16 @@ public class CheckoutExpressPaymentService(
                         expressRedeemedGiftCards,
                         CancellationToken.None);
 
-                    if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                    if (isSessionBoundPreConfirmedToken)
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
+                        await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
+                            basket,
+                            preCheckSession,
+                            request.ProviderAlias,
                             request.PaymentToken,
-                            "Express checkout gift card redemption failed");
+                            "Express checkout gift card redemption failed",
+                            invoiceId: invoice.Id);
                     }
 
                     return CheckoutApiResult.Ok(new ExpressCheckoutResponseDto
@@ -1057,12 +1212,16 @@ public class CheckoutExpressPaymentService(
                 expressChargeAmount = gcOutcome.RemainingBalanceDue;
                 if (expressChargeAmount <= 0m)
                 {
-                    if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                    if (isSessionBoundPreConfirmedToken)
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
+                        await TryCompensateSessionBoundPreConfirmedAsync(
                             provider,
+                            basket,
+                            preCheckSession,
+                            request.ProviderAlias,
                             request.PaymentToken,
-                            "Express checkout order was already 100% covered by gift cards");
+                            "Express checkout order was already 100% covered by gift cards",
+                            invoiceId: invoice.Id);
                     }
 
                     primaryPaymentCommitted = true;
@@ -1139,16 +1298,33 @@ public class CheckoutExpressPaymentService(
                 {
                     var compensationTxId = !string.IsNullOrWhiteSpace(result.TransactionId)
                         ? result.TransactionId
-                        : (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken)
-                            ? request.PaymentToken
-                            : null);
+                        : (isSessionBoundPreConfirmedToken ? request.PaymentToken : null);
 
                     if (!string.IsNullOrWhiteSpace(compensationTxId))
                     {
-                        await TryCompensateFailedExpressPaymentAsync(
-                            provider,
-                            compensationTxId,
-                            $"Express checkout rejected ({result.ErrorCode})");
+                        if (IsPreConfirmedExpressToken(request.ProviderAlias, compensationTxId))
+                        {
+                            if (isSessionBoundPreConfirmedToken)
+                            {
+                                await TryCompensateSessionBoundPreConfirmedAsync(
+                                    provider,
+                                    basket,
+                                    preCheckSession,
+                                    request.ProviderAlias,
+                                    compensationTxId,
+                                    $"Express checkout rejected ({result.ErrorCode})",
+                                    invoiceId: invoice.Id);
+                            }
+                        }
+                        else
+                        {
+                            await TryCompensateFailedExpressPaymentAsync(
+                                provider,
+                                compensationTxId,
+                                $"Express checkout rejected ({result.ErrorCode})",
+                                basketId: basket.Id,
+                                invoiceId: invoice.Id);
+                        }
                     }
                 }
 
@@ -1257,19 +1433,37 @@ public class CheckoutExpressPaymentService(
                         CancellationToken.None);
                 }
 
-                // Best-effort compensation if the gateway charged an unrecorded transaction (replays are skipped inside helper)
+                // Best-effort compensation if the gateway charged an unrecorded transaction (replays and unowned intents are skipped inside helper)
                 var gatewayTxId = !string.IsNullOrWhiteSpace(result.TransactionId)
                     ? result.TransactionId
-                    : (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken)
-                        ? request.PaymentToken
-                        : null);
+                    : (isSessionBoundPreConfirmedToken ? request.PaymentToken : null);
                 if (!string.IsNullOrWhiteSpace(gatewayTxId))
                 {
-                    await TryCompensateFailedExpressPaymentAsync(
-                        provider,
-                        gatewayTxId,
-                        "Express checkout payment recording failed",
-                        isAuthorizedOnly: result.Status == PaymentResultStatus.Authorized);
+                    if (IsPreConfirmedExpressToken(request.ProviderAlias, gatewayTxId))
+                    {
+                        if (isSessionBoundPreConfirmedToken)
+                        {
+                            await TryCompensateSessionBoundPreConfirmedAsync(
+                                provider,
+                                basket,
+                                preCheckSession,
+                                request.ProviderAlias,
+                                gatewayTxId,
+                                "Express checkout payment recording failed",
+                                isAuthorizedOnly: result.Status == PaymentResultStatus.Authorized,
+                                invoiceId: invoice.Id);
+                        }
+                    }
+                    else
+                    {
+                        await TryCompensateFailedExpressPaymentAsync(
+                            provider,
+                            gatewayTxId,
+                            "Express checkout payment recording failed",
+                            isAuthorizedOnly: result.Status == PaymentResultStatus.Authorized,
+                            basketId: basket.Id,
+                            invoiceId: invoice.Id);
+                    }
                 }
 
                 logger.LogError(
@@ -1390,6 +1584,7 @@ public class CheckoutExpressPaymentService(
                     _ => "unknown"
                 }
             });
+            }, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -1406,12 +1601,16 @@ public class CheckoutExpressPaymentService(
                         CancellationToken.None);
                 }
 
-                if (IsPreConfirmedExpressToken(request.ProviderAlias, request.PaymentToken))
+                if (isSessionBoundPreConfirmedToken)
                 {
-                    await TryCompensateFailedExpressPaymentAsync(
+                    await TryCompensateSessionBoundPreConfirmedAsync(
                         provider,
+                        basket,
+                        preCheckSession,
+                        request.ProviderAlias,
                         request.PaymentToken,
-                        "Express checkout failed with unexpected exception");
+                        "Express checkout failed with unexpected exception",
+                        invoiceId: trackedInvoice?.Id);
                 }
             }
 
@@ -1603,14 +1802,59 @@ public class CheckoutExpressPaymentService(
         ExpressPaymentIntentRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        var initialBasket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
 
-        if (basket == null || basket.LineItems.Count == 0)
+        if (initialBasket == null || initialBasket.LineItems.Count == 0)
         {
             return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
             {
                 Success = false,
                 ErrorMessage = "No items in basket."
+            });
+        }
+
+        return await BasketCheckoutLocks.ExecuteLockedAsync(
+            initialBasket.Id,
+            () => CreateExpressPaymentIntentLockedAsync(request, initialBasket.Id, cancellationToken),
+            cancellationToken);
+    }
+
+    private async Task<CheckoutApiResult> CreateExpressPaymentIntentLockedAsync(
+        ExpressPaymentIntentRequestDto request,
+        Guid lockedBasketId,
+        CancellationToken cancellationToken)
+    {
+        var basket = await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken);
+        if (basket == null || basket.LineItems.Count == 0 || basket.Id != lockedBasketId)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = "No items in basket."
+            });
+        }
+
+        var existingSettledExpress = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+        if (existingSettledExpress != null && guardService.ValidateInvoicePayable(existingSettledExpress) != null)
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = "This order has already been completed."
+            });
+        }
+
+        var existingUnpaidForBasket = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+        if (existingUnpaidForBasket?.Payments != null &&
+            existingUnpaidForBasket.Payments.Any(p =>
+                p.PaymentSuccess &&
+                p.PaymentType == PaymentType.Payment &&
+                p.CaptureStatus != PaymentCaptureStatus.Voided))
+        {
+            return CheckoutApiResult.BadRequest(new ExpressPaymentIntentResponseDto
+            {
+                Success = false,
+                ErrorMessage = "A payment is already in progress for this order."
             });
         }
 
@@ -1850,14 +2094,27 @@ public class CheckoutExpressPaymentService(
         }
 
         var defaultBaseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
+        var expressMetadata = new Dictionary<string, string>
+        {
+            ["expressCheckout"] = "true",
+            ["basketId"] = basket.Id.ToString()
+        };
+        if (storeContext?.CurrentStoreId is Guid currentStoreId && currentStoreId != Guid.Empty)
+        {
+            expressMetadata["storeId"] = currentStoreId.ToString();
+        }
+
+        var defaultExpressReturnPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, "confirmation");
+        var defaultExpressCancelPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, string.Empty);
         var paymentRequest = new PaymentRequest
         {
             InvoiceId = Guid.Empty,
             Amount = intentChargeAmount,
             Currency = presentmentCurrency,
             MethodAlias = request.MethodAlias,
-            ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{defaultBaseUrl}/checkout/confirmation", cancellationToken),
-            CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{defaultBaseUrl}/checkout", cancellationToken)
+            ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{defaultBaseUrl}{defaultExpressReturnPath}", cancellationToken),
+            CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{defaultBaseUrl}{defaultExpressCancelPath}", cancellationToken),
+            Metadata = expressMetadata
         };
 
         var sessionResult = await provider.Provider.CreatePaymentSessionAsync(paymentRequest, cancellationToken);
@@ -1929,6 +2186,32 @@ public class CheckoutExpressPaymentService(
                 });
             }
 
+            return await BasketCheckoutLocks.ExecuteLockedAsync(
+                basket.Id,
+                () => CreateWidgetOrderLockedAsync(providerAlias, request, provider, authorizedWidgetMethod, basket, cancellationToken),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Widget create-order ({Provider}) failed", providerAlias);
+
+            return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+            {
+                Success = false,
+                ErrorMessage = $"An error occurred creating the {providerAlias} order."
+            });
+        }
+    }
+
+    private async Task<CheckoutApiResult> CreateWidgetOrderLockedAsync(
+        string providerAlias,
+        CreateWidgetOrderDto request,
+        RegisteredPaymentProvider provider,
+        PaymentMethodDefinition authorizedWidgetMethod,
+        Basket basket,
+        CancellationToken cancellationToken)
+    {
+
             var isWidgetSubscription = guardService.BasketHasSubscriptionProducts(basket);
             if (isWidgetSubscription)
             {
@@ -1986,8 +2269,8 @@ public class CheckoutExpressPaymentService(
             var createWidgetSubError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
                 basket,
                 invoice: null,
-                acceptedTerms: null,
-                acceptedRecurringBilling: null,
+                acceptedTerms: request.AcceptedTerms,
+                acceptedRecurringBilling: request.AcceptedRecurringBilling,
                 requireConsent: false,
                 cancellationToken);
             if (createWidgetSubError != null)
@@ -2087,6 +2370,17 @@ public class CheckoutExpressPaymentService(
                 await checkoutService.SaveBasketAsync(new SaveBasketParameters { Basket = basket }, cancellationToken);
             }
 
+            var existingSettledWidget = await invoiceService.GetPaidInvoiceForBasketAsync(basket.Id, cancellationToken);
+            if (existingSettledWidget != null && guardService.ValidateInvoicePayable(existingSettledWidget) != null)
+            {
+                return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                {
+                    Success = false,
+                    InvoiceId = existingSettledWidget.Id,
+                    ErrorMessage = "This order has already been completed."
+                });
+            }
+
             var existingInvoice = await invoiceService.GetUnpaidInvoiceForBasketAsync(basket.Id, cancellationToken);
             if (existingInvoice != null &&
                 guardService.ValidateInvoicePaymentMethodParity(existingInvoice, providerAlias, widgetMethodAlias) != null)
@@ -2158,7 +2452,30 @@ public class CheckoutExpressPaymentService(
                 }
             }
 
+            var effectiveWidgetAmount = widgetAmountOverride ?? invoice.Total;
+            if (effectiveWidgetAmount <= 0m && isWidgetSubscription && shouldSavePaymentMethod)
+            {
+                var zeroTrialConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+                    basket,
+                    invoice,
+                    acceptedTerms: request.AcceptedTerms,
+                    acceptedRecurringBilling: request.AcceptedRecurringBilling,
+                    requireConsent: true,
+                    cancellationToken);
+                if (zeroTrialConsentError != null)
+                {
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = zeroTrialConsentError
+                    });
+                }
+            }
+
             var baseUrl = $"{CurrentHttpContext.Request.Scheme}://{CurrentHttpContext.Request.Host}";
+            var defaultReturnPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, "return");
+            var defaultCancelPath = StoreRoutingHelper.BuildCheckoutUrl(httpContextAccessor.HttpContext, "cancel");
             var methodAlias = request.MethodAlias ?? providerAlias;
             var result = await paymentService.CreatePaymentSessionAsync(
                 new CreatePaymentSessionParameters
@@ -2166,8 +2483,8 @@ public class CheckoutExpressPaymentService(
                     InvoiceId = invoice.Id,
                     ProviderAlias = providerAlias,
                     MethodAlias = methodAlias,
-                    ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{baseUrl}/checkout/confirmation/{invoice.Id}", cancellationToken),
-                    CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{baseUrl}/checkout/payment", cancellationToken),
+                    ReturnUrl = await ResolveAbsoluteHttpUrlAsync(request.ReturnUrl, $"{baseUrl}{defaultReturnPath}", cancellationToken),
+                    CancelUrl = await ResolveAbsoluteHttpUrlAsync(request.CancelUrl, $"{baseUrl}{defaultCancelPath}", cancellationToken),
                     SavePaymentMethod = shouldSavePaymentMethod,
                     CustomerEmail = session.BillingAddress.Email,
                     CustomerName = session.BillingAddress.Name,
@@ -2191,8 +2508,26 @@ public class CheckoutExpressPaymentService(
             }
 
             // Handle redirect-based $0 trial vault setup (e.g., PayPal Vault Setup Token redirect)
-            if (result.SdkConfiguration == null && !string.IsNullOrWhiteSpace(result.RedirectUrl))
+            if (result.IntegrationType == PaymentIntegrationType.Redirect ||
+                (result.SdkConfiguration == null && !string.IsNullOrWhiteSpace(result.RedirectUrl)))
             {
+                var redirectConsentError = await guardService.ValidateSubscriptionAndConsentRequirementsAsync(
+                    basket,
+                    invoice,
+                    acceptedTerms: request.AcceptedTerms,
+                    acceptedRecurringBilling: request.AcceptedRecurringBilling,
+                    requireConsent: true,
+                    cancellationToken);
+                if (redirectConsentError != null)
+                {
+                    return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
+                    {
+                        Success = false,
+                        InvoiceId = invoice.Id,
+                        ErrorMessage = redirectConsentError
+                    });
+                }
+
                 logger.LogInformation(
                     "Widget create-order ({Provider}) switched to redirect vault setup for invoice {InvoiceId}",
                     providerAlias,
@@ -2247,17 +2582,6 @@ public class CheckoutExpressPaymentService(
                 InvoiceId = invoice.Id,
                 SdkConfiguration = result.SdkConfiguration
             });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Widget create-order ({Provider}) failed", providerAlias);
-
-            return CheckoutApiResult.Ok(new CreateWidgetOrderResultDto
-            {
-                Success = false,
-                ErrorMessage = $"An error occurred creating the {providerAlias} order."
-            });
-        }
     }
 
     /// <inheritdoc />
@@ -3739,84 +4063,216 @@ public class CheckoutExpressPaymentService(
         !string.IsNullOrWhiteSpace(paymentToken) &&
         paymentToken.StartsWith("pi_", StringComparison.Ordinal);
 
+    private static bool IsVerifiedSessionExpressToken(
+        CheckoutSession? session,
+        string? providerAlias,
+        string? paymentToken) =>
+        !string.IsNullOrWhiteSpace(providerAlias) &&
+        IsPreConfirmedExpressToken(providerAlias, paymentToken) &&
+        session != null &&
+        !string.IsNullOrWhiteSpace(session.ActiveExpressOrderId) &&
+        !string.IsNullOrWhiteSpace(session.ActiveExpressOrderProvider) &&
+        string.Equals(session.ActiveExpressOrderProvider.Trim(), providerAlias.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        FixedTimeEqualsExact(session.ActiveExpressOrderId.Trim(), paymentToken!.Trim());
+
+    private async Task TryCompensateSessionBoundPreConfirmedByAliasAsync(
+        Basket basket,
+        CheckoutSession session,
+        string providerAlias,
+        string? methodAlias,
+        string? paymentToken,
+        string reason)
+    {
+        if (!IsVerifiedSessionExpressToken(session, providerAlias, paymentToken))
+        {
+            return;
+        }
+
+        var resolvedProvider = await providerManager.GetProviderAsync(
+            providerAlias,
+            requireEnabled: true,
+            CancellationToken.None);
+        if (resolvedProvider == null)
+        {
+            return;
+        }
+
+        var (authorizedMethod, _) = guardService.ResolveAuthorizedStorefrontMethod(
+            resolvedProvider,
+            methodAlias,
+            requireExpress: true);
+        if (authorizedMethod == null)
+        {
+            return;
+        }
+
+        await TryCompensateSessionBoundPreConfirmedAsync(
+            resolvedProvider,
+            basket,
+            session,
+            providerAlias,
+            paymentToken,
+            reason);
+    }
+
+    private async Task TryCompensateSessionBoundPreConfirmedAsync(
+        RegisteredPaymentProvider provider,
+        Basket basket,
+        CheckoutSession session,
+        string providerAlias,
+        string? paymentToken,
+        string reason,
+        bool isAuthorizedOnly = false,
+        Guid? invoiceId = null)
+    {
+        if (!IsVerifiedSessionExpressToken(session, providerAlias, paymentToken))
+        {
+            logger.LogWarning(
+                "Skipping express payment compensation for {ProviderAlias} token because it is not bound to basket {BasketId} session.",
+                provider.Metadata.Alias,
+                basket.Id);
+            return;
+        }
+
+        await TryCompensateFailedExpressPaymentAsync(
+            provider,
+            paymentToken,
+            reason,
+            isAuthorizedOnly: isAuthorizedOnly,
+            basketId: basket.Id,
+            invoiceId: invoiceId,
+            requireStripeExpressMetadataOwnership: true);
+    }
+
     private async Task TryCompensateFailedExpressPaymentAsync(
         RegisteredPaymentProvider provider,
         string? transactionId,
         string reason,
-        bool isAuthorizedOnly = false)
+        bool isAuthorizedOnly = false,
+        Guid? basketId = null,
+        Guid? invoiceId = null,
+        bool requireStripeExpressMetadataOwnership = false)
     {
         if (string.IsNullOrWhiteSpace(transactionId))
         {
             return;
         }
 
+        var normalizedTxId = transactionId.Trim();
+        var tokenLock = GetCompensationLock(normalizedTxId);
+        await tokenLock.WaitAsync(CancellationToken.None);
         try
         {
-            // Never void or refund a transaction already recorded against an existing invoice (e.g., replay attack).
-            var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
-                transactionId,
-                CancellationToken.None);
-            if (existingPayment != null)
+            async Task ExecuteCompensationCoreAsync()
             {
-                logger.LogWarning(
-                    "Skipping express payment compensation for {ProviderAlias} transaction {TransactionId} because it is already recorded on invoice {InvoiceId}.",
-                    provider.Metadata.Alias,
-                    transactionId,
-                    existingPayment.InvoiceId);
-                return;
-            }
-
-            var voidResult = await provider.Provider.VoidPaymentAsync(transactionId, CancellationToken.None);
-            if (voidResult?.Success == true)
-            {
-                logger.LogInformation(
-                    "Compensated failed express checkout by voiding {ProviderAlias} transaction {TransactionId}. Reason: {Reason}",
-                    provider.Metadata.Alias,
-                    transactionId,
-                    reason);
-                return;
-            }
-
-            if (isAuthorizedOnly && !provider.Metadata.SupportsRefunds)
-            {
-                logger.LogError(
-                    "Failed to void authorized express checkout {ProviderAlias} transaction {TransactionId} ({Reason}): {VoidError}",
-                    provider.Metadata.Alias,
-                    transactionId,
-                    reason,
-                    voidResult?.ErrorMessage);
-                return;
-            }
-
-            var refundResult = await provider.Provider.RefundPaymentAsync(
-                new RefundRequest
+                // Never void or refund a transaction already recorded against an existing invoice (e.g., replay or concurrent settle).
+                var existingPayment = await paymentService.GetPaymentByTransactionIdAsync(
+                    normalizedTxId,
+                    CancellationToken.None);
+                if (existingPayment != null)
                 {
-                    PaymentId = Guid.Empty,
-                    TransactionId = transactionId,
-                    Amount = null,
-                    Reason = reason,
-                    IdempotencyKey = $"express_comp_{transactionId}"
-                },
-                CancellationToken.None);
+                    logger.LogWarning(
+                        "Skipping express payment compensation for {ProviderAlias} transaction {TransactionId} because it is already recorded on invoice {InvoiceId}.",
+                        provider.Metadata.Alias,
+                        normalizedTxId,
+                        existingPayment.InvoiceId);
+                    return;
+                }
 
-            if (refundResult?.Success == true)
-            {
-                logger.LogInformation(
-                    "Compensated failed express checkout by refunding {ProviderAlias} transaction {TransactionId} (RefundId={RefundId}). Reason: {Reason}",
+                // For Stripe pre-confirmed PaymentIntents, fail closed unless Stripe metadata proves the PaymentIntent
+                // was created for Merchello express checkout on this exact basket (and store).
+                if (requireStripeExpressMetadataOwnership &&
+                    provider.Provider is StripePaymentProvider stripeProvider)
+                {
+                    if (!basketId.HasValue || basketId.Value == Guid.Empty)
+                    {
+                        logger.LogWarning(
+                            "Skipping Stripe express payment compensation for {TransactionId}: missing basket ownership context.",
+                            normalizedTxId);
+                        return;
+                    }
+
+                    var isOwned = await stripeProvider.VerifyExpressIntentOwnershipForCompensationAsync(
+                        normalizedTxId,
+                        basketId.Value,
+                        storeContext?.CurrentStoreId,
+                        CancellationToken.None);
+                    if (!isOwned)
+                    {
+                        logger.LogWarning(
+                            "Skipping Stripe express payment compensation for {TransactionId}: Stripe PaymentIntent metadata did not verify express ownership for basket {BasketId}.",
+                            normalizedTxId,
+                            basketId.Value);
+                        return;
+                    }
+                }
+
+                var voidResult = await provider.Provider.VoidPaymentAsync(normalizedTxId, CancellationToken.None);
+                if (voidResult?.Success == true)
+                {
+                    logger.LogInformation(
+                        "Compensated failed express checkout by voiding {ProviderAlias} transaction {TransactionId}. Reason: {Reason}",
+                        provider.Metadata.Alias,
+                        normalizedTxId,
+                        reason);
+                    await ClearSessionExpressOrderBestEffortAsync(basketId);
+                    return;
+                }
+
+                if (isAuthorizedOnly && !provider.Metadata.SupportsRefunds)
+                {
+                    logger.LogError(
+                        "Failed to void authorized express checkout {ProviderAlias} transaction {TransactionId} ({Reason}): {VoidError}",
+                        provider.Metadata.Alias,
+                        normalizedTxId,
+                        reason,
+                        voidResult?.ErrorMessage);
+                    return;
+                }
+
+                var refundResult = await provider.Provider.RefundPaymentAsync(
+                    new RefundRequest
+                    {
+                        PaymentId = Guid.Empty,
+                        TransactionId = normalizedTxId,
+                        Amount = null,
+                        Reason = reason,
+                        IdempotencyKey = $"express_comp_{normalizedTxId}"
+                    },
+                    CancellationToken.None);
+
+                if (refundResult?.Success == true)
+                {
+                    logger.LogInformation(
+                        "Compensated failed express checkout by refunding {ProviderAlias} transaction {TransactionId} (RefundId={RefundId}). Reason: {Reason}",
+                        provider.Metadata.Alias,
+                        normalizedTxId,
+                        refundResult.RefundTransactionId,
+                        reason);
+                    await ClearSessionExpressOrderBestEffortAsync(basketId);
+                    return;
+                }
+
+                logger.LogError(
+                    "CRITICAL: Failed to compensate express checkout {ProviderAlias} transaction {TransactionId} ({Reason}). Void error: {VoidError}; Refund error: {RefundError}. Manual reconciliation required.",
                     provider.Metadata.Alias,
-                    transactionId,
-                    refundResult.RefundTransactionId,
-                    reason);
-                return;
+                    normalizedTxId,
+                    reason,
+                    voidResult?.ErrorMessage,
+                    refundResult?.ErrorMessage);
             }
 
-            logger.LogError(
-                "CRITICAL: Failed to compensate express checkout {ProviderAlias} transaction {TransactionId} ({Reason}). Void error: {VoidError}; Refund error: {RefundError}. Manual reconciliation required.",
-                provider.Metadata.Alias,
-                transactionId,
-                reason,
-                voidResult?.ErrorMessage,
-                refundResult?.ErrorMessage);
+            if (invoiceId.HasValue && invoiceId.Value != Guid.Empty)
+            {
+                await InvoicePaymentLocks.ExecuteLockedAsync(
+                    invoiceId.Value,
+                    ExecuteCompensationCoreAsync,
+                    CancellationToken.None);
+            }
+            else
+            {
+                await ExecuteCompensationCoreAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -3824,8 +4280,36 @@ public class CheckoutExpressPaymentService(
                 ex,
                 "CRITICAL: Exception while compensating failed express checkout {ProviderAlias} transaction {TransactionId} ({Reason}). Manual reconciliation required.",
                 provider.Metadata.Alias,
-                transactionId,
+                normalizedTxId,
                 reason);
+        }
+        finally
+        {
+            tokenLock.Release();
+        }
+    }
+
+    private async Task ClearSessionExpressOrderBestEffortAsync(Guid? basketId)
+    {
+        if (!basketId.HasValue || basketId.Value == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            await checkoutSessionService.SaveActiveExpressOrderAsync(
+                basketId.Value,
+                null,
+                null,
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(
+                ex,
+                "Unable to clear ActiveExpressOrderId after express compensation for basket {BasketId}.",
+                basketId.Value);
         }
     }
 
@@ -4091,26 +4575,6 @@ public class CheckoutExpressPaymentService(
         }
 
         return null;
-    }
-
-    private async Task TryCompensatePreConfirmedByAliasAsync(
-        string? providerAlias,
-        string? paymentToken,
-        string reason)
-    {
-        if (string.IsNullOrWhiteSpace(providerAlias) || !IsPreConfirmedExpressToken(providerAlias, paymentToken))
-        {
-            return;
-        }
-
-        var resolvedProvider = await providerManager.GetProviderAsync(
-            providerAlias,
-            requireEnabled: true,
-            CancellationToken.None);
-        if (resolvedProvider != null)
-        {
-            await TryCompensateFailedExpressPaymentAsync(resolvedProvider, paymentToken, reason);
-        }
     }
 
     private async Task<string> ResolveAbsoluteHttpUrlAsync(

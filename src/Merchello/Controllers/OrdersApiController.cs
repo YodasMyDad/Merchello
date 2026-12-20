@@ -69,6 +69,7 @@ public class OrdersApiController(
 {
     internal const int MaxBatchPrintInvoiceIds = 200;
     internal const int MaxBatchExportInvoiceIds = 1000;
+    internal const int MaxBulkBatchSize = 200;
 
     /// <summary>
     /// Get paginated list of orders/invoices
@@ -172,6 +173,8 @@ public class OrdersApiController(
         return await reportingService.GetDashboardStatsAsync(ct);
     }
 
+    private const int MaxExportDateRangeDays = 730;
+
     /// <summary>
     /// Export orders within a date range for CSV generation
     /// </summary>
@@ -186,6 +189,11 @@ public class OrdersApiController(
         if (request.FromDate > request.ToDate)
         {
             return BadRequest("From date must be before or equal to To date");
+        }
+
+        if ((request.ToDate.Date - request.FromDate.Date).TotalDays > MaxExportDateRangeDays)
+        {
+            return BadRequest($"Export date range cannot exceed {MaxExportDateRangeDays} days.");
         }
 
         var exportItems = await reportingService.GetOrdersForExportAsync(
@@ -298,6 +306,11 @@ public class OrdersApiController(
         if (request.Ids == null || request.Ids.Count == 0)
         {
             return BadRequest("At least one order ID is required");
+        }
+
+        if (request.Ids.Count > MaxBulkBatchSize)
+        {
+            return BadRequest($"Cannot delete more than {MaxBulkBatchSize} orders at once.");
         }
 
         var deletedCount = await invoiceService.SoftDeleteInvoicesAsync(request.Ids, ct);

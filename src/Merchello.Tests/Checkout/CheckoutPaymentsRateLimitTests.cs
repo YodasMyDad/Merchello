@@ -164,6 +164,7 @@ public class CheckoutPaymentsRateLimitTests
     {
         var ctx = new DefaultHttpContext();
         ctx.Connection.RemoteIpAddress = IPAddress.Parse(ipAddress);
+        ctx.Request.Headers["X-Requested-With"] = "fetch";
         controller.ControllerContext = new ControllerContext { HttpContext = ctx };
     }
 }

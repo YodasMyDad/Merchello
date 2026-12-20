@@ -344,6 +344,203 @@ public class EfCoreAuditRegressionTests
     }
 
     [Fact]
+    public async Task S14_09_AllConcurrencyTokenEntities_AutoRotateTokenOnSaveChangesAsync()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<MerchelloDbContext>()
+            .UseSqlite(connection)
+            .Options;
+
+        await using (var setupDb = new MerchelloDbContext(options))
+        {
+            await setupDb.Database.EnsureCreatedAsync();
+
+            var discoveredEntities = setupDb.Model.GetEntityTypes()
+                .Where(et => et.GetProperties().Any(p => p.IsConcurrencyToken))
+                .Select(et => et.ClrType.Name)
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .ToList();
+
+            // Exhaustive model-driven completeness check: any new entity declaring IsConcurrencyToken()
+            // must be added here AND handled by MerchelloDbContext.UpdateConcurrencyTokens().
+            discoveredEntities.ShouldBe(
+                ["Basket", "GiftCard", "ProductWarehouse", "ProtocolSession", "Return", "Shipment"],
+                "Update this test and MerchelloDbContext.UpdateConcurrencyTokens() whenever a new concurrency-tracked entity is added.");
+        }
+
+        // Seed all 6 concurrency-token entities
+        var basketId = GuidExtensions.NewSequentialGuid;
+        var giftCardId = GuidExtensions.NewSequentialGuid;
+        var sessionId = GuidExtensions.NewSequentialGuid;
+        var warehouseId = GuidExtensions.NewSequentialGuid;
+        var productRootId = GuidExtensions.NewSequentialGuid;
+        var productId = GuidExtensions.NewSequentialGuid;
+        var invoiceId = GuidExtensions.NewSequentialGuid;
+        var orderId = GuidExtensions.NewSequentialGuid;
+        var shipmentId = GuidExtensions.NewSequentialGuid;
+        var returnId = GuidExtensions.NewSequentialGuid;
+
+        await using (var seedDb = new MerchelloDbContext(options))
+        {
+            seedDb.Baskets.Add(new Basket { Id = basketId, Currency = "USD", CurrencySymbol = "$" });
+            seedDb.GiftCards.Add(new Core.GiftCards.Models.GiftCard
+            {
+                Id = giftCardId,
+                Code = "GC-CONC-1234",
+                CurrencyCode = "USD",
+                InitialBalance = 100m,
+                CurrentBalance = 100m
+            });
+            seedDb.ProtocolSessions.Add(new ProtocolSession
+            {
+                Id = sessionId,
+                Protocol = "ucp",
+                AgentId = "https://agent.example.com/profile",
+                Status = "incomplete",
+                ExpiresAtUtc = DateTimeOffset.UtcNow.AddHours(1)
+            });
+
+            var taxGroup = new TaxGroup { Id = GuidExtensions.NewSequentialGuid, Name = "Standard", TaxPercentage = 20m };
+            var productType = new ProductType { Id = GuidExtensions.NewSequentialGuid, Name = "Default", Alias = "default" };
+            var productRoot = new ProductRoot
+            {
+                Id = productRootId,
+                RootName = "Root",
+                TaxGroupId = taxGroup.Id,
+                ProductTypeId = productType.Id
+            };
+            var product = new Product { Id = productId, ProductRootId = productRootId, Name = "V1", Sku = "SKU-CONC" };
+            var warehouse = new Warehouse { Id = warehouseId, Name = "WH" };
+            var shippingOption = new ShippingOption { Id = GuidExtensions.NewSequentialGuid, WarehouseId = warehouseId, Name = "Std" };
+            var customerId = GuidExtensions.NewSequentialGuid;
+            var customer = new Core.Customers.Models.Customer
+            {
+                Id = customerId,
+                Email = "conc@example.com",
+                FirstName = "Conc",
+                LastName = "Tester"
+            };
+            var invoice = new Invoice
+            {
+                Id = invoiceId,
+                CustomerId = customerId,
+                InvoiceNumber = "INV-CONC-1",
+                CurrencyCode = "USD",
+                StoreCurrencyCode = "USD",
+                Total = 100m,
+                TotalInStoreCurrency = 100m
+            };
+            var order = new Order
+            {
+                Id = orderId,
+                InvoiceId = invoiceId,
+                WarehouseId = warehouseId,
+                ShippingOptionId = shippingOption.Id,
+                Status = OrderStatus.ReadyToFulfill
+            };
+            var shipment = new Shipment
+            {
+                Id = shipmentId,
+                OrderId = orderId,
+                WarehouseId = warehouseId
+            };
+            var rmaReturn = new Core.Returns.Models.Return
+            {
+                Id = returnId,
+                RmaNumber = "RMA-CONC-1",
+                InvoiceId = invoiceId,
+                OrderId = orderId,
+                CustomerId = customerId
+            };
+
+            seedDb.Customers.Add(customer);
+            seedDb.TaxGroups.Add(taxGroup);
+            seedDb.ProductTypes.Add(productType);
+            seedDb.RootProducts.Add(productRoot);
+            seedDb.Products.Add(product);
+            seedDb.Warehouses.Add(warehouse);
+            seedDb.ShippingOptions.Add(shippingOption);
+            seedDb.ProductWarehouses.Add(new ProductWarehouse { ProductId = productId, WarehouseId = warehouseId, Stock = 10 });
+            seedDb.Invoices.Add(invoice);
+            seedDb.Orders.Add(order);
+            seedDb.Shipments.Add(shipment);
+            seedDb.Returns.Add(rmaReturn);
+            await seedDb.SaveChangesAsync();
+        }
+
+        // Verify GiftCard auto-rotates ConcurrencyStamp and rejects stale writer
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var g1 = await db1.GiftCards.SingleAsync(x => x.Id == giftCardId);
+            var g2 = await db2.GiftCards.SingleAsync(x => x.Id == giftCardId);
+            var before = g1.ConcurrencyStamp;
+
+            g1.CurrentBalance = 80m;
+            await db1.SaveChangesAsync();
+            g1.ConcurrencyStamp.ShouldNotBe(before);
+
+            g2.CurrentBalance = 60m;
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+
+        // Verify Return auto-rotates ConcurrencyStamp and rejects stale writer
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var r1 = await db1.Returns.SingleAsync(x => x.Id == returnId);
+            var r2 = await db2.Returns.SingleAsync(x => x.Id == returnId);
+            var before = r1.ConcurrencyStamp;
+
+            r1.StaffNotes = "Updated by writer 1";
+            await db1.SaveChangesAsync();
+            r1.ConcurrencyStamp.ShouldNotBe(before);
+
+            r2.StaffNotes = "Stale writer 2";
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+
+        // Verify Shipment auto-rotates RowVersion and rejects stale writer
+        await using (var db1 = new MerchelloDbContext(options))
+        await using (var db2 = new MerchelloDbContext(options))
+        {
+            var sh1 = await db1.Shipments.SingleAsync(x => x.Id == shipmentId);
+            var sh2 = await db2.Shipments.SingleAsync(x => x.Id == shipmentId);
+            var before = (sh1.RowVersion ?? []).ToArray();
+
+            sh1.TrackingNumber = "TRK-1";
+            await db1.SaveChangesAsync();
+            (sh1.RowVersion ?? []).ShouldNotBe(before);
+
+            sh2.TrackingNumber = "TRK-STALE";
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => db2.SaveChangesAsync());
+        }
+
+        // Verify Basket, ProtocolSession, and ProductWarehouse auto-rotate too
+        await using (var db1 = new MerchelloDbContext(options))
+        {
+            var b = await db1.Baskets.SingleAsync(x => x.Id == basketId);
+            var bBefore = b.ConcurrencyStamp;
+            b.SubTotal = 42m;
+            await db1.SaveChangesAsync();
+            b.ConcurrencyStamp.ShouldNotBe(bBefore);
+
+            var ps = await db1.ProtocolSessions.SingleAsync(x => x.Id == sessionId);
+            var psBefore = ps.ConcurrencyStamp;
+            ps.Status = "ready_for_complete";
+            await db1.SaveChangesAsync();
+            ps.ConcurrencyStamp.ShouldNotBe(psBefore);
+
+            var pw = await db1.ProductWarehouses.SingleAsync(x => x.ProductId == productId && x.WarehouseId == warehouseId);
+            var pwBefore = pw.RowVersion.ToArray();
+            pw.Stock = 9;
+            await db1.SaveChangesAsync();
+            pw.RowVersion.ShouldNotBe(pwBefore);
+        }
+    }
+
+    [Fact]
     public async Task UcpIdempotencyStore_AcquireAsync_ReplacesExpiredRowAndPreservesLiveRowOnConcurrentReplay()
     {
         using var connection = new SqliteConnection("Data Source=:memory:");

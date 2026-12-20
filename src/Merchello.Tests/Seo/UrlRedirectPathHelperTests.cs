@@ -101,7 +101,7 @@ public class UrlRedirectPathHelperTests
     [Theory]
     [InlineData(null, null, "")]
     [InlineData("   ", null, "")]
-    [InlineData("DA-dk", "DA-dk", "da-dk")]
+    [InlineData("DA-dk", "da-DK", "da-dk")]
     public void CultureHelpers_NormalizeLowercaseAndEmptyKey(string? input, string? expectedCulture, string expectedKey)
     {
         var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(input);

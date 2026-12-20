@@ -65,7 +65,8 @@ public class AuditBatchB39bAnalyzerHardeningTests
         [
             "MERCH008", "MERCH011", "MERCH012", "MERCH013", "MERCH019", "MERCH020", "MERCH021",
             "MERCH031", "MERCH033", "MERCH034", "MERCH035", "MERCH036", "MERCH037", "MERCH038",
-            "MERCH039", "MERCH040", "MERCH041"
+            "MERCH039", "MERCH040", "MERCH041", "MERCH042", "MERCH043", "MERCH044", "MERCH045",
+            "MERCH046", "MERCH047"
         ];
 
         foreach (var id in requiredErrors)
@@ -797,23 +798,32 @@ public class AuditBatchB39bAnalyzerHardeningTests
                     public HttpClient BadBare() => new HttpClient();
                     public HttpClient BadDefaultHandler() => new HttpClient(new HttpClientHandler());
                     public HttpClient BadBareSocketsHandler() => new HttpClient(new SocketsHttpHandler());
-                    public HttpClient GoodPooledSocketsHandler()
+                    public HttpClient BadUnderHardenedSocketsHandler()
                         => new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
+                    public HttpClient GoodPooledSocketsHandler()
+                        => new HttpClient(new SocketsHttpHandler
+                        {
+                            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                            UseProxy = false,
+                            AllowAutoRedirect = false
+                        });
                 }
             }
             """;
 
         var diags = await RunAnalyzerAsync(new NoDirectHttpClientWithoutSafeHandlerAnalyzer(), code);
         var merch039 = diags.Where(d => d.Id == "MERCH039").ToList();
-        merch039.Count.ShouldBe(3);
+        merch039.Count.ShouldBe(4);
         merch039.ShouldContain(d => d.GetMessage().Contains("SampleHttpConsumer.BadBare'"));
         merch039.ShouldContain(d => d.GetMessage().Contains("BadDefaultHandler"));
         merch039.ShouldContain(d => d.GetMessage().Contains("BadBareSocketsHandler"));
+        merch039.ShouldContain(d => d.GetMessage().Contains("BadUnderHardenedSocketsHandler"));
         DiagnosticLines(merch039).ShouldBe(
         [
             LineOf(code, "BadBare()"),
             LineOf(code, "BadDefaultHandler()"),
-            LineOf(code, "BadBareSocketsHandler()")
+            LineOf(code, "BadBareSocketsHandler()"),
+            LineOf(code, "=> new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });")
         ]);
     }
 

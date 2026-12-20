@@ -265,6 +265,9 @@ export class MerchelloMcpProposalReviewModalElement extends UmbModalBaseElement<
                 <uui-box headline=${proposal.title}>
                   <div class="proposal-header-meta">
                     ${this._renderStatusBadge(proposal)}
+                    ${proposal.storeDisplayName
+                      ? html`<span class="meta-pill" data-testid="proposal-target-store">${proposal.storeDisplayName}</span>`
+                      : nothing}
                     <span class="meta-pill">${proposal.actionKind}</span>
                     <span class="meta-pill">${localizeTerm(
                       this,

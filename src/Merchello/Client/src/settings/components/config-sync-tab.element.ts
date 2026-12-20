@@ -235,7 +235,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
           content: localizeTerm(
             this,
             "merchelloSettings_configSyncApplyConfirmContent",
-            'Apply configuration snapshot for store "%0%"? Matching settings, tax groups, markets, statuses, and templates will be upserted.',
+            'Apply configuration snapshot for store "%0%"? Matching settings, tax groups, markets, statuses, return reasons, and templates will be upserted.',
             snapshot.storeKey,
           ),
           confirmLabel: localizeTerm(
@@ -320,7 +320,7 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
           ${localizeTerm(
             this,
             "merchelloSettings_configSyncIntroBody",
-            "Export and import deterministic store configuration (Store settings, Tax Groups & Rates, Markets, Custom Order Statuses, Document Templates, Email Templates, and non-secret provider metadata) safely across Dev, Staging, and Production.",
+            "Export and import deterministic store configuration (Store settings, Tax Groups & Rates, Markets, Custom Order Statuses, Return Reasons, Document Templates, Email Templates, and non-secret provider metadata) safely across Dev, Staging, and Production.",
           )}
           <strong>${localizeTerm(
             this,

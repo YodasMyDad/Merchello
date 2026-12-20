@@ -30,6 +30,23 @@ public class AddressLookupProvidersApiController(
     IMerchelloMultiStoreService? multiStoreService = null,
     IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
+    private async Task<IActionResult?> EnsureGlobalMutationAllowedAsync(CancellationToken cancellationToken)
+    {
+        if (!GlobalResourceAuthorizationHelper.RequiresGlobalMutationAuthorization(storeContext))
+        {
+            return null;
+        }
+
+        var canMutateGlobal = await GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            cancellationToken);
+        return canMutateGlobal ? null : Forbid();
+    }
+
     private async Task<IActionResult?> EnsureProviderScopeAllowedAsync(
         Guid? existingProviderStoreId,
         CancellationToken cancellationToken)
@@ -114,10 +131,16 @@ public class AddressLookupProvidersApiController(
     [HttpPut("address-lookup-providers/{alias}/activate")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ActivateProvider(string alias, CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));
@@ -159,8 +182,14 @@ public class AddressLookupProvidersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> DeactivateProviders(CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var success = await providerManager.DeactivateAllProvidersAsync(cancellationToken);
         if (!success)
         {
@@ -176,6 +205,7 @@ public class AddressLookupProvidersApiController(
     [HttpPut("address-lookup-providers/{alias}/settings")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.ProvidersManage)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SaveProviderSettings(
@@ -183,6 +213,11 @@ public class AddressLookupProvidersApiController(
         [FromBody] SaveAddressLookupProviderSettingsDto request,
         CancellationToken cancellationToken = default)
     {
+        if (await EnsureGlobalMutationAllowedAsync(cancellationToken) is { } forbidden)
+        {
+            return forbidden;
+        }
+
         var providers = await providerManager.GetProvidersAsync(cancellationToken);
         var provider = providers.FirstOrDefault(p =>
             string.Equals(p.Metadata.Alias, alias, StringComparison.OrdinalIgnoreCase));

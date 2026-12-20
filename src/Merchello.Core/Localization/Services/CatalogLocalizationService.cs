@@ -27,6 +27,12 @@ public class CatalogLocalizationService(
     IStoreContext? storeContext = null,
     IMerchelloMultiStoreService? multiStoreService = null) : ICatalogLocalizationService
 {
+    private static readonly TimeSpan TranslationCacheTtl = TimeSpan.FromMinutes(15);
+    private static readonly string[] TranslationCacheTags = [Constants.CacheTags.Translations];
+
+    private sealed record CachedLookup<T>(T? Value);
+    private sealed record SlugTranslationCandidate(Guid ProductRootId, string Culture);
+    private sealed record RootUrlTranslationRow(string Culture, string RootUrl);
     public async Task<LanguagesOverviewDto> GetConfiguredLanguagesAsync(CancellationToken ct = default)
     {
         if (languageService != null)
@@ -86,93 +92,121 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var dto = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var resolvedCulture = normalizedCulture;
-            var root = await db.ProductRootTranslations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.ProductRootId == productRootId && t.Culture == normalizedCulture, ct);
-
-            if (root == null)
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}product:{productRootId:N}:{normalizedCulture}";
+        var dto = await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
             {
-                var neutral = normalizedCulture.Split('-')[0];
-                if (!string.IsNullOrWhiteSpace(neutral))
+                using var scope = efCoreScopeProvider.CreateScope();
+                var loaded = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    root = await db.ProductRootTranslations
+                    var resolvedCulture = normalizedCulture;
+                    var root = await db.ProductRootTranslations
                         .AsNoTracking()
-                        .FirstOrDefaultAsync(
-                            t => t.ProductRootId == productRootId &&
-                                 (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")),
-                            ct);
-                    if (root != null)
+                        .FirstOrDefaultAsync(t => t.ProductRootId == productRootId && t.Culture == normalizedCulture, token);
+
+                    if (root == null)
                     {
-                        resolvedCulture = root.Culture;
+                        var neutral = normalizedCulture.Split('-')[0];
+                        if (!string.IsNullOrWhiteSpace(neutral))
+                        {
+                            var neutralPrefix = neutral + "-";
+                            root = await db.ProductRootTranslations
+                                .AsNoTracking()
+                                .Where(t => t.ProductRootId == productRootId &&
+                                            (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                                .OrderByDescending(t => t.Culture == neutral)
+                                .ThenBy(t => t.Culture)
+                                .FirstOrDefaultAsync(token);
+                            if (root != null)
+                            {
+                                resolvedCulture = root.Culture;
+                            }
+                        }
                     }
-                }
-            }
 
-            var options = await db.ProductOptionTranslations
-                .AsNoTracking()
-                .Where(t => t.ProductRootId == productRootId && t.Culture == resolvedCulture)
-                .ToListAsync(ct);
-
-            var values = await db.ProductOptionValueTranslations
-                .AsNoTracking()
-                .Where(t => t.ProductRootId == productRootId && t.Culture == resolvedCulture)
-                .ToListAsync(ct);
-
-            if (root == null && options.Count == 0 && values.Count == 0)
-            {
-                var neutral = normalizedCulture.Split('-')[0];
-                if (!string.IsNullOrWhiteSpace(neutral))
-                {
-                    options = await db.ProductOptionTranslations
+                    var options = await db.ProductOptionTranslations
                         .AsNoTracking()
-                        .Where(t => t.ProductRootId == productRootId &&
-                                    (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")))
-                        .ToListAsync(ct);
+                        .Where(t => t.ProductRootId == productRootId && t.Culture == resolvedCulture)
+                        .ToListAsync(token);
 
-                    values = await db.ProductOptionValueTranslations
+                    var values = await db.ProductOptionValueTranslations
                         .AsNoTracking()
-                        .Where(t => t.ProductRootId == productRootId &&
-                                    (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")))
-                        .ToListAsync(ct);
+                        .Where(t => t.ProductRootId == productRootId && t.Culture == resolvedCulture)
+                        .ToListAsync(token);
 
-                    resolvedCulture = options.FirstOrDefault()?.Culture ?? values.FirstOrDefault()?.Culture ?? normalizedCulture;
-                }
-            }
+                    if (root == null && options.Count == 0 && values.Count == 0)
+                    {
+                        var neutral = normalizedCulture.Split('-')[0];
+                        if (!string.IsNullOrWhiteSpace(neutral))
+                        {
+                            var neutralPrefix = neutral + "-";
+                            var candidateOptions = await db.ProductOptionTranslations
+                                .AsNoTracking()
+                                .Where(t => t.ProductRootId == productRootId &&
+                                            (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                                .OrderByDescending(t => t.Culture == neutral)
+                                .ThenBy(t => t.Culture)
+                                .ToListAsync(token);
 
-            if (root == null && options.Count == 0 && values.Count == 0)
-            {
-                return null;
-            }
+                            var candidateValues = await db.ProductOptionValueTranslations
+                                .AsNoTracking()
+                                .Where(t => t.ProductRootId == productRootId &&
+                                            (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                                .OrderByDescending(t => t.Culture == neutral)
+                                .ThenBy(t => t.Culture)
+                                .ToListAsync(token);
 
-            return new ProductRootTranslationDto
-            {
-                ProductRootId = productRootId,
-                Culture = resolvedCulture,
-                RootName = root?.RootName,
-                RootUrl = root?.RootUrl,
-                PageTitle = root?.PageTitle,
-                MetaDescription = root?.MetaDescription,
-                Description = root?.Description,
-                ElementPropertyDataJson = root?.ElementPropertyDataJson,
-                OptionTranslations = options.Select(o => new OptionTranslationItemDto
-                {
-                    ProductOptionId = o.ProductOptionId,
-                    Name = o.Name
-                }).ToList(),
-                OptionValueTranslations = values.Select(v => new OptionValueTranslationItemDto
-                {
-                    ProductOptionValueId = v.ProductOptionValueId,
-                    Name = v.Name,
-                    FullName = v.FullName
-                }).ToList()
-            };
-        });
-        scope.Complete();
-        return dto;
+                            var winningCulture = candidateOptions.Select(o => o.Culture)
+                                .Concat(candidateValues.Select(v => v.Culture))
+                                .Distinct(StringComparer.Ordinal)
+                                .OrderByDescending(c => string.Equals(c, neutral, StringComparison.Ordinal))
+                                .ThenBy(c => c, StringComparer.Ordinal)
+                                .FirstOrDefault();
+
+                            if (!string.IsNullOrWhiteSpace(winningCulture))
+                            {
+                                resolvedCulture = winningCulture;
+                                options = candidateOptions.Where(o => string.Equals(o.Culture, winningCulture, StringComparison.Ordinal)).ToList();
+                                values = candidateValues.Where(v => string.Equals(v.Culture, winningCulture, StringComparison.Ordinal)).ToList();
+                            }
+                        }
+                    }
+
+                    if (root == null && options.Count == 0 && values.Count == 0)
+                    {
+                        return null;
+                    }
+
+                    return new ProductRootTranslationDto
+                    {
+                        ProductRootId = productRootId,
+                        Culture = resolvedCulture,
+                        RootName = root?.RootName,
+                        RootUrl = root?.RootUrl,
+                        PageTitle = root?.PageTitle,
+                        MetaDescription = root?.MetaDescription,
+                        Description = root?.Description,
+                        ElementPropertyDataJson = root?.ElementPropertyDataJson,
+                        OptionTranslations = options.Select(o => new OptionTranslationItemDto
+                        {
+                            ProductOptionId = o.ProductOptionId,
+                            Name = o.Name
+                        }).ToList(),
+                        OptionValueTranslations = values.Select(v => new OptionValueTranslationItemDto
+                        {
+                            ProductOptionValueId = v.ProductOptionValueId,
+                            Name = v.Name,
+                            FullName = v.FullName
+                        }).ToList()
+                    };
+                });
+                scope.Complete();
+                return loaded;
+            },
+            ct);
+
+        return dto == null ? null : CloneProductRootTranslationDto(dto);
     }
 
     public async Task<List<string>> GetTranslatedCulturesForProductRootAsync(
@@ -189,16 +223,26 @@ public class CatalogLocalizationService(
             return [];
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var cultures = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductRootTranslations
-                .AsNoTracking()
-                .Where(t => t.ProductRootId == productRootId)
-                .Select(t => t.Culture)
-                .Distinct()
-                .ToListAsync(ct));
-        scope.Complete();
-        return cultures;
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}product-cultures:{productRootId:N}";
+        var cultures = await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var rows = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ProductRootId == productRootId)
+                        .Select(t => t.Culture)
+                        .Distinct()
+                        .OrderBy(c => c)
+                        .ToListAsync(token));
+                scope.Complete();
+                return rows;
+            },
+            ct);
+
+        return cultures == null ? [] : [.. cultures];
     }
 
     public async Task<CrudResult<ProductRootTranslationDto>> SaveProductRootTranslationAsync(
@@ -226,11 +270,45 @@ public class CatalogLocalizationService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                var rootExists = await db.RootProducts.AnyAsync(p => p.Id == dto.ProductRootId, ct);
-                if (!rootExists)
+                var rootInfo = await db.RootProducts
+                    .AsNoTracking()
+                    .Where(p => p.Id == dto.ProductRootId)
+                    .Select(p => new { p.Id, p.ProductOptions })
+                    .FirstOrDefaultAsync(ct);
+                if (rootInfo == null)
                 {
                     result.AddErrorMessage("Product not found.");
                     return false;
+                }
+
+                var validOptionIds = (rootInfo.ProductOptions ?? [])
+                    .Select(o => o.Id)
+                    .ToHashSet();
+                var validOptionValueIds = (rootInfo.ProductOptions ?? [])
+                    .SelectMany(o => o.ProductOptionValues ?? [])
+                    .Select(v => v.Id)
+                    .ToHashSet();
+
+                if (dto.OptionTranslations != null)
+                {
+                    var invalidOption = dto.OptionTranslations.FirstOrDefault(o =>
+                        o.ProductOptionId != Guid.Empty && !validOptionIds.Contains(o.ProductOptionId));
+                    if (invalidOption != null)
+                    {
+                        result.AddErrorMessage("One or more product options do not belong to this product.");
+                        return false;
+                    }
+                }
+
+                if (dto.OptionValueTranslations != null)
+                {
+                    var invalidValue = dto.OptionValueTranslations.FirstOrDefault(v =>
+                        v.ProductOptionValueId != Guid.Empty && !validOptionValueIds.Contains(v.ProductOptionValueId));
+                    if (invalidValue != null)
+                    {
+                        result.AddErrorMessage("One or more product option values do not belong to this product.");
+                        return false;
+                    }
                 }
 
                 var existing = await db.ProductRootTranslations
@@ -253,7 +331,7 @@ public class CatalogLocalizationService(
                 existing.ElementPropertyDataJson = dto.ElementPropertyDataJson;
                 existing.DateUpdatedUtc = DateTime.UtcNow;
 
-                // Replace option translations for this product + culture
+                // Replace option translations for this product + culture (validated against product ownership & deduplicated)
                 if (dto.OptionTranslations != null)
                 {
                     var existingOptions = await db.ProductOptionTranslations
@@ -264,7 +342,10 @@ public class CatalogLocalizationService(
                         db.ProductOptionTranslations.RemoveRange(existingOptions);
                     }
 
-                    foreach (var opt in dto.OptionTranslations.Where(o => o.ProductOptionId != Guid.Empty && !string.IsNullOrWhiteSpace(o.Name)))
+                    foreach (var opt in dto.OptionTranslations
+                        .Where(o => o.ProductOptionId != Guid.Empty && !string.IsNullOrWhiteSpace(o.Name))
+                        .GroupBy(o => o.ProductOptionId)
+                        .Select(g => g.Last()))
                     {
                         db.ProductOptionTranslations.Add(translationFactory.CreateProductOptionTranslation(
                             dto.ProductRootId, opt.ProductOptionId, culture, opt.Name!.Trim()));
@@ -281,7 +362,10 @@ public class CatalogLocalizationService(
                         db.ProductOptionValueTranslations.RemoveRange(existingValues);
                     }
 
-                    foreach (var val in dto.OptionValueTranslations.Where(v => v.ProductOptionValueId != Guid.Empty && (!string.IsNullOrWhiteSpace(v.Name) || !string.IsNullOrWhiteSpace(v.FullName))))
+                    foreach (var val in dto.OptionValueTranslations
+                        .Where(v => v.ProductOptionValueId != Guid.Empty && (!string.IsNullOrWhiteSpace(v.Name) || !string.IsNullOrWhiteSpace(v.FullName)))
+                        .GroupBy(v => v.ProductOptionValueId)
+                        .Select(g => g.Last()))
                     {
                         db.ProductOptionValueTranslations.Add(translationFactory.CreateProductOptionValueTranslation(
                             dto.ProductRootId,
@@ -357,50 +441,66 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var match = await scope.ExecuteWithContextAsync(async db =>
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}url-slug:{normalizedSlug}";
+        var candidates = await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var rows = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => t.RootUrl == normalizedSlug)
+                        .OrderBy(t => t.Culture)
+                        .ThenBy(t => t.ProductRootId)
+                        .Select(t => new SlugTranslationCandidate(t.ProductRootId, t.Culture))
+                        .ToListAsync(token));
+                scope.Complete();
+                return rows;
+            },
+            ct);
+
+        if (candidates == null || candidates.Count == 0)
         {
-            IQueryable<ProductRootTranslation> baseQuery = db.ProductRootTranslations
-                .AsNoTracking()
-                .Where(t => t.RootUrl == normalizedSlug);
+            return null;
+        }
 
-            if (allowedProductRootIds != null)
+        var scopedCandidates = allowedProductRootIds != null
+            ? candidates.Where(c => allowedProductRootIds.Contains(c.ProductRootId)).ToList()
+            : candidates;
+
+        if (scopedCandidates.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(normalizedCulture))
+        {
+            var exact = scopedCandidates.FirstOrDefault(t => string.Equals(t.Culture, normalizedCulture, StringComparison.Ordinal));
+            if (exact != null)
             {
-                baseQuery = baseQuery.Where(t => allowedProductRootIds.Contains(t.ProductRootId));
+                return exact.ProductRootId;
             }
 
-            if (!string.IsNullOrWhiteSpace(normalizedCulture))
+            // Match neutral culture prefix deterministically (exact neutral wins over regional dialects)
+            var prefix = normalizedCulture.Split('-')[0];
+            if (!string.IsNullOrWhiteSpace(prefix))
             {
-                var exact = await baseQuery
-                    .Where(t => t.Culture == normalizedCulture)
-                    .Select(t => (Guid?)t.ProductRootId)
-                    .FirstOrDefaultAsync(ct);
-                if (exact.HasValue)
+                var neutralPrefix = prefix + "-";
+                var neutral = scopedCandidates
+                    .Where(t => string.Equals(t.Culture, prefix, StringComparison.Ordinal) ||
+                                t.Culture.StartsWith(neutralPrefix, StringComparison.Ordinal))
+                    .OrderByDescending(t => string.Equals(t.Culture, prefix, StringComparison.Ordinal))
+                    .ThenBy(t => t.Culture, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (neutral != null)
                 {
-                    return exact;
-                }
-
-                // Match neutral culture prefix (e.g., "da" matching "da-DK")
-                var prefix = normalizedCulture.Split('-')[0];
-                if (!string.IsNullOrWhiteSpace(prefix))
-                {
-                    var neutral = await baseQuery
-                        .Where(t => t.Culture == prefix || t.Culture.StartsWith(prefix + "-"))
-                        .Select(t => (Guid?)t.ProductRootId)
-                        .FirstOrDefaultAsync(ct);
-                    if (neutral.HasValue)
-                    {
-                        return neutral;
-                    }
+                    return neutral.ProductRootId;
                 }
             }
+        }
 
-            return await baseQuery
-                .Select(t => (Guid?)t.ProductRootId)
-                .FirstOrDefaultAsync(ct);
-        });
-        scope.Complete();
-        return match;
+        return scopedCandidates[0].ProductRootId;
     }
 
     public async Task<List<ProductAlternateUrl>> GetAlternateUrlsForProductRootAsync(
@@ -428,13 +528,23 @@ public class CatalogLocalizationService(
             return alternates;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var rows = await scope.ExecuteWithContextAsync(async db =>
-            await db.ProductRootTranslations
-                .AsNoTracking()
-                .Where(t => t.ProductRootId == productRootId && t.RootUrl != null && t.RootUrl != "")
-                .ToListAsync(ct));
-        scope.Complete();
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}product-urls:{productRootId:N}";
+        var rows = await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var loaded = await scope.ExecuteWithContextAsync(async db =>
+                    await db.ProductRootTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ProductRootId == productRootId && t.RootUrl != null && t.RootUrl != "")
+                        .OrderBy(t => t.Culture)
+                        .Select(t => new RootUrlTranslationRow(t.Culture, t.RootUrl!))
+                        .ToListAsync(token));
+                scope.Complete();
+                return loaded;
+            },
+            ct) ?? [];
 
         foreach (var row in rows)
         {
@@ -476,29 +586,118 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var row = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var exact = await db.ProductCollectionTranslations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.ProductCollectionId == collectionId && t.Culture == normalized, ct);
-            if (exact != null)
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}collection:{collectionId:N}:{normalized}";
+        return await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
             {
-                return exact;
+                using var scope = efCoreScopeProvider.CreateScope();
+                var row = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var exact = await db.ProductCollectionTranslations
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.ProductCollectionId == collectionId && t.Culture == normalized, token);
+                    if (exact != null)
+                    {
+                        return exact;
+                    }
+
+                    var neutral = normalized.Split('-')[0];
+                    if (string.IsNullOrWhiteSpace(neutral))
+                    {
+                        return null;
+                    }
+
+                    var neutralPrefix = neutral + "-";
+                    return await db.ProductCollectionTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ProductCollectionId == collectionId &&
+                                    (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                        .OrderByDescending(t => t.Culture == neutral)
+                        .ThenBy(t => t.Culture)
+                        .FirstOrDefaultAsync(token);
+                });
+                scope.Complete();
+                return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ProductCollectionId, Culture = row.Culture, Name = row.Name };
+            },
+            ct);
+    }
+
+    public async Task<Dictionary<Guid, SimpleEntityTranslationDto>> GetCollectionTranslationsAsync(
+        IEnumerable<Guid> collectionIds,
+        string culture,
+        CancellationToken ct = default)
+    {
+        var normalized = LocalizationTranslationFactory.NormalizeCulture(culture);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        var ids = collectionIds
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .OrderBy(id => id)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        async Task<Dictionary<Guid, SimpleEntityTranslationDto>?> LoadBatchAsync(CancellationToken token)
+        {
+            var neutral = normalized.Split('-')[0];
+            var neutralPrefix = neutral + "-";
+            var map = new Dictionary<Guid, SimpleEntityTranslationDto>(ids.Count);
+
+            using var scope = efCoreScopeProvider.CreateScope();
+            var rows = await scope.ExecuteWithContextAsync(async db =>
+            {
+                var all = new List<ProductCollectionTranslation>();
+                foreach (var chunk in ids.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var batch = await db.ProductCollectionTranslations
+                        .AsNoTracking()
+                        .Where(t => chunkIds.Contains(t.ProductCollectionId) &&
+                                    (t.Culture == normalized ||
+                                     t.Culture == neutral ||
+                                     t.Culture.StartsWith(neutralPrefix)))
+                        .ToListAsync(token);
+                    all.AddRange(batch);
+                }
+
+                return all;
+            });
+            scope.Complete();
+
+            foreach (var group in rows.GroupBy(t => t.ProductCollectionId))
+            {
+                var winner = group.FirstOrDefault(t => string.Equals(t.Culture, normalized, StringComparison.Ordinal))
+                    ?? group
+                        .OrderByDescending(t => string.Equals(t.Culture, neutral, StringComparison.Ordinal))
+                        .ThenBy(t => t.Culture, StringComparer.Ordinal)
+                        .First();
+
+                map[group.Key] = new SimpleEntityTranslationDto
+                {
+                    EntityId = winner.ProductCollectionId,
+                    Culture = winner.Culture,
+                    Name = winner.Name
+                };
             }
 
-            var neutral = normalized.Split('-')[0];
-            return string.IsNullOrWhiteSpace(neutral)
-                ? null
-                : await db.ProductCollectionTranslations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(
-                        t => t.ProductCollectionId == collectionId &&
-                             (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")),
-                        ct);
-        });
-        scope.Complete();
-        return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ProductCollectionId, Culture = row.Culture, Name = row.Name };
+            return map;
+        }
+
+        if (ids.Count <= 32)
+        {
+            var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}collections:{normalized}:{string.Join(",", ids.Select(id => id.ToString("N")))}";
+            var cached = await GetOrLoadCachedAsync(cacheKey, LoadBatchAsync, ct);
+            return cached == null ? [] : new Dictionary<Guid, SimpleEntityTranslationDto>(cached);
+        }
+
+        return await LoadBatchAsync(ct) ?? [];
     }
 
     public async Task<CrudResult<SimpleEntityTranslationDto>> SaveCollectionTranslationAsync(SimpleEntityTranslationDto dto, CancellationToken ct = default)
@@ -513,8 +712,17 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                var exists = await db.ProductCollections
+                    .AsNoTracking()
+                    .AnyAsync(c => c.Id == dto.EntityId, ct);
+                if (!exists)
+                {
+                    result.AddErrorMessage("Collection not found.");
+                    return false;
+                }
+
                 var existing = await db.ProductCollectionTranslations
                     .FirstOrDefaultAsync(t => t.ProductCollectionId == dto.EntityId && t.Culture == culture, ct);
                 if (existing == null)
@@ -529,6 +737,12 @@ public class CatalogLocalizationService(
                 await db.SaveChangesAsync(ct);
                 return true;
             });
+
+            if (!ok)
+            {
+                return result;
+            }
+
             scope.Complete();
         }
 
@@ -545,29 +759,41 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var row = await scope.ExecuteWithContextAsync(async db =>
-        {
-            var exact = await db.ProductFilterTranslations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.ProductFilterId == filterId && t.Culture == normalized, ct);
-            if (exact != null)
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}filter:{filterId:N}:{normalized}";
+        return await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
             {
-                return exact;
-            }
+                using var scope = efCoreScopeProvider.CreateScope();
+                var row = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var exact = await db.ProductFilterTranslations
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.ProductFilterId == filterId && t.Culture == normalized, token);
+                    if (exact != null)
+                    {
+                        return exact;
+                    }
 
-            var neutral = normalized.Split('-')[0];
-            return string.IsNullOrWhiteSpace(neutral)
-                ? null
-                : await db.ProductFilterTranslations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(
-                        t => t.ProductFilterId == filterId &&
-                             (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")),
-                        ct);
-        });
-        scope.Complete();
-        return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ProductFilterId, Culture = row.Culture, Name = row.Name };
+                    var neutral = normalized.Split('-')[0];
+                    if (string.IsNullOrWhiteSpace(neutral))
+                    {
+                        return null;
+                    }
+
+                    var neutralPrefix = neutral + "-";
+                    return await db.ProductFilterTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ProductFilterId == filterId &&
+                                    (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                        .OrderByDescending(t => t.Culture == neutral)
+                        .ThenBy(t => t.Culture)
+                        .FirstOrDefaultAsync(token);
+                });
+                scope.Complete();
+                return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ProductFilterId, Culture = row.Culture, Name = row.Name };
+            },
+            ct);
     }
 
     public async Task<CrudResult<SimpleEntityTranslationDto>> SaveFilterTranslationAsync(SimpleEntityTranslationDto dto, CancellationToken ct = default)
@@ -582,8 +808,17 @@ public class CatalogLocalizationService(
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            await scope.ExecuteWriteWithContextAsync(async db =>
+            var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                var exists = await db.ProductFilters
+                    .AsNoTracking()
+                    .AnyAsync(f => f.Id == dto.EntityId, ct);
+                if (!exists)
+                {
+                    result.AddErrorMessage("Filter not found.");
+                    return false;
+                }
+
                 var existing = await db.ProductFilterTranslations
                     .FirstOrDefaultAsync(t => t.ProductFilterId == dto.EntityId && t.Culture == culture, ct);
                 if (existing == null)
@@ -598,6 +833,12 @@ public class CatalogLocalizationService(
                 await db.SaveChangesAsync(ct);
                 return true;
             });
+
+            if (!ok)
+            {
+                return result;
+            }
+
             scope.Complete();
         }
 
@@ -620,42 +861,58 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var row = await scope.ExecuteWithContextAsync(async db =>
+        if (allowedWarehouseIds != null)
         {
-            if (allowedWarehouseIds != null)
-            {
-                var warehouseId = await db.ShippingOptions
+            using var checkScope = efCoreScopeProvider.CreateScope();
+            var warehouseId = await checkScope.ExecuteWithContextAsync(async db =>
+                await db.ShippingOptions
                     .AsNoTracking()
                     .Where(so => so.Id == shippingOptionId)
                     .Select(so => (Guid?)so.WarehouseId)
-                    .FirstOrDefaultAsync(ct);
-                if (!warehouseId.HasValue || !allowedWarehouseIds.Contains(warehouseId.Value))
-                {
-                    return null;
-                }
-            }
+                    .FirstOrDefaultAsync(ct));
+            checkScope.Complete();
 
-            var exact = await db.ShippingOptionTranslations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.ShippingOptionId == shippingOptionId && t.Culture == normalized, ct);
-            if (exact != null)
+            if (!warehouseId.HasValue || !allowedWarehouseIds.Contains(warehouseId.Value))
             {
-                return exact;
+                return null;
             }
+        }
 
-            var neutral = normalized.Split('-')[0];
-            return string.IsNullOrWhiteSpace(neutral)
-                ? null
-                : await db.ShippingOptionTranslations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(
-                        t => t.ShippingOptionId == shippingOptionId &&
-                             (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")),
-                        ct);
-        });
-        scope.Complete();
-        return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ShippingOptionId, Culture = row.Culture, Name = row.Name };
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}shipping-option:{shippingOptionId:N}:{normalized}";
+        return await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var row = await scope.ExecuteWithContextAsync(async db =>
+                {
+                    var exact = await db.ShippingOptionTranslations
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.ShippingOptionId == shippingOptionId && t.Culture == normalized, token);
+                    if (exact != null)
+                    {
+                        return exact;
+                    }
+
+                    var neutral = normalized.Split('-')[0];
+                    if (string.IsNullOrWhiteSpace(neutral))
+                    {
+                        return null;
+                    }
+
+                    var neutralPrefix = neutral + "-";
+                    return await db.ShippingOptionTranslations
+                        .AsNoTracking()
+                        .Where(t => t.ShippingOptionId == shippingOptionId &&
+                                    (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                        .OrderByDescending(t => t.Culture == neutral)
+                        .ThenBy(t => t.Culture)
+                        .FirstOrDefaultAsync(token);
+                });
+                scope.Complete();
+                return row == null ? null : new SimpleEntityTranslationDto { EntityId = row.ShippingOptionId, Culture = row.Culture, Name = row.Name };
+            },
+            ct);
     }
 
     public async Task<CrudResult<SimpleEntityTranslationDto>> SaveShippingOptionTranslationAsync(SimpleEntityTranslationDto dto, CancellationToken ct = default)
@@ -679,18 +936,15 @@ public class CatalogLocalizationService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
-                if (allowedWarehouseIds != null)
+                var warehouseId = await db.ShippingOptions
+                    .AsNoTracking()
+                    .Where(so => so.Id == dto.EntityId)
+                    .Select(so => (Guid?)so.WarehouseId)
+                    .FirstOrDefaultAsync(ct);
+                if (!warehouseId.HasValue || (allowedWarehouseIds != null && !allowedWarehouseIds.Contains(warehouseId.Value)))
                 {
-                    var warehouseId = await db.ShippingOptions
-                        .AsNoTracking()
-                        .Where(so => so.Id == dto.EntityId)
-                        .Select(so => (Guid?)so.WarehouseId)
-                        .FirstOrDefaultAsync(ct);
-                    if (!warehouseId.HasValue || !allowedWarehouseIds.Contains(warehouseId.Value))
-                    {
-                        result.AddErrorMessage("Shipping option not found.");
-                        return false;
-                    }
+                    result.AddErrorMessage("Shipping option not found.");
+                    return false;
                 }
 
                 var existing = await db.ShippingOptionTranslations
@@ -729,54 +983,67 @@ public class CatalogLocalizationService(
             return null;
         }
 
-        using var scope = efCoreScopeProvider.CreateScope();
-        var row = await scope.ExecuteWithContextAsync(async db =>
+        if (storeContext != null)
         {
-            if (storeContext != null)
-            {
-                var emailInScope = await db.EmailConfigurations
+            using var checkScope = efCoreScopeProvider.CreateScope();
+            var emailInScope = await checkScope.ExecuteWithContextAsync(async db =>
+                await db.EmailConfigurations
                     .AsNoTracking()
                     .ApplyStoreScope(storeContext, e => e.StoreId)
-                    .AnyAsync(e => e.Id == emailConfigurationId, ct);
-                if (!emailInScope)
+                    .AnyAsync(e => e.Id == emailConfigurationId, ct));
+            checkScope.Complete();
+
+            if (!emailInScope)
+            {
+                return null;
+            }
+        }
+
+        var cacheKey = $"{Constants.CacheKeys.TranslationsPrefix}email:{emailConfigurationId:N}:{normalized}";
+        return await GetOrLoadCachedAsync(
+            cacheKey,
+            async token =>
+            {
+                using var scope = efCoreScopeProvider.CreateScope();
+                var row = await scope.ExecuteWithContextAsync(async db =>
                 {
+                    var exact = await db.EmailConfigurationTranslations
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(t => t.EmailConfigurationId == emailConfigurationId && t.Culture == normalized, token);
+                    if (exact != null)
+                    {
+                        return exact;
+                    }
+
+                    var neutral = normalized.Split('-')[0];
+                    if (!string.IsNullOrWhiteSpace(neutral))
+                    {
+                        var neutralPrefix = neutral + "-";
+                        return await db.EmailConfigurationTranslations
+                            .AsNoTracking()
+                            .Where(t => t.EmailConfigurationId == emailConfigurationId &&
+                                        (t.Culture == neutral || t.Culture.StartsWith(neutralPrefix)))
+                            .OrderByDescending(t => t.Culture == neutral)
+                            .ThenBy(t => t.Culture)
+                            .FirstOrDefaultAsync(token);
+                    }
+
                     return null;
-                }
-            }
+                });
+                scope.Complete();
 
-            var exact = await db.EmailConfigurationTranslations
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.EmailConfigurationId == emailConfigurationId && t.Culture == normalized, ct);
-            if (exact != null)
-            {
-                return exact;
-            }
-
-            var neutral = normalized.Split('-')[0];
-            if (!string.IsNullOrWhiteSpace(neutral))
-            {
-                return await db.EmailConfigurationTranslations
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(
-                        t => t.EmailConfigurationId == emailConfigurationId &&
-                             (t.Culture == neutral || t.Culture.StartsWith(neutral + "-")),
-                        ct);
-            }
-
-            return null;
-        });
-        scope.Complete();
-
-        return row == null
-            ? null
-            : new EmailConfigurationTranslationDto
-            {
-                EmailConfigurationId = row.EmailConfigurationId,
-                Culture = row.Culture,
-                SubjectExpression = row.SubjectExpression,
-                TemplatePath = row.TemplatePath,
-                BodyTemplate = row.BodyTemplate
-            };
+                return row == null
+                    ? null
+                    : new EmailConfigurationTranslationDto
+                    {
+                        EmailConfigurationId = row.EmailConfigurationId,
+                        Culture = row.Culture,
+                        SubjectExpression = row.SubjectExpression,
+                        TemplatePath = row.TemplatePath,
+                        BodyTemplate = row.BodyTemplate
+                    };
+            },
+            ct);
     }
 
     public async Task<CrudResult<EmailConfigurationTranslationDto>> SaveEmailTranslationAsync(EmailConfigurationTranslationDto dto, CancellationToken ct = default)
@@ -793,17 +1060,17 @@ public class CatalogLocalizationService(
         {
             var ok = await scope.ExecuteWriteWithContextAsync(async db =>
             {
+                IQueryable<Email.Models.EmailConfiguration> emailQuery = db.EmailConfigurations.AsNoTracking();
                 if (storeContext != null)
                 {
-                    var emailInScope = await db.EmailConfigurations
-                        .AsNoTracking()
-                        .ApplyStoreScope(storeContext, e => e.StoreId)
-                        .AnyAsync(e => e.Id == dto.EmailConfigurationId, ct);
-                    if (!emailInScope)
-                    {
-                        result.AddErrorMessage("Email configuration not found.");
-                        return false;
-                    }
+                    emailQuery = emailQuery.ApplyStoreScope(storeContext, e => e.StoreId);
+                }
+
+                var emailExists = await emailQuery.AnyAsync(e => e.Id == dto.EmailConfigurationId, ct);
+                if (!emailExists)
+                {
+                    result.AddErrorMessage("Email configuration not found.");
+                    return false;
                 }
 
                 var existing = await db.EmailConfigurationTranslations
@@ -842,6 +1109,46 @@ public class CatalogLocalizationService(
         };
         return result;
     }
+
+    private async Task<T?> GetOrLoadCachedAsync<T>(
+        string cacheKey,
+        Func<CancellationToken, Task<T?>> loader,
+        CancellationToken ct)
+    {
+        var cached = await cacheService.GetOrCreateAsync(
+            cacheKey,
+            async token => new CachedLookup<T>(await loader(token)),
+            ttl: TranslationCacheTtl,
+            tags: TranslationCacheTags,
+            cancellationToken: ct);
+
+        if (cached != null)
+        {
+            return cached.Value;
+        }
+
+        // Fallback when a loose test mock ICacheService returns default(null) without invoking the factory
+        return await loader(ct);
+    }
+
+    private static ProductRootTranslationDto CloneProductRootTranslationDto(ProductRootTranslationDto source) =>
+        new()
+        {
+            ProductRootId = source.ProductRootId,
+            Culture = source.Culture,
+            RootName = source.RootName,
+            RootUrl = source.RootUrl,
+            PageTitle = source.PageTitle,
+            MetaDescription = source.MetaDescription,
+            Description = source.Description,
+            ElementPropertyDataJson = source.ElementPropertyDataJson,
+            OptionTranslations = source.OptionTranslations
+                .Select(o => new OptionTranslationItemDto { ProductOptionId = o.ProductOptionId, Name = o.Name })
+                .ToList(),
+            OptionValueTranslations = source.OptionValueTranslations
+                .Select(v => new OptionValueTranslationItemDto { ProductOptionValueId = v.ProductOptionValueId, Name = v.Name, FullName = v.FullName })
+                .ToList()
+        };
 
     private async Task<bool> IsProductRootAllowedInActiveStoreAsync(Guid productRootId, CancellationToken ct)
     {

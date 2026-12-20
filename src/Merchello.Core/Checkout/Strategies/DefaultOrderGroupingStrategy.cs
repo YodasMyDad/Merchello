@@ -1,6 +1,7 @@
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Checkout.Strategies.Interfaces;
 using Merchello.Core.Checkout.Strategies.Models;
 using Merchello.Core.Products.Extensions;
@@ -41,7 +42,8 @@ public class DefaultOrderGroupingStrategy(
     ILogger<DefaultOrderGroupingStrategy> logger,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     ICurrencyService? currencyService = null,
-    IProductBundleService? productBundleService = null) : IOrderGroupingStrategy
+    IProductBundleService? productBundleService = null,
+    ITaxService? taxService = null) : IOrderGroupingStrategy
 {
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
@@ -264,9 +266,21 @@ public class DefaultOrderGroupingStrategy(
                 string.Join("; ", errors));
         }
 
+        var effectiveSettings = runtimeSettings?.Merchello ?? _settings;
+        var homeTaxRatesByGroup = await ShippingGroupMetricsHelper.ResolveHomeTaxRatesByGroupAsync(
+            context.Basket,
+            effectiveSettings,
+            taxService,
+            cancellationToken);
+
         // Recompute flat-rate option costs using grouped package weight and postcode rules.
         // This ensures weight tiers and postcode surcharges are applied from the final per-group package set.
-        ApplyFlatRateWeightPricing(orderGroups, context, storeCurrencyCode);
+        ApplyFlatRateWeightPricing(
+            orderGroups,
+            context,
+            storeCurrencyCode,
+            effectiveSettings.EnableCrossBorderDynamicVat,
+            homeTaxRatesByGroup);
 
         // Apply per-warehouse flat-rate exclusions and markup overrides consistently with ShippingQuoteService.
         await ApplyFlatRateWarehouseConfigAsync(orderGroups, storeCurrencyCode, warehouseConfigsByWarehouse, cancellationToken);
@@ -851,7 +865,9 @@ public class DefaultOrderGroupingStrategy(
     private void ApplyFlatRateWeightPricing(
         List<OrderGroup> orderGroups,
         OrderGroupingContext context,
-        string storeCurrencyCode)
+        string storeCurrencyCode,
+        bool enableCrossBorderDynamicVat,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup)
     {
         if (orderGroups.Count == 0 || string.IsNullOrWhiteSpace(context.ShippingAddress.CountryCode))
         {
@@ -862,6 +878,7 @@ public class DefaultOrderGroupingStrategy(
         var regionCode = context.ShippingAddress.CountyState?.RegionCode;
         var postalCode = context.ShippingAddress.PostalCode;
         var optionsById = BuildShippingOptionLookup(context);
+        var basketLineItemsById = context.Basket.LineItems.ToDictionary(li => li.Id);
 
         foreach (var group in orderGroups)
         {
@@ -870,39 +887,22 @@ public class DefaultOrderGroupingStrategy(
                 continue;
             }
 
-            var totalWeightKg = BuildPackagesForGroup(group, context).Sum(p => p.WeightKg);
-            var isTaxExemptBasket = context.Basket.GetProtectedExtendedData().TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
-                                    bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt;
-            decimal groupSubTotal = 0m;
-            decimal groupTax = 0m;
-            foreach (var li in group.LineItems)
-            {
-                var lineAmount = li.Amount * li.Quantity;
-                groupSubTotal += lineAmount;
-                var basketItem = context.Basket.LineItems.FirstOrDefault(b => b.Id == li.LineItemId);
-                if (!context.Basket.PricesIncludeTax && !isTaxExemptBasket && basketItem is { IsTaxable: true, TaxRate: > 0m })
-                {
-                    groupTax += lineAmount * (basketItem.TaxRate / 100m);
-                }
-
-                // Include linked add-ons in group subtotal & tax for price-tier evaluation (M8)
-                if (basketItem != null)
-                {
-                    var splitRatio = basketItem.Quantity > 0
-                        ? (decimal)li.Quantity / basketItem.Quantity
-                        : 1m;
-                    foreach (var addon in context.Basket.LineItems.Where(a => a.IsAddonLinkedToParent(basketItem)))
-                    {
-                        var addonAmount = addon.Amount * addon.Quantity * splitRatio;
-                        groupSubTotal += addonAmount;
-                        if (!context.Basket.PricesIncludeTax && !isTaxExemptBasket && addon is { IsTaxable: true, TaxRate: > 0m })
-                        {
-                            groupTax += addonAmount * (addon.TaxRate / 100m);
-                        }
-                    }
-                }
-            }
-            var groupQuantity = group.LineItems.Sum(li => Math.Max(0, li.Quantity));
+            var metrics = ShippingGroupMetricsHelper.ComputeGroupMetrics(
+                group.LineItems,
+                li => li.LineItemId,
+                li => li.Quantity,
+                li => li.Amount,
+                context.Basket,
+                basketLineItemsById,
+                context.Products,
+                storeCurrencyCode,
+                _currencyService,
+                enableCrossBorderDynamicVat,
+                homeTaxRatesByGroup);
+            var totalWeightKg = metrics.WeightKg;
+            var groupSubTotal = metrics.NetSubTotal;
+            var groupTax = metrics.TaxAmount;
+            var groupQuantity = metrics.Quantity;
 
             for (var i = group.AvailableShippingOptions.Count - 1; i >= 0; i--)
             {
@@ -1272,14 +1272,15 @@ public class DefaultOrderGroupingStrategy(
             // Get package configurations (variant override or root default)
             var productPackages = GetEffectivePackages(product);
 
-            var dependentAddons = context.Basket.LineItems
-                .Where(li => li.IsAddonLinkedToParent(basketLineItem))
-                .ToList();
-            var addonWeightPerUnit = dependentAddons
-                .Select(addon => GetDecimalFromExtendedData(addon.ExtendedData, Constants.ExtendedDataKeys.WeightKg))
-                .Where(weight => weight > 0m)
-                .Sum();
             var quantity = Math.Max(lineItem.Quantity, 1);
+            var splitRatio = basketLineItem.Quantity > 0
+                ? (decimal)quantity / basketLineItem.Quantity
+                : 1m;
+            var totalAddonWeight = ShippingGroupMetricsHelper.CalculateLinkedAddonTotalWeight(
+                context.Basket,
+                basketLineItem,
+                splitRatio);
+            var addonWeightPerUnit = totalAddonWeight > 0m ? totalAddonWeight / quantity : 0m;
 
             // Merge add-on weight into the first package per unit so carriers receive real package counts.
             AddPackagesForLineItem(packages, productPackages, quantity, addonWeightPerUnit, cancellationToken);

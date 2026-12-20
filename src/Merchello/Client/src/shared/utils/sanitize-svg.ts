@@ -8,7 +8,7 @@ export function sanitizeSvg(svg: string | null | undefined): string {
   if (!svg) return "";
   return DOMPurify.sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
-    FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed"],
+    FORBID_TAGS: ["script", "foreignObject", "iframe", "object", "embed", "style"],
     FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover"],
   });
 }

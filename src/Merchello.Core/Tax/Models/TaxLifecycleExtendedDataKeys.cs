@@ -13,4 +13,7 @@ internal static class TaxLifecycleExtendedDataKeys
     public const string ProviderNetShipping = "TaxProviderNetShipping";
     public const string ProviderCoveredTotal = "TaxProviderCoveredTotal";
     public const string TaxJarExemptionType = "taxjar:exemption_type";
+    public const string CommittedFingerprint = "TaxProviderCommittedFingerprint";
+    public const string AmendmentSequence = "TaxProviderAmendmentSequence";
+    public const string ReconciliationRequired = "TaxProviderReconciliationRequired";
 }

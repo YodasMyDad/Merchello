@@ -517,9 +517,6 @@ public class WebhookNotificationHandler(
         => DispatchAmbientAsync(Constants.WebhookTopics.CustomerDeleted, notification, new
         {
             notification.Customer.Id,
-            notification.Customer.Email,
-            notification.Customer.FirstName,
-            notification.Customer.LastName,
             DeletedAtUtc = DateTime.UtcNow
         }, notification.Customer.Id, "Customer", ct);
 

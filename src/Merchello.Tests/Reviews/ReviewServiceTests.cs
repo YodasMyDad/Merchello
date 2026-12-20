@@ -52,6 +52,7 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
         var variant = dataBuilder.CreateProduct("Pearl Weave Gi - A2", productRoot, 120m);
         var customer = dataBuilder.CreateCustomer("buyer@example.com", "Alex", "Gracie");
         var invoice = dataBuilder.CreateInvoice("buyer@example.com", 120m, customer);
+        dataBuilder.CreatePayment(invoice, 120m, invoice.CurrencyCode);
         var warehouse = dataBuilder.CreateWarehouse("Main Warehouse");
         var shippingOption = dataBuilder.CreateShippingOption("Standard", warehouse, 0m);
         var order = dataBuilder.CreateOrder(invoice, warehouse, shippingOption);
@@ -578,13 +579,15 @@ public class ReviewServiceTests : IClassFixture<ServiceTestFixture>
                 .Setup(r => r.TryAcquire(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>()))
                 .Returns(RateLimitResult.Allowed(1, 10));
 
+            var uploadHttpContext = new DefaultHttpContext();
+            uploadHttpContext.Request.Headers["X-Requested-With"] = "fetch";
             var controller = new StorefrontReviewsApiController(
                 reviewService,
                 localPhotoService,
                 settingsService,
                 rateLimiterMock.Object)
             {
-                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                ControllerContext = new ControllerContext { HttpContext = uploadHttpContext }
             };
 
             var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52 };

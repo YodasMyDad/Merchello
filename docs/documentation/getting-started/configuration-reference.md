@@ -164,6 +164,7 @@ Bound to [MerchelloSettings.cs](https://github.com/YodasMyDad/Merchello/blob/mai
 | `Protocols:RequireHttps` / `MinimumTlsVersion` | `true` / `"1.3"` | Transport security enforcement. |
 | `Protocols:Ucp:Version` / `SigningKeyRotationDays` | `"2026-08-25"` / `90` | UCP protocol version and ES256 key rotation cadence (`0` disables). |
 | `Mcp:AllowEnable` | `true` | Host kill-switch (`McpOptions`): `false` disables `/merchello/mcp`, `/merchello/oauth/*`, and proposal execution regardless of Backoffice toggles. |
+| `Mcp:AllowCopilotWriteProposals` | `false` | Opt-in host gate required for `Merchello.AI` Copilot tools to stage write proposals (`StageStoreSetup`, `StageProviderHandoff`, `StageProductImport`) even when MCP is disabled. |
 | `Mcp:ProposalTtlMinutes` / `AuthorizeRequestTtlMinutes` / `AuthCodeTtlSeconds` | `15` / `5` / `60` | Lifetimes for pending proposals, OAuth consent requests, and PKCE codes. |
 | `Mcp:AccessTokenTtlMinutes` / `RefreshTokenTtlDays` | `60` / `30` | OAuth `mch_mcp_*` access and rotating `mch_rt_*` refresh token lifetimes. |
 | `Mcp:MaxPayloadBytes` / `MaxImportCsvBytes` | `524288` (512 KB) / `5242880` (5 MB) | JSON-RPC request and `stage_product_import` CSV size caps. |

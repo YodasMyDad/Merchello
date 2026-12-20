@@ -368,6 +368,7 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
     }
 
     const showSection = this._isLoading || this._hasRenderedButtons || Boolean(this._error);
+    const isLocked = this.engine.isBusy;
 
     return html`
       <section class="mb-7 ${showSection ? "" : "hidden"}" aria-labelledby="checkout-express-heading">
@@ -384,10 +385,17 @@ export class MerchelloExpressCheckoutElement extends LightDomElement {
             `
           : nothing}
 
-        <div
-          id="express-buttons-container"
-          class="grid grid-cols-1 sm:grid-cols-2 gap-3 ${this._isLoading ? "checkout-sdk-host--initializing" : ""}"
-        ></div>
+        <div class="relative">
+          <div
+            id="express-buttons-container"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-3 ${this._isLoading ? "checkout-sdk-host--initializing" : ""} ${isLocked ? "pointer-events-none opacity-50" : ""}"
+            aria-disabled=${isLocked ? "true" : "false"}
+            ?inert=${isLocked}
+          ></div>
+          ${isLocked
+            ? html`<div class="absolute inset-0 z-10 cursor-not-allowed" aria-hidden="true"></div>`
+            : nothing}
+        </div>
 
         ${this._error
           ? html`<p role="alert" class="checkout-error text-center">${this._error}</p>`

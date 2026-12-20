@@ -37,11 +37,17 @@ public class InvoiceQueryParameters
 
     /// <summary>
     /// Search text to filter invoices. Searches across:
-    /// - Invoice number
-    /// - Billing address: name, postal code, email
-    /// - Shipping address: name, postal code, email
+    /// - Invoice number and purchase order
+    /// - When <see cref="CanSearchCustomerEmail"/> is true, billing/shipping address name, postal code, and email
     /// </summary>
     public string? Search { get; set; }
+
+    /// <summary>
+    /// When false, restricts <see cref="Search"/> to non-PII fields (invoice number and purchase order)
+    /// so callers without customer-read permission cannot probe masked customer emails/names.
+    /// Defaults to true for backoffice callers.
+    /// </summary>
+    public bool CanSearchCustomerEmail { get; init; } = true;
 
     /// <summary>
     /// Filter by specific customer ID

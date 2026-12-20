@@ -199,10 +199,11 @@ public class MerchelloCheckoutController(
             }
 
             // Multi-store isolation: verify invoice belongs to active store
-            if (invoiceService != null && guardService != null)
+            if (invoiceService != null)
             {
                 var confirmationInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
-                if (confirmationInvoice == null || !guardService.IsInvoiceInActiveStore(confirmationInvoice))
+                if (confirmationInvoice == null ||
+                    (guardService != null ? !guardService.IsInvoiceInActiveStore(confirmationInvoice) : confirmationInvoice.StoreId.HasValue))
                 {
                     logger.LogWarning(
                         "Cross-store confirmation access blocked for invoice {InvoiceId}.",
@@ -378,10 +379,11 @@ public class MerchelloCheckoutController(
                 return View(ResolveCheckoutViewName("Checkout/PostPurchase"), postPurchaseViewModel);
             }
 
-            if (invoiceService != null && guardService != null)
+            if (invoiceService != null)
             {
                 var ppInvoice = await invoiceService.GetInvoiceAsync(checkoutPage.InvoiceId.Value, ct);
-                if (ppInvoice == null || !guardService.IsInvoiceInActiveStore(ppInvoice))
+                if (ppInvoice == null ||
+                    (guardService != null ? !guardService.IsInvoiceInActiveStore(ppInvoice) : ppInvoice.StoreId.HasValue))
                 {
                     logger.LogWarning(
                         "Cross-store post-purchase access blocked for invoice {InvoiceId}.",
@@ -840,6 +842,12 @@ public class MerchelloCheckoutController(
         MerchelloStoreRuntimeSettings runtimeSettings,
         CancellationToken ct)
     {
+        Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+        Response.Headers["Pragma"] = "no-cache";
+        Response.Headers["Expires"] = "0";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
+        Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+
         var checkoutSettings = runtimeSettings.Checkout;
         var merchelloSettings = runtimeSettings.Merchello;
         var (recoveryCulture, recoveryStrings) = await ResolveLocalizationAsync(null, ct);

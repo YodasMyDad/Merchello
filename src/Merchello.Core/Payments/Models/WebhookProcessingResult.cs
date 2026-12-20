@@ -81,6 +81,18 @@ public class WebhookProcessingResult
     public string? OriginalTransactionId { get; init; }
 
     /// <summary>
+    /// Optional ordered fallback original payment transaction identifiers when a payment may have been stored
+    /// under an alternate provider ID (e.g., Stripe Charge ID <c>ch_*</c> or legacy subscription renewal invoice ID <c>in_*</c>).
+    /// </summary>
+    public IReadOnlyList<string>? FallbackOriginalTransactionIds { get; init; }
+
+    /// <summary>
+    /// Optional list of individual canonical refunds when a single charge-level refund webhook
+    /// (such as Stripe <c>charge.refunded</c>) covers multiple partial refunds.
+    /// </summary>
+    public IReadOnlyList<WebhookRefundEntry>? RefundEntries { get; init; }
+
+    /// <summary>
     /// Optional human-readable reason reported by the provider (e.g., refund reason, dispute reason, failure message).
     /// </summary>
     public string? Reason { get; init; }

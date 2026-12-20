@@ -306,6 +306,8 @@ internal static partial class MerchelloBuilderExtensions
         // =====================================================
         builder.AddNotificationAsyncHandler<PaymentCreatedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentCapturedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<OrderStatusChangedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
+        builder.AddNotificationAsyncHandler<Core.Notifications.Aggregate.InvoiceAggregateChangedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<InvoiceCancelledNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
         builder.AddNotificationAsyncHandler<PaymentRefundedNotification, Core.Tax.Handlers.TaxTransactionLifecycleHandler>();
 

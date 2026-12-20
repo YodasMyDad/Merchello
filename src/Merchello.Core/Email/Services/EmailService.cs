@@ -29,6 +29,7 @@ using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Webhooks.Models;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Configuration.Models;
@@ -60,7 +61,8 @@ public class EmailService(
     IMjmlCompiler? mjmlCompiler = null,
     IDataProtectionProvider? dataProtectionProvider = null,
     IReviewProviderManager? reviewProviderManager = null,
-    ICustomEmailCopyRenderer? customEmailCopyRenderer = null) : IEmailService
+    ICustomEmailCopyRenderer? customEmailCopyRenderer = null,
+    IServiceScopeFactory? serviceScopeFactory = null) : IEmailService
 {
     public const string RedactedBodyPlaceholder = "[Redacted after delivery for security]";
 
@@ -300,18 +302,61 @@ public class EmailService(
             var capturedStoreId = storeContext?.CurrentStoreId ?? Guid.Empty;
             var capturedStoreKey = storeContext?.CurrentStoreKey;
             var capturedIsDefaultStore = storeContext?.IsDefaultStore ?? true;
+            var capturedIsMultiStoreActive = storeContext?.IsMultiStoreActive ?? false;
             var capturedIsAllStoresScope = storeContext?.IsAllStoresScope ?? false;
+            var capturedFilter = storeContext?.GetScopeFilter();
+            var capturedAllowedStoreIds = capturedFilter?.AllowedStoreIds;
+            var capturedAllowedIncludesDefault = capturedFilter?.AllowedIncludesDefault ?? false;
 
             Task<bool> deliveryTask;
             using (ExecutionContext.SuppressFlow())
             {
                 deliveryTask = Task.Run(async () =>
                 {
-                    using var workerStoreScope = hasStoreContext
+                    if (serviceScopeFactory != null)
+                    {
+                        using var workerDiScope = serviceScopeFactory.CreateScope();
+                        var workerStoreContext = workerDiScope.ServiceProvider.GetService<IStoreContext>();
+                        var workerEmailService = workerDiScope.ServiceProvider.GetService<IEmailService>();
+                        using var workerStoreScope = hasStoreContext && workerStoreContext != null
+                            ? (capturedIsAllStoresScope
+                                ? workerStoreContext.BeginAllStoresScope()
+                                : workerStoreContext.BeginScope(
+                                    capturedStoreId,
+                                    capturedStoreKey,
+                                    capturedIsDefaultStore,
+                                    capturedIsMultiStoreActive))
+                            : null;
+
+                        if (capturedIsAllStoresScope &&
+                            workerStoreContext != null &&
+                            capturedAllowedStoreIds != null)
+                        {
+                            workerStoreContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                        }
+
+                        if (workerEmailService != null)
+                        {
+                            return await workerEmailService.DeliverAsync(deliveryId, CancellationToken.None);
+                        }
+                    }
+
+                    using var fallbackStoreScope = hasStoreContext
                         ? (capturedIsAllStoresScope
                             ? storeContext!.BeginAllStoresScope()
-                            : storeContext!.BeginScope(capturedStoreId, capturedStoreKey, capturedIsDefaultStore))
+                            : storeContext!.BeginScope(
+                                capturedStoreId,
+                                capturedStoreKey,
+                                capturedIsDefaultStore,
+                                capturedIsMultiStoreActive))
                         : null;
+
+                    if (capturedIsAllStoresScope &&
+                        storeContext != null &&
+                        capturedAllowedStoreIds != null)
+                    {
+                        storeContext.SetAllowedStores(capturedAllowedStoreIds, capturedAllowedIncludesDefault);
+                    }
 
                     return await DeliverAsync(deliveryId, CancellationToken.None);
                 });
@@ -2300,6 +2345,7 @@ public class EmailService(
         string? referenceId = null;
         string? recipientName = null;
         string? recipientEmail = null;
+        Guid? entityStoreId = null;
         List<ReviewInvitationProductItem> items = [];
 
         if (notification is InvoiceSavedNotification invoiceSaved)
@@ -2311,6 +2357,7 @@ public class EmailService(
                 return (existingBcc, body);
             }
 
+            entityStoreId = inv.StoreId;
             referenceId = string.IsNullOrWhiteSpace(inv.InvoiceNumber) ? inv.Id.ToString("N") : inv.InvoiceNumber;
             recipientName = inv.BillingAddress?.Name ?? "Customer";
             recipientEmail = inv.BillingAddress?.Email;
@@ -2331,6 +2378,7 @@ public class EmailService(
         else if (notification is ShipmentStatusChangedNotification shipmentChanged &&
                  shipmentChanged.NewStatus == Shipping.Models.ShipmentStatus.Shipped)
         {
+            entityStoreId = shipmentChanged.Shipment.Order?.Invoice?.StoreId;
             referenceId = shipmentChanged.Shipment.TrackingNumber ?? shipmentChanged.Shipment.Id.ToString("N");
             recipientName = shipmentChanged.Shipment.Address?.Name ?? "Customer";
             recipientEmail = shipmentChanged.Shipment.Address?.Email;
@@ -2347,6 +2395,41 @@ public class EmailService(
 
         try
         {
+            (Guid Id, string StoreKey, bool IsDefault)? resolvedStore = null;
+            if (storeContext != null &&
+                (entityStoreId.HasValue || storeContext.IsAllStoresScope))
+            {
+                using var storeLookupScope = efCoreScopeProvider.CreateScope();
+                resolvedStore = await storeLookupScope.ExecuteWithContextAsync(async db =>
+                {
+                    if (entityStoreId.HasValue && entityStoreId.Value != Guid.Empty)
+                    {
+                        var matched = await db.MerchelloStores
+                            .AsNoTracking()
+                            .Where(s => s.Id == entityStoreId.Value)
+                            .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                            .FirstOrDefaultAsync(ct);
+                        return matched != null ? (matched.Id, matched.StoreKey, matched.IsDefault) : ((Guid, string, bool)?)null;
+                    }
+
+                    var defaultStore = await db.MerchelloStores
+                        .AsNoTracking()
+                        .Where(s => s.IsDefault)
+                        .Select(s => new { s.Id, s.StoreKey, s.IsDefault })
+                        .FirstOrDefaultAsync(ct);
+                    return defaultStore != null ? (defaultStore.Id, defaultStore.StoreKey, defaultStore.IsDefault) : ((Guid, string, bool)?)null;
+                });
+                storeLookupScope.Complete();
+            }
+
+            using var afsStoreScope = resolvedStore.HasValue && storeContext != null
+                ? storeContext.BeginScope(
+                    resolvedStore.Value.Id,
+                    resolvedStore.Value.StoreKey,
+                    resolvedStore.Value.IsDefault,
+                    isMultiStoreActive: !resolvedStore.Value.IsDefault)
+                : null;
+
             var activeProvider = await reviewProviderManager.GetActiveProviderAsync(ct);
             var afsBcc = activeProvider?.Provider.GetAfsBccAddress();
             if (string.IsNullOrWhiteSpace(afsBcc) || ValidateOptionalAddresses(afsBcc, "BCC") != null)

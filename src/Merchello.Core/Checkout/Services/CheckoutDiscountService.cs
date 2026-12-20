@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Globalization;
 using Merchello.Core.Accounting.Extensions;
+using Merchello.Core.Accounting.Helpers;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
@@ -1038,16 +1039,35 @@ public class CheckoutDiscountService(
 
         var effectiveSettings = await GetEffectiveSettingsAsync(cancellationToken);
         var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+        var protectedData = basket.GetProtectedExtendedData();
+        var shippingPricesIncludeTax = InvoiceTaxShippingHelper.ResolveBasketShippingPricesIncludeTax(basket, effectiveSettings);
 
-        // When basket.Shipping was VAT-stripped or cross-border VAT-adjusted (e.g., TaxExempt or dynamic VAT),
-        // proportionally align per-group shipping costs with basket.Shipping so partial FreeShipping discounts
-        // never over-discount above the VAT-adjusted group cost.
-        if (shippingOptions.Count > 0 && basket.Shipping > 0m)
+        // Keep shipping discounts in the same pre-VAT-adjustment (raw gross) price space that
+        // LineItemService and InvoiceService use before VAT back-out/stripping, so TaxExempt and
+        // cross-border dynamic-VAT baskets never under-discount or oscillate across refreshes.
+        var effectiveShippingTotal = basket.Shipping;
+        if (shippingPricesIncludeTax &&
+            TryGetProtectedDecimal(protectedData, Constants.ExtendedDataKeys.RawQuotedShippingAmount, out var storedRawShipping) &&
+            storedRawShipping >= 0m)
+        {
+            var hasStoredAdjusted = TryGetProtectedDecimal(
+                protectedData,
+                Constants.ExtendedDataKeys.RawQuotedShippingAdjustedAmount,
+                out var storedAdjustedShipping);
+            if (!hasStoredAdjusted || storedAdjustedShipping == basket.Shipping)
+            {
+                effectiveShippingTotal = storedRawShipping;
+            }
+        }
+
+        // Proportionally align per-group shipping costs with effectiveShippingTotal when overrides
+        // (e.g. draft shipping overrides) differ from raw quoted group sums.
+        if (shippingOptions.Count > 0 && effectiveShippingTotal > 0m)
         {
             var rawGroupSum = shippingOptions.Sum(o => o.Cost);
-            if (rawGroupSum > 0m && rawGroupSum != basket.Shipping)
+            if (rawGroupSum > 0m && rawGroupSum != effectiveShippingTotal)
             {
-                var remainingTarget = RoundCurrency(basket.Shipping, storeCurrencyCode);
+                var remainingTarget = RoundCurrency(effectiveShippingTotal, storeCurrencyCode);
                 var positiveIndices = new List<int>(shippingOptions.Count);
                 for (var i = 0; i < shippingOptions.Count; i++)
                 {
@@ -1062,7 +1082,7 @@ public class CheckoutDiscountService(
                     var idx = positiveIndices[k];
                     var scaled = k == positiveIndices.Count - 1
                         ? Math.Max(0m, remainingTarget)
-                        : Math.Max(0m, RoundCurrency(basket.Shipping * (shippingOptions[idx].Cost / rawGroupSum), storeCurrencyCode));
+                        : Math.Max(0m, RoundCurrency(effectiveShippingTotal * (shippingOptions[idx].Cost / rawGroupSum), storeCurrencyCode));
                     shippingOptions[idx].Cost = scaled;
                     remainingTarget = Math.Max(0m, RoundCurrency(remainingTarget - scaled, storeCurrencyCode));
                 }
@@ -1094,7 +1114,6 @@ public class CheckoutDiscountService(
             }
         }
 
-        var protectedData = basket.GetProtectedExtendedData();
         var isTaxExemptBasket = basket.IsTaxExempt ||
             (protectedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var exemptVal) &&
              bool.TryParse(exemptVal, out var parsedExempt) && parsedExempt);
@@ -1112,7 +1131,7 @@ public class CheckoutDiscountService(
             CustomerEmail = customerEmail,
             BasketId = basket.Id,
             SubTotal = basket.SubTotal,
-            ShippingTotal = basket.Shipping,
+            ShippingTotal = effectiveShippingTotal,
             PaymentFeeTotal = basket.PaymentFee ?? 0m,
             CurrencyCode = storeCurrencyCode,
             PresentmentCurrencyCode = presentmentCurrency,
@@ -1931,6 +1950,22 @@ public class CheckoutDiscountService(
         }
 
         return Task.FromResult<(bool, string?)>((true, null));
+    }
+
+    private static bool TryGetProtectedDecimal(
+        IDictionary<string, string> protectedData,
+        string key,
+        out decimal value)
+    {
+        if (protectedData.TryGetValue(key, out var raw) &&
+            decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        value = 0m;
+        return false;
     }
 
     private static void AddSelectedShippingOptionId(HashSet<Guid> selectedShippingOptionIds, string selection)

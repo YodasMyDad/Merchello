@@ -1971,6 +1971,8 @@ public class ReportingService(
         decimal? PricingExchangeRate,
         string? Email);
 
+    private const int MaxOrdersExportRows = 50_000;
+
     /// <inheritdoc />
     public async Task<List<OrderExportItemDto>> GetOrdersForExportAsync(
         DateTime fromDate,
@@ -1991,6 +1993,7 @@ public class ReportingService(
                     && i.DateCreated >= start
                     && i.DateCreated <= toDateEndOfDay)
                 .OrderBy(i => i.DateCreated)
+                .Take(MaxOrdersExportRows)
                 .Select(i => new
                 {
                     i.Id,
@@ -2014,30 +2017,34 @@ public class ReportingService(
                 return [];
             }
 
-            var orders = await db.Orders
-                .AsNoTracking()
-                .Where(o => o.Invoice != null
-                    && !o.Invoice.IsDeleted
-                    && !o.Invoice.IsCancelled
-                    && o.Invoice.DateCreated >= start
-                    && o.Invoice.DateCreated <= toDateEndOfDay)
-                .Select(o => new
-                {
-                    o.InvoiceId,
-                    o.ShippingCost,
-                    o.ShippingCostInStoreCurrency
-                })
-                .ToListAsync(cancellationToken);
-
-            var ordersByInvoice = orders
-                .GroupBy(o => o.InvoiceId)
-                .ToDictionary(g => g.Key, g => g.ToList());
-
-            var paymentsByInvoice = new Dictionary<Guid, List<Payment>>();
             var invoiceIds = invoices.Select(i => i.Id).ToList();
+            var ordersByInvoice = new Dictionary<Guid, List<(decimal ShippingCost, decimal? ShippingCostInStoreCurrency)>>();
+            var paymentsByInvoice = new Dictionary<Guid, List<Payment>>();
             foreach (var chunk in invoiceIds.Chunk(SqlInClauseChunkSize))
             {
                 var chunkIds = chunk.ToList();
+                var chunkOrders = await db.Orders
+                    .AsNoTracking()
+                    .Where(o => chunkIds.Contains(o.InvoiceId))
+                    .Select(o => new
+                    {
+                        o.InvoiceId,
+                        o.ShippingCost,
+                        o.ShippingCostInStoreCurrency
+                    })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var order in chunkOrders)
+                {
+                    if (!ordersByInvoice.TryGetValue(order.InvoiceId, out var orderList))
+                    {
+                        orderList = [];
+                        ordersByInvoice[order.InvoiceId] = orderList;
+                    }
+
+                    orderList.Add((order.ShippingCost, order.ShippingCostInStoreCurrency));
+                }
+
                 var payments = await db.Payments
                     .AsNoTracking()
                     .Where(p => chunkIds.Contains(p.InvoiceId) && p.PaymentSuccess)

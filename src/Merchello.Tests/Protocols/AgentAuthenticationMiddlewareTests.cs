@@ -6,6 +6,7 @@ using Merchello.Core.Protocols.Authentication.Interfaces;
 using Merchello.Core.Protocols.Models;
 using Merchello.Core.Protocols.Notifications;
 using Merchello.Middleware;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -272,6 +273,92 @@ public class AgentAuthenticationMiddlewareTests
         context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
         var body = await ReadBodyAsync(context);
         body.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.ProfileNotTrusted);
+    }
+
+    [Fact]
+    public async Task S11_02_InvokeAsync_WhenStoreSettingsServiceThrows_FailsClosedInsteadOfWildcardFallback()
+    {
+        var settings = CreateSettings(["*"]); // Wildcard appsettings must NOT be used on DB failure
+        var context = CreateContext("/.well-known/ucp", HttpMethods.Get, new Dictionary<string, string>
+        {
+            [ProtocolHeaders.UcpAgent] = "profile=\"https://untrusted.example.com/profile\""
+        });
+        var nextCalled = false;
+        var middleware = CreateMiddleware(_ => { nextCalled = true; return Task.CompletedTask; }, settings);
+
+        var failingSettingsService = new Mock<Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService>();
+        failingSettingsService
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Simulated transient DB failure"));
+
+        await middleware.InvokeAsync(context, _notificationPublisher.Object, [], failingSettingsService.Object);
+
+        nextCalled.ShouldBeFalse();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        var body = await ReadBodyAsync(context);
+        body.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.ProfileNotTrusted);
+    }
+
+    [Fact]
+    public async Task S11_02_InvokeAsync_WhenDbAllowedAgentsIsExplicitlyEmpty_DeniesAgentEvenWhenAppSettingsWildcard()
+    {
+        var settings = CreateSettings(["*"]);
+        var context = CreateContext("/.well-known/ucp", HttpMethods.Get, new Dictionary<string, string>
+        {
+            [ProtocolHeaders.UcpAgent] = "profile=\"https://any.example.com/profile\""
+        });
+        var nextCalled = false;
+        var middleware = CreateMiddleware(_ => { nextCalled = true; return Task.CompletedTask; }, settings);
+
+        var denyAllRuntime = new Merchello.Core.Settings.Models.MerchelloStoreRuntimeSettings
+        {
+            Ucp = new Merchello.Core.Settings.Models.MerchelloStoreUcpSettings { AllowedAgents = [] }
+        };
+        var settingsService = new Mock<Merchello.Core.Settings.Services.Interfaces.IMerchelloStoreSettingsService>();
+        settingsService
+            .Setup(s => s.GetRuntimeSettingsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(denyAllRuntime);
+
+        await middleware.InvokeAsync(context, _notificationPublisher.Object, [], settingsService.Object);
+
+        nextCalled.ShouldBeFalse();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+    }
+
+    [Fact]
+    public async Task S11_08_InvokeAsync_WhenAgentAuthenticatingHandlerThrows_FailsClosedWith403()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        services.AddTransient<
+            Umbraco.Cms.Core.Events.INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.AgentAuthenticatingNotification>,
+            ThrowingAgentAuthHandler>();
+        await using var sp = services.BuildServiceProvider();
+        var realPublisher = new Merchello.Core.Notifications.MerchelloNotificationPublisher(
+            sp.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Merchello.Core.Notifications.MerchelloNotificationPublisher>.Instance);
+
+        var context = CreateContext("/.well-known/ucp", HttpMethods.Get, new Dictionary<string, string>
+        {
+            [ProtocolHeaders.UcpAgent] = "profile=\"https://agent.example.com/profile\""
+        });
+        var nextCalled = false;
+        var middleware = CreateMiddleware(_ => { nextCalled = true; return Task.CompletedTask; }, CreateSettings(["*"]));
+
+        await middleware.InvokeAsync(context, realPublisher, []);
+
+        nextCalled.ShouldBeFalse();
+        context.Response.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
+        var body = await ReadBodyAsync(context);
+        body.RootElement.GetProperty("code").GetString().ShouldBe(ProtocolErrorCodes.AccessDenied);
+    }
+
+    private sealed class ThrowingAgentAuthHandler
+        : Umbraco.Cms.Core.Events.INotificationAsyncHandler<Merchello.Core.Protocols.Notifications.AgentAuthenticatingNotification>
+    {
+        public Task HandleAsync(
+            Merchello.Core.Protocols.Notifications.AgentAuthenticatingNotification notification,
+            CancellationToken cancellationToken)
+            => throw new InvalidOperationException("Simulated external risk-engine failure");
     }
 
     private AgentAuthenticationMiddleware CreateMiddleware(RequestDelegate next, IOptions<ProtocolSettings> settings)

@@ -2012,7 +2012,7 @@ public partial class PdfOrderDocumentRenderer(
                     {
                         sb.Append($"<tr><td>&nbsp;&nbsp;Component: {WebUtility.HtmlEncode(comp.ComponentName)}</td>");
                         if (pdfSettings.ShowSkuColumn) sb.Append($"<td>&nbsp;&nbsp;&gt; {WebUtility.HtmlEncode(comp.ComponentSku)}</td>");
-                        if (pdfSettings.ShowQuantityColumn) sb.Append($"<td class=\"num\">{comp.ComponentQuantityPerBundle * item.Quantity}</td>");
+                        if (pdfSettings.ShowQuantityColumn) sb.Append($"<td class=\"num\">{(long)comp.ComponentQuantityPerBundle * item.Quantity}</td>");
                         if (!hidePrices && pdfSettings.ShowUnitPriceColumn) sb.Append("<td class=\"num\">-</td>");
                         if (!hidePrices && pdfSettings.ShowTaxColumn) sb.Append("<td class=\"num\">-</td>");
                         if (!hidePrices && pdfSettings.ShowLineTotalColumn) sb.Append("<td class=\"num\">-</td>");

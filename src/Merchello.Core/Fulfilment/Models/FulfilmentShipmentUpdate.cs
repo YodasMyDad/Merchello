@@ -12,4 +12,6 @@ public record FulfilmentShipmentUpdate
     public string? Carrier { get; init; }
     public DateTime? ShippedDate { get; init; }
     public IReadOnlyList<FulfilmentShippedItem>? Items { get; init; }
+    public Guid? ProviderConfigurationId { get; init; }
+    public string? ProviderKey { get; init; }
 }

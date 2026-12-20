@@ -404,6 +404,11 @@ public class InvoiceEditService(
         EditInvoiceDto request,
         CancellationToken cancellationToken = default)
     {
+        if (!string.IsNullOrWhiteSpace(ValidateEditQuantityLimits(request)))
+        {
+            return null;
+        }
+
         var (_, storeScopeTarget) = await ResolveInvoiceStoreScopeTargetAsync(invoiceId, cancellationToken);
         using var invoiceStoreScope = storeScopeTarget.HasValue
             ? storeContext?.BeginResolvedStoreScope(storeScopeTarget)
@@ -3375,13 +3380,68 @@ public class InvoiceEditService(
         return (true, null);
     }
 
+    private static string? ValidateEditQuantityLimits(EditInvoiceDto request)
+    {
+        foreach (var editItem in request.LineItems)
+        {
+            if (editItem.Quantity.HasValue)
+            {
+                if (editItem.Quantity.Value <= 0)
+                {
+                    return "Line item quantity must be at least 1.";
+                }
+
+                if (editItem.Quantity.Value > Constants.Basket.MaxLineItemQuantity)
+                {
+                    return $"Line item quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
+                }
+            }
+        }
+
+        foreach (var product in request.ProductsToAdd)
+        {
+            if (product.Quantity <= 0)
+            {
+                return "Product quantity must be at least 1.";
+            }
+
+            if (product.Quantity > Constants.Basket.MaxLineItemQuantity)
+            {
+                return $"Product quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
+            }
+        }
+
+        foreach (var customItem in request.CustomItems)
+        {
+            if (customItem.Quantity <= 0)
+            {
+                return "Custom item quantity must be at least 1.";
+            }
+
+            if (customItem.Quantity > Constants.Basket.MaxLineItemQuantity)
+            {
+                return $"Custom item quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
+            }
+        }
+
+        return null;
+    }
+
     private static string? ValidateEditInvoiceRequest(EditInvoiceDto request)
     {
         foreach (var editItem in request.LineItems)
         {
-            if (editItem.Quantity.HasValue && editItem.Quantity.Value <= 0)
+            if (editItem.Quantity.HasValue)
             {
-                return "Line item quantity must be at least 1.";
+                if (editItem.Quantity.Value <= 0)
+                {
+                    return "Line item quantity must be at least 1.";
+                }
+
+                if (editItem.Quantity.Value > Constants.Basket.MaxLineItemQuantity)
+                {
+                    return $"Line item quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
+                }
             }
 
             if (editItem.Discount != null)
@@ -3404,6 +3464,11 @@ public class InvoiceEditService(
             {
                 return "Product quantity must be at least 1.";
             }
+
+            if (product.Quantity > Constants.Basket.MaxLineItemQuantity)
+            {
+                return $"Product quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
+            }
         }
 
         foreach (var customItem in request.CustomItems)
@@ -3416,6 +3481,11 @@ public class InvoiceEditService(
             if (customItem.Quantity <= 0)
             {
                 return "Custom item quantity must be at least 1.";
+            }
+
+            if (customItem.Quantity > Constants.Basket.MaxLineItemQuantity)
+            {
+                return $"Custom item quantity cannot exceed {Constants.Basket.MaxLineItemQuantity}.";
             }
 
             if (customItem.Price < 0m)

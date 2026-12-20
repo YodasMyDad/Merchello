@@ -187,20 +187,28 @@ function renderLocalPaymentButton(
 
   button.addEventListener("click", async () => {
     if (button.disabled) return;
+    if (window.MerchelloPayment?.beginExternalSubmit && !window.MerchelloPayment.beginExternalSubmit()) {
+      errorEl.textContent = "Another payment is already in progress.";
+      return;
+    }
     button.disabled = true;
     errorEl.textContent = "";
+    let didRedirect = false;
 
     try {
-      await startLocalPayment(methodAlias, config);
+      didRedirect = await startLocalPayment(methodAlias, config);
     } catch (error) {
       errorEl.textContent = error instanceof Error ? error.message : "Payment failed. Please try again.";
     } finally {
       button.disabled = false;
+      if (!didRedirect) {
+        window.MerchelloPayment?.endExternalSubmit?.();
+      }
     }
   });
 }
 
-async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<void> {
+async function startLocalPayment(methodAlias: string, config: Record<string, unknown>): Promise<boolean> {
   if (!localPaymentInstance) {
     throw new Error("Local payment not initialized.");
   }
@@ -264,11 +272,12 @@ async function startLocalPayment(methodAlias: string, config: Record<string, unk
 
   try {
     const payload = await localPaymentInstance.startPayment(paymentOptions);
-    await submitLocalPaymentNonce(payload);
+    const result = await submitLocalPaymentNonce(payload);
+    return Boolean(result?.success);
   } catch (error) {
     const code = (error as { code?: string })?.code;
     if (code === "LOCAL_PAYMENT_POPUP_CLOSED" || code === "LOCAL_PAYMENT_WINDOW_CLOSED") {
-      return;
+      return false;
     }
     throw error;
   }

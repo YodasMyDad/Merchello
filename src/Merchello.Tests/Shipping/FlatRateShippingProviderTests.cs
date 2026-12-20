@@ -1030,6 +1030,79 @@ public class FlatRateShippingProviderTests
         level.EstimatedDeliveryDate.ShouldBe(DateTime.UtcNow.Date.AddDays(1));
     }
 
+    [Fact]
+    public async Task S08_08_GetRates_PercentageOfSubtotalWithZeroDecimalTargetCurrency_RoundsInStoreCurrencyBeforeFx()
+    {
+        var settings = Options.Create(new MerchelloSettings { StoreCurrencyCode = "USD" });
+        var currencyService = new Merchello.Core.Shared.Services.CurrencyService(settings);
+        var exchangeRateCacheMock = new Mock<IExchangeRateCache>();
+        exchangeRateCacheMock
+            .Setup(x => x.GetRateAsync("USD", "JPY", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(150m);
+        var postcodeMatcher = new PostcodeMatcher();
+        var resolver = new ShippingCostResolver(postcodeMatcher, currencyService, settings);
+        var provider = new FlatRateShippingProvider(
+            settings,
+            exchangeRateCacheMock.Object,
+            currencyService,
+            postcodeMatcher,
+            resolver);
+
+        var option = new ShippingOptionSnapshot
+        {
+            Id = Guid.NewGuid(),
+            Name = "Percentage Tier",
+            DaysFrom = 3,
+            DaysTo = 5,
+            CanShipToDestination = true,
+            DestinationCost = null,
+            PriceTiers =
+            [
+                new ShippingPriceTierSnapshot
+                {
+                    CountryCode = "JP",
+                    MinOrderTotal = 0m,
+                    MaxOrderTotal = null,
+                    RateMode = ShippingPriceTierRateMode.PercentageOfSubtotal,
+                    Rate = 10m,
+                    IncludeTaxInThreshold = false
+                }
+            ]
+        };
+
+        var request = new ShippingQuoteRequest
+        {
+            CountryCode = "JP",
+            CurrencyCode = "JPY",
+            ItemsSubtotal = 85.50m,
+            ItemsTax = 0m,
+            Items =
+            [
+                new ShippingQuoteItem
+                {
+                    IsShippable = true,
+                    Quantity = 1,
+                    TotalWeightKg = 1m,
+                    ProductSnapshot = new ShippingProductSnapshot
+                    {
+                        ProductId = Guid.NewGuid(),
+                        Name = "Test Product",
+                        WeightKg = 1m,
+                        ShippingOptions = [option]
+                    }
+                }
+            ]
+        };
+
+        var quote = await provider.GetRatesAsync(request);
+
+        quote.ShouldNotBeNull();
+        var level = quote.ServiceLevels.Single();
+        // 10% of $85.50 = $8.55 USD -> $8.55 * 150 = ¥1,282.5 -> ¥1,283 (NOT $9.00 * 150 = ¥1,350)
+        level.TotalCost.ShouldBe(1283m);
+        level.CurrencyCode.ShouldBe("JPY");
+    }
+
     #endregion
 }
 

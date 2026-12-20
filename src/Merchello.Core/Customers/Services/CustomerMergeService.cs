@@ -341,6 +341,19 @@ public class CustomerMergeService(
             // 1. Merge profile fields on target
             MergeCustomerProfiles(source, target, parameters, mergedAtUtc);
 
+            // Release source.MemberKey in the database before flushing target.MemberKey so the filtered
+            // unique index on merchelloCustomers(MemberKey) never collides prior to deleting source.
+            if (source.MemberKey.HasValue && target.MemberKey == source.MemberKey)
+            {
+                await db.Customers
+                    .Where(c => c.Id == source.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(c => c.MemberKey, (Guid?)null), ct);
+                source.MemberKey = null;
+                var memberKeyEntry = db.Entry(source).Property(c => c.MemberKey);
+                memberKeyEntry.OriginalValue = null;
+                memberKeyEntry.IsModified = false;
+            }
+
             // 2. Reassign Invoices (historical invoice addresses preserved untouched for tax law)
             var invoices = await db.Invoices
                 .Where(i => i.CustomerId == source.Id)
@@ -538,6 +551,25 @@ public class CustomerMergeService(
                     }
                 }
 
+                var orphanedProtocolSessions = await db.ProtocolSessions
+                    .Where(ps => ps.LinkedCartId.HasValue && basketsToDeleteIds.Contains(ps.LinkedCartId.Value))
+                    .ToListAsync(ct);
+                if (orphanedProtocolSessions.Count > 0)
+                {
+                    db.ProtocolSessions.RemoveRange(orphanedProtocolSessions);
+                }
+
+                var deletedBasketDeliveries = await db.OutboundDeliveries
+                    .Where(d => d.EntityType == "Basket" &&
+                                d.EntityId.HasValue &&
+                                basketsToDeleteIds.Contains(d.EntityId.Value))
+                    .ToListAsync(ct);
+                foreach (var delivery in deletedBasketDeliveries)
+                {
+                    delivery.EntityType = "Customer";
+                    delivery.EntityId = target.Id;
+                }
+
                 var basketsToDelete = sourceBaskets.Where(b => basketsToDeleteIds.Contains(b.Id)).ToList();
                 db.Baskets.RemoveRange(basketsToDelete);
             }
@@ -651,13 +683,29 @@ public class CustomerMergeService(
                 draft.DateUpdated = mergedAtUtc;
             }
 
+            var targetReviewKeys = (await db.ProductReviews
+                .AsNoTracking()
+                .Where(r => r.CustomerId == target.Id)
+                .Select(r => new { r.StoreId, r.ProductRootId })
+                .ToListAsync(ct))
+                .Select(k => (k.StoreId, k.ProductRootId))
+                .ToHashSet();
+
             var productReviews = await db.ProductReviews
                 .Where(r => r.CustomerId == source.Id ||
                             (r.CustomerId == null && r.AuthorEmail != null && r.AuthorEmail.ToLower() == normalizedSourceEmail))
                 .ToListAsync(ct);
             foreach (var review in productReviews)
             {
-                review.CustomerId = target.Id;
+                if (targetReviewKeys.Add((review.StoreId, review.ProductRootId)))
+                {
+                    review.CustomerId = target.Id;
+                }
+                else
+                {
+                    review.CustomerId = null;
+                }
+
                 review.DateUpdatedUtc = mergedAtUtc;
             }
 

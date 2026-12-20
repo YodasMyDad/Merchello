@@ -57,6 +57,12 @@
 
     function buildHeaders(extra) {
         const headers = Object.assign({}, extra || {});
+        const hasCsrfHeader = Object.keys(headers).some(
+            (key) => key.toLowerCase() === 'x-requested-with' || key.toLowerCase() === 'x-merchello-csrf'
+        );
+        if (!hasCsrfHeader) {
+            headers['X-Requested-With'] = 'fetch';
+        }
         const storeKey = (window.MerchelloPayment && window.MerchelloPayment.storeKey)
             || document.querySelector('meta[name="merchello-store"]')?.getAttribute('content')
             || '';
@@ -981,9 +987,10 @@
 
             const data = await safeReadJson(response);
             if (!response.ok) {
-                const errorMessage = typeof data === 'string'
-                    ? data
-                    : data?.errorMessage || data?.message || data?.error || t('checkout.postPurchaseRequestFailed', 'Request failed.');
+                const errorMessage = extractErrorMessage(
+                    data,
+                    t('checkout.postPurchaseRequestFailed', 'Request failed.')
+                );
                 return { ok: false, error: errorMessage, data };
             }
 
@@ -993,9 +1000,46 @@
         }
     }
 
+    function extractErrorMessage(data, fallback) {
+        if (typeof data === 'string') {
+            const trimmed = data.trim();
+            return trimmed || fallback;
+        }
+        if (data && typeof data === 'object') {
+            if (typeof data.errorMessage === 'string' && data.errorMessage.trim()) {
+                return data.errorMessage.trim();
+            }
+            if (typeof data.detail === 'string' && data.detail.trim()) {
+                return data.detail.trim();
+            }
+            if (data.errors && typeof data.errors === 'object') {
+                for (const value of Object.values(data.errors)) {
+                    if (Array.isArray(value)) {
+                        const first = value.find((entry) => typeof entry === 'string' && entry.trim());
+                        if (first) {
+                            return first.trim();
+                        }
+                    } else if (typeof value === 'string' && value.trim()) {
+                        return value.trim();
+                    }
+                }
+            }
+            if (typeof data.message === 'string' && data.message.trim()) {
+                return data.message.trim();
+            }
+            if (typeof data.error === 'string' && data.error.trim()) {
+                return data.error.trim();
+            }
+            if (typeof data.title === 'string' && data.title.trim()) {
+                return data.title.trim();
+            }
+        }
+        return fallback;
+    }
+
     async function safeReadJson(response) {
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('application/json')) {
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json') && !contentType.includes('+json')) {
             const text = await response.text();
             return text || null;
         }

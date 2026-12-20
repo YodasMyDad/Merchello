@@ -70,7 +70,8 @@ function extractSavedSettingId(resultJson: string | null | undefined): string | 
   if (!resultJson) return null;
   try {
     const parsed = JSON.parse(resultJson) as Record<string, unknown>;
-    const candidate = parsed.settingId ?? parsed.configurationId ?? parsed.id;
+    const candidate =
+      parsed.providerSettingId ?? parsed.settingId ?? parsed.configurationId ?? parsed.id;
     return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
   } catch {
     return null;
@@ -286,9 +287,13 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
     this._paymentTestError = null;
     this._paymentTestResult = null;
 
-    const { data, error } = await MerchelloApi.testPaymentProvider(this._savedSettingId, {
-      amount: 10,
-    });
+    const targetStoreOverride =
+      this._proposal?.storeId?.trim() || this._proposal?.storeKey?.trim() || undefined;
+    const { data, error } = await MerchelloApi.testPaymentProvider(
+      this._savedSettingId,
+      { amount: 10 },
+      targetStoreOverride,
+    );
 
     if (!this.#isConnected) return;
     this._isTestingPayment = false;
@@ -354,6 +359,15 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
                 <div class="error-banner" role="alert">
                   <uui-icon name="icon-alert"></uui-icon>
                   <span>${this._errorMessage}</span>
+                </div>
+              `
+            : nothing}
+
+          ${proposal?.storeDisplayName
+            ? html`
+                <div class="target-store-banner" data-testid="handoff-target-store">
+                  <uui-icon name="icon-store"></uui-icon>
+                  <span>${proposal.storeDisplayName}</span>
                 </div>
               `
             : nothing}

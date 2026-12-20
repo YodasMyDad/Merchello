@@ -407,23 +407,46 @@ export async function fetchWithTimeout(
     credentials: "include",
     ...options,
   };
-  if (storeKey) {
+  const method = (requestOptions.method ?? "GET").toUpperCase();
+  const isMutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+  if (storeKey || isMutating) {
     if (requestOptions.headers instanceof Headers) {
       const merged = new Headers(requestOptions.headers);
-      if (!merged.has("X-Merchello-Store")) {
+      if (storeKey && !merged.has("X-Merchello-Store")) {
         merged.set("X-Merchello-Store", storeKey);
+      }
+      if (isMutating && !merged.has("X-Requested-With") && !merged.has("X-Merchello-Csrf")) {
+        merged.set("X-Requested-With", "fetch");
       }
       requestOptions.headers = merged;
     } else if (Array.isArray(requestOptions.headers)) {
-      const hasHeader = requestOptions.headers.some(([k]) => k.toLowerCase() === "x-merchello-store");
-      if (!hasHeader) {
-        requestOptions.headers = [...requestOptions.headers, ["X-Merchello-Store", storeKey]];
+      const nextHeaders: [string, string][] = [...requestOptions.headers];
+      if (storeKey && !nextHeaders.some(([k]) => k.toLowerCase() === "x-merchello-store")) {
+        nextHeaders.push(["X-Merchello-Store", storeKey]);
       }
+      if (
+        isMutating &&
+        !nextHeaders.some(([k]) => {
+          const lower = k.toLowerCase();
+          return lower === "x-requested-with" || lower === "x-merchello-csrf";
+        })
+      ) {
+        nextHeaders.push(["X-Requested-With", "fetch"]);
+      }
+      requestOptions.headers = nextHeaders;
     } else {
       const record: Record<string, string> = { ...(requestOptions.headers ?? {}) };
-      const hasHeader = Object.keys(record).some((k) => k.toLowerCase() === "x-merchello-store");
-      if (!hasHeader) {
+      if (storeKey && !Object.keys(record).some((k) => k.toLowerCase() === "x-merchello-store")) {
         record["X-Merchello-Store"] = storeKey;
+      }
+      if (
+        isMutating &&
+        !Object.keys(record).some((k) => {
+          const lower = k.toLowerCase();
+          return lower === "x-requested-with" || lower === "x-merchello-csrf";
+        })
+      ) {
+        record["X-Requested-With"] = "fetch";
       }
       requestOptions.headers = record;
     }

@@ -100,7 +100,7 @@ export function isApiAuthReady(): boolean {
   return true;
 }
 
-async function getHeaders(): Promise<HeadersInit> {
+async function getHeaders(storeIdOverride?: string): Promise<HeadersInit> {
   const headers: HeadersInit = {
     'Content-Type': 'application/json',
   };
@@ -113,8 +113,11 @@ async function getHeaders(): Promise<HeadersInit> {
     }
   }
 
-  // Propagate active Backoffice store context when operating in multi-store mode
-  if (apiConfig.storeId) {
+  // Propagate explicit store override or active Backoffice store context when operating in multi-store mode
+  const explicitStore = storeIdOverride?.trim();
+  if (explicitStore) {
+    headers['X-Merchello-Store'] = explicitStore;
+  } else if (apiConfig.storeId) {
     const storeId = apiConfig.storeId();
     if (storeId && storeId.trim()) {
       headers['X-Merchello-Store'] = storeId.trim();
@@ -272,9 +275,13 @@ async function apiGet<T>(
   }
 }
 
-async function apiPost<T>(endpoint: string, body?: unknown): Promise<{ data?: T; error?: Error }> {
+async function apiPost<T>(
+  endpoint: string,
+  body?: unknown,
+  options?: { storeIdOverride?: string },
+): Promise<{ data?: T; error?: Error }> {
   try {
-    const headers = await getHeaders();
+    const headers = await getHeaders(options?.storeIdOverride);
     const baseUrl = apiConfig.baseUrl || '';
     const response = await fetch(`${baseUrl}${API_BASE}/${endpoint}`, {
       method: 'POST',
@@ -2209,8 +2216,16 @@ export const MerchelloApi = {
     apiPut<void>('payment-providers/reorder', { orderedIds }),
 
   /** Test a payment provider configuration */
-  testPaymentProvider: (settingId: string, request: TestPaymentProviderDto) =>
-    apiPost<TestPaymentProviderResultDto>(`payment-providers/${settingId}/test`, request),
+  testPaymentProvider: (
+    settingId: string,
+    request: TestPaymentProviderDto,
+    storeIdOverride?: string,
+  ) =>
+    apiPost<TestPaymentProviderResultDto>(
+      `payment-providers/${settingId}/test`,
+      request,
+      storeIdOverride ? { storeIdOverride } : undefined,
+    ),
 
   /** Process a test payment (for hosted fields/widget integration types) */
   processTestPayment: (settingId: string, request: ProcessTestPaymentDto) =>

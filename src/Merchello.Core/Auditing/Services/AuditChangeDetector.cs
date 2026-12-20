@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Merchello.Core.Auditing.Factories;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Auditing.Services.Interfaces;
@@ -46,8 +47,8 @@ public class AuditChangeDetector(IOptionsMonitor<AuditTrailOptions>? optionsMoni
             var oldVal = original != null ? prop.GetValue(original) : null;
             var newVal = current != null ? prop.GetValue(current) : null;
 
-            var oldStr = FormatValue(oldVal);
-            var newStr = FormatValue(newVal);
+            var oldStr = FormatValue(oldVal, options.SensitiveFields);
+            var newStr = FormatValue(newVal, options.SensitiveFields);
 
             if (string.Equals(oldStr, newStr, StringComparison.Ordinal))
             {
@@ -90,7 +91,7 @@ public class AuditChangeDetector(IOptionsMonitor<AuditTrailOptions>? optionsMoni
         return typeof(IEnumerable).IsAssignableFrom(propertyType);
     }
 
-    private static string? FormatValue(object? value)
+    private static string? FormatValue(object? value, string[]? sensitiveFields)
     {
         if (value == null)
         {
@@ -112,21 +113,66 @@ public class AuditChangeDetector(IOptionsMonitor<AuditTrailOptions>? optionsMoni
             Enum e => e.ToString(),
             byte[] bytes => $"[{bytes.Length} bytes]",
             IFormattable formattable when value.GetType().IsPrimitive => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => SerializeComplex(value)
+            _ => SerializeComplex(value, sensitiveFields)
         };
 
         return formatted.Length <= MaxFormattedLength ? formatted : formatted[..MaxFormattedLength];
     }
 
-    private static string SerializeComplex(object value)
+    private static string SerializeComplex(object value, string[]? sensitiveFields)
     {
         try
         {
-            return JsonSerializer.Serialize(value, CompactJsonOptions);
+            var node = JsonSerializer.SerializeToNode(value, CompactJsonOptions);
+            if (node == null)
+            {
+                return string.Empty;
+            }
+
+            RedactSensitiveJsonNode(node, sensitiveFields, depth: 0);
+            return node.ToJsonString(CompactJsonOptions);
         }
         catch
         {
-            return value.ToString() ?? string.Empty;
+            // Fail closed rather than emitting value.ToString() which could expose nested secrets.
+            return AuditTrailEntryFactory.RedactedValue;
+        }
+    }
+
+    private static void RedactSensitiveJsonNode(JsonNode? node, string[]? sensitiveFields, int depth)
+    {
+        if (node == null || sensitiveFields == null || sensitiveFields.Length == 0 || depth > 8)
+        {
+            return;
+        }
+
+        if (node is JsonObject obj)
+        {
+            var keys = obj.Select(kvp => kvp.Key).ToList();
+            foreach (var key in keys)
+            {
+                var child = obj[key];
+                if (child == null)
+                {
+                    continue;
+                }
+
+                if (AuditTrailEntryFactory.IsSensitiveFieldName(key, sensitiveFields))
+                {
+                    obj[key] = JsonValue.Create(AuditTrailEntryFactory.RedactedValue);
+                }
+                else
+                {
+                    RedactSensitiveJsonNode(child, sensitiveFields, depth + 1);
+                }
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            foreach (var item in array)
+            {
+                RedactSensitiveJsonNode(item, sensitiveFields, depth + 1);
+            }
         }
     }
 }

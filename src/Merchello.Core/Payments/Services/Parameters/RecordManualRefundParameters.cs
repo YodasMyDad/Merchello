@@ -13,9 +13,16 @@ public class RecordManualRefundParameters
     public required Guid PaymentId { get; init; }
 
     /// <summary>
-    /// Refund amount (must be positive)
+    /// Refund amount (must be positive unless <see cref="RefundRemainingBalance"/> is true).
     /// </summary>
     public required decimal Amount { get; init; }
+
+    /// <summary>
+    /// When true, ignores <see cref="Amount"/> and refunds the full remaining refundable ceiling
+    /// computed authoritatively inside the per-invoice refund lock (accounting for prior refunds,
+    /// chargebacks, and completed Store Credit returns).
+    /// </summary>
+    public bool RefundRemainingBalance { get; init; }
 
     /// <summary>
     /// Reason for the refund

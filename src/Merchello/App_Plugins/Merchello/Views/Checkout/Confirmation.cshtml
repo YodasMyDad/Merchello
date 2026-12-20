@@ -683,8 +683,8 @@ else
                         ? '/api/merchello/storefront/upsells/events?storeId=' + encodeURIComponent(activeStoreKey)
                         : '/api/merchello/storefront/upsells/events';
                     var upsellHeaders = activeStoreKey
-                        ? { 'Content-Type': 'application/json', 'X-Merchello-Store': activeStoreKey }
-                        : { 'Content-Type': 'application/json' };
+                        ? { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch', 'X-Merchello-Store': activeStoreKey }
+                        : { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' };
                     var impressionCards = upsellContainer.querySelectorAll('[data-upsell-rule-id][data-upsell-product-id]:not([data-upsell-click])');
                     var impressionEvents = [];
                     impressionCards.forEach(function(card) {

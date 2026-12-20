@@ -143,7 +143,10 @@ public class StorefrontContextService(
         return location;
     }
 
-    public void SetShippingCountry(string countryCode, string? regionCode = null)
+    public void SetShippingCountry(string countryCode, string? regionCode = null) =>
+        SetShippingCountry(countryCode, regionCode, currencyCodeOverride: null);
+
+    public void SetShippingCountry(string countryCode, string? regionCode, string? currencyCodeOverride)
     {
         var httpContext = httpContextAccessor.HttpContext;
         if (httpContext == null) return;
@@ -196,44 +199,46 @@ public class StorefrontContextService(
                     httpOnly: false));
         }
 
-        // Automatically update currency based on the new country
-        var currencyCode = countryCurrencyMapping.GetCurrencyForCountry(countryCode);
+        // Automatically update currency based on explicit override (e.g. Market.CurrencyCode) or country mapping
+        var currencyCode = !string.IsNullOrWhiteSpace(currencyCodeOverride)
+            ? currencyCodeOverride
+            : countryCurrencyMapping.GetCurrencyForCountry(countryCode);
         SetCurrency(currencyCode);
+    }
+
+    public async Task<StorefrontCurrency> ResolveCurrencyForCountryAsync(string countryCode, CancellationToken ct = default)
+    {
+        var normalizedCountry = countryCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        string? candidateCurrency = null;
+
+        if (marketService != null && !string.IsNullOrWhiteSpace(normalizedCountry))
+        {
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(normalizedCountry, ct);
+            if (!string.IsNullOrWhiteSpace(activeMarket?.CurrencyCode))
+            {
+                candidateCurrency = activeMarket.CurrencyCode.Trim().ToUpperInvariant();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidateCurrency) && !string.IsNullOrWhiteSpace(normalizedCountry))
+        {
+            candidateCurrency = countryCurrencyMapping.GetCurrencyForCountry(normalizedCountry);
+        }
+
+        var currencyContext = await ResolveValidatedCurrencyContextAsync(candidateCurrency, ct);
+        return new StorefrontCurrency(
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
     }
 
     public async Task<StorefrontCurrency> GetCurrencyAsync(CancellationToken ct = default)
     {
-        var httpContext = httpContextAccessor.HttpContext;
-        var currencyOverrideKey = ScopeKey(CurrencyOverrideKeyPrefix);
-        string? currencyCode = null;
-
-        if (httpContext?.Items.TryGetValue(currencyOverrideKey, out var overrideCurrency) == true
-            && overrideCurrency is string overrideValue
-            && !string.IsNullOrWhiteSpace(overrideValue))
-        {
-            currencyCode = overrideValue;
-        }
-
-        // Try to read from request cookie when there is no in-request override.
-        if (string.IsNullOrWhiteSpace(currencyCode)
-            && httpContext?.Request.Cookies.TryGetValue(CurrencyCookieName, out var cookieCurrency) == true
-            && !string.IsNullOrWhiteSpace(cookieCurrency))
-        {
-            currencyCode = cookieCurrency;
-        }
-
-        // Validate currency code (must be a 3-letter ISO-4217 alphabetic code)
-        if (!IsValidCurrencyCode(currencyCode))
-        {
-            var effectiveSettings = await GetEffectiveSettingsAsync(ct);
-            currencyCode = effectiveSettings.StoreCurrencyCode;
-        }
-
-        var currencyInfo = currencyService.GetCurrency(currencyCode!);
+        var currencyContext = await GetCurrencyContextAsync(ct);
         return new StorefrontCurrency(
-            currencyInfo.Code,
-            currencyInfo.Symbol,
-            currencyInfo.DecimalPlaces);
+            currencyContext.CurrencyCode,
+            currencyContext.CurrencySymbol,
+            currencyContext.DecimalPlaces);
     }
 
     public void SetCurrency(string currencyCode)
@@ -1039,43 +1044,79 @@ public class StorefrontContextService(
 
     public async Task<decimal> GetExchangeRateAsync(CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
-        return await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
+        var currencyContext = await GetCurrencyContextAsync(ct);
+        return currencyContext.ExchangeRate;
     }
 
     public async Task<decimal> ConvertToCustomerCurrencyAsync(decimal amount, CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
-        var rate = await GetExchangeRateForCurrencyAsync(customerCurrency.CurrencyCode, ct);
-
-        if (rate == 1.0m)
+        var currencyContext = await GetCurrencyContextAsync(ct);
+        if (currencyContext.ExchangeRate == 1.0m)
         {
             return amount;
         }
 
-        var converted = amount * rate;
+        var converted = amount * currencyContext.ExchangeRate;
 
-        // Round to the appropriate decimal places for the customer's currency
-        return currencyService.Round(converted, customerCurrency.CurrencyCode);
+        // Round to the appropriate decimal places for the customer's validated currency
+        return currencyService.Round(converted, currencyContext.CurrencyCode);
     }
 
     public async Task<StorefrontCurrencyContext> GetCurrencyContextAsync(CancellationToken ct = default)
     {
-        var customerCurrency = await GetCurrencyAsync(ct);
+        var httpContext = httpContextAccessor.HttpContext;
+        var currencyOverrideKey = ScopeKey(CurrencyOverrideKeyPrefix);
+        string? requestedCurrencyCode = null;
+
+        if (httpContext?.Items.TryGetValue(currencyOverrideKey, out var overrideCurrency) == true
+            && overrideCurrency is string overrideValue
+            && !string.IsNullOrWhiteSpace(overrideValue))
+        {
+            requestedCurrencyCode = overrideValue;
+        }
+
+        if (string.IsNullOrWhiteSpace(requestedCurrencyCode)
+            && httpContext?.Request.Cookies.TryGetValue(CurrencyCookieName, out var cookieCurrency) == true
+            && !string.IsNullOrWhiteSpace(cookieCurrency))
+        {
+            requestedCurrencyCode = cookieCurrency;
+        }
+
+        return await ResolveValidatedCurrencyContextAsync(requestedCurrencyCode, ct);
+    }
+
+    private async Task<StorefrontCurrencyContext> ResolveValidatedCurrencyContextAsync(
+        string? requestedCurrencyCode,
+        CancellationToken ct)
+    {
         var effectiveSettings = await GetEffectiveSettingsAsync(ct);
         var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
+        var normalizedRequested = IsValidCurrencyCode(requestedCurrencyCode)
+            ? requestedCurrencyCode!.Trim().ToUpperInvariant()
+            : storeCurrencyCode;
 
-        if (customerCurrency.CurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        if (!normalizedRequested.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
         {
+            var supportedCurrencies = currencyService.GetSupportedCurrencies();
+            if (supportedCurrencies is { Count: > 0 } &&
+                !supportedCurrencies.Any(c => string.Equals(c.Code, normalizedRequested, StringComparison.OrdinalIgnoreCase)))
+            {
+                normalizedRequested = storeCurrencyCode;
+            }
+        }
+
+        if (normalizedRequested.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
+        {
+            var storeCurrency = currencyService.GetCurrency(storeCurrencyCode);
             return new StorefrontCurrencyContext(
-                customerCurrency.CurrencyCode,
-                customerCurrency.CurrencySymbol,
-                customerCurrency.DecimalPlaces,
+                storeCurrency.Code,
+                storeCurrency.Symbol,
+                storeCurrency.DecimalPlaces,
                 1.0m,
                 storeCurrencyCode);
         }
 
-        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, customerCurrency.CurrencyCode, ct);
+        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, normalizedRequested, ct);
         if (!rate.HasValue || rate.Value <= 0m)
         {
             // No valid exchange rate available — fall back to store currency so store amounts are not shown with a foreign symbol
@@ -1088,10 +1129,11 @@ public class StorefrontContextService(
                 storeCurrencyCode);
         }
 
+        var targetCurrency = currencyService.GetCurrency(normalizedRequested);
         return new StorefrontCurrencyContext(
-            customerCurrency.CurrencyCode,
-            customerCurrency.CurrencySymbol,
-            customerCurrency.DecimalPlaces,
+            targetCurrency.Code,
+            targetCurrency.Symbol,
+            targetCurrency.DecimalPlaces,
             rate.Value,
             storeCurrencyCode);
     }
@@ -1104,12 +1146,48 @@ public class StorefrontContextService(
         if (httpContext?.Items.TryGetValue(displayContextCacheKey, out var cached) == true && cached is StorefrontDisplayContext cachedContext)
             return cachedContext;
 
-        var currencyContext = await GetCurrencyContextAsync(ct);
         var shippingLocation = await GetShippingLocationAsync(ct);
-
-        var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
+        var displayContext = await BuildDisplayContextForLocationAsync(
             shippingLocation.CountryCode,
             shippingLocation.RegionCode,
+            ct);
+        httpContext?.Items[displayContextCacheKey] = displayContext;
+        return displayContext;
+    }
+
+    public async Task<StorefrontDisplayContext> GetDisplayContextForLocationAsync(
+        string countryCode,
+        string? regionCode = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(countryCode))
+        {
+            return await GetDisplayContextAsync(ct);
+        }
+
+        var normalizedCountry = countryCode.Trim().ToUpperInvariant();
+        var normalizedRegion = string.IsNullOrWhiteSpace(regionCode) ? null : regionCode.Trim().ToUpperInvariant();
+
+        var currentDisplay = await GetDisplayContextAsync(ct);
+        if (string.Equals(currentDisplay.TaxCountryCode, normalizedCountry, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(currentDisplay.TaxRegionCode, normalizedRegion, StringComparison.OrdinalIgnoreCase))
+        {
+            return currentDisplay;
+        }
+
+        return await BuildDisplayContextForLocationAsync(normalizedCountry, normalizedRegion, ct);
+    }
+
+    private async Task<StorefrontDisplayContext> BuildDisplayContextForLocationAsync(
+        string countryCode,
+        string? regionCode,
+        CancellationToken ct)
+    {
+        var currencyContext = await GetCurrencyContextAsync(ct);
+
+        var shippingTaxConfiguration = await taxProviderManager.GetShippingTaxConfigurationAsync(
+            countryCode,
+            regionCode,
             ct) ?? Tax.Providers.Models.ShippingTaxConfigurationResult.NotTaxed();
         var isShippingTaxed = shippingTaxConfiguration.Mode != Tax.Providers.Models.ShippingTaxMode.NotTaxed;
         var shippingTaxRate = shippingTaxConfiguration.Mode == Tax.Providers.Models.ShippingTaxMode.FixedRate
@@ -1126,9 +1204,9 @@ public class StorefrontContextService(
             shippingPricesIncludeTax = runtime.Merchello.ShippingPricesIncludeTax;
         }
 
-        if (marketService != null && !string.IsNullOrWhiteSpace(shippingLocation.CountryCode))
+        if (marketService != null && !string.IsNullOrWhiteSpace(countryCode))
         {
-            var activeMarket = await marketService.ResolveMarketForCountryAsync(shippingLocation.CountryCode, ct);
+            var activeMarket = await marketService.ResolveMarketForCountryAsync(countryCode, ct);
             if (activeMarket != null)
             {
                 catalogPricesIncludeTax = activeMarket.PricesIncludeTax ?? catalogPricesIncludeTax;
@@ -1136,43 +1214,20 @@ public class StorefrontContextService(
             }
         }
 
-        var displayContext = new StorefrontDisplayContext(
+        return new StorefrontDisplayContext(
             currencyContext.CurrencyCode,
             currencyContext.CurrencySymbol,
             currencyContext.DecimalPlaces,
             currencyContext.ExchangeRate,
             currencyContext.StoreCurrencyCode,
             displayPricesIncTax || catalogPricesIncludeTax,
-            shippingLocation.CountryCode,
-            shippingLocation.RegionCode,
+            countryCode,
+            regionCode,
             IsShippingTaxable: isShippingTaxed,
             ShippingTaxRate: shippingTaxRate,
             ShippingTaxMode: shippingTaxConfiguration.Mode,
             CatalogPricesIncludeTax: catalogPricesIncludeTax,
             ShippingPricesIncludeTax: shippingPricesIncludeTax);
-        httpContext?.Items[displayContextCacheKey] = displayContext;
-        return displayContext;
-    }
-
-    /// <summary>
-    /// Gets the exchange rate from store currency to the specified target currency.
-    /// </summary>
-    private async Task<decimal> GetExchangeRateForCurrencyAsync(string targetCurrencyCode, CancellationToken ct)
-    {
-        var effectiveSettings = await GetEffectiveSettingsAsync(ct);
-        var storeCurrencyCode = effectiveSettings.StoreCurrencyCode;
-
-        // Same currency - no conversion needed
-        if (targetCurrencyCode.Equals(storeCurrencyCode, StringComparison.OrdinalIgnoreCase))
-        {
-            return 1.0m;
-        }
-
-        // Fetch exchange rate from cache
-        var rate = await exchangeRateCache.GetRateAsync(storeCurrencyCode, targetCurrencyCode, ct);
-
-        // Return rate if valid, otherwise 1.0 (no conversion)
-        return rate is > 0m ? rate.Value : 1.0m;
     }
 
     private async Task<MerchelloSettings> GetEffectiveSettingsAsync(CancellationToken ct)
