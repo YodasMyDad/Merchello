@@ -119,8 +119,10 @@ public class DiscountContext
     /// <summary>
     /// Presentment-to-store exchange rate (1 presentment unit = Rate store units) used to convert
     /// matched <see cref="Discount.CurrencyValues"/> back into store currency during basket evaluation.
+    /// When <c>null</c> (or &lt;= 0) and <see cref="PresentmentCurrencyCode"/> differs from <see cref="CurrencyCode"/>,
+    /// per-currency presentment overrides fail closed and fall back to store-currency base values.
     /// </summary>
-    public decimal PresentmentToStoreRate { get; set; } = 1m;
+    public decimal? PresentmentToStoreRate { get; set; }
 
     /// <summary>
     /// Optional sales channel identifier (from <see cref="Constants.InvoiceSources"/>, e.g. "web", "ucp", "draft").

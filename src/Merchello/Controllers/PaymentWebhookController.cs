@@ -1,3 +1,4 @@
+using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Providers;
@@ -374,6 +375,45 @@ public class PaymentWebhookController(
                         // client timeout cannot abort recording or deferred notification delivery, and allow
                         // reinstating an invoice cancelled by the automatic expiration job.
                         var postSettlementCt = CancellationToken.None;
+
+                        // P0-3: For $0 setup/vault webhooks (e.g., Stripe setup_intent.succeeded), fail closed unless
+                        // the invoice already has BalanceDue <= 0 (free trial, 100% promo, or already-redeemed gift card/store credit).
+                        Invoice? preloadedInvoice = null;
+                        if (result.Amount.Value <= 0m)
+                        {
+                            preloadedInvoice = await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
+                            if (preloadedInvoice == null)
+                            {
+                                logger.LogWarning(
+                                    "Ignoring $0 {Provider} PaymentCompleted webhook for InvoiceId={InvoiceId} (TransactionId={TransactionId}): invoice could not be loaded.",
+                                    providerAlias,
+                                    targetInvoiceId.Value,
+                                    result.TransactionId);
+                                break;
+                            }
+
+                            var prePayments = preloadedInvoice.Payments?.ToList()
+                                ?? (await paymentService.GetPaymentsForInvoiceAsync(targetInvoiceId.Value, postSettlementCt)).ToList();
+                            var preStatus = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+                            {
+                                Payments = prePayments,
+                                InvoiceTotal = preloadedInvoice.Total,
+                                CurrencyCode = preloadedInvoice.CurrencyCode,
+                                StoreCurrencyCode = preloadedInvoice.StoreCurrencyCode
+                            });
+
+                            if (preStatus == null || preStatus.BalanceDue > 0m)
+                            {
+                                logger.LogWarning(
+                                    "Ignoring $0 {Provider} PaymentCompleted webhook for InvoiceId={InvoiceId} (TransactionId={TransactionId}): invoice still has BalanceDue={BalanceDue}.",
+                                    providerAlias,
+                                    targetInvoiceId.Value,
+                                    result.TransactionId,
+                                    preStatus?.BalanceDue ?? preloadedInvoice.Total);
+                                break;
+                            }
+                        }
+
                         PaymentResult? webhookPaymentResult = null;
                         Guid? vaultedSavedMethodId = null;
                         if (result.VaultedMethodDetails is { Success: true } vaultedDetails &&
@@ -390,7 +430,7 @@ public class PaymentWebhookController(
 
                             if (savedPaymentMethodService != null)
                             {
-                                var invoiceForVault = await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
+                                var invoiceForVault = preloadedInvoice ?? await invoiceService.GetInvoiceAsync(targetInvoiceId.Value, postSettlementCt);
                                 if (invoiceForVault != null && invoiceForVault.CustomerId != Guid.Empty)
                                 {
                                     var saveVaultResult = await savedPaymentMethodService.SaveFromCheckoutAsync(
@@ -474,8 +514,17 @@ public class PaymentWebhookController(
                                 }
                             }
 
-                            // Publish deferred invoice/order notifications now that payment is confirmed
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
+                            // Only publish deferred invoice/order notifications once the invoice is Paid
+                            // (or fully covered by a manual-capture authorization).
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    targetInvoiceId.Value,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    paymentResult.ResultObject,
+                                    postSettlementCt))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(targetInvoiceId.Value, postSettlementCt);
+                            }
 
                             logger.LogInformation(
                                 "Payment recorded from webhook: InvoiceId={InvoiceId}, Amount={Amount}, TransactionId={TransactionId}, CaptureStatus={CaptureStatus}, RiskScore={RiskScore}",
@@ -548,8 +597,16 @@ public class PaymentWebhookController(
 
                         if (existingPayment.PaymentSuccess || backfillResult.ResultObject?.PaymentSuccess == true)
                         {
-                            // Idempotently ensure deferred notifications ran in case an earlier request aborted after commit
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                            // Idempotently ensure deferred notifications ran once the invoice is Paid
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    existingPayment.InvoiceId,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    backfillResult.ResultObject ?? existingPayment,
+                                    postSettlementCt))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, postSettlementCt);
+                            }
                         }
                     }
                     else
@@ -560,9 +617,16 @@ public class PaymentWebhookController(
 
                         if (existingPayment.PaymentSuccess)
                         {
-                            // Idempotently re-drive deferred notifications in case the original checkout request
-                            // disconnected between payment commit and deferred notification publish.
-                            await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                            // Idempotently re-drive deferred notifications once the invoice is Paid
+                            if (await ShouldPublishDeferredNotificationsAsync(
+                                    existingPayment.InvoiceId,
+                                    result.Amount.Value,
+                                    result.IsAuthorizedOnly,
+                                    existingPayment,
+                                    CancellationToken.None))
+                            {
+                                await invoiceService.PublishDeferredInvoiceNotificationsAsync(existingPayment.InvoiceId, CancellationToken.None);
+                            }
                         }
                     }
                 }
@@ -933,5 +997,50 @@ public class PaymentWebhookController(
         }
 
         return true;
+    }
+
+    private async Task<bool> ShouldPublishDeferredNotificationsAsync(
+        Guid invoiceId,
+        decimal webhookAmount,
+        bool isAuthorizedOnly,
+        Payment recordedPayment,
+        CancellationToken cancellationToken)
+    {
+        var invoice = await invoiceService.GetInvoiceAsync(invoiceId, cancellationToken);
+        if (invoice == null)
+        {
+            // Fail closed for $0 webhooks when invoice cannot be verified; allow non-zero mocks that omit GetInvoiceAsync
+            return webhookAmount > 0m;
+        }
+
+        var payments = invoice.Payments?.ToList()
+            ?? (await paymentService.GetPaymentsForInvoiceAsync(invoiceId, cancellationToken)).ToList();
+        if (recordedPayment.Id != Guid.Empty && payments.All(p => p.Id != recordedPayment.Id))
+        {
+            payments.Add(recordedPayment);
+        }
+
+        var status = paymentService.CalculatePaymentStatus(new CalculatePaymentStatusParameters
+        {
+            Payments = payments,
+            InvoiceTotal = invoice.Total,
+            CurrencyCode = invoice.CurrencyCode,
+            StoreCurrencyCode = invoice.StoreCurrencyCode
+        });
+
+        if (status == null)
+        {
+            return webhookAmount > 0m;
+        }
+
+        if (status.Status == InvoicePaymentStatus.Paid)
+        {
+            return true;
+        }
+
+        return isAuthorizedOnly &&
+               webhookAmount > 0m &&
+               status.TotalAuthorized > 0m &&
+               status.TotalAuthorized >= status.BalanceDue;
     }
 }

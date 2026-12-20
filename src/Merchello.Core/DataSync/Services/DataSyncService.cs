@@ -121,6 +121,7 @@ public class DataSyncService(
 
             int customerCount;
             int addressCount;
+            List<(string Email, Dictionary<string, object> ExtendedData)> unlinkedCustomers;
             if (isRestrictedStoreScope)
             {
                 var storeInvoiceCustomerIds = scopedInvoices
@@ -142,12 +143,30 @@ public class DataSyncService(
                     .Where(a => storeInvoiceCustomerIds.Contains(a.CustomerId) ||
                                 storeCreatedCustomerIds.Contains(a.CustomerId))
                     .CountAsync(cancellationToken);
+                unlinkedCustomers = (await db.Customers.AsNoTracking()
+                    .Where(c => !c.IsAnonymized &&
+                                c.MemberKey == null &&
+                                (storeInvoiceCustomerIds.Contains(c.Id) ||
+                                 storeCreatedCustomerIds.Contains(c.Id)))
+                    .Select(c => new { c.Email, c.ExtendedData })
+                    .ToListAsync(cancellationToken))
+                    .Select(c => (c.Email, c.ExtendedData))
+                    .ToList();
             }
             else
             {
                 customerCount = await db.Customers.AsNoTracking().CountAsync(c => !c.IsAnonymized, cancellationToken);
                 addressCount = await db.CustomerAddresses.AsNoTracking().CountAsync(cancellationToken);
+                unlinkedCustomers = (await db.Customers.AsNoTracking()
+                    .Where(c => !c.IsAnonymized && c.MemberKey == null)
+                    .Select(c => new { c.Email, c.ExtendedData })
+                    .ToListAsync(cancellationToken))
+                    .Select(c => (c.Email, c.ExtendedData))
+                    .ToList();
             }
+
+            var pendingActivationCustomerCount = unlinkedCustomers.Count(c =>
+                IsInvitableActivationEmail(c.Email, c.ExtendedData));
 
             var scopedRuns = db.DataSyncRuns.AsNoTracking().ApplyStoreScope(storeContext, r => r.StoreId);
             var recentRuns = await scopedRuns
@@ -178,6 +197,7 @@ public class DataSyncService(
                 ShippingOptionCount = shippingOptionCount,
                 CustomerCount = customerCount,
                 CustomerAddressCount = addressCount,
+                PendingActivationCustomerCount = pendingActivationCustomerCount,
                 TotalInvoiceCount = totalInvoiceCount,
                 ImportedInvoiceCount = importedInvoiceCount,
                 ReviewCount = reviewCount,
@@ -1741,12 +1761,14 @@ public class DataSyncService(
             {
                 int removedPriceLists;
                 int keptPriceLists;
+                int removedOrphanedEntries;
                 using (var scope = efCoreScopeProvider.CreateScope())
                 {
-                    (removedPriceLists, keptPriceLists) = await scope.ExecuteWriteWithContextAsync(async db =>
+                    (removedPriceLists, keptPriceLists, removedOrphanedEntries) = await scope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var removed = 0;
                         var kept = 0;
+                        var orphanedRemoved = 0;
                         var priceLists = await db.PriceLists
                             .Include(pl => pl.Entries)
                             .Where(pl => createdPriceListIds.Contains(pl.Id))
@@ -1779,6 +1801,7 @@ public class DataSyncService(
                                 if (orphanedEntries.Count > 0)
                                 {
                                     db.PriceListEntries.RemoveRange(orphanedEntries);
+                                    orphanedRemoved += orphanedEntries.Count;
                                 }
 
                                 kept++;
@@ -1790,7 +1813,7 @@ public class DataSyncService(
                         }
 
                         await db.SaveChangesAsync(cancellationToken);
-                        return (removed, kept);
+                        return (removed, kept, orphanedRemoved);
                     });
                     scope.Complete();
                 }
@@ -1801,7 +1824,7 @@ public class DataSyncService(
                     tally.Skip("price list(s) with active entries on surviving products", keptPriceLists);
                 }
 
-                if (removedPriceLists > 0 && cacheService != null)
+                if ((removedPriceLists > 0 || removedOrphanedEntries > 0) && cacheService != null)
                 {
                     await cacheService.RemoveByTagAsync(Constants.CacheTags.PriceLists, cancellationToken);
                 }
@@ -3466,5 +3489,33 @@ public class DataSyncService(
         {
             logger.LogWarning(ex, "Failed to persist partial rollback records for DataSync run {RunId}.", runId);
         }
+    }
+
+    private static bool IsInvitableActivationEmail(string? email, Dictionary<string, object>? extendedData)
+    {
+        if (string.IsNullOrWhiteSpace(email) || !DataSyncHelpers.IsValidEmail(email))
+        {
+            return false;
+        }
+
+        var trimmed = email.Trim();
+        if (trimmed.EndsWith("@imported.local", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (extendedData != null &&
+            extendedData.TryGetValue("DataSync:SynthesizedEmail", out var synRaw))
+        {
+            var unwrapped = synRaw.UnwrapJsonElement();
+            if (unwrapped is true ||
+                (unwrapped is string s && s.Equals("true", StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

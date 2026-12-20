@@ -500,6 +500,8 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         inv1.StoreCurrencyCode = "USD";
         inv1.SubTotal = 200m;
         inv1.AdjustedSubTotal = 200m;
+        inv1.Tax = 0m;
+        inv1.TaxInStoreCurrency = 0m;
         inv1.Total = 200m;
         inv1.DateCreated = day;
         inv1.UtmSource = "meta";
@@ -513,6 +515,8 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         inv2.StoreCurrencyCode = "USD";
         inv2.SubTotal = 150m;
         inv2.AdjustedSubTotal = 150m;
+        inv2.Tax = 0m;
+        inv2.TaxInStoreCurrency = 0m;
         inv2.Total = 150m;
         inv2.DateCreated = day.AddHours(2);
         inv2.UtmSource = "google";
@@ -526,6 +530,8 @@ public class Phase16OrderAttributionTests : IClassFixture<ServiceTestFixture>
         inv3.StoreCurrencyCode = "USD";
         inv3.SubTotal = 50m;
         inv3.AdjustedSubTotal = 50m;
+        inv3.Tax = 0m;
+        inv3.TaxInStoreCurrency = 0m;
         inv3.Total = 50m;
         inv3.DateCreated = day.AddHours(3);
 

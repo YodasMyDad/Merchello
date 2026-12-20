@@ -262,9 +262,10 @@ public sealed partial class MerchelloProductIndexDocumentBuilder
         var createdUtc = root.Products.Count > 0
             ? root.Products.Min(p => p.DateCreated)
             : DateTime.UtcNow;
-        var createdOffset = createdUtc.Kind == DateTimeKind.Utc
-            ? new DateTimeOffset(createdUtc, TimeSpan.Zero)
-            : new DateTimeOffset(createdUtc.ToUniversalTime(), TimeSpan.Zero);
+        var normalizedCreatedUtc = createdUtc.Kind == DateTimeKind.Local
+            ? createdUtc.ToUniversalTime()
+            : DateTime.SpecifyKind(createdUtc, DateTimeKind.Utc);
+        var createdOffset = new DateTimeOffset(normalizedCreatedUtc, TimeSpan.Zero);
 
         fields.Add(new IndexField(
             MerchelloSearchFieldNames.DateCreated,

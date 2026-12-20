@@ -129,9 +129,10 @@ public class MerchelloProductCardViewComponent(
 
         var variantCount = product.ProductRoot?.Products?.Count ?? 0;
         var productTypeName = product.ProductRoot?.ProductType?.Name;
+        ProductRoot? loadedRoot = null;
         if (showAddToCart && variantCount <= 1 && product.ProductRootId != Guid.Empty)
         {
-            var loadedRoot = await productService.GetProductRoot(
+            loadedRoot = await productService.GetProductRoot(
                 product.ProductRootId,
                 includeProducts: true,
                 cancellationToken: ct);
@@ -195,6 +196,20 @@ public class MerchelloProductCardViewComponent(
             CssClass = cssClass
         };
 
+        ViewData["HasRequiredOptions"] = HasRequiredOptions(product, loadedRoot);
+
         return View(ResolveWidgetViewPath("ProductCard", viewName), model);
+    }
+
+    public static bool HasRequiredOptions(Product product, ProductRoot? loadedRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+
+        var options = loadedRoot?.ProductOptions is { Count: > 0 }
+            ? loadedRoot.ProductOptions
+            : product.ProductRoot?.ProductOptions;
+
+        return options is { Count: > 0 } &&
+            options.Any(o => !o.IsVariant && (o.IsRequired || o.InputType != OptionInputType.Select));
     }
 }

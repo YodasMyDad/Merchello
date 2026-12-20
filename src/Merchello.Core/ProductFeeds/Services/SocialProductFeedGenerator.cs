@@ -123,7 +123,8 @@ public class SocialProductFeedGenerator(
                 batchSize,
                 cancellationToken,
                 run.AllowedProductRootIds,
-                run.AllowedWarehouseIds);
+                run.AllowedWarehouseIds,
+                run.RestrictedCatalogStoreId);
 
             if (batch.Count == 0)
             {
@@ -141,7 +142,9 @@ public class SocialProductFeedGenerator(
                     product,
                     warnings,
                     forcePlainTextDescription: true,
-                    cancellationToken);
+                    cancellationToken,
+                    maxTitleLength: GetChannelMaxTitleLength(run.Channel),
+                    maxDescriptionLength: GetChannelMaxDescriptionLength(run.Channel));
 
                 if (item == null)
                 {
@@ -163,7 +166,9 @@ public class SocialProductFeedGenerator(
                 {
                     ProductId = product.Id,
                     ProductRootId = product.ProductRootId,
-                    ItemId = item.ItemId
+                    ItemId = item.ItemId,
+                    Name = item.Title,
+                    Sku = product.Sku
                 });
                 itemCount++;
             }
@@ -234,7 +239,8 @@ public class SocialProductFeedGenerator(
                 batchSize,
                 cancellationToken,
                 run.AllowedProductRootIds,
-                run.AllowedWarehouseIds);
+                run.AllowedWarehouseIds,
+                run.RestrictedCatalogStoreId);
 
             if (batch.Count == 0)
             {
@@ -252,7 +258,9 @@ public class SocialProductFeedGenerator(
                     product,
                     warnings,
                     forcePlainTextDescription: true,
-                    cancellationToken);
+                    cancellationToken,
+                    maxTitleLength: GetChannelMaxTitleLength(run.Channel),
+                    maxDescriptionLength: GetChannelMaxDescriptionLength(run.Channel));
 
                 if (item == null)
                 {
@@ -314,6 +322,10 @@ public class SocialProductFeedGenerator(
                 }
 
                 await WriteGoogleElementAsync(writer, "availability", availability);
+                await WriteOptionalGoogleElementAsync(
+                    writer,
+                    "availability_date",
+                    ConsumeOverride("availability_date", item.AvailabilityDate));
                 await WriteGoogleElementAsync(writer, "price", item.RegularPriceFormatted);
 
                 var condition = ConsumeOverride("condition", item.Condition) ?? "new";
@@ -402,7 +414,7 @@ public class SocialProductFeedGenerator(
                                 break;
                             }
 
-                            var absolute = ProductFeedCatalogPipeline.ToAbsoluteUrl(run.BaseUrl, candidateUrl);
+                            var absolute = ProductFeedCatalogPipeline.ToAbsoluteImageUrl(run.BaseUrl, candidateUrl);
                             if (!string.IsNullOrWhiteSpace(absolute) && emittedAdditionalImages.Add(absolute))
                             {
                                 await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(absolute));
@@ -425,7 +437,9 @@ public class SocialProductFeedGenerator(
                 {
                     ProductId = product.Id,
                     ProductRootId = product.ProductRootId,
-                    ItemId = item.ItemId
+                    ItemId = item.ItemId,
+                    Name = item.Title,
+                    Sku = product.Sku
                 });
                 itemCount++;
             }
@@ -474,6 +488,11 @@ public class SocialProductFeedGenerator(
             ["image_link"] = item.ImageLink,
             ["brand"] = item.Brand
         };
+
+        if (!string.IsNullOrWhiteSpace(item.AvailabilityDate))
+        {
+            record["availability_date"] = item.AvailabilityDate;
+        }
 
         if (item.HasValidSale && !string.IsNullOrWhiteSpace(item.SalePriceFormatted))
         {
@@ -550,6 +569,12 @@ public class SocialProductFeedGenerator(
 
         foreach (var cf in item.CustomFields)
         {
+            if (string.Equals(cf.Attribute, "sale_price_effective_date", StringComparison.OrdinalIgnoreCase) &&
+                (!item.HasValidSale || string.IsNullOrWhiteSpace(item.SalePriceFormatted)))
+            {
+                continue;
+            }
+
             if (string.Equals(cf.Attribute, "additional_image_link", StringComparison.OrdinalIgnoreCase))
             {
                 var existingUrls = new List<string>();
@@ -577,7 +602,7 @@ public class SocialProductFeedGenerator(
                         break;
                     }
 
-                    var absolute = ProductFeedCatalogPipeline.ToAbsoluteUrl(run.BaseUrl, candidate);
+                    var absolute = ProductFeedCatalogPipeline.ToAbsoluteImageUrl(run.BaseUrl, candidate);
                     if (!string.IsNullOrWhiteSpace(absolute) && seen.Add(absolute))
                     {
                         existingUrls.Add(absolute);
@@ -621,6 +646,7 @@ public class SocialProductFeedGenerator(
             "title",
             "description",
             "availability",
+            "availability_date",
             "condition",
             "price",
             "link",
@@ -716,6 +742,12 @@ public class SocialProductFeedGenerator(
         };
     }
 
+    private static int GetChannelMaxTitleLength(string channel) =>
+        channel == Constants.ProductFeedChannels.Meta ? 200 : 500;
+
+    private static int GetChannelMaxDescriptionLength(string channel) =>
+        channel == Constants.ProductFeedChannels.Meta ? 9999 : 10000;
+
     private static string EnforceSocialTitleLength(string channel, string title, bool truncate)
     {
         if (!truncate || string.IsNullOrEmpty(title))
@@ -723,8 +755,7 @@ public class SocialProductFeedGenerator(
             return title;
         }
 
-        var maxLen = channel == Constants.ProductFeedChannels.Meta ? 200 : 500;
-        return ProductFeedValueHelpers.TruncateText(title, maxLen);
+        return ProductFeedValueHelpers.TruncateText(title, GetChannelMaxTitleLength(channel));
     }
 
     private static string EnforceSocialDescriptionLength(string channel, string description, bool truncate)
@@ -734,8 +765,7 @@ public class SocialProductFeedGenerator(
             return description;
         }
 
-        var maxLen = channel == Constants.ProductFeedChannels.Meta ? 9999 : 10000;
-        return ProductFeedValueHelpers.TruncateText(description, maxLen);
+        return ProductFeedValueHelpers.TruncateText(description, GetChannelMaxDescriptionLength(channel));
     }
 
     private static async Task WriteShippingElementAsync(XmlWriter writer, ProductFeedResolvedShippingRate rate)

@@ -740,7 +740,9 @@ public class ReportingService(
                 p.AmountInStoreCurrency,
                 string.IsNullOrEmpty(p.Invoice.CurrencyCode) ? p.CurrencyCode : p.Invoice.CurrencyCode,
                 p.Invoice.StoreCurrencyCode,
-                p.Invoice.PricingExchangeRate))
+                p.Invoice.PricingExchangeRate,
+                p.Invoice.Tax,
+                p.Invoice.Total))
             .ToListAsync(cancellationToken);
 
         // Completed RMA returns in period: captures restocking fees and non-payment Store Credit settlements
@@ -762,7 +764,9 @@ public class ReportingService(
                 r.GiftCardId.HasValue && !r.RefundPaymentId.HasValue,
                 string.IsNullOrEmpty(r.CurrencyCode) ? r.Invoice!.CurrencyCode : r.CurrencyCode,
                 r.Invoice!.StoreCurrencyCode,
-                r.Invoice.PricingExchangeRate))
+                r.Invoice.PricingExchangeRate,
+                r.Invoice.Tax,
+                r.Invoice.Total))
             .ToListAsync(cancellationToken);
 
         if (invoices.Count == 0)
@@ -1084,7 +1088,15 @@ public class ReportingService(
                 continue;
             }
 
-            returns += Math.Abs(converted.Value);
+            var grossRefund = Math.Abs(converted.Value);
+            var taxRatio = refund.InvoiceTotal > 0m && refund.InvoiceTax > 0m
+                ? Math.Clamp(refund.InvoiceTax / refund.InvoiceTotal, 0m, 1m)
+                : 0m;
+            var refundedTax = taxRatio > 0m
+                ? currencyService.Round(grossRefund * taxRatio, reportingCurrencyCode)
+                : 0m;
+            returns += grossRefund - refundedTax;
+            taxes -= refundedTax;
         }
 
         var returnFees = 0m;
@@ -1094,7 +1106,7 @@ public class ReportingService(
                 ? reportingCurrencyCode
                 : completedReturn.StoreCurrencyCode;
 
-            // Store credit settlements have no Payment refund row, so include them in Returns
+            // Store credit settlements have no Payment refund row, so include them in Returns (splitting out refunded tax)
             if (completedReturn.IsStoreCreditWithoutPayment && completedReturn.RefundAmount > 0m)
             {
                 var creditConverted = ResolveReportingAmount(
@@ -1107,7 +1119,15 @@ public class ReportingService(
                     recordSkipped: false);
                 if (creditConverted.HasValue)
                 {
-                    returns += Math.Abs(creditConverted.Value);
+                    var grossCredit = Math.Abs(creditConverted.Value);
+                    var taxRatio = completedReturn.InvoiceTotal > 0m && completedReturn.InvoiceTax > 0m
+                        ? Math.Clamp(completedReturn.InvoiceTax / completedReturn.InvoiceTotal, 0m, 1m)
+                        : 0m;
+                    var refundedTax = taxRatio > 0m
+                        ? currencyService.Round(grossCredit * taxRatio, reportingCurrencyCode)
+                        : 0m;
+                    returns += grossCredit - refundedTax;
+                    taxes -= refundedTax;
                 }
             }
 
@@ -1200,7 +1220,9 @@ public class ReportingService(
         decimal? AmountInStoreCurrency,
         string CurrencyCode,
         string StoreCurrencyCode,
-        decimal? PricingExchangeRate);
+        decimal? PricingExchangeRate,
+        decimal InvoiceTax,
+        decimal InvoiceTotal);
 
     private sealed record BreakdownCompletedReturnProjection(
         Guid InvoiceId,
@@ -1210,7 +1232,9 @@ public class ReportingService(
         bool IsStoreCreditWithoutPayment,
         string CurrencyCode,
         string StoreCurrencyCode,
-        decimal? PricingExchangeRate);
+        decimal? PricingExchangeRate,
+        decimal InvoiceTax,
+        decimal InvoiceTotal);
 
     private sealed record BreakdownCostProjection(
         Guid InvoiceId,

@@ -26,7 +26,8 @@ public class MerchelloMiniCartViewComponent(
         decimal freeShippingThreshold = 0m,
         bool includeScript = false,
         string? cssClass = null,
-        string? viewName = null)
+        string? viewName = null,
+        string? culture = null)
     {
         var prefix = ResolvePathPrefix();
         var model = new MerchelloMiniCartViewModel
@@ -43,6 +44,8 @@ public class MerchelloMiniCartViewComponent(
             IncludeScript = includeScript,
             CssClass = cssClass
         };
+
+        ViewData["Culture"] = ResolveCulture(culture);
 
         return View(ResolveWidgetViewPath("MiniCart", viewName), model);
     }

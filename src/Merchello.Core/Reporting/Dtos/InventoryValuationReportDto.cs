@@ -25,6 +25,13 @@ public class InventoryValuationReportDto
     public int OutOfStockCount { get; set; }
     public int DeadStockCount { get; set; }
     public decimal DeadStockCostValue { get; set; }
+    public int FilteredTotalOnHandUnits { get; set; }
+    public int FilteredTotalReservedUnits { get; set; }
+    public int FilteredTotalAvailableUnits { get; set; }
+    public decimal FilteredTotalInventoryCostValue { get; set; }
+    public decimal FilteredTotalInventoryRetailValue { get; set; }
+    public int FilteredTotalUnitsSold { get; set; }
+    public decimal FilteredAverageSellThroughRatePercent { get; set; }
     public List<InventoryReportWarehouseOptionDto> Warehouses { get; set; } = [];
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 50;

@@ -564,6 +564,53 @@ public class ProductFeedService(
                     : null;
             }
 
+            var sampleGeneratedItems = productResult.Items.Take(25).ToList();
+            Dictionary<Guid, (string Name, string? Sku)>? fallbackMetaById = null;
+            var missingMetaIds = sampleGeneratedItems
+                .Where(x => x.ProductId != Guid.Empty && string.IsNullOrWhiteSpace(x.Name))
+                .Select(x => x.ProductId)
+                .Distinct()
+                .ToList();
+            if (missingMetaIds.Count > 0)
+            {
+                using var metaScope = efCoreScopeProvider.CreateScope();
+                fallbackMetaById = await metaScope.ExecuteWithContextAsync(async db =>
+                    await db.Products
+                        .AsNoTracking()
+                        .Where(p => missingMetaIds.Contains(p.Id))
+                        .Select(p => new
+                        {
+                            p.Id,
+                            Name = p.ShoppingFeedTitle ?? p.ProductRoot.RootName ?? p.Name ?? p.Sku ?? "Product",
+                            p.Sku
+                        })
+                        .ToDictionaryAsync(x => x.Id, x => (x.Name, x.Sku), cancellationToken));
+                metaScope.Complete();
+            }
+
+            var sampleProducts = sampleGeneratedItems
+                .Select(x =>
+                {
+                    (string Name, string? Sku) fallback = default;
+                    var hasFallback = fallbackMetaById != null && fallbackMetaById.TryGetValue(x.ProductId, out fallback);
+                    var resolvedName = !string.IsNullOrWhiteSpace(x.Name)
+                        ? x.Name
+                        : (hasFallback && !string.IsNullOrWhiteSpace(fallback.Name)
+                            ? fallback.Name
+                            : (!string.IsNullOrWhiteSpace(x.Sku) ? x.Sku : "Product"));
+                    var resolvedSku = !string.IsNullOrWhiteSpace(x.Sku)
+                        ? x.Sku
+                        : (hasFallback ? fallback.Sku : null);
+                    return new ProductFeedPreviewItemDto
+                    {
+                        Id = x.ProductId,
+                        Name = resolvedName,
+                        Sku = resolvedSku,
+                        FeedId = !string.IsNullOrWhiteSpace(x.ItemId) ? x.ItemId : x.ProductId.ToString()
+                    };
+                })
+                .ToList();
+
             return new ProductFeedPreviewDto
             {
                 ProductItemCount = productResult.ItemCount,
@@ -571,10 +618,10 @@ public class ProductFeedService(
                 Warnings = promotionResult != null
                     ? [.. productResult.Warnings, .. promotionResult.Warnings]
                     : productResult.Warnings,
-                SampleProductIds = productResult.Items
-                    .Take(25)
+                SampleProductIds = sampleGeneratedItems
                     .Select(x => x.ProductId.ToString())
-                    .ToList()
+                    .ToList(),
+                SampleProducts = sampleProducts
             };
         }
         catch (Exception ex)
@@ -586,7 +633,8 @@ public class ProductFeedService(
                 ProductItemCount = 0,
                 PromotionCount = 0,
                 Warnings = ["Preview failed"],
-                SampleProductIds = []
+                SampleProductIds = [],
+                SampleProducts = []
             };
         }
     }

@@ -71,7 +71,7 @@ public class GooglePlacesAddressLookupProvider(
             {
                 Key = ApiKeyField,
                 Label = "API Key",
-                Description = "Your Google Cloud API key with Places API (New) enabled.",
+                Description = "Your Google Cloud API key with Places API (New) enabled. Stored encrypted and never inherited automatically into store overrides.",
                 FieldType = ConfigurationFieldType.Password,
                 IsRequired = true,
                 IsSensitive = true,
@@ -81,7 +81,7 @@ public class GooglePlacesAddressLookupProvider(
             {
                 Key = LanguageField,
                 Label = "Language Code (Optional)",
-                Description = "Optional BCP-47 language code for localized results (e.g. en, fr, de, es).",
+                Description = "Optional BCP-47 language code for localized address suggestions (e.g. en, en-GB, fr, de, es). Leave blank for Google's default.",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
                 Placeholder = "en"
@@ -90,7 +90,7 @@ public class GooglePlacesAddressLookupProvider(
             {
                 Key = AllowedCountriesField,
                 Label = "Allowed Countries (Optional)",
-                Description = "Optional comma-separated ISO-2 country codes (e.g. GB, US, CA). Leave blank for global coverage.",
+                Description = "Optional comma-separated 2-letter ISO 3166-1 alpha-2 country codes (e.g. GB, US, CA — use GB for United Kingdom, not UK). Leave blank for global coverage.",
                 FieldType = ConfigurationFieldType.Text,
                 IsRequired = false,
                 Placeholder = "GB, US, CA"
@@ -316,6 +316,11 @@ public class GooglePlacesAddressLookupProvider(
             return AddressLookupProviderValidationResult.Invalid("API key is required.");
         }
 
+        if (!TryValidateAllowedCountries(GetConfigValue(AllowedCountriesField), out _, out var countryError))
+        {
+            return AddressLookupProviderValidationResult.Invalid(countryError ?? "Invalid Allowed Countries configuration.");
+        }
+
         try
         {
             var payload = new GooglePlacesAutocompleteRequest(
@@ -523,6 +528,71 @@ public class GooglePlacesAddressLookupProvider(
             Country = countryName,
             CountryCode = countryCode
         };
+    }
+
+    /// <summary>
+    /// Validates and normalizes comma/semicolon/whitespace-separated ISO 3166-1 alpha-2 country codes.
+    /// Rejects non-standard aliases such as <c>"UK"</c> with an actionable hint (<c>"GB"</c>).
+    /// </summary>
+    public static bool TryValidateAllowedCountries(
+        string? rawValue,
+        out string? normalized,
+        out string? errorMessage)
+    {
+        normalized = null;
+        errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            return true;
+        }
+
+        var tokens = rawValue.Split([',', ';', ' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+        {
+            return true;
+        }
+
+        List<string> validCodes = [];
+        List<string> invalidCodes = [];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawToken in tokens)
+        {
+            var code = rawToken.Trim().ToUpperInvariant();
+            if (string.Equals(code, "UK", StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = "Invalid ISO-2 country code 'UK'. Use 'GB' for United Kingdom (ISO 3166-1 alpha-2).";
+                return false;
+            }
+
+            if (string.Equals(code, "EL", StringComparison.OrdinalIgnoreCase))
+            {
+                errorMessage = "Invalid ISO-2 country code 'EL'. Use 'GR' for Greece (ISO 3166-1 alpha-2).";
+                return false;
+            }
+
+            if (code.Length != 2 || !code.All(char.IsAsciiLetter))
+            {
+                invalidCodes.Add(rawToken.Trim());
+                continue;
+            }
+
+            if (seen.Add(code))
+            {
+                validCodes.Add(code);
+            }
+        }
+
+        if (invalidCodes.Count > 0)
+        {
+            errorMessage =
+                $"Invalid ISO-2 country code(s): {string.Join(", ", invalidCodes)}. Enter comma-separated 2-letter ISO 3166-1 alpha-2 codes (e.g. GB, US, CA).";
+            return false;
+        }
+
+        normalized = validCodes.Count > 0 ? string.Join(", ", validCodes) : null;
+        return true;
     }
 
     private IReadOnlyCollection<string>? ParseAllowedCountries()

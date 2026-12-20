@@ -920,6 +920,24 @@ public class ProductDataSyncProcessor(
         var matchedVariantIds = new HashSet<Guid>();
         var syncedCount = 0;
 
+        Dictionary<Guid, (int? ReorderPoint, int? ReorderQuantity)> existingWarehouseSettings = [];
+        if (defaultWarehouseId.HasValue && products.Count > 0)
+        {
+            var productIds = products.Select(p => p.Id).ToList();
+            using var stockScope = efCoreScopeProvider.CreateScope();
+            var stockRows = await stockScope.ExecuteWithContextAsync(async db =>
+                await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => pw.WarehouseId == defaultWarehouseId.Value && productIds.Contains(pw.ProductId))
+                    .Select(pw => new { pw.ProductId, pw.ReorderPoint, pw.ReorderQuantity })
+                    .ToListAsync(ct));
+            stockScope.Complete();
+
+            existingWarehouseSettings = stockRows.ToDictionary(
+                r => r.ProductId,
+                r => (r.ReorderPoint, r.ReorderQuantity));
+        }
+
         for (var idx = 0; idx < variantRows.Count; idx++)
         {
             var row = variantRows[idx];
@@ -992,13 +1010,16 @@ public class ProductDataSyncProcessor(
             var tracker = row.Get("VariantInventoryTracker");
             if (defaultWarehouseId.HasValue && (qty.HasValue || !string.IsNullOrWhiteSpace(tracker)))
             {
+                existingWarehouseSettings.TryGetValue(matchedVariant.Id, out var preservedSettings);
                 warehouseStock =
                 [
                     new UpdateWarehouseStockDto
                     {
                         WarehouseId = defaultWarehouseId.Value,
                         Stock = Math.Max(0, qty ?? 0),
-                        TrackStock = !string.IsNullOrWhiteSpace(tracker)
+                        TrackStock = !string.IsNullOrWhiteSpace(tracker),
+                        ReorderPoint = preservedSettings.ReorderPoint,
+                        ReorderQuantity = preservedSettings.ReorderQuantity
                     }
                 ];
             }
@@ -1689,6 +1710,19 @@ public class ProductDataSyncProcessor(
 
                     if (matchedPriceList == null)
                     {
+                        if (!string.IsNullOrWhiteSpace(explicitCurrencyCode) &&
+                            !string.Equals(explicitCurrencyCode, matchedMarket.CurrencyCode, StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Issues.Add(issueFactory.Create(
+                                context.Run.Id,
+                                DataSyncIssueSeverity.Warning,
+                                DataSyncStage.Import,
+                                "market_price_list_currency_mismatch",
+                                $"Market pricing column '{priceHeader}' specifies currency '{explicitCurrencyCode}', which does not match market '{matchedMarket.Name}' currency '{matchedMarket.CurrencyCode}'. Column skipped to prevent creating an unused price list or wrong-currency prices.",
+                                field: priceHeader));
+                            continue;
+                        }
+
                         var aliasBase = string.IsNullOrWhiteSpace(matchedMarket.Alias)
                             ? ProductInputValidation.SlugifyOptionAlias(matchedMarket.Name)
                             : matchedMarket.Alias;

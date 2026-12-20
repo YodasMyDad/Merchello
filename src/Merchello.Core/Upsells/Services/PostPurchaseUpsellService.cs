@@ -35,6 +35,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Shipping.Extensions;
 using Merchello.Core.Shipping.Models;
@@ -1769,10 +1770,11 @@ public class PostPurchaseUpsellService(
                     continue;
                 }
 
+                var effectiveUnitPrice = lineItem.AmountInStoreCurrency ?? product.GetEffectiveSalePricing().EffectivePrice;
                 var virtualLineItem = lineItemFactory.CreateForOrder(
                     lineItem,
                     lineItem.Quantity,
-                    product.Price,
+                    effectiveUnitPrice,
                     lineItem.CostInStoreCurrency ?? product.CostOfGoods);
                 virtualLineItem.Id = lineItem.Id;
                 virtualLineItems.Add(virtualLineItem);

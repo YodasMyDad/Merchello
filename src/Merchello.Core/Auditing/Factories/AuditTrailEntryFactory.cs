@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Text.Json;
 using Merchello.Core.Auditing.Models;
 using Merchello.Core.Shared.Extensions;
@@ -181,16 +182,37 @@ public class AuditTrailEntryFactory
         return Truncate(rawJson, 8000);
     }
 
+    private static bool IsSafePrimitive(object value) =>
+        value is bool or byte or sbyte or short or ushort or int or uint or long or ulong
+            or float or double or decimal or Guid or DateTime or DateTimeOffset or TimeSpan or Enum;
+
     private static object SanitizeExtendedValue(object value, string[]? sensitiveFields, int depth = 0)
     {
-        if (depth >= 4)
-        {
-            return value is string s ? Truncate(s, 2000) ?? string.Empty : value;
-        }
-
         if (value is string str)
         {
             return Truncate(str, 2000) ?? string.Empty;
+        }
+
+        if (IsSafePrimitive(value))
+        {
+            return value;
+        }
+
+        if (depth >= 4)
+        {
+            if (value is JsonElement deepElement)
+            {
+                return deepElement.ValueKind switch
+                {
+                    JsonValueKind.String => Truncate(deepElement.GetString(), 2000) ?? string.Empty,
+                    JsonValueKind.Number => deepElement.TryGetInt64(out var l) ? l : (deepElement.TryGetDecimal(out var d) ? d : deepElement.GetDouble()),
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => "[Truncated]"
+                };
+            }
+
+            return "[Truncated]";
         }
 
         if (value is IDictionary<string, object> dict)
@@ -211,9 +233,42 @@ public class AuditTrailEntryFactory
             return sanitized;
         }
 
+        if (value is IDictionary rawDict)
+        {
+            var sanitized = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (DictionaryEntry entry in rawDict)
+            {
+                var k = entry.Key?.ToString();
+                if (string.IsNullOrEmpty(k) || entry.Value == null)
+                {
+                    continue;
+                }
+
+                sanitized[k] = IsSensitiveFieldName(k, sensitiveFields)
+                    ? RedactedValue
+                    : SanitizeExtendedValue(entry.Value, sensitiveFields, depth + 1);
+            }
+
+            return sanitized;
+        }
+
         if (value is JsonElement jsonElement)
         {
             return SanitizeJsonElement(jsonElement, sensitiveFields, depth + 1) ?? string.Empty;
+        }
+
+        if (value is IEnumerable enumerable)
+        {
+            var list = new List<object>();
+            foreach (var item in enumerable)
+            {
+                if (item != null)
+                {
+                    list.Add(SanitizeExtendedValue(item, sensitiveFields, depth + 1));
+                }
+            }
+
+            return list;
         }
 
         return value;
@@ -223,7 +278,15 @@ public class AuditTrailEntryFactory
     {
         if (depth >= 5)
         {
-            return Truncate(element.ToString(), 2000);
+            return element.ValueKind switch
+            {
+                JsonValueKind.String => Truncate(element.GetString(), 2000),
+                JsonValueKind.Number => element.TryGetInt64(out var l) ? l : (element.TryGetDecimal(out var d) ? d : element.GetDouble()),
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.Null or JsonValueKind.Undefined => null,
+                _ => "[Truncated]"
+            };
         }
 
         switch (element.ValueKind)

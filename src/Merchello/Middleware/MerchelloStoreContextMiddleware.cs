@@ -182,6 +182,45 @@ public class MerchelloStoreContextMiddleware(
                     context.RequestAborted);
             }
 
+            var (isApiKeyRequest, pinnedApiKeyStoreId) = isBackofficeApi
+                ? ResolveApiKeyScope(context)
+                : (false, (Guid?)null);
+
+            // Enforce store pinning for M2M Admin API keys BEFORE unknown/inactive store 404 checks
+            // so store-pinned callers always get a uniform 403 for any store other than their pinned store
+            // (preventing store-existence / inactive-store enumeration).
+            if (isApiKeyRequest && pinnedApiKeyStoreId.HasValue)
+            {
+                if (isAllRequested)
+                {
+                    await WriteForbiddenAsync(context, "This API key is pinned to a specific store and cannot use All Stores scope.");
+                    return;
+                }
+
+                var pinnedStore = resolvedStore != null && resolvedStore.Id == pinnedApiKeyStoreId.Value
+                    ? resolvedStore
+                    : await multiStoreService.GetStoreByIdAsync(pinnedApiKeyStoreId.Value, context.RequestAborted);
+                if (pinnedStore == null || !pinnedStore.IsActive)
+                {
+                    await WriteForbiddenAsync(context, "The store pinned to this API key is inactive or no longer exists.");
+                    return;
+                }
+
+                if (hasExplicitRequestToken)
+                {
+                    var matchesPinnedById = Guid.TryParse(explicitToken, out var requestedPinnedId) &&
+                                            pinnedStore.Id == requestedPinnedId;
+                    var matchesPinnedByKey = string.Equals(pinnedStore.StoreKey, explicitToken, StringComparison.OrdinalIgnoreCase);
+                    if (!matchesPinnedById && !matchesPinnedByKey)
+                    {
+                        await WriteForbiddenAsync(context, "This API key is not authorized to access the requested store.");
+                        return;
+                    }
+                }
+
+                resolvedStore = pinnedStore;
+            }
+
             // Fail closed when a caller explicitly targets an unknown or archived/inactive store
             // (allow the switcher bootstrap endpoint to recover stale client sessionStorage cleanly).
             if (hasExplicitRequestToken && !isAllRequested && !isAccessibleBootstrap && resolvedStore != null)
@@ -197,36 +236,9 @@ public class MerchelloStoreContextMiddleware(
 
             if (isBackofficeApi && resolvedStore != null)
             {
-                // Enforce store pinning for M2M Admin API keys (works whether authenticated via PreRouting middleware or AuthenticationHandler)
-                var (isApiKeyRequest, pinnedApiKeyStoreId) = ResolveApiKeyScope(context);
                 if (isApiKeyRequest)
                 {
-                    if (pinnedApiKeyStoreId.HasValue)
-                    {
-                        if (isAllRequested)
-                        {
-                            await WriteForbiddenAsync(context, "This API key is pinned to a specific store and cannot use All Stores scope.");
-                            return;
-                        }
-
-                        if (hasExplicitRequestToken && resolvedStore.Id != pinnedApiKeyStoreId.Value)
-                        {
-                            await WriteForbiddenAsync(context, "This API key is not authorized to access the requested store.");
-                            return;
-                        }
-
-                        var pinnedStore = resolvedStore.Id == pinnedApiKeyStoreId.Value
-                            ? resolvedStore
-                            : await multiStoreService.GetStoreByIdAsync(pinnedApiKeyStoreId.Value, context.RequestAborted);
-                        if (pinnedStore == null || !pinnedStore.IsActive)
-                        {
-                            await WriteForbiddenAsync(context, "The store pinned to this API key is inactive or no longer exists.");
-                            return;
-                        }
-
-                        resolvedStore = pinnedStore;
-                    }
-                    else if (isAllRequested)
+                    if (!pinnedApiKeyStoreId.HasValue && isAllRequested)
                     {
                         storeContext.SetStore(
                             resolvedStore.Id,

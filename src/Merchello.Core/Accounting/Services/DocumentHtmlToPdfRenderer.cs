@@ -19,6 +19,19 @@ namespace Merchello.Core.Accounting.Services;
 /// </summary>
 public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocumentHtmlToPdfRenderer
 {
+    internal const int MaxRecursionDepth = 64;
+    internal const int MaxPages = 100;
+    internal const int MaxBlockInvocations = 20;
+
+    private sealed class PdfRenderState(int startPageIndex)
+    {
+        public int StartPageIndex { get; } = startPageIndex;
+        public int BlockInvocations { get; set; }
+        public bool PageLimitReached { get; set; }
+
+        public bool CanAddAnotherPage(PdfDocument document) =>
+            !PageLimitReached && (document.PageCount - StartPageIndex) < MaxPages;
+    }
     [GeneratedRegex(@"\{\{block:([a-zA-Z0-9_-]+)\}\}", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex BlockPlaceholderRegex();
 
@@ -64,6 +77,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         using var parsed = parser.ParseDocument($"<html><body>{sanitized}</body></html>");
 
         var startPageIndex = document.PageCount;
+        var state = new PdfRenderState(startPageIndex);
         var (page, graphics) = pdfService.AddPage(document, request.PaperSize);
 
         var leftX = pdfService.Margins.Left;
@@ -98,12 +112,13 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                     ref page,
                     ref graphics,
                     request,
+                    state,
                     y,
                     bottomLimit);
                 y += 8;
             }
 
-            if (parsed.Body != null)
+            if (parsed.Body != null && !state.PageLimitReached)
             {
                 y = RenderChildNodes(
                     parsed.Body.ChildNodes,
@@ -111,12 +126,14 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                     ref page,
                     ref graphics,
                     request,
+                    state,
                     blockRegex,
                     leftX,
                     printableWidth,
                     y,
                     bottomLimit,
-                    footerReservedHeight);
+                    footerReservedHeight,
+                    depth: 0);
             }
         }
         finally
@@ -147,15 +164,27 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         ref PdfPage page,
         ref XGraphics graphics,
         DocumentHtmlToPdfRequest request,
+        PdfRenderState state,
         Regex blockRegex,
         double leftX,
         double printableWidth,
         double y,
         double bottomLimit,
-        double footerReservedHeight)
+        double footerReservedHeight,
+        int depth = 0)
     {
+        if (depth >= MaxRecursionDepth || state.PageLimitReached)
+        {
+            return y;
+        }
+
         foreach (var node in nodes)
         {
+            if (state.PageLimitReached)
+            {
+                break;
+            }
+
             if (node.NodeType == NodeType.Text)
             {
                 var text = NormalizeText(node.TextContent);
@@ -171,6 +200,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                         ref page,
                         ref graphics,
                         request,
+                        state,
                         blockRegex,
                         y,
                         bottomLimit);
@@ -212,6 +242,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             blockRegex,
                             y,
                             bottomLimit);
@@ -237,6 +268,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             blockRegex,
                             y,
                             bottomLimit);
@@ -251,7 +283,12 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                     if (!string.IsNullOrWhiteSpace(text))
                     {
                         const double quoteIndent = 14.0;
-                        y = EnsureSpace(ref document, ref page, ref graphics, request, y, 22, bottomLimit);
+                        y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, 22, bottomLimit);
+                        if (state.PageLimitReached)
+                        {
+                            break;
+                        }
+
                         var penColor = PdfService.TryParseHexColor(request.AccentColorHex, out var accent)
                             ? accent
                             : XColors.LightGray;
@@ -266,6 +303,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             y,
                             bottomLimit,
                             onLineDrawn: (lineGraphics, lineY, lineHeight) =>
@@ -283,6 +321,11 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                     var index = 1;
                     foreach (var li in element.Children.Where(c => c.TagName.Equals("li", StringComparison.OrdinalIgnoreCase)))
                     {
+                        if (state.PageLimitReached)
+                        {
+                            break;
+                        }
+
                         var itemText = ExtractFormattedParagraphText(li);
                         if (string.IsNullOrWhiteSpace(itemText))
                         {
@@ -300,6 +343,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             y,
                             bottomLimit);
                         y += 2;
@@ -311,7 +355,12 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
 
                 case "hr":
                 {
-                    y = EnsureSpace(ref document, ref page, ref graphics, request, y, 16, bottomLimit);
+                    y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, 16, bottomLimit);
+                    if (state.PageLimitReached)
+                    {
+                        break;
+                    }
+
                     y += 4;
                     pdfService.DrawLine(graphics, y, leftX, pdfService.Margins.Right, page);
                     y += 12;
@@ -320,7 +369,11 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
 
                 case "br":
                 {
-                    y += 12;
+                    y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, 12, bottomLimit);
+                    if (!state.PageLimitReached)
+                    {
+                        y += 12;
+                    }
                     break;
                 }
 
@@ -332,6 +385,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                         ref page,
                         ref graphics,
                         request,
+                        state,
                         leftX,
                         printableWidth,
                         y,
@@ -357,12 +411,14 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             blockRegex,
                             leftX,
                             printableWidth,
                             y,
                             bottomLimit,
-                            footerReservedHeight);
+                            footerReservedHeight,
+                            depth + 1);
                     }
                     else
                     {
@@ -379,6 +435,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                                 ref page,
                                 ref graphics,
                                 request,
+                                state,
                                 blockRegex,
                                 y,
                                 bottomLimit);
@@ -404,6 +461,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                             ref page,
                             ref graphics,
                             request,
+                            state,
                             blockRegex,
                             y,
                             bottomLimit);
@@ -427,32 +485,54 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         ref PdfPage page,
         ref XGraphics graphics,
         DocumentHtmlToPdfRequest request,
+        PdfRenderState state,
         Regex blockRegex,
         double y,
         double bottomLimit)
     {
+        if (state.PageLimitReached)
+        {
+            return y;
+        }
+
         var matches = blockRegex.Matches(text);
         if (matches.Count == 0)
         {
-            return DrawWrappedParagraph(text, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, y, bottomLimit);
+            return DrawWrappedParagraph(text, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, state, y, bottomLimit);
         }
 
         var lastIndex = 0;
         foreach (Match match in matches)
         {
+            if (state.PageLimitReached)
+            {
+                return y;
+            }
+
             if (match.Index > lastIndex)
             {
                 var before = text[lastIndex..match.Index].Trim();
                 if (!string.IsNullOrWhiteSpace(before))
                 {
-                    y = DrawWrappedParagraph(before, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, y, bottomLimit);
+                    y = DrawWrappedParagraph(before, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, state, y, bottomLimit);
                     y += 6;
+                    if (state.PageLimitReached)
+                    {
+                        return y;
+                    }
                 }
             }
 
             var blockKey = match.Groups[1].Value.Trim().ToLowerInvariant();
             if (request.RenderNativeBlock != null)
             {
+                if (state.BlockInvocations >= MaxBlockInvocations)
+                {
+                    lastIndex = match.Index + match.Length;
+                    continue;
+                }
+
+                state.BlockInvocations++;
                 var minBlockHeight = blockKey switch
                 {
                     "addresses" => 110.0,
@@ -462,22 +542,32 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
                     "lineitems" => 70.0,
                     _ => 60.0
                 };
-                y = EnsureSpace(ref document, ref page, ref graphics, request, y, minBlockHeight, bottomLimit);
+                y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, minBlockHeight, bottomLimit);
+                if (state.PageLimitReached)
+                {
+                    return y;
+                }
+
                 var (nextPage, nextGraphics, nextY) = request.RenderNativeBlock(blockKey, document, page, graphics, y);
                 page = nextPage;
                 graphics = nextGraphics;
                 y = nextY;
+                if ((document.PageCount - state.StartPageIndex) >= MaxPages && y >= bottomLimit)
+                {
+                    state.PageLimitReached = true;
+                    return y;
+                }
             }
 
             lastIndex = match.Index + match.Length;
         }
 
-        if (lastIndex < text.Length)
+        if (!state.PageLimitReached && lastIndex < text.Length)
         {
             var trailing = text[lastIndex..].Trim();
             if (!string.IsNullOrWhiteSpace(trailing))
             {
-                y = DrawWrappedParagraph(trailing, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, y, bottomLimit);
+                y = DrawWrappedParagraph(trailing, font, brush, x, maxWidth, ref document, ref page, ref graphics, request, state, y, bottomLimit);
             }
         }
 
@@ -490,12 +580,18 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         ref PdfPage page,
         ref XGraphics graphics,
         DocumentHtmlToPdfRequest request,
+        PdfRenderState state,
         double leftX,
         double printableWidth,
         double y,
         double bottomLimit,
         double footerReservedHeight)
     {
+        if (state.PageLimitReached)
+        {
+            return y;
+        }
+
         var allRows = tableElement.QuerySelectorAll("tr").ToList();
         if (allRows.Count == 0)
         {
@@ -507,6 +603,8 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
             ? headerRow.QuerySelectorAll("th, td").Select(c => NormalizeText(c.TextContent)).ToList()
             : [];
 
+        var remainingPages = Math.Max(1, MaxPages - (document.PageCount - state.StartPageIndex) + 1);
+        var maxTableRows = remainingPages * 45;
         var dataRows = new List<string[]>();
         foreach (var row in allRows)
         {
@@ -519,6 +617,10 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
             if (cells.Length > 0)
             {
                 dataRows.Add(cells);
+                if (dataRows.Count >= maxTableRows)
+                {
+                    break;
+                }
             }
         }
 
@@ -537,7 +639,11 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
             columns.Add(new PdfTableColumn(headerText, colWidth, alignment));
         }
 
-        y = EnsureSpace(ref document, ref page, ref graphics, request, y, 48, bottomLimit);
+        y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, 48, bottomLimit);
+        if (state.PageLimitReached)
+        {
+            return y;
+        }
 
         (page, graphics, y) = pdfService.DrawPaginatedTable(
             document,
@@ -550,6 +656,11 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
             request.AccentColorHex,
             footerReservedHeight,
             (_, _) => pdfService.Margins.Top + 12);
+
+        if ((document.PageCount - state.StartPageIndex) >= MaxPages)
+        {
+            state.PageLimitReached = true;
+        }
 
         return y;
     }
@@ -564,15 +675,26 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         ref PdfPage page,
         ref XGraphics graphics,
         DocumentHtmlToPdfRequest request,
+        PdfRenderState state,
         double y,
         double bottomLimit,
         Action<XGraphics, double, double>? onLineDrawn = null)
     {
+        if (state.PageLimitReached)
+        {
+            return y;
+        }
+
         var lineHeight = Math.Max(13.0, font.Size * 1.4);
         var paragraphs = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
 
         foreach (var rawParagraph in paragraphs)
         {
+            if (state.PageLimitReached)
+            {
+                return y;
+            }
+
             var remaining = rawParagraph.Trim();
             if (remaining.Length == 0)
             {
@@ -582,7 +704,12 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
 
             while (remaining.Length > 0)
             {
-                y = EnsureSpace(ref document, ref page, ref graphics, request, y, lineHeight + 2, bottomLimit);
+                y = EnsureSpace(ref document, ref page, ref graphics, request, state, y, lineHeight + 2, bottomLimit);
+                if (state.PageLimitReached)
+                {
+                    return y;
+                }
+
                 if (graphics.MeasureString(remaining, font).Width <= maxWidth)
                 {
                     pdfService.DrawText(graphics, remaining, x, y, font, brush);
@@ -614,12 +741,19 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
         ref PdfPage page,
         ref XGraphics graphics,
         DocumentHtmlToPdfRequest request,
+        PdfRenderState state,
         double currentY,
         double requiredHeight,
         double bottomLimit)
     {
         if (currentY + requiredHeight <= bottomLimit)
         {
+            return currentY;
+        }
+
+        if (!state.CanAddAnotherPage(document))
+        {
+            state.PageLimitReached = true;
             return currentY;
         }
 
@@ -672,12 +806,17 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
     private static string ExtractFormattedParagraphText(IElement element)
     {
         var sb = new StringBuilder();
-        AppendInlineText(element, sb);
+        AppendInlineText(element, sb, depth: 0);
         return sb.ToString().Trim();
     }
 
-    private static void AppendInlineText(INode node, StringBuilder sb)
+    private static void AppendInlineText(INode node, StringBuilder sb, int depth = 0)
     {
+        if (depth >= MaxRecursionDepth)
+        {
+            return;
+        }
+
         if (node.NodeType == NodeType.Text)
         {
             var cleaned = WhitespaceRegex().Replace(node.TextContent, " ");
@@ -698,7 +837,7 @@ public partial class DocumentHtmlToPdfRenderer(IPdfService pdfService) : IDocume
 
         foreach (var child in el.ChildNodes)
         {
-            AppendInlineText(child, sb);
+            AppendInlineText(child, sb, depth + 1);
         }
     }
 

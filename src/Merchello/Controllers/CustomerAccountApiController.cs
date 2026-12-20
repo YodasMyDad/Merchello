@@ -697,6 +697,7 @@ public class CustomerAccountApiController(
 
         var existing = await subscriptionService.GetByIdAsync(id, ct);
         if (existing == null || existing.CustomerId != customer.Id) return NotFound();
+        if (dto?.ShippingAddress == null) return BadRequest(new { error = "Shipping address is required." });
 
         var res = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
         if (!res.Success) return BadRequest(new { error = res.Messages.FirstOrDefault()?.Message ?? "Unable to update shipping address." });

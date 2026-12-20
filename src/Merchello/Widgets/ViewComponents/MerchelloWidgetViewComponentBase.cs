@@ -1,3 +1,4 @@
+using System.Globalization;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Routing;
 using Microsoft.AspNetCore.Http;
@@ -80,6 +81,17 @@ public abstract class MerchelloWidgetViewComponentBase(
         return !string.IsNullOrWhiteSpace(storeContext?.CurrentStoreKey)
             ? storeContext.CurrentStoreKey
             : null;
+    }
+
+    protected string? ResolveCulture(string? explicitCulture = null)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitCulture))
+        {
+            return explicitCulture.Trim();
+        }
+
+        var current = CultureInfo.CurrentUICulture.Name;
+        return !string.IsNullOrWhiteSpace(current) ? current : null;
     }
 
     protected string ResolvePathPrefix(string? explicitPathPrefix = null)

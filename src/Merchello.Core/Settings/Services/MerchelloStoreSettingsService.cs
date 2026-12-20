@@ -358,6 +358,11 @@ public class MerchelloStoreSettingsService(
         var requestedCurrency = NormalizeCurrencyCode(configuration.Store?.StoreCurrencyCode);
         var isCurrencyChanging = requestedCurrency != null &&
             !string.Equals(requestedCurrency, currentCurrency, StringComparison.OrdinalIgnoreCase);
+        var previousWebsiteUrl = NullIfWhiteSpace(existingStore.StoreWebsiteUrl);
+        var requestedWebsiteUrl = configuration.Store != null
+            ? NullIfWhiteSpace(configuration.Store.WebsiteUrl)
+            : previousWebsiteUrl;
+        var isWebsiteUrlChanging = !string.Equals(previousWebsiteUrl, requestedWebsiteUrl, StringComparison.OrdinalIgnoreCase);
 
         var hasInvoices = await HasAnyInvoicesAsync(existingStore, ct);
         if (isCurrencyChanging && hasInvoices)
@@ -374,6 +379,10 @@ public class MerchelloStoreSettingsService(
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(ProtocolsCacheTag, ct);
+        if (isWebsiteUrlChanging)
+        {
+            await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
+        }
         if (isCurrencyChanging)
         {
             await cacheService.RemoveByTagAsync(Constants.CacheTags.ExchangeRates, ct);

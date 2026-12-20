@@ -13,6 +13,7 @@ using Merchello.Core.DraftOrders.Models;
 using Merchello.Core.DraftOrders.Services.Interfaces;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Email.Services.Interfaces;
+using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Locality.Dtos;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
@@ -30,6 +31,7 @@ using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Models.Enums;
+using Merchello.Core.Shared.Services.Interfaces;
 using Merchello.Core.Shipping.Models;
 using Merchello.Core.Shipping.Services.Interfaces;
 using Merchello.Core.Shipping.Services.Parameters;
@@ -58,7 +60,10 @@ public class OrderOpsService(
     ILogger<OrderOpsService> logger,
     IPaymentProviderManager? paymentProviderManager = null,
     IStoreContext? storeContext = null,
-    IOrderStatusLookupService? orderStatusLookupService = null) : IOrderOpsService
+    IOrderStatusLookupService? orderStatusLookupService = null,
+    ICurrencyService? currencyService = null,
+    IExchangeRateCache? exchangeRateCache = null,
+    IMerchelloStoreSettingsService? storeSettingsService = null) : IOrderOpsService
 {
     public const int MaxBulkBatchSize = 200;
 
@@ -1453,11 +1458,59 @@ public class OrderOpsService(
             return result;
         }
 
+        var storeScopeTarget = await ResolveInvoiceStoreScopeTargetAsync(invoice.StoreId, ct);
+        using var invoiceStoreScope = storeScopeTarget.HasValue
+            ? storeContext?.BeginResolvedStoreScope(storeScopeTarget)
+            : null;
+
         var orders = invoice.Orders?.ToList() ?? [];
         var lineItemDtos = new List<CreateDraftOrderLineItemDto>();
         var hadSubscriptionLines = false;
         var hadZeroTrialLines = false;
-        var hadLocalPickupOrder = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var allLocalPickupOrders = orders.Count > 0 && orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var hadAnyLocalPickupOrder = orders.Any(o => o.FulfillmentType == ShipmentType.LocalPickup);
+        var nonPickupOrders = orders.Where(o => o.FulfillmentType != ShipmentType.LocalPickup).ToList();
+
+        var storeCurrencyCode = !string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
+            ? invoice.StoreCurrencyCode.Trim()
+            : (storeSettingsService != null
+                ? (await storeSettingsService.GetRuntimeSettingsAsync(ct)).Merchello.StoreCurrencyCode
+                : invoice.CurrencyCode);
+        var invoiceCurrencyCode = !string.IsNullOrWhiteSpace(invoice.CurrencyCode)
+            ? invoice.CurrencyCode.Trim()
+            : storeCurrencyCode;
+        var isMultiCurrency = !string.IsNullOrWhiteSpace(storeCurrencyCode) &&
+                              !string.Equals(invoiceCurrencyCode, storeCurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+        decimal? presentmentToStoreRate = null;
+        if (isMultiCurrency)
+        {
+            if (invoice.PricingExchangeRate is > 0m)
+            {
+                presentmentToStoreRate = invoice.PricingExchangeRate.Value;
+            }
+            else if (exchangeRateCache != null)
+            {
+                var cachedRate = await exchangeRateCache.GetRateAsync(invoiceCurrencyCode, storeCurrencyCode, ct);
+                if (cachedRate is > 0m)
+                {
+                    presentmentToStoreRate = cachedRate.Value;
+                }
+            }
+        }
+
+        decimal ConvertStoreFallbackToPresentment(decimal storeAmount)
+        {
+            if (!isMultiCurrency || presentmentToStoreRate is not > 0m)
+            {
+                return storeAmount;
+            }
+
+            var converted = storeAmount / presentmentToStoreRate.Value;
+            return currencyService != null
+                ? currencyService.Round(converted, invoiceCurrencyCode)
+                : Math.Round(converted, 2, MidpointRounding.AwayFromZero);
+        }
 
         // Pre-load live variant prices only if any line is a $0 trial so we never duplicate a $0 trial into a $0 one-time draft.
         var zeroTrialProductIds = orders
@@ -1500,15 +1553,18 @@ public class OrderOpsService(
                 if (li.IsZeroUpfrontTrialLine() && unitPrice <= 0m)
                 {
                     hadZeroTrialLines = true;
-                    var recurring = li.GetSubscriptionRecurringPresentmentUnitAmount()
-                        ?? li.GetSubscriptionRecurringUnitAmount();
-                    if (recurring is > 0m)
+                    var recurringPresentment = li.GetSubscriptionRecurringPresentmentUnitAmount();
+                    if (recurringPresentment is > 0m)
                     {
-                        unitPrice = recurring.Value;
+                        unitPrice = recurringPresentment.Value;
+                    }
+                    else if (li.GetSubscriptionRecurringUnitAmount() is { } recurringStore and > 0m)
+                    {
+                        unitPrice = ConvertStoreFallbackToPresentment(recurringStore);
                     }
                     else if (li.ProductId.HasValue && liveFallbackPricesByProductId.TryGetValue(li.ProductId.Value, out var livePrice))
                     {
-                        unitPrice = livePrice;
+                        unitPrice = ConvertStoreFallbackToPresentment(livePrice);
                     }
                 }
 
@@ -1540,17 +1596,21 @@ public class OrderOpsService(
         }
 
         var billingDto = MapAddressToDto(invoice.BillingAddress);
-        // For Local Pickup orders, invoice.ShippingAddress holds the store warehouse street address — do NOT copy it as the buyer's parcel destination.
-        var shippingDto = hadLocalPickupOrder ? billingDto : MapAddressToDto(invoice.ShippingAddress);
-        var shippingSameAsBilling = hadLocalPickupOrder || AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
+        // When ALL orders are Local Pickup, invoice.ShippingAddress holds the store warehouse street address — do NOT copy it as the buyer's parcel destination.
+        // For mixed pickup + delivery orders, preserve the buyer's real delivery shipping address.
+        var shippingDto = allLocalPickupOrders ? billingDto : MapAddressToDto(invoice.ShippingAddress);
+        var shippingSameAsBilling = allLocalPickupOrders || AreAddressesEqual(invoice.BillingAddress, invoice.ShippingAddress);
 
         var isTaxExempt = invoice.ExtendedData != null &&
             invoice.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.IsTaxExempt, out var taxExemptVal) &&
             taxExemptVal.UnwrapJsonElement() is bool b && b;
 
-        // Resolve raw pre-VAT-adjusted shipping so gross tax-exempt / cross-border orders never double-strip VAT
-        var totalShipping = hadLocalPickupOrder ? 0m : InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(orders).Sum();
-        var singleOrder = orders.Count == 1 ? orders[0] : null;
+        // Resolve raw pre-VAT-adjusted shipping only across non-pickup delivery orders so gross tax-exempt / cross-border orders never double-strip VAT
+        // and mixed pickup + delivery orders retain delivery shipping charges.
+        var totalShipping = nonPickupOrders.Count > 0
+            ? InvoiceTaxShippingHelper.ResolveRawOrderShippingCosts(nonPickupOrders).Sum()
+            : 0m;
+        var singleDeliveryOrder = nonPickupOrders.Count == 1 ? nonPickupOrders[0] : null;
         var hadOriginalDiscounts = invoice.Discount > 0m;
 
         var notesParts = new List<string> { $"Duplicated from {invoice.InvoiceNumber}" };
@@ -1580,8 +1640,8 @@ public class OrderOpsService(
             ShippingSameAsBilling = shippingSameAsBilling,
             CurrencyCode = invoice.CurrencyCode,
             TaxExempt = isTaxExempt,
-            SelectedShippingOptionId = !hadLocalPickupOrder && singleOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
-            ShippingName = hadLocalPickupOrder ? null : singleOrder?.ShippingServiceName,
+            SelectedShippingOptionId = !allLocalPickupOrders && singleDeliveryOrder is { ShippingOptionId: var optId } && optId != Guid.Empty ? optId : null,
+            ShippingName = allLocalPickupOrders ? null : singleDeliveryOrder?.ShippingServiceName,
             ShippingAmount = Math.Max(0m, totalShipping),
             DiscountAmount = 0m,
             DiscountDescription = null,
@@ -1590,11 +1650,6 @@ public class OrderOpsService(
             Notes = string.Join("\n", notesParts),
             LineItems = lineItemDtos
         };
-
-        var storeScopeTarget = await ResolveInvoiceStoreScopeTargetAsync(invoice.StoreId, ct);
-        using var invoiceStoreScope = storeScopeTarget.HasValue
-            ? storeContext?.BeginResolvedStoreScope(storeScopeTarget)
-            : null;
 
         var createResult = await draftOrderService.CreateAsync(createDto, parameters.AuthorName, ct);
         if (!createResult.Success || createResult.ResultObject == null)
@@ -1632,10 +1687,15 @@ public class OrderOpsService(
                 : $"Subscription items on {invoice.InvoiceNumber} were duplicated as one-time draft line items.");
         }
 
-        if (hadLocalPickupOrder)
+        if (allLocalPickupOrders)
         {
             result.AddWarningMessage(
                 $"{invoice.InvoiceNumber} used Click & Collect local pickup. Shipping address was reset to the billing address and shipping method was cleared — select a shipping method if delivery is required.");
+        }
+        else if (hadAnyLocalPickupOrder)
+        {
+            result.AddWarningMessage(
+                $"{invoice.InvoiceNumber} included Click & Collect local pickup items alongside delivery items. Only delivery shipping charges were carried over — review fulfillment and shipping before sending.");
         }
 
         result.ResultObject = createResult.ResultObject;

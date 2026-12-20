@@ -33,6 +33,7 @@ using Merchello.Core.Shared.Extensions;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services;
 using Merchello.Core.Shared.Services.Interfaces;
+using Merchello.Core.Accounting.Services.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Umbraco.Cms.Persistence.EFCore.Scoping;
@@ -54,7 +55,8 @@ public class ReturnService(
     IRefundAuthorizationService? refundAuthorizationService = null,
     IMerchelloStoreSettingsService? storeSettingsService = null,
     IPaymentProviderManager? paymentProviderManager = null,
-    IExchangeRateCache? exchangeRateCache = null) : IReturnService
+    IExchangeRateCache? exchangeRateCache = null,
+    ITaxService? taxService = null) : IReturnService
 {
     private static readonly ConcurrentDictionary<Guid, RefCountedSemaphore> ReturnLocks = new();
     private static readonly object ReturnLockGate = new();
@@ -147,12 +149,14 @@ public class ReturnService(
             using var invoiceStoreScope = storeContext.BeginResolvedStoreScope(invoiceStoreScopeTarget);
 
             var returnsSettings = await ResolveStoreReturnsSettingsAsync(cancellationToken);
+            var homeTaxRatesByGroup = await ResolveHomeTaxRatesForTaxExemptGrossInvoiceAsync(invoice, cancellationToken);
             var eligibility = EvaluateEligibility(
                 invoice,
                 existingReturns,
                 returnsSettings,
                 parameters.IsCustomerSelfService,
-                parameters.AllowUnshippedOverride);
+                parameters.AllowUnshippedOverride,
+                homeTaxRatesByGroup);
 
             if (!eligibility.IsEligible)
             {
@@ -3011,12 +3015,14 @@ public class ReturnService(
         using var entityStoreScope = storeContext.BeginResolvedStoreScope(target);
 
         var returnsSettings = await ResolveStoreReturnsSettingsAsync(cancellationToken);
+        var homeTaxRatesByGroup = await ResolveHomeTaxRatesForTaxExemptGrossInvoiceAsync(invoice, cancellationToken);
         return EvaluateEligibility(
             invoice,
             existingReturns,
             returnsSettings,
             parameters.IsCustomerSelfService,
-            allowUnshippedOverride: !parameters.IsCustomerSelfService);
+            allowUnshippedOverride: !parameters.IsCustomerSelfService,
+            homeTaxRatesByGroup: homeTaxRatesByGroup);
     }
 
     public async Task EnsureDefaultReturnReasonsAsync(CancellationToken cancellationToken = default)
@@ -3051,12 +3057,56 @@ public class ReturnService(
         }
     }
 
+    private async Task<Dictionary<Guid, decimal>?> ResolveHomeTaxRatesForTaxExemptGrossInvoiceAsync(
+        Invoice invoice,
+        CancellationToken cancellationToken)
+    {
+        if (!invoice.PricesIncludeTax ||
+            taxService == null ||
+            !InvoiceTaxShippingHelper.IsInvoiceTaxExempt(invoice))
+        {
+            return null;
+        }
+
+        var taxGroupIds = (invoice.Orders ?? [])
+            .SelectMany(o => o.LineItems ?? [])
+            .Where(li => li.LineItemType is LineItemType.Product or LineItemType.Custom or LineItemType.Addon &&
+                         li.IsTaxable &&
+                         li.TaxRate <= 0m &&
+                         li.TaxGroupId.HasValue &&
+                         li.TaxGroupId.Value != Guid.Empty)
+            .Select(li => li.TaxGroupId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (taxGroupIds.Count == 0)
+        {
+            return null;
+        }
+
+        var runtimeSettings = storeSettingsService != null
+            ? (await storeSettingsService.GetRuntimeSettingsAsync(cancellationToken)).Merchello
+            : null;
+        var homeCountry = !string.IsNullOrWhiteSpace(runtimeSettings?.HomeTaxCountryCode)
+            ? runtimeSettings.HomeTaxCountryCode
+            : (runtimeSettings?.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+
+        var rates = new Dictionary<Guid, decimal>(taxGroupIds.Count);
+        foreach (var groupId in taxGroupIds)
+        {
+            rates[groupId] = await taxService.GetApplicableRateAsync(groupId, homeCountry, null, cancellationToken);
+        }
+
+        return rates;
+    }
+
     private ReturnEligibility EvaluateEligibility(
         Invoice invoice,
         List<Return> existingReturns,
         MerchelloStoreReturnsSettings? settings = null,
         bool isCustomerSelfService = false,
-        bool allowUnshippedOverride = true)
+        bool allowUnshippedOverride = true,
+        IReadOnlyDictionary<Guid, decimal>? homeTaxRatesByGroup = null)
     {
         var policy = settings ?? new MerchelloStoreReturnsSettings();
         var allowedTypes = BuildAllowedReturnTypes(policy);
@@ -3181,9 +3231,23 @@ public class ReturnService(
             decimal paidLineTotal;
             if (invoice.PricesIncludeTax)
             {
-                // Under gross pricing + B2B TaxExempt, strip embedded home VAT (net = Round(gross / (1 + rate)))
-                paidLineTotal = isInvoiceTaxExempt && li.IsTaxable && li.TaxRate > 0m
-                    ? currencyService.Round(discountedLine / (1m + (li.TaxRate / 100m)), invoice.CurrencyCode)
+                // Under gross pricing + B2B TaxExempt, strip embedded home VAT (net = Round(gross / (1 + rate))).
+                // When line TaxRate was zeroed on tax-exempt lines, resolve per-line home VAT rates via ITaxService
+                // before reconciling any minor rounding residual against Invoice.AdjustedSubTotal.
+                var effectiveVatRate = li.TaxRate;
+                if (isInvoiceTaxExempt &&
+                    li.IsTaxable &&
+                    effectiveVatRate <= 0m &&
+                    li.TaxGroupId.HasValue &&
+                    homeTaxRatesByGroup != null &&
+                    homeTaxRatesByGroup.TryGetValue(li.TaxGroupId.Value, out var homeRate) &&
+                    homeRate > 0m)
+                {
+                    effectiveVatRate = homeRate;
+                }
+
+                paidLineTotal = isInvoiceTaxExempt && li.IsTaxable && effectiveVatRate > 0m
+                    ? currencyService.Round(discountedLine / (1m + (effectiveVatRate / 100m)), invoice.CurrencyCode)
                     : currencyService.Round(discountedLine, invoice.CurrencyCode);
             }
             else
@@ -3233,8 +3297,14 @@ public class ReturnService(
             var nonCancelledShipping = (invoice.Orders ?? [])
                 .Where(o => o.Status != OrderStatus.Cancelled)
                 .Sum(o => o.ShippingCost);
+            var shippingDiscountApplied = LineItemTaxCalculationExtensions.CalculateShippingDiscountApplied(
+                allRawLineItems,
+                nonCancelledShipping,
+                currencyService,
+                invoice.CurrencyCode);
+            var netNonCancelledShipping = Math.Max(0m, nonCancelledShipping - shippingDiscountApplied);
             var paymentFee = invoice.PaymentFee ?? 0m;
-            var expectedTotalIfGross = invoice.AdjustedSubTotal + nonCancelledShipping + paymentFee;
+            var expectedTotalIfGross = invoice.AdjustedSubTotal + netNonCancelledShipping + paymentFee;
             var expectedTotalIfNet = expectedTotalIfGross + invoice.Tax;
             var adjustedSubTotalIsNetExclTax =
                 invoice.Tax > 0m &&

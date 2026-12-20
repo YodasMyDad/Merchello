@@ -74,4 +74,40 @@ public static class SellingPlanPricingHelper
 
         return (upfront, recurring, Math.Clamp(savingsPct, 0m, 100m));
     }
+
+    /// <summary>
+    /// Adjusts a store-to-target exchange rate for tax-inclusivity differences between the store's catalog
+    /// tax basis (<paramref name="storePricesIncludeTax"/>) and the target market/display price tax basis
+    /// (<paramref name="targetPricesIncludeTax"/>) so fixed-amount and fixed-price selling plan adjustments
+    /// match the target price's tax basis:
+    /// <list type="bullet">
+    ///   <item><c>storeNet -&gt; targetGross</c>: multiplies by <c>1 + (destinationTaxRate / 100)</c>.</item>
+    ///   <item><c>storeGross -&gt; targetNet</c>: divides by <c>1 + (homeTaxRate / 100)</c>.</item>
+    /// </list>
+    /// </summary>
+    public static decimal ComputeTaxAdjustedExchangeRate(
+        decimal baseExchangeRateFromStore,
+        bool storePricesIncludeTax,
+        bool targetPricesIncludeTax,
+        decimal destinationTaxRate,
+        decimal homeTaxRate)
+    {
+        var safeRate = Math.Max(0m, baseExchangeRateFromStore);
+        if (safeRate <= 0m || storePricesIncludeTax == targetPricesIncludeTax)
+        {
+            return safeRate;
+        }
+
+        if (!storePricesIncludeTax && targetPricesIncludeTax)
+        {
+            return destinationTaxRate > 0m
+                ? safeRate * (1m + (destinationTaxRate / 100m))
+                : safeRate;
+        }
+
+        // storePricesIncludeTax && !targetPricesIncludeTax
+        return homeTaxRate > 0m
+            ? safeRate / (1m + (homeTaxRate / 100m))
+            : safeRate;
+    }
 }

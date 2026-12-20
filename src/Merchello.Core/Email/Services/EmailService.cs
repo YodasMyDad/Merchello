@@ -848,6 +848,15 @@ public class EmailService(
         PreviewEmailDraftParameters parameters,
         CancellationToken ct = default)
     {
+        var fieldLengthErrors = ValidatePreviewDraftFieldLimits(parameters);
+        if (fieldLengthErrors.Count > 0)
+        {
+            return new EmailPreviewDto
+            {
+                ErrorMessage = string.Join(" ", fieldLengthErrors)
+            };
+        }
+
         var sampleNotification = sampleNotificationFactory.CreateSampleNotification(parameters.Topic);
         if (sampleNotification == null)
         {
@@ -881,6 +890,51 @@ public class EmailService(
 
         var context = await CreateRuntimeEmailContextAsync(draftConfig, sampleNotification, ct);
         return await RenderPreviewCoreAsync(draftConfig, context, ct);
+    }
+
+    private static List<string> ValidatePreviewDraftFieldLimits(PreviewEmailDraftParameters parameters)
+    {
+        List<string> errors = [];
+
+        EmailConfigurationService.ValidateCustomCopyFieldLimits(
+            parameters.HeadingExpression,
+            parameters.BodyContent,
+            parameters.CtaLabelExpression,
+            parameters.CtaUrlExpression,
+            parameters.FooterCopyExpression,
+            errors.Add);
+
+        if (parameters.SubjectExpression != null && parameters.SubjectExpression.Length > MaxSubjectLength)
+        {
+            errors.Add($"Subject expression must be {MaxSubjectLength} characters or fewer.");
+        }
+
+        if (parameters.ToExpression != null && parameters.ToExpression.Length > MaxRecipientsLength)
+        {
+            errors.Add($"To expression must be {MaxRecipientsLength} characters or fewer.");
+        }
+
+        if (parameters.CcExpression != null && parameters.CcExpression.Length > MaxRecipientsLength)
+        {
+            errors.Add($"CC expression must be {MaxRecipientsLength} characters or fewer.");
+        }
+
+        if (parameters.BccExpression != null && parameters.BccExpression.Length > MaxRecipientsLength)
+        {
+            errors.Add($"BCC expression must be {MaxRecipientsLength} characters or fewer.");
+        }
+
+        if (parameters.FromExpression != null && parameters.FromExpression.Length > MaxFromLength)
+        {
+            errors.Add($"From expression must be {MaxFromLength} characters or fewer.");
+        }
+
+        if (parameters.ReplyToExpression != null && parameters.ReplyToExpression.Length > MaxFromLength)
+        {
+            errors.Add($"Reply-To expression must be {MaxFromLength} characters or fewer.");
+        }
+
+        return errors;
     }
 
     public async Task<EmailDeliveryPageDto> GetDeliveriesAsync(

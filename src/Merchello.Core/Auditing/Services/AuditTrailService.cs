@@ -35,7 +35,8 @@ public class AuditTrailService(
     IAuditUserContext? auditUserContext = null,
     IStoreContext? storeContext = null,
     IPdfService? pdfService = null,
-    IMerchelloStoreSettingsService? storeSettingsService = null) : IAuditTrailService
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IMerchelloMultiStoreService? multiStoreService = null) : IAuditTrailService
 {
     private const int MaxPageSize = 200;
     private const int MaxExportRows = 10_000;
@@ -141,11 +142,12 @@ public class AuditTrailService(
 
         var page = Math.Max(1, parameters.Page);
         var pageSize = Math.Clamp(parameters.PageSize, 1, MaxPageSize);
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
 
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = BuildFilteredQuery(db, parameters);
+            var query = BuildFilteredQuery(db, parameters, excludeGlobalApiKeys);
             var totalCount = await query.CountAsync(ct);
             var items = await query
                 .OrderByDescending(e => e.DateCreated)
@@ -163,11 +165,11 @@ public class AuditTrailService(
 
     public async Task<AuditTrailEntry?> GetByIdAsync(Guid id, CancellationToken ct = default)
     {
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var entry = await scope.ExecuteWithContextAsync(async db =>
-            await db.AuditTrailEntries
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, e => e.StoreId)
+            await ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys)
                 .FirstOrDefaultAsync(e => e.Id == id, ct));
         scope.Complete();
 
@@ -185,11 +187,11 @@ public class AuditTrailService(
         }
 
         var normalizedType = entityType.Trim();
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
-            await db.AuditTrailEntries
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, e => e.StoreId)
+            await ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys)
                 .Where(e =>
                     (e.EntityType == normalizedType && e.EntityId == entityId) ||
                     (e.ParentEntityType == normalizedType && e.ParentEntityId == entityId))
@@ -213,12 +215,12 @@ public class AuditTrailService(
             return [];
         }
 
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
         {
-            var query = db.AuditTrailEntries
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, e => e.StoreId)
+            var query = ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys)
                 .Where(e => e.UserId == userId);
 
             if (from.HasValue)
@@ -253,11 +255,11 @@ public class AuditTrailService(
             return [];
         }
 
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var items = await scope.ExecuteWithContextAsync(async db =>
-            await db.AuditTrailEntries
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, e => e.StoreId)
+            await ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys)
                 .Where(e => e.CorrelationId == correlationId)
                 .OrderByDescending(e => e.DateCreated)
                 .ThenByDescending(e => e.Id)
@@ -270,12 +272,12 @@ public class AuditTrailService(
 
     public async Task<AuditTrailFilterOptionsDto> GetFilterOptionsAsync(CancellationToken ct = default)
     {
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         using var scope = efCoreScopeProvider.CreateScope();
         var (entityTypes, sources) = await scope.ExecuteWithContextAsync(async db =>
         {
-            var scoped = db.AuditTrailEntries
-                .AsNoTracking()
-                .ApplyStoreScope(storeContext, e => e.StoreId);
+            var scoped = ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys);
 
             var types = await scoped
                 .Select(e => e.EntityType)
@@ -325,12 +327,14 @@ public class AuditTrailService(
             PageSize = effectiveLimit
         };
 
+        var excludeGlobalApiKeys = await storeContext.IsRestrictedMultiStoreScopeAsync(multiStoreService, ct);
+
         List<AuditTrailEntry> entries;
         var wasTruncated = false;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
             entries = await scope.ExecuteWithContextAsync(async db =>
-                await BuildFilteredQuery(db, queryParameters)
+                await BuildFilteredQuery(db, queryParameters, excludeGlobalApiKeys)
                     .OrderByDescending(e => e.DateCreated)
                     .ThenByDescending(e => e.Id)
                     .Take(effectiveLimit + 1)
@@ -406,13 +410,25 @@ public class AuditTrailService(
         return true;
     }
 
+    private IQueryable<AuditTrailEntry> ApplyAuditReadScope(
+        IQueryable<AuditTrailEntry> query,
+        bool excludeGlobalApiKeys)
+    {
+        query = query.ApplyStoreScope(storeContext, e => e.StoreId);
+        if (excludeGlobalApiKeys)
+        {
+            query = query.Where(e => !(e.EntityType == "CommerceApiKey" && e.StoreId == null));
+        }
+
+        return query;
+    }
+
     private IQueryable<AuditTrailEntry> BuildFilteredQuery(
         MerchelloDbContext db,
-        AuditTrailQueryParameters parameters)
+        AuditTrailQueryParameters parameters,
+        bool excludeGlobalApiKeys)
     {
-        var query = db.AuditTrailEntries
-            .AsNoTracking()
-            .ApplyStoreScope(storeContext, e => e.StoreId);
+        var query = ApplyAuditReadScope(db.AuditTrailEntries.AsNoTracking(), excludeGlobalApiKeys);
 
         if (!string.IsNullOrWhiteSpace(parameters.EntityType))
         {
@@ -477,7 +493,7 @@ public class AuditTrailService(
                     (e.EntityReference != null && e.EntityReference.ToLower().Contains(lower)) ||
                     (e.ActionDescription != null && e.ActionDescription.ToLower().Contains(lower)));
             }
-            else
+            else if (parameters.CanSearchCustomerPii)
             {
                 query = query.Where(e =>
                     e.EntityType.ToLower().Contains(lower) ||
@@ -485,6 +501,17 @@ public class AuditTrailService(
                     (e.ActionDescription != null && e.ActionDescription.ToLower().Contains(lower)) ||
                     (e.UserName != null && e.UserName.ToLower().Contains(lower)) ||
                     (e.UserEmail != null && e.UserEmail.ToLower().Contains(lower)) ||
+                    (e.Source != null && e.Source.ToLower().Contains(lower)) ||
+                    (e.FieldName != null && e.FieldName.ToLower().Contains(lower)));
+            }
+            else
+            {
+                // Prevent email-existence oracle when caller lacks Merchello.Customers.Read:
+                // omit UserEmail, UserName, and email-bearing EntityReference/ActionDescription values.
+                query = query.Where(e =>
+                    e.EntityType.ToLower().Contains(lower) ||
+                    (e.EntityReference != null && !e.EntityReference.Contains("@") && e.EntityReference.ToLower().Contains(lower)) ||
+                    (e.ActionDescription != null && !e.ActionDescription.Contains("@") && e.ActionDescription.ToLower().Contains(lower)) ||
                     (e.Source != null && e.Source.ToLower().Contains(lower)) ||
                     (e.FieldName != null && e.FieldName.ToLower().Contains(lower)));
             }

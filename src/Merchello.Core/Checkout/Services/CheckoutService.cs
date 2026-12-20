@@ -102,7 +102,8 @@ public class CheckoutService(
     ICustomerSegmentService? customerSegmentService = null,
     IShippingProviderManager? shippingProviderManager = null,
     IOrderAttributionService? orderAttributionService = null,
-    ISellingPlanService? sellingPlanService = null) : ICheckoutService
+    ISellingPlanService? sellingPlanService = null,
+    ITaxService? taxService = null) : ICheckoutService
 {
     private static readonly HashSet<string> ReservedExtendedDataKeys = new(
         typeof(Constants.ExtendedDataKeys)
@@ -3668,31 +3669,55 @@ public class CheckoutService(
                     : new Dictionary<Guid, DateTime>(session.SelectedDeliveryDates);
                 workingSession.QuotedShippingCosts = new Dictionary<Guid, QuotedShippingCost>(session.QuotedShippingCosts);
 
-                // Detect pickup selection keys so pickup location switches keep session mode, warehouse ID, and tax jurisdiction aligned
+                // Detect pickup selection keys so pickup location switches keep session mode, warehouse ID, and tax jurisdiction aligned.
+                // Validate AllowLocalPickup up front and defer mutating updatedBasket.ShippingAddress until group validation succeeds.
                 Guid? selectedPickupWarehouseId = null;
+                var hasInvalidPickupSelection = false;
                 foreach (var selVal in finalSelections.Values)
                 {
-                    if (SelectionKeyExtensions.TryParseLocalPickup(selVal, out var parsedPickupWhId))
+                    if (SelectionKeyExtensions.IsLocalPickup(selVal))
                     {
-                        selectedPickupWarehouseId = parsedPickupWhId;
+                        if (SelectionKeyExtensions.TryParseLocalPickup(selVal, out var parsedPickupWhId))
+                        {
+                            selectedPickupWarehouseId = parsedPickupWhId;
+                            break;
+                        }
+
+                        hasInvalidPickupSelection = true;
                         break;
                     }
+                }
+
+                if (hasInvalidPickupSelection)
+                {
+                    earlyResult.Messages.Add(new ResultMessage
+                    {
+                        ResultMessageType = ResultMessageType.Error,
+                        Message = "Selected pickup location is not available for local pickup."
+                    });
+                    return earlyResult;
                 }
 
                 Address? resolvedPickupShippingAddress = null;
                 if (selectedPickupWarehouseId.HasValue)
                 {
+                    var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(selectedPickupWarehouseId.Value, cancellationToken);
+                    if (pickupWarehouse == null || !pickupWarehouse.AllowLocalPickup)
+                    {
+                        earlyResult.Messages.Add(new ResultMessage
+                        {
+                            ResultMessageType = ResultMessageType.Error,
+                            Message = "Selected pickup location is not available for local pickup."
+                        });
+                        return earlyResult;
+                    }
+
                     workingSession.FulfillmentMode = "pickup";
                     workingSession.SelectedPickupWarehouseId = selectedPickupWarehouseId.Value;
                     workingSession.ShippingSameAsBilling = false;
 
-                    var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(selectedPickupWarehouseId.Value, cancellationToken);
-                    if (pickupWarehouse != null)
-                    {
-                        resolvedPickupShippingAddress = BuildPickupShippingAddress(pickupWarehouse.Address, workingSession.BillingAddress);
-                        workingSession.ShippingAddress = resolvedPickupShippingAddress;
-                        updatedBasket.ShippingAddress = resolvedPickupShippingAddress;
-                    }
+                    resolvedPickupShippingAddress = BuildPickupShippingAddress(pickupWarehouse.Address, workingSession.BillingAddress);
+                    workingSession.ShippingAddress = resolvedPickupShippingAddress;
                 }
 
                 // Get order groups with the new selections to calculate shipping costs
@@ -3704,12 +3729,36 @@ public class CheckoutService(
                     },
                     cancellationToken);
 
-                if (!groupingResult.Success)
+                if (groupingResult.Errors.Count > 0)
                 {
                     foreach (var error in groupingResult.Errors)
                     {
                         earlyResult.Messages.Add(new ResultMessage { Message = error, ResultMessageType = ResultMessageType.Error });
                     }
+                    return earlyResult;
+                }
+
+                // Reject pickup selections on digital-only baskets (Groups.Count == 0) or when no group resolved to the requested pickup warehouse
+                if (selectedPickupWarehouseId.HasValue)
+                {
+                    var resolvedPickupGroup = groupingResult.Groups.Count > 0 &&
+                        groupingResult.Groups.Any(g =>
+                            SelectionKeyExtensions.TryParseLocalPickup(g.SelectedShippingOptionId, out var resolvedGroupWhId) &&
+                            resolvedGroupWhId == selectedPickupWarehouseId.Value);
+
+                    if (!resolvedPickupGroup)
+                    {
+                        earlyResult.Messages.Add(new ResultMessage
+                        {
+                            ResultMessageType = ResultMessageType.Error,
+                            Message = "Selected pickup location is not available for this order."
+                        });
+                        return earlyResult;
+                    }
+                }
+
+                if (!groupingResult.Success)
+                {
                     return earlyResult;
                 }
 
@@ -3834,6 +3883,12 @@ public class CheckoutService(
                 }
 
                 var deliveryDatesChanged = !DeliveryDatesEqual(session.SelectedDeliveryDates, cleanedDeliveryDates);
+
+                // Apply validated pickup shipping address to updatedBasket ONLY after all group & option validations succeed
+                if (selectedPickupWarehouseId.HasValue && resolvedPickupShippingAddress != null)
+                {
+                    updatedBasket.ShippingAddress = resolvedPickupShippingAddress;
+                }
 
                 // Persist/clear pickup origin warehouse on basket protected metadata so every recalculation path
                 // (discount refresh, address save, express checkout) uses the exact same tax origin as invoice creation.
@@ -4547,7 +4602,6 @@ public class CheckoutService(
                 {
                     // Entering/updating pickup mode: never carry stale courier delivery instructions onto pickup orders
                     workingSession.DeliveryInstructions = null;
-                    updatedBasket.DeliveryInstructions = null;
                 }
 
                 var groupingResult = await GetOrderGroupsAsync(
@@ -4565,55 +4619,73 @@ public class CheckoutService(
 
                 if (normalizedMode == "pickup")
                 {
-                    if (groupingResult.Groups.Count > 0)
+                    if (groupingResult.Groups.Count == 0)
                     {
-                        var pickupGroup = groupingResult.Groups[0];
-                        resolvedPickupWarehouseId = pickupGroup.WarehouseId;
-
-                        if (resolvedPickupWarehouseId.HasValue)
+                        if (groupingResult.Errors.Count > 0)
                         {
-                            var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(
-                                resolvedPickupWarehouseId.Value,
-                                cancellationToken);
-                            if (pickupWarehouse != null)
+                            foreach (var error in groupingResult.Errors)
                             {
-                                nextShippingAddress = BuildPickupShippingAddress(
-                                    pickupWarehouse.Address,
-                                    !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Email) ||
-                                    !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Name)
-                                        ? workingSession.BillingAddress
-                                        : updatedBasket.BillingAddress);
-                                workingSession.ShippingAddress = nextShippingAddress;
-                                updatedBasket.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                                result.Messages.Add(new ResultMessage
+                                {
+                                    Message = error,
+                                    ResultMessageType = ResultMessageType.Error
+                                });
                             }
                         }
-
-                        workingSession.ShippingSameAsBilling = false;
-                        if (!string.IsNullOrEmpty(pickupGroup.SelectedShippingOptionId))
-                        {
-                            finalSelections[pickupGroup.GroupId] = pickupGroup.SelectedShippingOptionId;
-                            var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(
-                                updatedBasket,
-                                updatedBasket.ShippingAddress);
-                            quotedShippingCosts[pickupGroup.GroupId] = new QuotedShippingCost(
-                                0m,
-                                DateTime.UtcNow,
-                                pickupGroup.SelectedShippingOptionId,
-                                basketFingerprint,
-                                false);
-                        }
-                    }
-                    else
-                    {
-                        workingSession.ShippingSameAsBilling = false;
-                        foreach (var error in groupingResult.Errors)
+                        else
                         {
                             result.Messages.Add(new ResultMessage
                             {
-                                Message = error,
+                                Message = "Local pickup is not available for this order.",
                                 ResultMessageType = ResultMessageType.Error
                             });
                         }
+
+                        return result;
+                    }
+
+                    var pickupGroup = groupingResult.Groups[0];
+                    resolvedPickupWarehouseId = pickupGroup.WarehouseId;
+
+                    if (resolvedPickupWarehouseId.HasValue)
+                    {
+                        var pickupWarehouse = await warehouseService.GetWarehouseByIdAsync(
+                            resolvedPickupWarehouseId.Value,
+                            cancellationToken);
+                        if (pickupWarehouse == null || !pickupWarehouse.AllowLocalPickup)
+                        {
+                            result.Messages.Add(new ResultMessage
+                            {
+                                Message = "Selected pickup location is not available for local pickup.",
+                                ResultMessageType = ResultMessageType.Error
+                            });
+                            return result;
+                        }
+
+                        nextShippingAddress = BuildPickupShippingAddress(
+                            pickupWarehouse.Address,
+                            !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Email) ||
+                            !string.IsNullOrWhiteSpace(workingSession.BillingAddress.Name)
+                                ? workingSession.BillingAddress
+                                : updatedBasket.BillingAddress);
+                        workingSession.ShippingAddress = nextShippingAddress;
+                        updatedBasket.ShippingAddress = BuildClonedAddress(nextShippingAddress);
+                    }
+
+                    updatedBasket.DeliveryInstructions = null;
+                    workingSession.ShippingSameAsBilling = false;
+                    if (!string.IsNullOrEmpty(pickupGroup.SelectedShippingOptionId))
+                    {
+                        finalSelections[pickupGroup.GroupId] = pickupGroup.SelectedShippingOptionId;
+                        var basketFingerprint = QuotedShippingCost.ComputeBasketFingerprint(
+                            updatedBasket,
+                            updatedBasket.ShippingAddress);
+                        quotedShippingCosts[pickupGroup.GroupId] = new QuotedShippingCost(
+                            0m,
+                            DateTime.UtcNow,
+                            pickupGroup.SelectedShippingOptionId,
+                            basketFingerprint,
+                            false);
                     }
                 }
                 else
@@ -5284,6 +5356,10 @@ public class CheckoutService(
         var effectiveSale = product?.GetEffectiveSalePricing();
         var baseStorePrice = effectiveSale?.EffectivePrice ?? lineItem.Amount;
 
+        var homeTaxCountryCode = !string.IsNullOrWhiteSpace(effectiveSettings.HomeTaxCountryCode)
+            ? effectiveSettings.HomeTaxCountryCode
+            : (effectiveSettings.DefaultShippingCountry ?? Constants.FallbackCountryCode);
+
         if (priceResolutionService == null && productPricingResolver == null)
         {
             if (effectiveSale.HasValue)
@@ -5296,6 +5372,11 @@ public class CheckoutService(
                 storeCurrency,
                 targetCurrency,
                 presentmentToStoreRate: null,
+                storePricesIncludeTax: effectiveSettings.PricesIncludeTax,
+                targetPricesIncludeTax: basket.PricesIncludeTax,
+                homeTaxCountryCode: homeTaxCountryCode,
+                destinationCountryCode: countryCode ?? basket.ShippingAddress?.CountryCode,
+                destinationRegionCode: basket.ShippingAddress?.CountyState?.RegionCode,
                 ct);
             return null;
         }
@@ -5449,6 +5530,11 @@ public class CheckoutService(
             storeCurrency,
             targetCurrency,
             resolvedPresentmentToStoreRate,
+            storePricesIncludeTax: effectiveSettings.PricesIncludeTax,
+            targetPricesIncludeTax: resolved.PricesIncludeTax,
+            homeTaxCountryCode: homeTaxCountryCode,
+            destinationCountryCode: resolvedCountry,
+            destinationRegionCode: basket.ShippingAddress?.CountyState?.RegionCode,
             ct);
 
         return resolved;
@@ -5459,6 +5545,11 @@ public class CheckoutService(
         string storeCurrency,
         string targetCurrency,
         decimal? presentmentToStoreRate,
+        bool storePricesIncludeTax,
+        bool targetPricesIncludeTax,
+        string? homeTaxCountryCode,
+        string? destinationCountryCode,
+        string? destinationRegionCode,
         CancellationToken ct)
     {
         if (!lineItem.IsSubscriptionLine())
@@ -5474,6 +5565,33 @@ public class CheckoutService(
             return;
         }
 
+        decimal destinationTaxRate = 0m;
+        decimal homeTaxRate = 0m;
+        if (storePricesIncludeTax != targetPricesIncludeTax &&
+            discountType is SellingPlanDiscountType.FixedAmount or SellingPlanDiscountType.FixedPrice)
+        {
+            var taxGroupId = lineItem.TaxGroupId is { } tgId && tgId != Guid.Empty ? (Guid?)tgId : null;
+            if (!storePricesIncludeTax && targetPricesIncludeTax)
+            {
+                destinationTaxRate = taxService != null && taxGroupId.HasValue && !string.IsNullOrWhiteSpace(destinationCountryCode)
+                    ? await taxService.GetApplicableRateAsync(taxGroupId.Value, destinationCountryCode, destinationRegionCode, ct)
+                    : lineItem.TaxRate;
+            }
+            else if (storePricesIncludeTax && !targetPricesIncludeTax)
+            {
+                homeTaxRate = taxService != null && taxGroupId.HasValue && !string.IsNullOrWhiteSpace(homeTaxCountryCode)
+                    ? await taxService.GetApplicableRateAsync(taxGroupId.Value, homeTaxCountryCode, null, ct)
+                    : lineItem.TaxRate;
+            }
+        }
+
+        var storeTaxAdjustedRate = SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
+            baseExchangeRateFromStore: 1m,
+            storePricesIncludeTax,
+            targetPricesIncludeTax,
+            destinationTaxRate,
+            homeTaxRate);
+
         var trialDays = lineItem.GetSubscriptionTrialDays();
         var baseStoreUnitPrice = lineItem.Amount;
         var (upfrontStore, recurringStore, _) = SellingPlanPricingHelper.ComputePrices(
@@ -5484,7 +5602,7 @@ public class CheckoutService(
             isZeroUpfront,
             storeCurrency,
             currencyService,
-            exchangeRateFromStore: 1m);
+            exchangeRateFromStore: storeTaxAdjustedRate);
 
         if (upfrontStore < baseStoreUnitPrice)
         {
@@ -5522,6 +5640,13 @@ public class CheckoutService(
             }
             else
             {
+                var presentmentTaxAdjustedRate = SellingPlanPricingHelper.ComputeTaxAdjustedExchangeRate(
+                    baseExchangeRateFromStore: storeToPresentment,
+                    storePricesIncludeTax,
+                    targetPricesIncludeTax,
+                    destinationTaxRate,
+                    homeTaxRate);
+
                 var (upfrontPresentment, recurringPresentment, _) = SellingPlanPricingHelper.ComputePrices(
                     lineItem.PresentmentUnitPriceOverride.Value,
                     discountType,
@@ -5530,7 +5655,7 @@ public class CheckoutService(
                     isZeroUpfront,
                     targetCurrency,
                     currencyService,
-                    exchangeRateFromStore: storeToPresentment);
+                    exchangeRateFromStore: presentmentTaxAdjustedRate);
 
                 lineItem.ExtendedData[Constants.ExtendedDataKeys.SubscriptionRecurringPresentmentUnitAmount] = recurringPresentment;
                 lineItem.PresentmentUnitPriceOverride = upfrontPresentment;
@@ -6058,7 +6183,39 @@ public class CheckoutService(
             var prevAmount = li.Amount;
             var prevOverride = li.PresentmentUnitPriceOverride;
             var prevPriceListId = li.PriceListId;
-            li.Amount = product.GetEffectiveSalePricing().EffectivePrice;
+            var prevIsSubscription = li.IsSubscriptionLine();
+            var prevSellingPlanId = li.GetSellingPlanId();
+            var prevSellingPlanDiscount = li.GetSellingPlanDiscount();
+            var prevTrialDays = li.GetSubscriptionTrialDays();
+            var prevZeroUpfront = li.IsZeroUpfrontTrialLine();
+            var prevRecurringAmount = li.GetSubscriptionRecurringUnitAmount();
+
+            var salePricing = product.GetEffectiveSalePricing();
+
+            // Re-validate selling plan metadata so edited discount/trial terms take effect and
+            // deactivated/unlinked plans are stripped before recalculating unit prices.
+            if (sellingPlanService != null)
+            {
+                var spResolution = await sellingPlanService.ResolveSellingPlanForProductAsync(
+                    product.ProductRootId,
+                    prevSellingPlanId,
+                    preloadedProductRoot: product.ProductRoot,
+                    ct);
+                if (spResolution.IsValid)
+                {
+                    li.ApplyResolvedSellingPlanMetadata(spResolution);
+                }
+                else
+                {
+                    li.ClearSubscriptionMetadata();
+                    if (salePricing.CompareAtPrice == null)
+                    {
+                        li.OriginalAmount = null;
+                    }
+                }
+            }
+
+            li.Amount = salePricing.EffectivePrice;
             var resolved = await ApplyResolvedUnitPriceAsync(
                 basket,
                 li,
@@ -6073,7 +6230,15 @@ public class CheckoutService(
                 resolvedResults.Add(resolved);
             }
 
-            if (li.Amount != prevAmount || li.PresentmentUnitPriceOverride != prevOverride || li.PriceListId != prevPriceListId)
+            if (li.Amount != prevAmount ||
+                li.PresentmentUnitPriceOverride != prevOverride ||
+                li.PriceListId != prevPriceListId ||
+                li.IsSubscriptionLine() != prevIsSubscription ||
+                li.GetSellingPlanId() != prevSellingPlanId ||
+                li.GetSellingPlanDiscount() != prevSellingPlanDiscount ||
+                li.GetSubscriptionTrialDays() != prevTrialDays ||
+                li.IsZeroUpfrontTrialLine() != prevZeroUpfront ||
+                li.GetSubscriptionRecurringUnitAmount() != prevRecurringAmount)
             {
                 changed = true;
             }
@@ -6467,7 +6632,9 @@ public class CheckoutService(
                 var prevAmount = li.Amount;
                 var prevOverride = li.PresentmentUnitPriceOverride;
 
-                // Re-validate active selling plans and subscription-only rules on refresh so deactivated plans cannot leak into checkout
+                // Re-validate active selling plans and subscription-only rules on refresh so edited terms take effect
+                // and deactivated/unlinked plans are stripped cleanly before recalculating unit prices.
+                var currentSalePricing = current.GetEffectiveSalePricing();
                 if (sellingPlanService != null)
                 {
                     var existingSellingPlanId = li.GetSellingPlanId();
@@ -6476,14 +6643,23 @@ public class CheckoutService(
                         existingSellingPlanId,
                         preloadedProductRoot: current.ProductRoot,
                         cancellationToken);
-                    if (!spResolution.IsValid)
+                    if (spResolution.IsValid)
                     {
+                        li.ApplyResolvedSellingPlanMetadata(spResolution);
+                    }
+                    else
+                    {
+                        li.ClearSubscriptionMetadata();
+                        if (currentSalePricing.CompareAtPrice == null)
+                        {
+                            li.OriginalAmount = null;
+                        }
                         warnings.Add($"\"{li.GetProductRootName()}\": {spResolution.ErrorMessage ?? "The selected subscription plan is no longer available."}");
                     }
                 }
 
                 li.OriginalAmount ??= li.Amount;
-                li.Amount = current.GetEffectiveSalePricing().EffectivePrice;
+                li.Amount = currentSalePricing.EffectivePrice;
                 li.Cost = current.CostOfGoods;
                 await ApplyResolvedUnitPriceAsync(
                     basket,

@@ -38,7 +38,14 @@ public class UrlRedirectService(
     private const int MaxCsvUploadBytes = 2 * 1024 * 1024;
     private const int MaxCsvErrorsReturned = 50;
     private const int SqlInChunkSize = 500;
+    // Must be non-zero because UrlRedirectDbMapping configures .HasDefaultValue(301):
+    // EF Core treats CLR default 0 as "unset" and omits it from INSERT, causing the DB default (301) to apply.
+    private const int DismissedHistorySentinelStatusCode = -1;
+    private const string DismissedHistorySentinelTarget = "__history-dismissed__";
     private static readonly TimeSpan RedirectCacheTtl = TimeSpan.FromMinutes(30);
+
+    private static bool IsDismissedHistorySentinel(int statusCode) =>
+        statusCode == DismissedHistorySentinelStatusCode;
 
     internal sealed record CachedRedirectEntry(ResolvedUrlRedirect Redirect, bool AllowVariantSuffixFallback);
 
@@ -100,8 +107,23 @@ public class UrlRedirectService(
             {
                 var languagesOverview = await localizationService.GetConfiguredLanguagesAsync(cancellationToken);
                 var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
-                    string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase));
+                if (matchedLang == null)
+                {
+                    var neutralMatches = languagesOverview.Languages
+                        .Where(l => string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (neutralMatches.Count == 1)
+                    {
+                        matchedLang = neutralMatches[0];
+                    }
+                    else if (neutralMatches.Count > 1 && !string.IsNullOrEmpty(requestedCultureKey))
+                    {
+                        matchedLang = neutralMatches.FirstOrDefault(l =>
+                            string.Equals(l.IsoCode, requestedCultureKey, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+
                 if (matchedLang != null)
                 {
                     matchedCultureKey = matchedLang.IsoCode.ToLowerInvariant();
@@ -188,7 +210,8 @@ public class UrlRedirectService(
         {
             var query = db.UrlRedirects
                 .AsNoTracking()
-                .ApplyStoreScope(storeContext, r => r.StoreId);
+                .ApplyStoreScope(storeContext, r => r.StoreId)
+                .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode);
 
             if (parameters.ProductRootId.HasValue && parameters.ProductRootId.Value != Guid.Empty)
             {
@@ -264,7 +287,7 @@ public class UrlRedirectService(
             await db.UrlRedirects
                 .AsNoTracking()
                 .ApplyStoreScope(storeContext, r => r.StoreId)
-                .Where(r => r.Id == id)
+                .Where(r => r.Id == id && r.StatusCode != DismissedHistorySentinelStatusCode)
                 .Select(r => new UrlRedirectDto
                 {
                     Id = r.Id,
@@ -362,10 +385,10 @@ public class UrlRedirectService(
                         productName = prod.RootName;
                     }
 
-                    // Check duplicate source path in same store slot & culture
-                    var duplicateExists = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-                        .AnyAsync(r => r.CultureKey == cultureKey && r.SourcePath == sourcePath, cancellationToken);
-                    if (duplicateExists)
+                    // Check duplicate source path in same store slot & culture (ignoring/upgrading dismissed-history sentinels)
+                    var existingSlot = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+                        .FirstOrDefaultAsync(r => r.CultureKey == cultureKey && r.SourcePath == sourcePath, cancellationToken);
+                    if (existingSlot != null && !IsDismissedHistorySentinel(existingSlot.StatusCode))
                     {
                         result.AddErrorMessage($"A redirect from '{sourcePath}' already exists for this store and culture.");
                         return false;
@@ -373,7 +396,7 @@ public class UrlRedirectService(
 
                     // Resolve downstream chain & reject loops
                     var (finalTarget, loopError) = await ResolveTerminalTargetAsync(
-                        db, stampStoreId, isDefaultStore, cultureKey, sourcePath, targetPath, excludeId: null, cancellationToken);
+                        db, stampStoreId, isDefaultStore, cultureKey, sourcePath, targetPath, excludeId: existingSlot?.Id, cancellationToken);
                     if (loopError != null)
                     {
                         result.AddErrorMessage(loopError);
@@ -385,17 +408,36 @@ public class UrlRedirectService(
                         chainFlattenedNote = $"Redirect target was automatically flattened to '{finalTarget}' to avoid a multi-hop chain.";
                     }
 
-                    var entity = redirectFactory.Create(
-                        storeId: stampStoreId,
-                        sourcePath: sourcePath,
-                        targetPath: finalTarget,
-                        statusCode: parameters.StatusCode,
-                        culture: culture,
-                        productRootId: validatedProductRootId,
-                        isFromHistory: parameters.IsFromHistory,
-                        createdBy: parameters.CreatedBy);
+                    UrlRedirect entity;
+                    if (existingSlot != null)
+                    {
+                        // Upgrade store-scoped dismissed-history sentinel in place into an active redirect
+                        existingSlot.Culture = culture;
+                        existingSlot.CultureKey = cultureKey;
+                        existingSlot.TargetPath = finalTarget;
+                        existingSlot.StatusCode = parameters.StatusCode;
+                        existingSlot.ProductRootId = validatedProductRootId;
+                        existingSlot.IsFromHistory = parameters.IsFromHistory;
+                        existingSlot.CreatedBy = string.IsNullOrWhiteSpace(parameters.CreatedBy)
+                            ? null
+                            : (parameters.CreatedBy.Trim().Length > 255 ? parameters.CreatedBy.Trim()[..255] : parameters.CreatedBy.Trim());
+                        existingSlot.DateUpdatedUtc = DateTime.UtcNow;
+                        entity = existingSlot;
+                    }
+                    else
+                    {
+                        entity = redirectFactory.Create(
+                            storeId: stampStoreId,
+                            sourcePath: sourcePath,
+                            targetPath: finalTarget,
+                            statusCode: parameters.StatusCode,
+                            culture: culture,
+                            productRootId: validatedProductRootId,
+                            isFromHistory: parameters.IsFromHistory,
+                            createdBy: parameters.CreatedBy);
 
-                    db.UrlRedirects.Add(entity);
+                        db.UrlRedirects.Add(entity);
+                    }
 
                     // Flatten upstream redirects currently targeting sourcePath -> finalTarget
                     await FlattenUpstreamRedirectsAsync(
@@ -505,7 +547,7 @@ public class UrlRedirectService(
                 {
                     var existing = await db.UrlRedirects
                         .ApplyStoreScope(storeContext, r => r.StoreId)
-                        .FirstOrDefaultAsync(r => r.Id == parameters.Id, cancellationToken);
+                        .FirstOrDefaultAsync(r => r.Id == parameters.Id && r.StatusCode != DismissedHistorySentinelStatusCode, cancellationToken);
                     if (existing == null)
                     {
                         result.AddErrorMessage("Redirect not found.");
@@ -534,12 +576,19 @@ public class UrlRedirectService(
                     var effectiveStoreId = existing.StoreId;
                     var isDefaultSlot = !effectiveStoreId.HasValue || (storeContext?.IsDefaultStore == true && effectiveStoreId == storeContext.CurrentStoreId);
 
-                    var duplicateExists = await BuildStoreSlotQuery(db, effectiveStoreId, isDefaultSlot)
-                        .AnyAsync(r => r.Id != existing.Id && r.CultureKey == cultureKey && r.SourcePath == sourcePath, cancellationToken);
-                    if (duplicateExists)
+                    var conflictingSlot = await BuildStoreSlotQuery(db, effectiveStoreId, isDefaultSlot)
+                        .FirstOrDefaultAsync(r => r.Id != existing.Id && r.CultureKey == cultureKey && r.SourcePath == sourcePath, cancellationToken);
+                    if (conflictingSlot != null && !IsDismissedHistorySentinel(conflictingSlot.StatusCode))
                     {
                         result.AddErrorMessage($"A redirect from '{sourcePath}' already exists for this store and culture.");
                         return false;
+                    }
+
+                    if (conflictingSlot != null)
+                    {
+                        // Remove dismissed-history sentinel occupying the target (store, culture, sourcePath) slot before updating
+                        db.UrlRedirects.Remove(conflictingSlot);
+                        await db.SaveChangesAsync(cancellationToken);
                     }
 
                     var (finalTarget, loopError) = await ResolveTerminalTargetAsync(
@@ -630,7 +679,7 @@ public class UrlRedirectService(
             {
                 var existing = await db.UrlRedirects
                     .ApplyStoreScope(storeContext, r => r.StoreId)
-                    .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+                    .FirstOrDefaultAsync(r => r.Id == id && r.StatusCode != DismissedHistorySentinelStatusCode, cancellationToken);
                 if (existing == null)
                 {
                     result.AddErrorMessage("Redirect not found.");
@@ -752,8 +801,9 @@ public class UrlRedirectService(
                         var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(row.Culture);
                         var key = (cultureKey, sourcePath);
                         byKey.TryGetValue(key, out var existing);
+                        var isExistingSentinel = existing != null && IsDismissedHistorySentinel(existing.StatusCode);
 
-                        if (existing != null && !parameters.OverwriteExisting)
+                        if (existing != null && !isExistingSentinel && !parameters.OverwriteExisting)
                         {
                             summary.SkippedCount++;
                             continue;
@@ -779,8 +829,21 @@ public class UrlRedirectService(
                             existing.Culture = culture;
                             existing.CultureKey = cultureKey;
                             existing.DateUpdatedUtc = nowUtc;
+                            if (isExistingSentinel)
+                            {
+                                existing.IsFromHistory = false;
+                                existing.ProductRootId = null;
+                                existing.CreatedBy = string.IsNullOrWhiteSpace(parameters.ActorName)
+                                    ? null
+                                    : (parameters.ActorName.Trim().Length > 255 ? parameters.ActorName.Trim()[..255] : parameters.ActorName.Trim());
+                                summary.CreatedCount++;
+                            }
+                            else
+                            {
+                                summary.UpdatedCount++;
+                            }
+
                             activeEntity = existing;
-                            summary.UpdatedCount++;
                             mutated = true;
                         }
                         else
@@ -804,6 +867,7 @@ public class UrlRedirectService(
                         var postWriteRuleMap = BuildRuleTargetMap(byKey.Values, excludeId: null);
                         var upstreamCandidates = byKey.Values
                             .Where(r => r.Id != activeEntity.Id &&
+                                        !IsDismissedHistorySentinel(r.StatusCode) &&
                                         r.TargetPath == sourcePath &&
                                         CultureFallsBackTo(r.CultureKey, cultureKey) &&
                                         !HasMoreSpecificOverrideForPath(postWriteRuleMap, r.CultureKey, cultureKey, sourcePath))
@@ -879,7 +943,8 @@ public class UrlRedirectService(
             {
                 var query = db.UrlRedirects
                     .AsNoTracking()
-                    .ApplyStoreScope(storeContext, r => r.StoreId);
+                    .ApplyStoreScope(storeContext, r => r.StoreId)
+                    .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode);
 
                 if (parameters.ProductRootId.HasValue && parameters.ProductRootId.Value != Guid.Empty)
                 {
@@ -1436,7 +1501,7 @@ public class UrlRedirectService(
     {
         var result = new CrudResult<int>();
 
-        if (!TryValidateWritableStoreScope(out _, out _, out var scopeError))
+        if (!TryValidateWritableStoreScope(out var stampStoreId, out var isDefaultStore, out var scopeError))
         {
             result.AddErrorMessage(scopeError!);
             return result;
@@ -1456,6 +1521,11 @@ public class UrlRedirectService(
             result.AddErrorMessage("Product not found.");
             return result;
         }
+
+        var activeStoreCount = multiStoreService != null
+            ? await multiStoreService.GetActiveStoreCountAsync(cancellationToken)
+            : 1;
+        var isMultiStoreScopedDismiss = activeStoreCount > 1 && storeContext != null && !storeContext.IsAllStoresScope;
 
         var updatedCount = 0;
         using (var scope = efCoreScopeProvider.CreateScope())
@@ -1497,7 +1567,42 @@ public class UrlRedirectService(
                 foreach (var entry in entries)
                 {
                     var (effectiveResolution, _) = ResolveEffectiveHistoryState(entry, activeRedirects);
-                    if (effectiveResolution == ProductUrlChangeResolution.Pending)
+                    if (effectiveResolution != ProductUrlChangeResolution.Pending)
+                    {
+                        continue;
+                    }
+
+                    if (isMultiStoreScopedDismiss)
+                    {
+                        // Store-scoped dismissal sentinel: preserves Pending state for other stores
+                        // without creating any active 301/302 redirect (StatusCode == -1 is filtered out of runtime & UI lists).
+                        var (culture, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(entry.Culture);
+                        var existingSlot = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
+                            .FirstOrDefaultAsync(r => r.CultureKey == cultureKey && r.SourcePath == entry.PreviousPath, cancellationToken);
+
+                        if (existingSlot == null)
+                        {
+                            var sentinel = redirectFactory.Create(
+                                storeId: stampStoreId,
+                                sourcePath: entry.PreviousPath,
+                                targetPath: DismissedHistorySentinelTarget,
+                                statusCode: DismissedHistorySentinelStatusCode,
+                                culture: culture,
+                                productRootId: entry.ProductRootId,
+                                isFromHistory: true,
+                                createdBy: actor);
+                            db.UrlRedirects.Add(sentinel);
+                            activeRedirects[(cultureKey, entry.PreviousPath)] = new ActiveRedirectSnapshot(
+                                sentinel.Id,
+                                sentinel.StoreId,
+                                sentinel.CultureKey,
+                                sentinel.SourcePath,
+                                sentinel.TargetPath,
+                                sentinel.StatusCode);
+                            updatedCount++;
+                        }
+                    }
+                    else
                     {
                         entry.Resolution = ProductUrlChangeResolution.Dismissed;
                         entry.ResolvedAtUtc = nowUtc;
@@ -1717,7 +1822,9 @@ public class UrlRedirectService(
                 using var scope = efCoreScopeProvider.CreateScope();
                 var (rows, variantHistoryRedirectIds) = await scope.ExecuteWithContextAsync(async db =>
                 {
-                    IQueryable<UrlRedirect> query = db.UrlRedirects.AsNoTracking();
+                    IQueryable<UrlRedirect> query = db.UrlRedirects
+                        .AsNoTracking()
+                        .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode);
                     if (isDefaultStore)
                     {
                         query = effectiveStoreId == Guid.Empty
@@ -1927,7 +2034,8 @@ public class UrlRedirectService(
     {
         var storeRules = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
             .AsNoTracking()
-            .Where(r => !excludeId.HasValue || r.Id != excludeId.Value)
+            .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode &&
+                        (!excludeId.HasValue || r.Id != excludeId.Value))
             .Select(r => new { r.StoreId, r.CultureKey, r.SourcePath, r.TargetPath })
             .ToListAsync(cancellationToken);
 
@@ -2102,6 +2210,11 @@ public class UrlRedirectService(
         var map = new Dictionary<(string CultureKey, string SourcePath), string>();
         foreach (var r in rules.OrderBy(x => x.StoreId.HasValue ? 1 : 0))
         {
+            if (IsDismissedHistorySentinel(r.StatusCode))
+            {
+                continue;
+            }
+
             if (excludeId.HasValue && r.Id == excludeId.Value)
             {
                 continue;
@@ -2124,7 +2237,9 @@ public class UrlRedirectService(
         CancellationToken cancellationToken)
     {
         var allCandidates = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
-            .Where(r => r.Id != excludeId && r.TargetPath == sourcePath)
+            .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode &&
+                        r.Id != excludeId &&
+                        r.TargetPath == sourcePath)
             .ToListAsync(cancellationToken);
 
         var upstream = allCandidates
@@ -2141,7 +2256,7 @@ public class UrlRedirectService(
         {
             var sourceRules = await BuildStoreSlotQuery(db, stampStoreId, isDefaultStore)
                 .AsNoTracking()
-                .Where(r => r.SourcePath == sourcePath)
+                .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode && r.SourcePath == sourcePath)
                 .Select(r => new { r.CultureKey, r.SourcePath, r.TargetPath })
                 .ToListAsync(cancellationToken);
             overridesAtSource = new Dictionary<(string CultureKey, string SourcePath), string>();
@@ -2216,7 +2331,9 @@ public class UrlRedirectService(
         }
 
         var map = new Dictionary<(string CultureKey, string SourcePath), ActiveRedirectSnapshot>();
-        foreach (var row in rows.OrderBy(r => r.StoreId.HasValue ? 1 : 0))
+        foreach (var row in rows
+                     .OrderBy(r => IsDismissedHistorySentinel(r.StatusCode) ? 0 : 1)
+                     .ThenBy(r => r.StoreId.HasValue ? 1 : 0))
         {
             map[(row.CultureKey, row.SourcePath)] = row;
         }
@@ -2238,6 +2355,11 @@ public class UrlRedirectService(
         var (_, cultureKey) = UrlRedirectPathHelper.NormalizeCulture(culture);
         if (activeRedirects.TryGetValue((cultureKey, previousPath), out var matched))
         {
+            if (IsDismissedHistorySentinel(matched.StatusCode))
+            {
+                return (ProductUrlChangeResolution.Dismissed, null);
+            }
+
             return (ProductUrlChangeResolution.RedirectActive, matched);
         }
 
@@ -2265,7 +2387,9 @@ public class UrlRedirectService(
 
         var remainingRedirects = await db.UrlRedirects
             .AsNoTracking()
-            .Where(r => r.Id != deletingRedirectId && candidatePaths.Contains(r.SourcePath))
+            .Where(r => r.StatusCode != DismissedHistorySentinelStatusCode &&
+                        r.Id != deletingRedirectId &&
+                        candidatePaths.Contains(r.SourcePath))
             .Select(r => new { r.Id, r.CultureKey, r.SourcePath })
             .ToListAsync(cancellationToken);
 

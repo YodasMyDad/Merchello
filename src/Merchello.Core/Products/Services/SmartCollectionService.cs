@@ -73,14 +73,13 @@ public class SmartCollectionService(
             };
         }
 
-        var allowedWarehouseIds = await storeContext.ResolveEffectiveAllowedWarehouseIdsAsync(
-            multiStoreService,
-            cancellationToken);
-
+        // Align warehouse inventory evaluation with RefreshCollectionAsync / ReconcileAllAutomatedCollectionsAsync
+        // (which materialize memberships catalog-wide across all warehouses) while preserving allowedProductRootIds
+        // so preview results strictly match what gets persisted for products visible in the active store.
         var snapshots = await LoadProductSnapshotsAsync(
             productRootIds: null,
             allowedProductRootIds: allowedProductRootIds,
-            allowedWarehouseIds: allowedWarehouseIds,
+            allowedWarehouseIds: null,
             cancellationToken: cancellationToken);
 
         var utcNow = DateTime.UtcNow;

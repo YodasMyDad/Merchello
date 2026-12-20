@@ -72,6 +72,22 @@ public class StorefrontApiController(
     private readonly MerchelloSettings _settings = settings.Value;
     private readonly IMerchelloStoreSettingsService? _storeSettingsService = storeSettingsService;
 
+    private string? PeekPendingDiscountCode(IEnumerable<string?>? appliedCodes = null)
+    {
+        var pending = pendingDiscountCodeService?.GetPendingCode();
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            return null;
+        }
+
+        if (appliedCodes != null && appliedCodes.Any(c => string.Equals(c, pending, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return pending;
+    }
+
     private async Task<string> GetStoreCurrencySymbolAsync(CancellationToken ct)
     {
         if (_storeSettingsService == null)
@@ -224,13 +240,14 @@ public class StorefrontApiController(
         }
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        return Ok(
-            storefrontDtoMapper.MapBasketOperationResult(
-                true,
-                "Added to basket",
-                result.Basket,
-                await GetStoreCurrencySymbolAsync(ct),
-                displayContext));
+        var addResultDto = storefrontDtoMapper.MapBasketOperationResult(
+            true,
+            "Added to basket",
+            result.Basket,
+            await GetStoreCurrencySymbolAsync(ct),
+            displayContext);
+        addResultDto.PendingDiscountCode = PeekPendingDiscountCode();
+        return Ok(addResultDto);
     }
 
     /// <summary>
@@ -281,6 +298,7 @@ public class StorefrontApiController(
                 }
             }
 
+            dto.PendingDiscountCode = PeekPendingDiscountCode(dto.AppliedDiscounts.Select(d => d.Code));
             return Ok(dto);
         }
 
@@ -297,6 +315,7 @@ public class StorefrontApiController(
             availability,
             isTaxExempt);
         await PopulateLineItemImagesAsync(basket, dtoWithAvailability, ct);
+        dtoWithAvailability.PendingDiscountCode = PeekPendingDiscountCode(dtoWithAvailability.AppliedDiscounts.Select(d => d.Code));
         return Ok(dtoWithAvailability);
     }
 
@@ -469,6 +488,7 @@ public class StorefrontApiController(
         {
             updateDto.Warnings = updateWarnings;
         }
+        updateDto.PendingDiscountCode = PeekPendingDiscountCode();
         return Ok(updateDto);
     }
 
@@ -516,6 +536,7 @@ public class StorefrontApiController(
         {
             removeDto.Warnings = removeWarnings;
         }
+        removeDto.PendingDiscountCode = PeekPendingDiscountCode();
         return Ok(removeDto);
     }
 
@@ -532,13 +553,14 @@ public class StorefrontApiController(
         }
 
         var displayContext = await storefrontContext.GetDisplayContextAsync(ct);
-        return Ok(
-            storefrontDtoMapper.MapBasketOperationResult(
-                true,
-                "Basket cleared",
-                null,
-                await GetStoreCurrencySymbolAsync(ct),
-                displayContext));
+        var clearDto = storefrontDtoMapper.MapBasketOperationResult(
+            true,
+            "Basket cleared",
+            null,
+            await GetStoreCurrencySymbolAsync(ct),
+            displayContext);
+        clearDto.PendingDiscountCode = PeekPendingDiscountCode();
+        return Ok(clearDto);
     }
 
 
@@ -621,6 +643,11 @@ public class StorefrontApiController(
             };
         }
 
+        dto.PendingDiscountCode = PeekPendingDiscountCode(
+            basket?.LineItems
+                .Where(li => li.LineItemType == Core.Accounting.Models.LineItemType.Discount &&
+                             li.ExtendedData.TryGetValue(Core.Constants.ExtendedDataKeys.DiscountCode, out _))
+                .Select(li => li.ExtendedData[Core.Constants.ExtendedDataKeys.DiscountCode].UnwrapJsonElement()?.ToString()));
         return Ok(dto);
     }
 

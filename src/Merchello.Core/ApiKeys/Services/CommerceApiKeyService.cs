@@ -85,9 +85,8 @@ public class CommerceApiKeyService(
             return AllAssignablePermissions;
         }
 
-        var effective = permissionEvaluator.GetEffectivePermissions(authorizingUser);
         return AllAssignablePermissions
-            .Where(p => effective.Contains(p.Verb))
+            .Where(p => UserExplicitlyHoldsPermission(authorizingUser, p.Verb))
             .ToList();
     }
 
@@ -358,6 +357,7 @@ public class CommerceApiKeyService(
 
         var actorName = FormatUserActorName(user);
         CommerceApiKey? updatedEntity = null;
+        string? writeFailureMessage = null;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -369,6 +369,15 @@ public class CommerceApiKeyService(
                     entity.IsRevoked ||
                     (entity.ExpiresAtUtc.HasValue && entity.ExpiresAtUtc.Value <= DateTime.UtcNow))
                 {
+                    return null;
+                }
+
+                // Re-verify non-escalation inside the write transaction against the tracked entity's current permissions
+                // to close any TOCTOU window between the pre-read and the write lock.
+                var trackedPermissions = CommerceApiKeyPrincipalHelper.DeserializeStringList(entity.PermissionsJson);
+                if (!TryValidatePermissions(trackedPermissions, user, out _, out var trackedPermError))
+                {
+                    writeFailureMessage = trackedPermError;
                     return null;
                 }
 
@@ -442,7 +451,7 @@ public class CommerceApiKeyService(
 
         if (updatedEntity == null)
         {
-            result.AddErrorMessage("API key not found or already revoked.");
+            result.AddErrorMessage(writeFailureMessage ?? "API key not found or already revoked.");
             return result;
         }
 
@@ -512,6 +521,7 @@ public class CommerceApiKeyService(
         var oldPrefix = existing.KeyPrefix;
         var actorName = FormatUserActorName(user);
         CommerceApiKey? rotatedEntity = null;
+        string? writeFailureMessage = null;
 
         using (var scope = efCoreScopeProvider.CreateScope())
         {
@@ -526,6 +536,16 @@ public class CommerceApiKeyService(
                     return null;
                 }
 
+                // Re-verify non-escalation inside the write transaction against the tracked entity's current permissions
+                // to close any TOCTOU window between the pre-read and the write lock.
+                var trackedPermissions = CommerceApiKeyPrincipalHelper.DeserializeStringList(entity.PermissionsJson);
+                if (!TryValidatePermissions(trackedPermissions, user, out _, out var trackedPermError))
+                {
+                    writeFailureMessage = trackedPermError;
+                    return null;
+                }
+
+                oldPrefix = entity.KeyPrefix;
                 entity.KeyPrefix = newPrefix;
                 entity.KeySalt = newSalt;
                 entity.KeyHash = newHash;
@@ -559,7 +579,7 @@ public class CommerceApiKeyService(
 
         if (rotatedEntity == null)
         {
-            result.AddErrorMessage("API key not found or already revoked.");
+            result.AddErrorMessage(writeFailureMessage ?? "API key not found or already revoked.");
             return result;
         }
 
@@ -1028,9 +1048,6 @@ public class CommerceApiKeyService(
         }
 
         var isAdmin = permissionEvaluator.IsAdministrator(authorizingUser);
-        var effectivePermissions = isAdmin
-            ? null
-            : permissionEvaluator.GetEffectivePermissions(authorizingUser);
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in requestedPermissions)
@@ -1053,7 +1070,7 @@ public class CommerceApiKeyService(
                 return false;
             }
 
-            if (!isAdmin && !effectivePermissions!.Contains(canonical))
+            if (!isAdmin && !UserExplicitlyHoldsPermission(authorizingUser, canonical))
             {
                 error = $"Cannot grant permission '{canonical}' because your Umbraco user lacks this permission.";
                 return false;
@@ -1072,6 +1089,40 @@ public class CommerceApiKeyService(
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Verifies that a non-admin caller explicitly holds <paramref name="permission"/> via their Umbraco user groups.
+    /// Never relies on <see cref="IMerchelloPermissionEvaluator.GetEffectivePermissions"/> or <c>AuditOnly</c>/<c>LegacySectionOnly</c>
+    /// fallback grants so permissive enforcement modes can never be converted into permanent high-privilege M2M API keys.
+    /// </summary>
+    private bool UserExplicitlyHoldsPermission(IUser user, string permission)
+    {
+        if (permissionEvaluator.IsAdministrator(user))
+        {
+            return true;
+        }
+
+        if (!permissionEvaluator.HasExplicitPermission(user, permission))
+        {
+            return false;
+        }
+
+        if (user.Groups == null)
+        {
+            return false;
+        }
+
+        foreach (var group in user.Groups)
+        {
+            if (group.Permissions != null &&
+                group.Permissions.Contains(permission, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TryValidateAllowedIpCidrs(

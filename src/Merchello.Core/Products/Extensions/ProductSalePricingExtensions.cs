@@ -86,8 +86,20 @@ public static class ProductSalePricingExtensions
             return null;
         }
 
-        var start = (saleStartUtc ?? utcNow ?? DateTime.UtcNow).ToUniversalTime();
-        var end = (saleEndUtc ?? start.AddYears(1)).ToUniversalTime();
+        var start = NormalizeAsUtc(saleStartUtc ?? utcNow ?? DateTime.UtcNow);
+        var end = saleEndUtc.HasValue
+            ? NormalizeAsUtc(saleEndUtc.Value)
+            : start.AddYears(1);
+        if (end <= start)
+        {
+            return null;
+        }
+
         return $"{start:yyyy-MM-ddTHH:mm:ssZ}/{end:yyyy-MM-ddTHH:mm:ssZ}";
     }
+
+    private static DateTime NormalizeAsUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Local
+            ? value.ToUniversalTime()
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

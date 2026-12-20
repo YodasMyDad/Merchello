@@ -184,12 +184,20 @@ public class ProductSitemapService(
         }
 
         var defaultCulture = "en-US";
+        var configuredCultures = new List<string>();
         if (localizationService != null)
         {
             var overview = await localizationService.GetConfiguredLanguagesAsync(cancellationToken);
             if (!string.IsNullOrWhiteSpace(overview.DefaultCulture))
             {
                 defaultCulture = overview.DefaultCulture;
+            }
+
+            if (overview.Languages != null)
+            {
+                configuredCultures.AddRange(overview.Languages
+                    .Select(l => l.IsoCode)
+                    .Where(c => !string.IsNullOrWhiteSpace(c)));
             }
         }
 
@@ -370,6 +378,34 @@ public class ProductSitemapService(
             return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
         });
 
+        var allCultures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(defaultCulture))
+        {
+            allCultures.Add(defaultCulture);
+        }
+
+        foreach (var configuredCulture in configuredCultures)
+        {
+            allCultures.Add(configuredCulture);
+        }
+
+        foreach (var translationList in translationsByRoot.Values)
+        {
+            foreach (var t in translationList)
+            {
+                if (!string.IsNullOrWhiteSpace(t.Culture))
+                {
+                    allCultures.Add(t.Culture);
+                }
+            }
+        }
+
+        var ambiguousNeutralLanguages = allCultures
+            .GroupBy(c => c.Split('-')[0].ToLowerInvariant(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var entries = new List<SitemapUrlEntry>(eligibleRoots.Count);
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTime? overallLastMod = null;
@@ -401,14 +437,17 @@ public class ProductSitemapService(
 
                     var langPrefix = trans.Culture.Split('-')[0].ToLowerInvariant();
                     var fullCulturePrefix = trans.Culture.ToLowerInvariant();
+                    var useFullPrefix = ambiguousNeutralLanguages.Contains(langPrefix);
+                    var effectivePrefix = useFullPrefix ? fullCulturePrefix : langPrefix;
                     var alreadyPrefixed =
-                        normalizedTransPath.Equals($"/{langPrefix}", StringComparison.Ordinal) ||
-                        normalizedTransPath.StartsWith($"/{langPrefix}/", StringComparison.Ordinal) ||
-                        normalizedTransPath.Equals($"/{fullCulturePrefix}", StringComparison.Ordinal) ||
-                        normalizedTransPath.StartsWith($"/{fullCulturePrefix}/", StringComparison.Ordinal);
+                        normalizedTransPath.Equals($"/{effectivePrefix}", StringComparison.Ordinal) ||
+                        normalizedTransPath.StartsWith($"/{effectivePrefix}/", StringComparison.Ordinal) ||
+                        (!useFullPrefix &&
+                         (normalizedTransPath.Equals($"/{fullCulturePrefix}", StringComparison.Ordinal) ||
+                          normalizedTransPath.StartsWith($"/{fullCulturePrefix}/", StringComparison.Ordinal)));
                     var localizedPath = string.Equals(trans.Culture, defaultCulture, StringComparison.OrdinalIgnoreCase) || alreadyPrefixed
                         ? normalizedTransPath
-                        : $"/{langPrefix}{normalizedTransPath}";
+                        : $"/{effectivePrefix}{normalizedTransPath}";
 
                     var localizedRelativePath = UrlRedirectPathHelper.EscapePathPreservingSlashes(localizedPath);
                     var transLastMod = trans.DateUpdatedUtc > productLastMod ? trans.DateUpdatedUtc : productLastMod;

@@ -164,7 +164,9 @@ public class PendingDiscountCodeService(
             return;
         }
 
-        context.Items.Remove(HttpContextItemKey);
+        // Cache explicit null sentinel so subsequent GetPendingCode() calls in the same HTTP request
+        // do not re-read the still-present incoming Request.Cookies header after ClearPendingCode().
+        context.Items[HttpContextItemKey] = null;
         var cookieName = StorefrontCookieHelper.ResolveCookieName(
             Core.Constants.Cookies.PendingDiscountCode,
             storeContext);

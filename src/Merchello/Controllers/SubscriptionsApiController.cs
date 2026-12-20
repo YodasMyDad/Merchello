@@ -149,6 +149,8 @@ public class SubscriptionsApiController(
         [FromBody] UpdateSubscriptionShippingAddressDto dto,
         CancellationToken ct = default)
     {
+        if (dto?.ShippingAddress == null) return BadRequest("Shipping address is required.");
+
         var result = await subscriptionService.UpdateShippingAddressAsync(id, dto.ShippingAddress.ToAddress(), ct);
         if (CrudError(result) is { } err) return err;
 

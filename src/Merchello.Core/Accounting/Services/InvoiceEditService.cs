@@ -1043,6 +1043,7 @@ public class InvoiceEditService(
                             shippingTotal,
                             normalizedOrderDiscountCodes,
                             effectiveStoreCurrency,
+                            previewEffectiveSettings.DiscountSelectionMode,
                             cancellationToken));
                     promoScope.Complete();
                 }
@@ -2556,6 +2557,7 @@ public class InvoiceEditService(
                     planOrders,
                     normalizedOrderDiscountCodes,
                     effectiveStoreCurrency,
+                    editRuntimeSettings?.Merchello.DiscountSelectionMode ?? _settings.DiscountSelectionMode,
                     changes,
                     appliedDiscountUsages,
                     cancellationToken,
@@ -3021,7 +3023,9 @@ public class InvoiceEditService(
                                     discountCouponCodeId: redeemedCouponCodeId,
                                     firstOrderOnly: discountFirstOrderOnly,
                                     storeId: invoice.StoreId,
-                                    basketId: invoice.BasketId);
+                                    basketId: invoice.BasketId,
+                                    isDefaultStore: storeContext?.IsDefaultStore ?? true,
+                                    shippingEmail: invoice.ShippingAddress?.Email);
 
                                 if (!staged)
                                 {
@@ -3690,6 +3694,7 @@ public class InvoiceEditService(
         decimal shippingTotal,
         List<string> orderDiscountCodes,
         string effectiveStoreCurrency,
+        DiscountSelectionMode selectionMode,
         CancellationToken cancellationToken)
     {
         List<(Discount Discount, DiscountCalculationResult Calculation)> appliedDiscounts = [];
@@ -3724,6 +3729,7 @@ public class InvoiceEditService(
             shippingTotal,
             appliedDiscountIds,
             effectiveStoreCurrency,
+            selectionMode,
             cancellationToken);
 
         var storeCurrency = baseContext.CurrencyCode;
@@ -3807,6 +3813,7 @@ public class InvoiceEditService(
         List<Order> orders,
         List<string> orderDiscountCodes,
         string effectiveStoreCurrency,
+        DiscountSelectionMode selectionMode,
         List<string> changes,
         List<AppliedDiscountUsage> appliedDiscountUsages,
         CancellationToken cancellationToken,
@@ -3857,6 +3864,7 @@ public class InvoiceEditService(
             shippingTotal,
             appliedDiscountIds,
             effectiveStoreCurrency,
+            selectionMode,
             cancellationToken,
             preloadedDiscountProducts,
             preloadedWarehouseSuppliers);
@@ -4050,6 +4058,7 @@ public class InvoiceEditService(
         decimal shippingTotal,
         List<Guid> appliedDiscountIds,
         string effectiveStoreCurrency,
+        DiscountSelectionMode selectionMode,
         CancellationToken cancellationToken)
     {
         var storeCurrency = string.IsNullOrWhiteSpace(invoice.StoreCurrencyCode)
@@ -4136,11 +4145,15 @@ public class InvoiceEditService(
             contextLineItems.Add(ctxLineItem);
         }
 
-        var selectedShippingOptionIds = orders
+        var activeOrders = orders
+            .Where(o => o.Status != OrderStatus.Cancelled)
+            .ToList();
+        var selectedShippingOptionIds = activeOrders
             .Where(o => o.ShippingOptionId != Guid.Empty || !string.IsNullOrWhiteSpace(o.ShippingProviderKey))
             .Select(o => o.ShippingOptionId != Guid.Empty ? o.ShippingOptionId : Guid.Empty)
             .Distinct()
             .ToList();
+        var contextShippingOptions = BuildDiscountContextShippingOptions(invoice, activeOrders, storeCurrency);
 
         return new DiscountContext
         {
@@ -4158,8 +4171,11 @@ public class InvoiceEditService(
             ShippingAddress = invoice.ShippingAddress,
             BillingAddress = invoice.BillingAddress,
             Channel = invoice.Source?.Type ?? Constants.InvoiceSources.Web,
+            MarketId = invoice.MarketId,
+            SelectionMode = selectionMode,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
             SelectedShippingOptionIds = selectedShippingOptionIds,
+            ShippingOptions = contextShippingOptions,
             AppliedDiscountIds = appliedDiscountIds,
             LineItems = contextLineItems
         };
@@ -4173,6 +4189,7 @@ public class InvoiceEditService(
         decimal shippingTotal,
         List<Guid> appliedDiscountIds,
         string effectiveStoreCurrency,
+        DiscountSelectionMode selectionMode,
         CancellationToken cancellationToken,
         Dictionary<Guid, Product>? preloadedDiscountProducts = null,
         Dictionary<Guid, Guid?>? preloadedWarehouseSuppliers = null)
@@ -4266,11 +4283,15 @@ public class InvoiceEditService(
             contextLineItems.Add(ctxLineItem);
         }
 
-        var selectedShippingOptionIds = orders
+        var activeOrders = orders
+            .Where(o => o.Status != OrderStatus.Cancelled)
+            .ToList();
+        var selectedShippingOptionIds = activeOrders
             .Where(o => o.ShippingOptionId != Guid.Empty || !string.IsNullOrWhiteSpace(o.ShippingProviderKey))
             .Select(o => o.ShippingOptionId != Guid.Empty ? o.ShippingOptionId : Guid.Empty)
             .Distinct()
             .ToList();
+        var contextShippingOptions = BuildDiscountContextShippingOptions(invoice, activeOrders, storeCurrency);
 
         return new DiscountContext
         {
@@ -4288,12 +4309,39 @@ public class InvoiceEditService(
             ShippingAddress = invoice.ShippingAddress,
             BillingAddress = invoice.BillingAddress,
             Channel = invoice.Source?.Type ?? Constants.InvoiceSources.Web,
+            MarketId = invoice.MarketId,
+            SelectionMode = selectionMode,
             SelectedShippingOptionId = selectedShippingOptionIds.Count > 0 ? selectedShippingOptionIds[0] : null,
             SelectedShippingOptionIds = selectedShippingOptionIds,
+            ShippingOptions = contextShippingOptions,
             AppliedDiscountIds = appliedDiscountIds,
             LineItems = contextLineItems
         };
     }
+
+    private List<DiscountContextShippingOption> BuildDiscountContextShippingOptions(
+        Invoice invoice,
+        List<Order> activeOrders,
+        string storeCurrency) =>
+        activeOrders
+            .Select(o =>
+            {
+                Guid? optionId = o.ShippingOptionId != Guid.Empty ? o.ShippingOptionId : null;
+                string? selectionKey = optionId.HasValue
+                    ? Shipping.Extensions.SelectionKeyExtensions.ForShippingOption(optionId.Value)
+                    : (!string.IsNullOrWhiteSpace(o.ShippingProviderKey) && !string.IsNullOrWhiteSpace(o.ShippingServiceCode)
+                        ? Shipping.Extensions.SelectionKeyExtensions.ForDynamicProvider(o.ShippingProviderKey, o.ShippingServiceCode)
+                        : null);
+                var storeCost = o.ShippingCostInStoreCurrency ?? ConvertPresentmentToStoreCurrency(invoice, o.ShippingCost, storeCurrency);
+                return new DiscountContextShippingOption
+                {
+                    GroupId = o.Id,
+                    ShippingOptionId = optionId,
+                    SelectionKey = selectionKey,
+                    Cost = Math.Max(0m, storeCost)
+                };
+            })
+            .ToList();
 
     private void DeductExistingDiscountsFromRemaining(
         Invoice invoice,
@@ -4444,6 +4492,11 @@ public class InvoiceEditService(
             };
         }).ToList();
 
+        var workingShippingOptions = ScaleRemainingShippingOptions(
+            source.ShippingOptions,
+            remainingShipping,
+            storeCurrency);
+
         return new DiscountContext
         {
             CustomerId = source.CustomerId,
@@ -4464,10 +4517,92 @@ public class InvoiceEditService(
             SelectionMode = source.SelectionMode,
             SelectedShippingOptionId = source.SelectedShippingOptionId,
             SelectedShippingOptionIds = source.SelectedShippingOptionIds,
+            ShippingOptions = workingShippingOptions,
             CustomerSegmentIds = source.CustomerSegmentIds,
             AppliedDiscountIds = source.AppliedDiscountIds,
             LineItems = workingItems
         };
+    }
+
+    private List<DiscountContextShippingOption> ScaleRemainingShippingOptions(
+        List<DiscountContextShippingOption> sourceOptions,
+        decimal remainingShipping,
+        string currencyCode)
+    {
+        if (sourceOptions.Count == 0)
+        {
+            return [];
+        }
+
+        if (remainingShipping <= 0m)
+        {
+            return sourceOptions
+                .Select(o => new DiscountContextShippingOption
+                {
+                    GroupId = o.GroupId,
+                    ShippingOptionId = o.ShippingOptionId,
+                    SelectionKey = o.SelectionKey,
+                    Cost = 0m
+                })
+                .ToList();
+        }
+
+        var sourceSum = sourceOptions.Sum(o => Math.Max(0m, o.Cost));
+        if (sourceSum <= 0m || remainingShipping >= sourceSum)
+        {
+            return sourceOptions
+                .Select(o => new DiscountContextShippingOption
+                {
+                    GroupId = o.GroupId,
+                    ShippingOptionId = o.ShippingOptionId,
+                    SelectionKey = o.SelectionKey,
+                    Cost = Math.Max(0m, o.Cost)
+                })
+                .ToList();
+        }
+
+        var totalToDeduct = Math.Min(sourceSum, Math.Max(0m, sourceSum - remainingShipping));
+        var remainingDeduction = totalToDeduct;
+        var scaled = new List<DiscountContextShippingOption>(sourceOptions.Count);
+        var positiveIndices = sourceOptions
+            .Select((opt, idx) => (opt, idx))
+            .Where(x => x.opt.Cost > 0m)
+            .Select(x => x.idx)
+            .ToList();
+        var lastPositiveIdx = positiveIndices.Count > 0 ? positiveIndices[^1] : -1;
+
+        for (var i = 0; i < sourceOptions.Count; i++)
+        {
+            var opt = sourceOptions[i];
+            var baseCost = Math.Max(0m, opt.Cost);
+            decimal newCost;
+            if (baseCost <= 0m || remainingDeduction <= 0m)
+            {
+                newCost = baseCost;
+            }
+            else if (i == lastPositiveIdx)
+            {
+                var deduction = Math.Min(baseCost, remainingDeduction);
+                newCost = Math.Max(0m, currencyService.Round(baseCost - deduction, currencyCode));
+                remainingDeduction = Math.Max(0m, currencyService.Round(remainingDeduction - deduction, currencyCode));
+            }
+            else
+            {
+                var deduction = Math.Min(baseCost, currencyService.Round(totalToDeduct * (baseCost / sourceSum), currencyCode));
+                newCost = Math.Max(0m, currencyService.Round(baseCost - deduction, currencyCode));
+                remainingDeduction = Math.Max(0m, currencyService.Round(remainingDeduction - deduction, currencyCode));
+            }
+
+            scaled.Add(new DiscountContextShippingOption
+            {
+                GroupId = opt.GroupId,
+                ShippingOptionId = opt.ShippingOptionId,
+                SelectionKey = opt.SelectionKey,
+                Cost = newCost
+            });
+        }
+
+        return scaled;
     }
 
     private DiscountCalculationResult? CapCalculationToRemaining(

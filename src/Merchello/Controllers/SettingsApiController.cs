@@ -201,6 +201,7 @@ public class SettingsApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.SettingsWrite)]
     [ProducesResponseType<StoreConfigurationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> SaveStoreConfiguration(
         [FromBody] StoreConfigurationDto configuration,
@@ -259,6 +260,20 @@ public class SettingsApiController(
             }
         }
 
+        // Modifying MCP server governance settings (enabling MCP, write proposals, scopes, quotas, or public base URL)
+        // requires an authenticated Umbraco Administrator session (rejects non-admins and all M2M API keys).
+        if (permissionEvaluator != null &&
+            configuration?.Mcp != null &&
+            HasMcpConfigurationChanged(existingConfigBeforeSave?.Mcp, configuration.Mcp) &&
+            !GlobalResourceAuthorizationHelper.IsAdministrator(
+                permissionEvaluator,
+                backOfficeSecurityAccessor,
+                authorizationHelper,
+                User))
+        {
+            return Forbid();
+        }
+
         var result = await storeSettingsService.SaveStoreConfigurationAsync(configuration!, ct);
         if (!result.Success)
         {
@@ -289,6 +304,51 @@ public class SettingsApiController(
             ct: ct);
 
         return Ok(result.ResultObject);
+    }
+
+    private static bool HasMcpConfigurationChanged(
+        StoreConfigurationMcpDto? existing,
+        StoreConfigurationMcpDto requested)
+    {
+        var baseline = existing ?? new StoreConfigurationMcpDto();
+
+        if (baseline.Enabled != requested.Enabled ||
+            baseline.AllowWriteProposals != requested.AllowWriteProposals ||
+            baseline.DailyToolCallQuota != requested.DailyToolCallQuota ||
+            baseline.DefaultRateLimitPerMinute != requested.DefaultRateLimitPerMinute)
+        {
+            return true;
+        }
+
+        var existingPublicBaseUrl = (baseline.PublicBaseUrl ?? string.Empty).Trim();
+        var requestedPublicBaseUrl = (requested.PublicBaseUrl ?? string.Empty).Trim();
+        if (!string.Equals(existingPublicBaseUrl, requestedPublicBaseUrl, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var existingScopes = NormalizeMcpScopes(baseline.AllowedScopes);
+        var requestedScopes = NormalizeMcpScopes(requested.AllowedScopes);
+        return !existingScopes.SetEquals(requestedScopes);
+    }
+
+    private static HashSet<string> NormalizeMcpScopes(IEnumerable<string>? scopes)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (scopes == null)
+        {
+            return result;
+        }
+
+        foreach (var scope in scopes)
+        {
+            if (!string.IsNullOrWhiteSpace(scope))
+            {
+                result.Add(scope.Trim());
+            }
+        }
+
+        return result;
     }
 
     private IReadOnlyList<FieldChange> DetectStoreConfigChanges(

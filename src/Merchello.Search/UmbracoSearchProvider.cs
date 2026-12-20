@@ -41,7 +41,12 @@ public class UmbracoSearchProvider(
     IMerchelloMultiStoreService? multiStoreService = null) : SearchProviderBase
 {
     private const int RebuildBatchSize = 250;
-    private const int MaxCustomMetricSortCandidates = 2_000;
+    /// <summary>
+    /// Upper bound on index candidates fetched for per-store / per-collection custom metric sorting
+    /// (Featured, BestSelling, Rating in multi-store mode) to balance catalog coverage with bounded memory/DB load.
+    /// </summary>
+    private const int MaxCustomMetricSortCandidates = 10_000;
+    private const int MaxPostFilterRefillPasses = 3;
     private const decimal InclusiveUpperBoundEpsilon = 0.0001m;
 
     private readonly ILogger<UmbracoSearchProvider> _logger = logger ?? NullLogger<UmbracoSearchProvider>.Instance;
@@ -160,9 +165,9 @@ public class UmbracoSearchProvider(
 
         var requiresCustomMetricOrdering = isCollectionFeaturedSort || isMultiStoreActive;
 
-        List<Guid> orderedDocIds;
+        List<SearchHit> hits;
+        List<SearchFacetGroup> mappedFacets;
         int totalCount;
-        IEnumerable<FacetResult> rawFacets;
 
         if (!requiresCustomMetricOrdering)
         {
@@ -180,12 +185,74 @@ public class UmbracoSearchProvider(
                 pageSize);
 
             totalCount = (int)Math.Min(int.MaxValue, umbracoResult.Total);
-            orderedDocIds = umbracoResult.Documents.Select(d => d.Id).Distinct().ToList();
-            rawFacets = umbracoResult.Facets;
+            var rawDocIds = umbracoResult.Documents.Select(d => d.Id).Distinct().ToList();
+            var seenDocIds = new HashSet<Guid>(rawDocIds);
+
+            (hits, mappedFacets) = await HydrateResultsAsync(
+                rawDocIds,
+                umbracoResult.Facets,
+                query,
+                allowedWarehouseIds,
+                ct);
+
+            var staleFilteredCount = rawDocIds.Count - hits.Count;
+
+            // If post-filtering (e.g. a product just crossed UnpublishAtUtc before index removal) under-filled
+            // the page while more documents exist in the search index, re-fetch subsequent windows to backfill cleanly.
+            if (staleFilteredCount > 0 && hits.Count < pageSize && rawDocIds.Count >= pageSize)
+            {
+                var nextSkip = skip + pageSize;
+                for (var pass = 0; pass < MaxPostFilterRefillPasses && hits.Count < pageSize && nextSkip < totalCount; pass++)
+                {
+                    var refillResult = await ExecuteSearchWithFacetFallbackAsync(
+                        searcher,
+                        indexAlias,
+                        trimmedQuery,
+                        filters.Count > 0 ? filters : null,
+                        facets: null,
+                        sorters,
+                        nextSkip,
+                        pageSize);
+
+                    var refillDocs = refillResult.Documents.ToList();
+                    var nextBatchIds = refillDocs
+                        .Select(d => d.Id)
+                        .Where(seenDocIds.Add)
+                        .ToList();
+
+                    if (nextBatchIds.Count == 0)
+                    {
+                        break;
+                    }
+
+                    var (refillHits, _) = await HydrateResultsAsync(
+                        nextBatchIds,
+                        [],
+                        query,
+                        allowedWarehouseIds,
+                        ct);
+
+                    staleFilteredCount += nextBatchIds.Count - refillHits.Count;
+                    var needed = pageSize - hits.Count;
+                    hits.AddRange(refillHits.Take(needed));
+
+                    if (refillDocs.Count < pageSize)
+                    {
+                        break;
+                    }
+
+                    nextSkip += pageSize;
+                }
+            }
+
+            if (staleFilteredCount > 0)
+            {
+                totalCount = Math.Max(hits.Count, totalCount - staleFilteredCount);
+            }
         }
         else
         {
-            (orderedDocIds, totalCount, rawFacets) = await SearchWithScopedMetricOrderingAsync(
+            var (orderedDocIds, scopedTotal, rawFacets) = await SearchWithScopedMetricOrderingAsync(
                 searcher,
                 indexAlias,
                 trimmedQuery,
@@ -198,14 +265,15 @@ public class UmbracoSearchProvider(
                 page,
                 pageSize,
                 ct);
-        }
 
-        var (hits, mappedFacets) = await HydrateResultsAsync(
-            orderedDocIds,
-            rawFacets,
-            query,
-            allowedWarehouseIds,
-            ct);
+            totalCount = scopedTotal;
+            (hits, mappedFacets) = await HydrateResultsAsync(
+                orderedDocIds,
+                rawFacets,
+                query,
+                allowedWarehouseIds,
+                ct);
+        }
 
         sw.Stop();
         return new MerchelloSearchResult
@@ -272,6 +340,7 @@ public class UmbracoSearchProvider(
         var normalizedCulture = string.IsNullOrWhiteSpace(culture) ? null : culture.Trim();
         var neutralCulture = normalizedCulture?.Split('-')[0];
 
+        var candidateTake = Math.Min(limit * 2, 50);
         var umbracoResult = await searcher.SearchAsync(
             indexAlias,
             query: trimmedPrefix,
@@ -282,7 +351,7 @@ public class UmbracoSearchProvider(
             segment: null,
             accessContext: null,
             skip: 0,
-            take: limit,
+            take: candidateTake,
             maxSuggestions: restrictToStoreId.HasValue ? 0 : limit);
 
         var suggestions = new List<string>(limit);
@@ -308,17 +377,21 @@ public class UmbracoSearchProvider(
             .Select(d => d.Id)
             .Distinct()
             .Where(id => allowedProductRootIds == null || allowedProductRootIds.Contains(id))
-            .Take(limit)
             .ToList();
 
         if (docIds.Count > 0)
         {
+            var utcNow = DateTime.UtcNow;
             using var scope = efCoreScopeProvider.CreateScope();
             var namesById = await scope.ExecuteWithContextAsync(async db =>
             {
                 var roots = await db.RootProducts
                     .AsNoTracking()
-                    .Where(pr => docIds.Contains(pr.Id) && !pr.NoIndex && pr.Status == ProductStatus.Active)
+                    .Where(pr => docIds.Contains(pr.Id) &&
+                                 !pr.NoIndex &&
+                                 pr.Status == ProductStatus.Active &&
+                                 (pr.PublishAtUtc == null || pr.PublishAtUtc <= utcNow) &&
+                                 (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > utcNow))
                     .Select(pr => new { pr.Id, pr.RootName })
                     .ToDictionaryAsync(x => x.Id, x => x.RootName, ct);
 
@@ -943,55 +1016,86 @@ public class UmbracoSearchProvider(
 
         var totalCount = (int)Math.Min(int.MaxValue, initial.Total);
         var candidateIds = initial.Documents.Select(d => d.Id).Distinct().ToList();
-        if (candidateIds.Count <= 1)
+        if (candidateIds.Count == 0)
         {
-            var singleSlice = candidateIds.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-            return (singleSlice, totalCount, initial.Facets);
+            return ([], 0, initial.Facets);
         }
 
+        var utcNow = DateTime.UtcNow;
         var rankIndex = candidateIds
             .Select((id, index) => (id, index))
             .ToDictionary(x => x.id, x => x.index);
 
         List<Guid> ordered;
+        var staleRemovedCount = 0;
         using (var scope = efCoreScopeProvider.CreateScope())
         {
-            ordered = await scope.ExecuteWithContextAsync(async db =>
+            (ordered, staleRemovedCount) = await scope.ExecuteWithContextAsync(async db =>
             {
+                // Filter out any stale indexed documents that are no longer published or have NoIndex set
+                var publishedIdSet = new HashSet<Guid>();
+                foreach (var chunk in candidateIds.Chunk(500))
+                {
+                    var chunkIds = chunk.ToList();
+                    var liveIds = await db.RootProducts
+                        .AsNoTracking()
+                        .Where(pr => chunkIds.Contains(pr.Id) &&
+                                     !pr.NoIndex &&
+                                     pr.Status == ProductStatus.Active &&
+                                     (pr.PublishAtUtc == null || pr.PublishAtUtc <= utcNow) &&
+                                     (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > utcNow) &&
+                                     pr.Products.Any())
+                        .Select(pr => pr.Id)
+                        .ToListAsync(ct);
+                    publishedIdSet.UnionWith(liveIds);
+                }
+
+                var validIds = candidateIds.Where(publishedIdSet.Contains).ToList();
+                var removedCount = candidateIds.Count - validIds.Count;
+                if (validIds.Count <= 1)
+                {
+                    return (validIds, removedCount);
+                }
+
                 if (normalizedSort == SearchSortOptions.Featured && primaryCollectionId.HasValue)
                 {
                     var featuredOrders = await SearchProductMetricsHelper.LoadFeaturedSortOrderByRootAsync(
-                        db, candidateIds, primaryCollectionId, ct);
-                    return candidateIds
+                        db, validIds, primaryCollectionId, ct);
+                    return (validIds
                         .OrderBy(id => featuredOrders.GetValueOrDefault(id, int.MaxValue))
                         .ThenBy(id => rankIndex[id])
-                        .ToList();
+                        .ToList(), removedCount);
                 }
 
                 if (normalizedSort == SearchSortOptions.BestSelling)
                 {
                     var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAsync(
-                        db, candidateIds, storeId, ct);
-                    return candidateIds
+                        db, validIds, storeId, ct);
+                    return (validIds
                         .OrderByDescending(id => sales.GetValueOrDefault(id, 0))
                         .ThenBy(id => rankIndex[id])
-                        .ToList();
+                        .ToList(), removedCount);
                 }
 
                 if (normalizedSort == SearchSortOptions.Rating)
                 {
                     var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAsync(
-                        db, candidateIds, storeId, ct);
-                    return candidateIds
+                        db, validIds, storeId, ct);
+                    return (validIds
                         .OrderByDescending(id => ratings.TryGetValue(id, out var r) ? r.AverageRating : 0d)
                         .ThenByDescending(id => ratings.TryGetValue(id, out var r) ? r.ReviewCount : 0)
                         .ThenBy(id => rankIndex[id])
-                        .ToList();
+                        .ToList(), removedCount);
                 }
 
-                return candidateIds;
-            }) ?? candidateIds;
+                return (validIds, removedCount);
+            });
             scope.Complete();
+        }
+
+        if (staleRemovedCount > 0)
+        {
+            totalCount = Math.Max(ordered.Count, totalCount - staleRemovedCount);
         }
 
         var skip = (page - 1) * pageSize;

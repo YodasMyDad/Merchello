@@ -7,6 +7,7 @@ using Merchello.Core;
 using Merchello.Core.Accounting.Dtos;
 using Merchello.Core.Accounting.Services.Interfaces;
 using Merchello.Core.Accounting.Services.Parameters;
+using Merchello.Core.Authorization.Services.Interfaces;
 using Merchello.Core.Customers.Dtos;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Customers.Services.Parameters;
@@ -18,6 +19,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Security;
+using Umbraco.Cms.Core.Security.Authorization;
 
 namespace Merchello.Controllers;
 
@@ -37,13 +39,24 @@ public class CustomersApiController(
     IInvoiceService? invoiceService = null,
     IOrdersDtoMapper? ordersDtoMapper = null,
     IMerchelloMultiStoreService? multiStoreService = null,
-    ICustomerAccountActivationService? customerAccountActivationService = null) : MerchelloApiControllerBase
+    ICustomerAccountActivationService? customerAccountActivationService = null,
+    IMerchelloPermissionEvaluator? permissionEvaluator = null,
+    IAuthorizationHelper? authorizationHelper = null) : MerchelloApiControllerBase
 {
     private static readonly JsonSerializerOptions DsarJsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
+
+    private Task<bool> CanAccessGlobalCustomerGovernanceAsync(CancellationToken ct) =>
+        GlobalResourceAuthorizationHelper.CanMutateGlobalResourceAsync(
+            permissionEvaluator,
+            backOfficeSecurityAccessor,
+            multiStoreService,
+            authorizationHelper,
+            User,
+            ct);
 
     /// <summary>
     /// Get paginated list of customers with optional search, filters, and sorting
@@ -763,10 +776,16 @@ public class CustomersApiController(
     [HttpDelete("customers/{id:guid}")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteCustomer(Guid id, CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         var result = await customerService.DeleteAsync(id, ct);
         if (!result.Success)
         {
@@ -795,11 +814,17 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerMergePreviewDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> PreviewMergeCustomers(
         [FromBody] MergeCustomersPreviewRequestDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerMergeService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer merge service is unavailable.");
@@ -828,12 +853,18 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersWrite)]
     [ProducesResponseType<CustomerMergeResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> MergeCustomers(
         [FromBody] MergeCustomersDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerMergeService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer merge service is unavailable.");
@@ -880,9 +911,15 @@ public class CustomersApiController(
     [HttpGet("customers/{id:guid}/privacy-summary")]
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersRead)]
     [ProducesResponseType<CustomerPrivacySummaryDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPrivacySummary(Guid id, CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");
@@ -904,6 +941,7 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersExport)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DownloadDsarExport(
         Guid id,
@@ -911,6 +949,11 @@ public class CustomersApiController(
         [FromQuery] bool includeInternalNotes = false,
         CancellationToken ct = default)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");
@@ -949,6 +992,7 @@ public class CustomersApiController(
     [Authorize(Policy = MerchelloAuthorizationPolicies.CustomersErase)]
     [ProducesResponseType<CustomerErasureResultDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> EraseCustomer(
@@ -956,6 +1000,11 @@ public class CustomersApiController(
         [FromBody] EraseCustomerDto request,
         CancellationToken ct)
     {
+        if (!await CanAccessGlobalCustomerGovernanceAsync(ct))
+        {
+            return Forbid();
+        }
+
         if (customerPrivacyService == null)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, "Customer privacy service is unavailable.");

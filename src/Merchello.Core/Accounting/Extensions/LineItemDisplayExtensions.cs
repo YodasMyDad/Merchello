@@ -19,7 +19,7 @@ public static class LineItemDisplayExtensions
     {
         if (lineItem.ExtendedData.TryGetValue(Constants.ExtendedDataKeys.ProductRootName, out var value))
         {
-            var rootName = value?.ToString();
+            var rootName = value.UnwrapJsonElement()?.ToString();
             if (!string.IsNullOrWhiteSpace(rootName))
             {
                 return rootName;

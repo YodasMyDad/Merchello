@@ -585,8 +585,8 @@ public class DatabaseSearchProvider(
                         p.AvailableForPurchase && p.CanPurchase &&
                         ((p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
                             ? bundleIdList.Contains(p.Id)
-                            : (!p.ProductWarehouses.Any(pw => pw.TrackStock) ||
-                               p.ProductWarehouses.Any(pw => pw.TrackStock && pw.Stock > pw.ReservedStock) ||
+                            : (!p.ProductWarehouses.Any() ||
+                               p.ProductWarehouses.Any(pw => !pw.TrackStock || pw.Stock > pw.ReservedStock) ||
                                pr.ProductRootWarehouses.Any(prw => !p.ProductWarehouses.Any(pw => pw.WarehouseId == prw.WarehouseId))))));
             }
             else if (allowedWarehouseIds.Count == 0)
@@ -618,7 +618,7 @@ public class DatabaseSearchProvider(
             {
                 var minPriceDouble = (double)query.MinPrice.Value;
                 q = q.Where(pr => pr.Products.Any(p =>
-                    (p.OnSale && p.PreviousPrice != null &&
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
                      ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
                         ? (double)p.PreviousPrice.Value
                         : (double)p.Price) >= minPriceDouble));
@@ -627,7 +627,7 @@ public class DatabaseSearchProvider(
             {
                 var minPrice = query.MinPrice.Value;
                 q = q.Where(pr => pr.Products.Any(p =>
-                    (p.OnSale && p.PreviousPrice != null &&
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
                      ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
                         ? p.PreviousPrice.Value
                         : p.Price) >= minPrice));
@@ -641,7 +641,7 @@ public class DatabaseSearchProvider(
             {
                 var maxPriceDouble = (double)query.MaxPrice.Value;
                 q = q.Where(pr => pr.Products.Any(p =>
-                    (p.OnSale && p.PreviousPrice != null &&
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
                      ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
                         ? (double)p.PreviousPrice.Value
                         : (double)p.Price) <= maxPriceDouble));
@@ -650,7 +650,7 @@ public class DatabaseSearchProvider(
             {
                 var maxPrice = query.MaxPrice.Value;
                 q = q.Where(pr => pr.Products.Any(p =>
-                    (p.OnSale && p.PreviousPrice != null &&
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
                      ((p.SaleStartUtc != null && p.SaleStartUtc > saleNow) || (p.SaleEndUtc != null && p.SaleEndUtc < saleNow))
                         ? p.PreviousPrice.Value
                         : p.Price) <= maxPrice));

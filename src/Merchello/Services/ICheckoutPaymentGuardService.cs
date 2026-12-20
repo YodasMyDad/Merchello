@@ -148,17 +148,17 @@ public interface ICheckoutPaymentGuardService
     /// <summary>
     /// Returns true ONLY when a $0 checkout is eligible for a vaulted free-trial setup flow:
     /// requires a vaulted payment method, at least one $0 upfront trial subscription line item,
-    /// and an invoice total &lt;= 0 (prevents gift cards from zeroing out non-trial paid subscriptions).
+    /// and an invoice/basket total &lt;= 0 (fails closed when both invoice and basket are null).
     /// </summary>
     bool IsEligibleForZeroTotalTrialCheckout(Basket? basket, Invoice? invoice, bool hasVaultedPaymentMethod) =>
         hasVaultedPaymentMethod &&
         (BasketHasZeroUpfrontTrial(basket) || InvoiceHasZeroUpfrontTrial(invoice)) &&
-        (invoice == null || invoice.Total <= 0m);
+        (invoice?.Total ?? basket?.Total ?? decimal.MaxValue) <= 0m;
 
     /// <summary>
     /// Returns true when a subscription checkout has a $0 remaining balance due (free trial, 100%-off first-cycle promo,
     /// or gift card / store credit covering upfront charges) and a verified vaulted payment method is being saved or used
-    /// for recurring billing.
+    /// for recurring billing (fails closed when balance, invoice, and basket are all unavailable).
     /// </summary>
     bool IsEligibleForZeroBalanceSubscriptionVaultCheckout(
         Basket? basket,
@@ -167,7 +167,7 @@ public interface ICheckoutPaymentGuardService
         decimal? remainingBalanceDue = null) =>
         hasVaultedPaymentMethod &&
         (BasketHasSubscriptionProducts(basket) || InvoiceHasSubscriptionProducts(invoice)) &&
-        (remainingBalanceDue ?? invoice?.Total ?? 0m) <= 0m;
+        (remainingBalanceDue ?? invoice?.Total ?? basket?.Total ?? decimal.MaxValue) <= 0m;
 
     /// <summary>
     /// Enforces authenticated member login for subscription products, recurring billing consent,

@@ -67,6 +67,9 @@ public class OrdersApiController(
     IMerchelloMultiStoreService? multiStoreService = null,
     IOrderOpsService? orderOpsService = null) : MerchelloApiControllerBase
 {
+    internal const int MaxBatchPrintInvoiceIds = 200;
+    internal const int MaxBatchExportInvoiceIds = 1000;
+
     /// <summary>
     /// Get paginated list of orders/invoices
     /// </summary>
@@ -1393,10 +1396,20 @@ public class OrdersApiController(
             return BadRequest("At least one invoice ID is required.");
         }
 
-        var invoiceIds = dto.InvoiceIds;
+        if (dto.InvoiceIds.Count > MaxBatchPrintInvoiceIds)
+        {
+            return BadRequest($"Batch print is limited to {MaxBatchPrintInvoiceIds} invoices at a time.");
+        }
+
+        var invoiceIds = dto.InvoiceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (invoiceIds.Count == 0)
+        {
+            return BadRequest("At least one valid invoice ID is required.");
+        }
+
         if (IsStoreScoped)
         {
-            invoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            invoiceIds = await FilterInvoiceIdsInStoreScopeAsync(invoiceIds, ct);
             if (invoiceIds.Count == 0)
             {
                 return NotFound("No matching invoices found.");
@@ -1441,10 +1454,20 @@ public class OrdersApiController(
             return BadRequest("At least one invoice ID is required.");
         }
 
-        var exportInvoiceIds = dto.InvoiceIds;
+        if (dto.InvoiceIds.Count > MaxBatchExportInvoiceIds)
+        {
+            return BadRequest($"Batch export is limited to {MaxBatchExportInvoiceIds} invoices at a time.");
+        }
+
+        var exportInvoiceIds = dto.InvoiceIds.Where(id => id != Guid.Empty).Distinct().ToList();
+        if (exportInvoiceIds.Count == 0)
+        {
+            return BadRequest("At least one valid invoice ID is required.");
+        }
+
         if (IsStoreScoped)
         {
-            exportInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(dto.InvoiceIds, ct);
+            exportInvoiceIds = await FilterInvoiceIdsInStoreScopeAsync(exportInvoiceIds, ct);
             if (exportInvoiceIds.Count == 0)
             {
                 return NotFound("No matching invoices found.");

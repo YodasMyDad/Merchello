@@ -645,7 +645,7 @@ public class CustomerAccountActivationService(
                     var ok = await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var tracked = await db.Customers.FirstOrDefaultAsync(c => c.Id == payload.CustomerId, ct);
-                        if (tracked == null || tracked.IsAnonymized)
+                        if (tracked == null || tracked.IsAnonymized || !IsTokenValidForCurrentStore(payload))
                         {
                             failureStatus = CustomerAccountActivationStatus.Invalid;
                             failureMessage = "Invalid or expired activation link.";
@@ -799,7 +799,7 @@ public class CustomerAccountActivationService(
         Customer? customer,
         ParsedActivationToken payload)
     {
-        if (customer == null || customer.IsAnonymized)
+        if (customer == null || customer.IsAnonymized || !IsTokenValidForCurrentStore(payload))
         {
             return (false, CustomerAccountActivationStatus.Invalid, "Invalid or expired activation link.", null);
         }
@@ -837,6 +837,27 @@ public class CustomerAccountActivationService(
         }
 
         return (true, CustomerAccountActivationStatus.Valid, null, masked);
+    }
+
+    private bool IsTokenValidForCurrentStore(ParsedActivationToken payload)
+    {
+        if (storeContext == null || storeContext.IsAllStoresScope)
+        {
+            return true;
+        }
+
+        var currentStoreId = storeContext.CurrentStoreId;
+        if (currentStoreId == Guid.Empty)
+        {
+            return true;
+        }
+
+        if (payload.StoreId.HasValue && payload.StoreId.Value != Guid.Empty)
+        {
+            return payload.StoreId.Value == currentStoreId;
+        }
+
+        return storeContext.IsDefaultStore;
     }
 
     private (bool Success, CustomerAccountActivationStatus Status, string? ErrorMessage, ParsedActivationToken? Payload) TryParseAndVerifyTokenPayload(string? token)

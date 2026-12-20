@@ -99,6 +99,33 @@ public class CheckoutApiController(
     private string BasketCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.BasketId, storeContext);
     private string ConfirmationTokenCookieName => StorefrontCookieHelper.ResolveCookieName(Core.Constants.Cookies.ConfirmationToken, storeContext);
 
+    private string? PeekPendingDiscountCode(CheckoutBasketDto? basketDto = null)
+    {
+        var pending = pendingDiscountCodeService?.GetPendingCode();
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            return null;
+        }
+
+        if (basketDto?.AppliedDiscounts != null &&
+            basketDto.AppliedDiscounts.Any(d => string.Equals(d.Code, pending, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return pending;
+    }
+
+    private CheckoutBasketDto? AttachPendingDiscountCode(CheckoutBasketDto? basketDto)
+    {
+        if (basketDto != null)
+        {
+            basketDto.PendingDiscountCode = PeekPendingDiscountCode(basketDto);
+        }
+
+        return basketDto;
+    }
+
     private const int MaxRecoveryAttemptsPerMinute = 10;
     private const int MaxCaptureAttemptsPerMinute = 30;
     private static readonly TimeSpan RecoveryRateLimitWindow = TimeSpan.FromMinutes(1);
@@ -155,6 +182,13 @@ public class CheckoutApiController(
             IncludePaymentOptions = includePaymentOptions,
             IncludeUpsells = includeUpsells
         }, ct);
+
+        var pendingStateCode = PeekPendingDiscountCode(state.Basket);
+        state.PendingDiscountCode = pendingStateCode;
+        if (state.Basket != null)
+        {
+            state.Basket.PendingDiscountCode = pendingStateCode;
+        }
 
         return Ok(state);
     }
@@ -515,11 +549,12 @@ public class CheckoutApiController(
                 CurrencySymbol = storeCurrencySymbol,
                 DisplayCurrencyCode = currencyContext.CurrencyCode,
                 DisplayCurrencySymbol = currencyContext.CurrencySymbol,
-                ExchangeRate = currencyContext.ExchangeRate
+                ExchangeRate = currencyContext.ExchangeRate,
+                PendingDiscountCode = PeekPendingDiscountCode()
             });
         }
 
-        return Ok(await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(basket, ct));
+        return Ok(AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(basket, ct)));
     }
 
     /// <summary>
@@ -686,7 +721,7 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Addresses saved successfully.",
-            Basket = await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(activeSavedBasket, ct),
+            Basket = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoWithCurrencyAsync(activeSavedBasket, ct)),
             Warnings = result.Messages
                 .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
                 .Select(m => m.Message!)
@@ -955,7 +990,9 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount code {Code} applied to basket {BasketId}", request.Code, basket.Id);
 
-        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
+        var basketDto = updatedBasket != null
+            ? AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct))
+            : null;
         var warnings = result.Messages
             .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
             .Select(m => m.Message!)
@@ -1102,7 +1139,7 @@ public class CheckoutApiController(
 
         if (discountResult.Success && updatedBasket != null)
         {
-            var basketDto = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct);
+            var basketDto = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct));
             var warnings = discountResult.Messages
                 .Where(m => m.ResultMessageType == ResultMessageType.Warning && !string.IsNullOrWhiteSpace(m.Message))
                 .Select(m => m.Message!)
@@ -1514,10 +1551,12 @@ public class CheckoutApiController(
             effectiveContext,
             currencyService);
 
+        var initBasketDto = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(activeInitBasket, displayContext, ct));
         return Ok(new InitializeCheckoutResponseDto
         {
             Success = true,
-            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(activeInitBasket, displayContext, ct),
+            Basket = initBasketDto,
+            PendingDiscountCode = initBasketDto?.PendingDiscountCode,
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayCurrencySymbol, displayContext.DecimalPlaces),
@@ -1650,10 +1689,12 @@ public class CheckoutApiController(
             effectiveContext,
             currencyService);
 
+        var fulfillmentBasketDto = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct));
         return Ok(new InitializeCheckoutResponseDto
         {
             Success = true,
-            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct),
+            Basket = fulfillmentBasketDto,
+            PendingDiscountCode = fulfillmentBasketDto?.PendingDiscountCode,
             ShippingGroups = shippingGroups,
             CombinedShippingTotal = displayCombinedShippingTotal,
             FormattedCombinedShippingTotal = currencyConversion.Format(displayCombinedShippingTotal, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
@@ -1734,7 +1775,7 @@ public class CheckoutApiController(
         return Ok(new SelectShippingResponseDto
         {
             Success = true,
-            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct),
+            Basket = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(basket, displayContext, ct)),
             ShippingGroups = shippingGroups
         });
     }
@@ -1846,7 +1887,7 @@ public class CheckoutApiController(
         {
             Success = true,
             Message = "Shipping selections saved successfully.",
-            Basket = await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct),
+            Basket = AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct)),
             ShippingGroups = checkoutDtoMapper.MapOrderGroupsToDto(
                 updatedGroupingResult,
                 updatedSession.SelectedShippingOptions,
@@ -1971,7 +2012,9 @@ public class CheckoutApiController(
 
         logger.LogInformation("Discount {DiscountId} removed from basket {BasketId}", discountId, basket.Id);
 
-        var basketDto = updatedBasket != null ? await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct) : null;
+        var basketDto = updatedBasket != null
+            ? AttachPendingDiscountCode(await checkoutDtoMapper.MapBasketToDtoAsync(updatedBasket, displayContext, ct))
+            : null;
 
         return Ok(new ApplyDiscountResponseDto
         {

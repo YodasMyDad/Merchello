@@ -45,6 +45,11 @@ public class CheckoutRecoveryUnsubscribeController(
     [HttpGet("")]
     public async Task<IActionResult> Index([FromQuery] string? token, CancellationToken ct)
     {
+        if (!MatchesActiveStorePrefix())
+        {
+            return NotFound();
+        }
+
         ApplySensitiveTokenPageHeaders();
 
         var (effectiveCheckout, effectiveStore) = await ResolveSettingsAsync(ct);
@@ -94,6 +99,11 @@ public class CheckoutRecoveryUnsubscribeController(
     [IgnoreAntiforgeryToken]
     public async Task<IActionResult> Confirm([FromQuery] string? token, [FromForm(Name = "token")] string? formToken, CancellationToken ct)
     {
+        if (!MatchesActiveStorePrefix())
+        {
+            return NotFound();
+        }
+
         ApplySensitiveTokenPageHeaders();
 
         if (rateLimiter != null)
@@ -140,6 +150,29 @@ public class CheckoutRecoveryUnsubscribeController(
             CheckoutBaseUrl = StoreRoutingHelper.BuildCheckoutUrl(HttpContext),
             LayoutViewName = layoutName
         });
+    }
+
+    private bool MatchesActiveStorePrefix()
+    {
+        var routeValues = RouteData?.Values;
+        var storePrefix = routeValues != null && routeValues.TryGetValue("storePrefix", out var p) ? p?.ToString() : null;
+        var storePrefix1 = routeValues != null && routeValues.TryGetValue("storePrefix1", out var p1) ? p1?.ToString() : null;
+        var storePrefix2 = routeValues != null && routeValues.TryGetValue("storePrefix2", out var p2) ? p2?.ToString() : null;
+
+        var rawPrefix = !string.IsNullOrEmpty(storePrefix1) && !string.IsNullOrEmpty(storePrefix2)
+            ? $"/{storePrefix1}/{storePrefix2}"
+            : !string.IsNullOrEmpty(storePrefix)
+                ? $"/{storePrefix}"
+                : string.Empty;
+
+        var routePrefix = StoreRoutingHelper.NormalizePathPrefix(rawPrefix);
+        if (string.IsNullOrEmpty(routePrefix))
+        {
+            return true;
+        }
+
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        return string.Equals(routePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private void ApplySensitiveTokenPageHeaders()

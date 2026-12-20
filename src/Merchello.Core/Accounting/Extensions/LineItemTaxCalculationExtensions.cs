@@ -14,6 +14,13 @@ namespace Merchello.Core.Accounting.Extensions;
 public static class LineItemTaxCalculationExtensions
 {
     /// <summary>
+    /// ExtendedData key persisted on FreeShipping discount line items when per-group shipping taxability
+    /// (<c>RatesIncludeTax</c>) is known, recording the exact portion of the shipping discount applied to
+    /// taxable (<c>RatesIncludeTax == false</c>) shipping groups.
+    /// </summary>
+    public const string TaxableShippingDiscountAmountExtendedDataKey = "TaxableShippingDiscountAmount";
+
+    /// <summary>
     /// Returns true when a discount line item represents a FreeShipping discount
     /// (reduces shipping cost and shipping tax rather than product subtotal/product tax).
     /// </summary>
@@ -159,6 +166,8 @@ public static class LineItemTaxCalculationExtensions
     /// <summary>
     /// Calculates the net taxable shipping amount after any FreeShipping discount is applied,
     /// preserving the taxable/non-taxable split when some carriers have RatesIncludeTax = true.
+    /// When shipping discount line items carry <see cref="TaxableShippingDiscountAmountExtendedDataKey"/>,
+    /// that exact taxable discount amount is subtracted directly; otherwise pro-rata fallback applies.
     /// </summary>
     public static decimal CalculateNetTaxableShipping(
         IEnumerable<LineItem> lineItems,
@@ -174,7 +183,14 @@ public static class LineItemTaxCalculationExtensions
             return 0m;
         }
 
-        var shippingDiscountApplied = CalculateShippingDiscountApplied(lineItems, clampedTotal, currencyService, currencyCode);
+        var shippingDiscounts = lineItems.Where(IsShippingDiscount).ToList();
+        var rawShippingDiscount = shippingDiscounts.Sum(d => Math.Abs(d.Amount));
+        if (rawShippingDiscount <= 0m)
+        {
+            return clampedTaxable;
+        }
+
+        var shippingDiscountApplied = currencyService.Round(Math.Min(rawShippingDiscount, clampedTotal), currencyCode);
         if (shippingDiscountApplied <= 0m)
         {
             return clampedTaxable;
@@ -186,7 +202,86 @@ public static class LineItemTaxCalculationExtensions
             return 0m;
         }
 
+        var hasExplicitTaxableDiscount = false;
+        var explicitTaxableDiscount = 0m;
+        var explicitTotalDiscount = 0m;
+        foreach (var discount in shippingDiscounts)
+        {
+            var discountAbs = Math.Abs(discount.Amount);
+            if (discountAbs <= 0m)
+            {
+                continue;
+            }
+
+            if (TryGetTaxableShippingDiscountAmount(discount, out var explicitTaxable))
+            {
+                hasExplicitTaxableDiscount = true;
+                explicitTaxableDiscount += Math.Clamp(explicitTaxable, 0m, discountAbs);
+                explicitTotalDiscount += discountAbs;
+            }
+        }
+
+        if (hasExplicitTaxableDiscount)
+        {
+            var effectiveExplicitTotal = explicitTotalDiscount;
+            var effectiveExplicitTaxable = explicitTaxableDiscount;
+            if (effectiveExplicitTotal > shippingDiscountApplied && effectiveExplicitTotal > 0m)
+            {
+                effectiveExplicitTaxable = explicitTaxableDiscount * (shippingDiscountApplied / effectiveExplicitTotal);
+                effectiveExplicitTotal = shippingDiscountApplied;
+            }
+
+            var remainingTaxable = Math.Max(0m, clampedTaxable - effectiveExplicitTaxable);
+            var untaggedDiscount = Math.Max(0m, shippingDiscountApplied - effectiveExplicitTotal);
+            var remainingTotal = Math.Max(0m, clampedTotal - effectiveExplicitTotal);
+            if (untaggedDiscount > 0m && remainingTotal > 0m && remainingTaxable > 0m)
+            {
+                var remainingNet = Math.Max(0m, remainingTotal - untaggedDiscount);
+                remainingTaxable = remainingTaxable * (remainingNet / remainingTotal);
+            }
+
+            return currencyService.Round(
+                Math.Clamp(remainingTaxable, 0m, Math.Min(clampedTaxable, netShipping)),
+                currencyCode);
+        }
+
         return currencyService.Round(clampedTaxable * (netShipping / clampedTotal), currencyCode);
+    }
+
+    private static bool TryGetTaxableShippingDiscountAmount(LineItem discount, out decimal amount)
+    {
+        amount = 0m;
+        if (!discount.ExtendedData.TryGetValue(TaxableShippingDiscountAmountExtendedDataKey, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        if (unwrapped is decimal dec)
+        {
+            amount = dec;
+            return true;
+        }
+
+        if (unwrapped is double dbl)
+        {
+            amount = (decimal)dbl;
+            return true;
+        }
+
+        if (unwrapped is int i)
+        {
+            amount = i;
+            return true;
+        }
+
+        if (unwrapped is long l)
+        {
+            amount = l;
+            return true;
+        }
+
+        return decimal.TryParse(unwrapped?.ToString(), NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
     }
 
     /// <summary>

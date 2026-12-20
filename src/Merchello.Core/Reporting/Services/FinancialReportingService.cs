@@ -6,6 +6,7 @@ using Merchello.Core.Discounts.Models;
 using Merchello.Core.ExchangeRates.Helpers;
 using Merchello.Core.ExchangeRates.Services.Interfaces;
 using Merchello.Core.Payments.Models;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Returns.Models;
 using Merchello.Core.Reporting.Dtos;
 using Merchello.Core.Reporting.Services.Interfaces;
@@ -131,7 +132,9 @@ public class FinancialReportingService(
                         i.BillingAddress.Country,
                         i.BillingAddress.CountyState.RegionCode,
                         i.BillingAddress.CountyState.Name,
-                        i.ExtendedData))
+                        i.ExtendedData,
+                        i.PaymentFee,
+                        i.PaymentFeeInStoreCurrency))
                     .ToListAsync(cancellationToken);
 
                 // Successful refunds and lost chargebacks dated within the reporting period
@@ -218,7 +221,9 @@ public class FinancialReportingService(
                             i.BillingAddress.Country,
                             i.BillingAddress.CountyState.RegionCode,
                             i.BillingAddress.CountyState.Name,
-                            i.ExtendedData))
+                            i.ExtendedData,
+                            i.PaymentFee,
+                            i.PaymentFeeInStoreCurrency))
                         .ToListAsync(cancellationToken);
                     allInvoices.AddRange(prior);
                 }
@@ -242,7 +247,8 @@ public class FinancialReportingService(
                             && (li.LineItemType == LineItemType.Product
                                 || li.LineItemType == LineItemType.Addon
                                 || li.LineItemType == LineItemType.Custom
-                                || li.LineItemType == LineItemType.Discount))
+                                || li.LineItemType == LineItemType.Discount
+                                || li.LineItemType == LineItemType.PaymentFee))
                         .Select(li => new TaxLineItemProjection(
                             li.Order!.InvoiceId,
                             li.ProductId,
@@ -1405,6 +1411,10 @@ public class FinancialReportingService(
                         pw.ReorderPoint,
                         pw.Product.CostOfGoods,
                         pw.Product.Price,
+                        pw.Product.OnSale,
+                        pw.Product.PreviousPrice,
+                        pw.Product.SaleStartUtc,
+                        pw.Product.SaleEndUtc,
                         pw.Product.DateCreated))
                     .ToListAsync(cancellationToken);
 
@@ -1524,6 +1534,18 @@ public class FinancialReportingService(
             _ => allRows
         };
 
+        // Compute filtered totals across ALL filtered rows BEFORE pagination
+        var filteredTracked = filtered.Where(r => r.TrackStock).ToList();
+        var filteredTotalOnHand = filteredTracked.Sum(r => Math.Max(0, r.OnHand));
+        var filteredTotalReserved = filteredTracked.Sum(r => r.Reserved);
+        var filteredTotalAvailable = filteredTracked.Sum(r => Math.Max(0, r.Available));
+        var filteredTotalCostValue = RoundCurrency(filteredTracked.Sum(r => r.InventoryCostValue), reportingCurrency);
+        var filteredTotalRetailValue = RoundCurrency(filteredTracked.Sum(r => r.InventoryRetailValue), reportingCurrency);
+        var filteredTotalUnitsSold = filteredTracked.Sum(r => r.UnitsSoldInPeriod);
+        var filteredAvgSellThrough = (filteredTotalUnitsSold + filteredTotalOnHand) > 0
+            ? Math.Round((decimal)filteredTotalUnitsSold / (filteredTotalUnitsSold + filteredTotalOnHand) * 100m, 2)
+            : 0m;
+
         var sorted = SortInventoryRows(filtered, parameters.SortBy, parameters.SortDir);
         var (page, pageSize, totalPages, pagedItems) = PaginateAggregatedRows(sorted, parameters.Page, parameters.PageSize);
 
@@ -1547,6 +1569,13 @@ public class FinancialReportingService(
             OutOfStockCount = outOfStockCount,
             DeadStockCount = deadStockCount,
             DeadStockCostValue = deadStockCostValue,
+            FilteredTotalOnHandUnits = filteredTotalOnHand,
+            FilteredTotalReservedUnits = filteredTotalReserved,
+            FilteredTotalAvailableUnits = filteredTotalAvailable,
+            FilteredTotalInventoryCostValue = filteredTotalCostValue,
+            FilteredTotalInventoryRetailValue = filteredTotalRetailValue,
+            FilteredTotalUnitsSold = filteredTotalUnitsSold,
+            FilteredAverageSellThroughRatePercent = filteredAvgSellThrough,
             Warehouses = rawData.Warehouses,
             Page = page,
             PageSize = pageSize,
@@ -1756,6 +1785,9 @@ public class FinancialReportingService(
             var invDiscount = ToReporting(inv.DiscountInStoreCurrency, inv.Discount);
             var invTax = ToReporting(inv.TaxInStoreCurrency, inv.Tax);
             var invTotal = ToReporting(inv.TotalInStoreCurrency, inv.Total);
+            var invPaymentFee = inv.PaymentFee.HasValue || inv.PaymentFeeInStoreCurrency.HasValue
+                ? ToReporting(inv.PaymentFeeInStoreCurrency, inv.PaymentFee ?? 0m)
+                : 0m;
 
             var invOrders = ordersByInvoice.GetValueOrDefault(inv.Id) ?? [];
             var orderShipping = 0m;
@@ -1790,7 +1822,10 @@ public class FinancialReportingService(
             var isReverseCharge = explicitReverseCharge || (isTaxExempt && !string.IsNullOrWhiteSpace(exemptionNumber));
 
             var invoiceLines = linesByInvoice.GetValueOrDefault(inv.Id) ?? [];
-            var productLines = invoiceLines.Where(l => l.LineItemType != LineItemType.Discount).ToList();
+            var productLines = invoiceLines
+                .Where(l => l.LineItemType != LineItemType.Discount && l.LineItemType != LineItemType.PaymentFee)
+                .ToList();
+            var paymentFeeLines = invoiceLines.Where(l => l.LineItemType == LineItemType.PaymentFee).ToList();
             var discountLines = invoiceLines.Where(l => l.LineItemType == LineItemType.Discount).ToList();
 
             var (shippingDiscount, paymentFeeDiscount, productDiscountLines) = ClassifyNonProductDiscounts(
@@ -1904,11 +1939,76 @@ public class FinancialReportingService(
                     RoundCurrency(invTax, reportingCurrency)));
             }
 
+            // Payment fee contribution (explicit LineItemType.PaymentFee lines evaluated before shipping fallback
+            // so their tax is attributed to their own tax bucket rather than leaking into shipping/Tax Adjustment).
+            if (paymentFeeLines.Count > 0)
+            {
+                var feeEntries = new List<(TaxLineItemProjection Line, decimal Gross)>(paymentFeeLines.Count);
+                foreach (var feeLine in paymentFeeLines)
+                {
+                    var feeAmt = Math.Max(0m, ToReporting(feeLine.AmountInStoreCurrency, feeLine.Amount) * Math.Max(1, feeLine.Quantity));
+                    if (feeAmt > 0m)
+                    {
+                        feeEntries.Add((feeLine, feeAmt));
+                    }
+                }
+
+                var rawFeeSum = feeEntries.Sum(e => e.Gross);
+                var feeDiscountScale = rawFeeSum > 0m && paymentFeeDiscount > 0m
+                    ? Math.Max(0m, rawFeeSum - paymentFeeDiscount) / rawFeeSum
+                    : 1m;
+
+                foreach (var (feeLine, feeGross) in feeEntries)
+                {
+                    var feeNet = RoundCurrency(feeGross * feeDiscountScale, reportingCurrency);
+                    if (feeNet <= 0m)
+                    {
+                        continue;
+                    }
+
+                    var feeTaxGroupId = feeLine.TaxGroupId is Guid fTgId && fTgId != Guid.Empty
+                        ? (Guid?)fTgId
+                        : null;
+                    var feeTaxGroupName = feeTaxGroupId.HasValue && raw.TaxGroupNames.TryGetValue(feeTaxGroupId.Value, out var fTgName)
+                        ? fTgName
+                        : (ReadExtendedString(feeLine.ExtendedData, Constants.ExtendedDataKeys.TaxGroupName) ?? "Payment Fee");
+
+                    decimal feeTax;
+                    decimal feeRate;
+                    string feeStatus;
+                    if (isReverseCharge || isTaxExempt)
+                    {
+                        feeTax = 0m;
+                        feeRate = 0m;
+                        feeStatus = isReverseCharge ? "ReverseCharge" : "TaxExempt";
+                    }
+                    else if (!feeLine.IsTaxable || feeLine.TaxRate <= 0m)
+                    {
+                        feeTax = 0m;
+                        feeRate = 0m;
+                        feeStatus = "ZeroRated";
+                    }
+                    else
+                    {
+                        feeRate = Math.Round(feeLine.TaxRate, 4);
+                        feeTax = RoundCurrency(feeNet * (feeRate / 100m), reportingCurrency);
+                        feeStatus = "Taxable";
+                    }
+
+                    var feeKey = new TaxBucketKey(countryCode, countryName, regionCode, regionName, feeTaxGroupId, feeTaxGroupName, feeRate, feeStatus, isReverseCharge, isTaxExempt);
+                    invoiceBucketContributions.Add((
+                        feeKey,
+                        feeNet,
+                        feeStatus == "Taxable" ? feeNet : 0m,
+                        feeStatus != "Taxable" ? feeNet : 0m,
+                        feeTax));
+                }
+            }
+
             // Shipping contribution (after subtracting FreeShipping discounts)
             if (effectiveOrderShipping > 0m)
             {
-                var shippingIncTax = inv.PricesIncludeTax &&
-                    InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(inv.ExtendedData, storeShipFlag);
+                var shippingIncTax = InvoiceTaxShippingHelper.ResolveLockedInvoiceShippingPricesIncludeTax(inv.ExtendedData, storeShipFlag);
 
                 var hasEffRate = TryReadExtendedDecimal(inv.ExtendedData, Constants.ExtendedDataKeys.EffectiveShippingTaxRate, out var effShipRate) && effShipRate > 0m;
 
@@ -1978,6 +2078,48 @@ public class FinancialReportingService(
                     shipStatus == "Taxable" ? shipNet : 0m,
                     shipStatus != "Taxable" ? shipNet : 0m,
                     shipTax));
+            }
+
+            // Synthetic payment fee fallback when Invoice.PaymentFee is populated without LineItemType.PaymentFee rows
+            if (paymentFeeLines.Count == 0 && invPaymentFee > 0m)
+            {
+                var effectiveFee = RoundCurrency(Math.Max(0m, invPaymentFee - paymentFeeDiscount), reportingCurrency);
+                if (effectiveFee > 0m)
+                {
+                    var existingTaxSum = invoiceBucketContributions.Sum(c => c.Tax);
+                    var remainingFeeTax = RoundCurrency(invTax - existingTaxSum, reportingCurrency);
+                    var feeRoundingTol = Math.Max(0.02m, productLines.Count * 0.01m);
+
+                    decimal feeTax;
+                    decimal feeRate;
+                    string feeStatus;
+                    if (isReverseCharge || isTaxExempt)
+                    {
+                        feeTax = 0m;
+                        feeRate = 0m;
+                        feeStatus = isReverseCharge ? "ReverseCharge" : "TaxExempt";
+                    }
+                    else if (remainingFeeTax > feeRoundingTol)
+                    {
+                        feeTax = remainingFeeTax;
+                        feeRate = Math.Round(feeTax / effectiveFee * 100m, 4);
+                        feeStatus = "Taxable";
+                    }
+                    else
+                    {
+                        feeTax = 0m;
+                        feeRate = 0m;
+                        feeStatus = "ZeroRated";
+                    }
+
+                    var feeKey = new TaxBucketKey(countryCode, countryName, regionCode, regionName, null, "Payment Fee", feeRate, feeStatus, isReverseCharge, isTaxExempt);
+                    invoiceBucketContributions.Add((
+                        feeKey,
+                        effectiveFee,
+                        feeStatus == "Taxable" ? effectiveFee : 0m,
+                        feeStatus != "Taxable" ? effectiveFee : 0m,
+                        feeTax));
+                }
             }
 
             // Reconcile minor rounding remainder with authoritative Invoice.Tax
@@ -2670,13 +2812,17 @@ public class FinancialReportingService(
         decimal totalTaxes = 0m;
         decimal totalSales = 0m;
 
-        (decimal ReturnsReporting, decimal ReturnFeesReporting, decimal NativeNetReturnDelta) ComputePeriodReturnsForInvoice(Guid invoiceId)
+        (decimal ReturnsReporting, decimal RefundedTaxReporting, decimal ReturnFeesReporting, decimal NativeNetReturnDelta) ComputePeriodReturnsForInvoice(DimInvoiceProjection inv)
         {
             var invReturns = 0m;
+            var invRefundedTax = 0m;
             var invReturnFees = 0m;
             var nativeDelta = 0m;
+            var taxRatio = inv.Total > 0m && inv.Tax > 0m
+                ? Math.Clamp(inv.Tax / inv.Total, 0m, 1m)
+                : 0m;
 
-            if (refundsByInvoice.TryGetValue(invoiceId, out var invRefunds))
+            if (refundsByInvoice.TryGetValue(inv.Id, out var invRefunds))
             {
                 foreach (var r in invRefunds)
                 {
@@ -2684,13 +2830,16 @@ public class FinancialReportingService(
                     var rAmt = ResolveReportingAmount(r.CurrencyCode, rStore, r.PricingExchangeRate, r.AmountInStoreCurrency, r.Amount, fx, recordSkipped: true);
                     if (rAmt.HasValue)
                     {
-                        invReturns += Math.Abs(rAmt.Value);
+                        var grossRefund = Math.Abs(rAmt.Value);
+                        var refundedTax = taxRatio > 0m ? RoundCurrency(grossRefund * taxRatio, reportingCurrency) : 0m;
+                        invReturns += grossRefund - refundedTax;
+                        invRefundedTax += refundedTax;
                         nativeDelta -= Math.Abs(r.Amount);
                     }
                 }
             }
 
-            if (completedReturnsByInvoice.TryGetValue(invoiceId, out var invCompletedReturns))
+            if (completedReturnsByInvoice.TryGetValue(inv.Id, out var invCompletedReturns))
             {
                 foreach (var cr in invCompletedReturns)
                 {
@@ -2700,7 +2849,10 @@ public class FinancialReportingService(
                         var creditAmt = ResolveReportingAmount(cr.CurrencyCode, crStore, cr.PricingExchangeRate, cr.RefundAmountInStoreCurrency, cr.RefundAmount, fx, recordSkipped: true);
                         if (creditAmt.HasValue)
                         {
-                            invReturns += Math.Abs(creditAmt.Value);
+                            var grossCredit = Math.Abs(creditAmt.Value);
+                            var refundedTax = taxRatio > 0m ? RoundCurrency(grossCredit * taxRatio, reportingCurrency) : 0m;
+                            invReturns += grossCredit - refundedTax;
+                            invRefundedTax += refundedTax;
                             nativeDelta -= Math.Abs(cr.RefundAmount);
                         }
                     }
@@ -2718,7 +2870,7 @@ public class FinancialReportingService(
                 }
             }
 
-            return (invReturns, invReturnFees, nativeDelta);
+            return (invReturns, invRefundedTax, invReturnFees, nativeDelta);
         }
 
         List<(string Key, string Label, string? Secondary, decimal DiscountAmount)> ResolveDiscountEntriesForInvoice(
@@ -2811,10 +2963,11 @@ public class FinancialReportingService(
                 inv, subTotal, discount, shipping, paymentFee, tax, total, nonProductDiscount,
                 raw.StoreShippingPricesIncludeTax, raw.DefaultStoreShippingPricesIncludeTax, runtimeShippingPricesIncludeTax, reportingCurrency);
 
-            var (invReturns, invReturnFees, nativeReturnDelta) = ComputePeriodReturnsForInvoice(inv.Id);
+            var (invReturns, invRefundedTax, invReturnFees, nativeReturnDelta) = ComputePeriodReturnsForInvoice(inv);
+            var effectiveTax = tax - invRefundedTax;
 
             var invNet = exVatGross - exVatDiscount - invReturns;
-            var invTotalSales = invNet + exVatShipping + paymentFee + tax + invReturnFees;
+            var invTotalSales = invNet + exVatShipping + paymentFee + effectiveTax + invReturnFees;
             var invUnits = raw.UnitsByInvoice.GetValueOrDefault(inv.Id, 0);
 
             if (dimension == SalesDimension.DiscountCode)
@@ -2835,7 +2988,7 @@ public class FinancialReportingService(
                         .ToList();
                 var attributedDiscount = scaledEntries.Sum(e => e.DiscountAmount);
                 var attributedNet = exVatGross - attributedDiscount - invReturns;
-                var attributedTotalSales = attributedNet + exVatShipping + paymentFee + tax + invReturnFees;
+                var attributedTotalSales = attributedNet + exVatShipping + paymentFee + effectiveTax + invReturnFees;
 
                 totalOrders++;
                 totalUnits += invUnits;
@@ -2843,7 +2996,7 @@ public class FinancialReportingService(
                 totalDiscounts += attributedDiscount;
                 totalReturns += invReturns;
                 totalShipping += exVatShipping;
-                totalTaxes += tax;
+                totalTaxes += effectiveTax;
                 totalSales += attributedTotalSales;
 
                 ProrateToDiscountBuckets(
@@ -2855,7 +3008,7 @@ public class FinancialReportingService(
                     attributedDiscount,
                     invReturns,
                     exVatShipping,
-                    tax,
+                    effectiveTax,
                     attributedTotalSales);
 
                 continue;
@@ -2867,13 +3020,13 @@ public class FinancialReportingService(
             totalDiscounts += exVatDiscount;
             totalReturns += invReturns;
             totalShipping += exVatShipping;
-            totalTaxes += tax;
+            totalTaxes += effectiveTax;
             totalSales += invTotalSales;
 
             var (dimKey, dimLabel, dimSecondary, nativeTotal, nativeCurr) = ResolveDimensionKey(inv, dimension, raw);
             var effectiveNative = nativeTotal.HasValue ? nativeTotal.Value + nativeReturnDelta : (decimal?)null;
             AddToDimBucket(buckets, dimKey, dimLabel, dimSecondary,
-                orderCountDelta: 1, invUnits, exVatGross, exVatDiscount, invReturns, exVatShipping, tax, invTotalSales,
+                orderCountDelta: 1, invUnits, exVatGross, exVatDiscount, invReturns, exVatShipping, effectiveTax, invTotalSales,
                 effectiveNative, nativeCurr);
         }
 
@@ -2885,14 +3038,15 @@ public class FinancialReportingService(
                 ? reportingCurrency
                 : priorInv.StoreCurrencyCode;
 
-            var (invReturns, invReturnFees, nativeReturnDelta) = ComputePeriodReturnsForInvoice(priorInv.Id);
-            if (invReturns == 0m && invReturnFees == 0m)
+            var (invReturns, invRefundedTax, invReturnFees, nativeReturnDelta) = ComputePeriodReturnsForInvoice(priorInv);
+            if (invReturns == 0m && invRefundedTax == 0m && invReturnFees == 0m)
             {
                 continue;
             }
 
             var invNet = -invReturns;
-            var invTotalSales = invNet + invReturnFees;
+            var invTaxDelta = -invRefundedTax;
+            var invTotalSales = invNet + invTaxDelta + invReturnFees;
 
             if (dimension == SalesDimension.DiscountCode)
             {
@@ -2908,6 +3062,7 @@ public class FinancialReportingService(
                 }
 
                 totalReturns += invReturns;
+                totalTaxes += invTaxDelta;
                 totalSales += invTotalSales;
 
                 ProrateToDiscountBuckets(
@@ -2919,19 +3074,20 @@ public class FinancialReportingService(
                     discount: 0m,
                     returns: invReturns,
                     shipping: 0m,
-                    taxes: 0m,
+                    taxes: invTaxDelta,
                     totalSales: invTotalSales);
 
                 continue;
             }
 
             totalReturns += invReturns;
+            totalTaxes += invTaxDelta;
             totalSales += invTotalSales;
 
             var (dimKey, dimLabel, dimSecondary, _, nativeCurr) = ResolveDimensionKey(priorInv, dimension, raw);
             decimal? nativeDelta = nativeCurr != null ? nativeReturnDelta : null;
             AddToDimBucket(buckets, dimKey, dimLabel, dimSecondary,
-                orderCountDelta: 0, units: 0, gross: 0m, discount: 0m, returns: invReturns, shipping: 0m, taxes: 0m, totalSales: invTotalSales,
+                orderCountDelta: 0, units: 0, gross: 0m, discount: 0m, returns: invReturns, shipping: 0m, taxes: invTaxDelta, totalSales: invTotalSales,
                 nativeDelta, nativeCurr);
         }
 
@@ -3674,8 +3830,10 @@ public class FinancialReportingService(
             }
 
             var onHandForValuation = s.TrackStock ? Math.Max(0, s.Stock) : 0;
+            var effectiveUnitPrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                s.Price, s.OnSale, s.PreviousPrice, s.SaleStartUtc, s.SaleEndUtc).EffectivePrice;
             var costValue = RoundCurrency(onHandForValuation * s.CostOfGoods, reportingCurrency);
-            var retailValue = RoundCurrency(onHandForValuation * s.Price, reportingCurrency);
+            var retailValue = RoundCurrency(onHandForValuation * effectiveUnitPrice, reportingCurrency);
             var vendor = ResolveProductVendor(s.RootVendor, s.VariantBrand, s.RootBrand, s.RootExtendedData);
 
             rows.Add(new InventoryValuationRowDto
@@ -3694,7 +3852,7 @@ public class FinancialReportingService(
                 Available = available,
                 EffectiveReorderPoint = effectiveReorder,
                 UnitCost = s.CostOfGoods,
-                UnitPrice = s.Price,
+                UnitPrice = effectiveUnitPrice,
                 InventoryCostValue = costValue,
                 InventoryRetailValue = retailValue,
                 UnitsSoldInPeriod = unitsSold,
@@ -4308,7 +4466,9 @@ public class FinancialReportingService(
         string? BillingCountry,
         string? BillingRegionCode,
         string? BillingRegionName,
-        Dictionary<string, object>? ExtendedData);
+        Dictionary<string, object>? ExtendedData,
+        decimal? PaymentFee = null,
+        decimal? PaymentFeeInStoreCurrency = null);
 
     private sealed record TaxOrderProjection(
         Guid InvoiceId,
@@ -4680,6 +4840,10 @@ public class FinancialReportingService(
         int? ReorderPoint,
         decimal CostOfGoods,
         decimal Price,
+        bool OnSale,
+        decimal? PreviousPrice,
+        DateTime? SaleStartUtc,
+        DateTime? SaleEndUtc,
         DateTime ProductDateCreated);
 
     private sealed record InventoryRawData(

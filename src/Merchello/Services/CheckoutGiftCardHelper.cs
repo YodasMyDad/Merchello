@@ -160,16 +160,17 @@ internal static class CheckoutGiftCardHelper
         decimal displayTotal,
         string presentmentCurrency,
         decimal? requestedAmount,
-        bool hasSubscriptions,
         IGiftCardService giftCardService,
         ICurrencyService currencyService)
     {
         var (ownerPruned, _) = PruneForeignAccountStoreCredit(currentSessionCards, customerId);
         var storeCreditIds = storeCreditCards.Select(c => c.Id).ToHashSet();
 
-        // Preserve any non-store-credit gift cards already applied in this currency
+        // Preserve any non-store-credit gift cards already applied in this currency,
+        // and strip any stale account-owned StoreCredit entries no longer present in active storeCreditCards.
         var appliedList = ownerPruned
             .Where(g => !storeCreditIds.Contains(g.GiftCardId) &&
+                        !(g.CardType == GiftCardType.StoreCredit && g.OwnerCustomerId.HasValue) &&
                         string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
             .ToList();
 

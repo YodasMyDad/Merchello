@@ -31,7 +31,7 @@ public class BackofficeGlobalSearchService(
 {
     private const int DefaultTake = 20;
     private const int MaxTake = 50;
-    private const int MaxPerDomainCandidates = 60;
+    private const int MaxPerDomainCandidates = 1000;
 
     public async Task<BackofficeGlobalSearchResultDto> SearchAsync(
         BackofficeGlobalSearchParameters parameters,
@@ -75,9 +75,25 @@ public class BackofficeGlobalSearchService(
 
         // Resolve multi-store product allowlist BEFORE opening the EFCoreScope (avoid nested scopes).
         HashSet<Guid>? allowedProductRootIds = null;
+        List<Guid>? restrictedCatalogStoreIds = null;
         if (searchProducts)
         {
             allowedProductRootIds = await storeContext.ResolveEffectiveAllowedProductRootIdsAsync(multiStoreService, ct);
+            if (allowedProductRootIds != null && storeContext != null)
+            {
+                var scopeFilter = storeContext.GetScopeFilter();
+                if (!scopeFilter.IsAllStores && scopeFilter.StoreId != Guid.Empty)
+                {
+                    restrictedCatalogStoreIds = [scopeFilter.StoreId];
+                }
+                else if (scopeFilter.IsAllStores && scopeFilter.AllowedStoreIds is { Count: > 0 })
+                {
+                    restrictedCatalogStoreIds = scopeFilter.AllowedStoreIds
+                        .Where(id => id != Guid.Empty)
+                        .Distinct()
+                        .ToList();
+                }
+            }
         }
 
         var candidates = new List<BackofficeGlobalSearchItemDto>();
@@ -93,9 +109,7 @@ public class BackofficeGlobalSearchService(
                     lowerQuery,
                     hasGuid ? parsedGuid : null,
                     allowedProductRootIds,
-                    storeContext is { IsAllStoresScope: false } && storeContext.CurrentStoreId != Guid.Empty
-                        ? storeContext.CurrentStoreId
-                        : null,
+                    restrictedCatalogStoreIds,
                     perDomainLimit,
                     ct);
                 totalCount += productCount;
@@ -158,7 +172,7 @@ public class BackofficeGlobalSearchService(
         string lowerQuery,
         Guid? parsedGuid,
         HashSet<Guid>? allowedProductRootIds,
-        Guid? activeStoreId,
+        List<Guid>? restrictedCatalogStoreIds,
         int limit,
         CancellationToken ct)
     {
@@ -171,15 +185,20 @@ public class BackofficeGlobalSearchService(
 
         if (allowedProductRootIds != null)
         {
-            if (allowedProductRootIds.Count <= 500 || !activeStoreId.HasValue || activeStoreId.Value == Guid.Empty)
+            if (restrictedCatalogStoreIds is { Count: 1 })
             {
-                query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
+                var storeId = restrictedCatalogStoreIds[0];
+                query = query.Where(pr =>
+                    db.MerchelloStoreProducts.Any(sp => sp.StoreId == storeId && sp.ProductRootId == pr.Id));
+            }
+            else if (restrictedCatalogStoreIds is { Count: > 1 })
+            {
+                query = query.Where(pr =>
+                    db.MerchelloStoreProducts.Any(sp => restrictedCatalogStoreIds.Contains(sp.StoreId) && sp.ProductRootId == pr.Id));
             }
             else
             {
-                var storeId = activeStoreId.Value;
-                query = query.Where(pr =>
-                    db.MerchelloStoreProducts.Any(sp => sp.StoreId == storeId && sp.ProductRootId == pr.Id));
+                query = query.Where(pr => allowedProductRootIds.Contains(pr.Id));
             }
         }
 
@@ -288,7 +307,9 @@ public class BackofficeGlobalSearchService(
             {
                 Id = row.Id,
                 EntityType = BackofficeGlobalSearchEntityTypes.Product,
-                Name = string.IsNullOrWhiteSpace(row.RootName) ? primarySku ?? row.Id.ToString("N")[..8] : row.RootName,
+                Name = !string.IsNullOrWhiteSpace(row.RootName)
+                    ? row.RootName
+                    : (!string.IsNullOrWhiteSpace(primarySku) ? primarySku : "Untitled Product"),
                 Subtitle = subtitleParts.Count > 0 ? string.Join(" · ", subtitleParts) : null,
                 Icon = "icon-box",
                 StatusLabel = statusLabel,
@@ -378,7 +399,9 @@ public class BackofficeGlobalSearchService(
             {
                 Id = invoice.Id,
                 EntityType = BackofficeGlobalSearchEntityTypes.Order,
-                Name = string.IsNullOrWhiteSpace(invoice.InvoiceNumber) ? invoice.Id.ToString("N")[..8] : invoice.InvoiceNumber,
+                Name = !string.IsNullOrWhiteSpace(invoice.InvoiceNumber)
+                    ? invoice.InvoiceNumber
+                    : (!string.IsNullOrWhiteSpace(customerLabel) ? $"Order ({customerLabel})" : "Order"),
                 Subtitle = string.Join(" · ", subtitleParts),
                 Icon = "icon-receipt-dollar",
                 StatusLabel = statusLabel,

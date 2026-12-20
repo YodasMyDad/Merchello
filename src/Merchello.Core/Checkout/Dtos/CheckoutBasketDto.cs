@@ -67,5 +67,11 @@ public class CheckoutBasketDto
     public List<BasketErrorDto> Errors { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
     public bool IsEmpty { get; set; }
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is currently queued waiting for an eligible basket.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }
 

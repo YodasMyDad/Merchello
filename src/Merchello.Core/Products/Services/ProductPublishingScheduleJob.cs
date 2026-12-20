@@ -133,9 +133,30 @@ public class ProductPublishingScheduleJob(
                 List<MerchelloStore> stores = [];
                 Dictionary<Guid, HashSet<Guid>> storeIdsByProduct = [];
 
-                using (var efScope = efCoreScopeProvider.CreateScope())
+                // Step 1: Lightweight read-only check so idle ticks never acquire a SQLite write lock.
+                bool hasPendingTransitions;
+                using (var checkScope = efCoreScopeProvider.CreateScope())
                 {
-                    await efScope.ExecuteWriteWithContextAsync(async db =>
+                    hasPendingTransitions = await checkScope.ExecuteWithContextAsync(async db =>
+                        await db.RootProducts
+                            .AsNoTracking()
+                            .AnyAsync(p =>
+                                (p.Status == ProductStatus.Draft &&
+                                 p.PublishAtUtc.HasValue &&
+                                 p.PublishAtUtc.Value <= nowUtc &&
+                                 (!p.UnpublishAtUtc.HasValue || p.UnpublishAtUtc.Value > nowUtc)) ||
+                                (p.Status == ProductStatus.Active &&
+                                 p.UnpublishAtUtc.HasValue &&
+                                 p.UnpublishAtUtc.Value <= nowUtc),
+                                ct));
+                    checkScope.Complete();
+                }
+
+                // Step 2: Open a write scope ONLY when scheduled publish/archive transitions are actually due.
+                if (hasPendingTransitions)
+                {
+                    using var writeScope = efCoreScopeProvider.CreateScope();
+                    await writeScope.ExecuteWriteWithContextAsync(async db =>
                     {
                         var toPublish = await db.RootProducts
                             .Where(p => p.Status == ProductStatus.Draft &&
@@ -167,6 +188,17 @@ public class ProductPublishingScheduleJob(
                             await db.SaveChangesAsync(ct);
                         }
 
+                        return true;
+                    });
+                    writeScope.Complete();
+                }
+
+                // Step 3: Read-only scan for newly due active products, scheduled sales, and store assignments.
+                var isStartupSaleReconciliation = _observedSaleStatuses.IsEmpty;
+                using (var readScope = efCoreScopeProvider.CreateScope())
+                {
+                    await readScope.ExecuteWithContextAsync(async db =>
+                    {
                         // Detect Active products whose future PublishAtUtc has now arrived so incremental search indexes pick them up (S09-07)
                         var publishedIds = published.Select(p => p.Id).ToHashSet();
                         var activeScheduledCandidates = await db.RootProducts
@@ -193,7 +225,9 @@ public class ProductPublishingScheduleJob(
                             }
                         }
 
-                        // Detect scheduled price sales crossing SaleStartUtc or SaleEndUtc so Search, Smart Collections & Caches stay fresh
+                        // Detect scheduled price sales crossing SaleStartUtc or SaleEndUtc so Search, Smart Collections & Caches stay fresh.
+                        // On the first tick after startup (_observedSaleStatuses is empty), reconcile all active products whose
+                        // sale boundary already passed (SaleStartUtc <= nowUtc or SaleEndUtc <= nowUtc) so outages > 60m never leave stale search prices.
                         var scheduledSaleVariants = await db.Products
                             .AsNoTracking()
                             .Where(p => p.OnSale && (p.SaleStartUtc != null || p.SaleEndUtc != null))
@@ -205,7 +239,8 @@ public class ProductPublishingScheduleJob(
                                 p.OnSale,
                                 p.PreviousPrice,
                                 p.SaleStartUtc,
-                                p.SaleEndUtc
+                                p.SaleEndUtc,
+                                IsActive = p.ProductRoot.Status == ProductStatus.Active
                             })
                             .ToListAsync(ct);
 
@@ -219,6 +254,16 @@ public class ProductPublishingScheduleJob(
                             if (_observedSaleStatuses.TryGetValue(sv.Id, out var previousStatus))
                             {
                                 if (previousStatus != currentStatus)
+                                {
+                                    saleTransitionedRoots.Add(sv.ProductRootId);
+                                }
+                            }
+                            else if (isStartupSaleReconciliation)
+                            {
+                                var hasPastBoundary =
+                                    (sv.SaleStartUtc.HasValue && sv.SaleStartUtc.Value <= nowUtc) ||
+                                    (sv.SaleEndUtc.HasValue && sv.SaleEndUtc.Value <= nowUtc);
+                                if (sv.IsActive && hasPastBoundary)
                                 {
                                     saleTransitionedRoots.Add(sv.ProductRootId);
                                 }
@@ -270,7 +315,7 @@ public class ProductPublishingScheduleJob(
 
                         return true;
                     });
-                    efScope.Complete();
+                    readScope.Complete();
                 }
 
                 return (published, archived, dueActive, saleTransitionedRoots.ToList(), observedSaleSnapshots, scheduledVariantIdSet, stores, storeIdsByProduct);

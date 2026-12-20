@@ -3784,6 +3784,15 @@ public class PaymentService(
                                     {
                                         requestedAmount = payment.Amount * (parameters.Amount.Value / payment.SettlementAmount.Value);
                                     }
+                                    else if (owningInvoice != null &&
+                                             !string.IsNullOrWhiteSpace(owningInvoice.StoreCurrencyCode) &&
+                                             string.Equals(disputeCurrency, owningInvoice.StoreCurrencyCode, StringComparison.OrdinalIgnoreCase) &&
+                                             owningInvoice.PricingExchangeRate is > 0m)
+                                    {
+                                        requestedAmount = Math.Min(
+                                            _currencyService.Round(parameters.Amount.Value / owningInvoice.PricingExchangeRate.Value, invoiceCurrency),
+                                            remainingReversible);
+                                    }
                                     else
                                     {
                                         logger.LogWarning(

@@ -15,6 +15,7 @@ using Merchello.Core.Notifications.Aggregate;
 using Merchello.Core.Notifications.Interfaces;
 using Merchello.Core.Notifications.Order;
 using Merchello.Core.Notifications.Shipment;
+using Merchello.Core.Products.Extensions;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Services.Interfaces;
@@ -1899,12 +1900,19 @@ public class FulfilmentService(
                 var leafMeta = await db.Products
                     .AsNoTracking()
                     .Where(p => leafIds.Contains(p.Id))
-                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price })
+                    .Select(p => new { p.Id, p.Sku, p.Name, p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc })
                     .ToDictionaryAsync(p => p.Id, cancellationToken);
 
+                var nowUtc = DateTime.UtcNow;
                 explodedBundles[bundleId] = leafQuantities
                     .Where(kvp => leafMeta.ContainsKey(kvp.Key))
-                    .Select(kvp => (kvp.Key, leafMeta[kvp.Key].Sku ?? "", leafMeta[kvp.Key].Name ?? "", kvp.Value, leafMeta[kvp.Key].Price))
+                    .Select(kvp =>
+                    {
+                        var meta = leafMeta[kvp.Key];
+                        var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            meta.Price, meta.OnSale, meta.PreviousPrice, meta.SaleStartUtc, meta.SaleEndUtc, nowUtc).EffectivePrice;
+                        return (kvp.Key, meta.Sku ?? "", meta.Name ?? "", kvp.Value, effectivePrice);
+                    })
                     .ToList();
             }
         }

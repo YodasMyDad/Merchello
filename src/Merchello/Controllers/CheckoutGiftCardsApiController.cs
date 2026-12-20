@@ -146,7 +146,9 @@ public class CheckoutGiftCardsApiController(
 
         var displayTotal = basket.GetDisplayAmounts(displayCtx, currencyService).Total;
         var session = await checkoutSessionService.GetSessionAsync(basket.Id, ct);
-        var appliedList = session.AppliedGiftCards
+        var (customer, isGuestOnly, hasSubscriptions) = await ResolveAuthenticatedCustomerContextAsync(basket, ct);
+        var (ownerPruned, _) = CheckoutGiftCardHelper.PruneForeignAccountStoreCredit(session.AppliedGiftCards, customer?.Id);
+        var appliedList = ownerPruned
             .Where(g => g.GiftCardId != check.GiftCardId.Value &&
                         string.Equals(g.CurrencyCode, presentmentCurrency, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -184,7 +186,6 @@ public class CheckoutGiftCardsApiController(
         });
 
         await checkoutSessionService.SaveAppliedGiftCardsAsync(basket.Id, appliedList, ct);
-        var (customer, isGuestOnly, hasSubscriptions) = await ResolveAuthenticatedCustomerContextAsync(basket, ct);
         return Ok(await BuildCheckoutResultAsync(basket, displayCtx, appliedList, customer, isGuestOnly, hasSubscriptions, ct));
     }
 
@@ -261,7 +262,6 @@ public class CheckoutGiftCardsApiController(
             displayTotal,
             presentmentCurrency,
             dto?.Amount,
-            hasSubscriptions,
             giftCardService,
             currencyService);
 

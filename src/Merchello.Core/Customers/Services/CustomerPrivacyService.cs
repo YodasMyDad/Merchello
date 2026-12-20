@@ -104,12 +104,21 @@ public class CustomerPrivacyService(
         "listUnsubscribeUrl"
     };
 
+    private bool IsRestrictedStoreSubsetScope() =>
+        storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: not null };
+
     /// <inheritdoc />
     public async Task<CrudResult<CustomerPrivacySummaryDto>> GetPrivacySummaryAsync(
         Guid customerId,
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerPrivacySummaryDto>();
+
+        if (IsRestrictedStoreSubsetScope())
+        {
+            result.AddErrorMessage("Cross-store customer privacy operations require Administrator access or access to all active stores.");
+            return result;
+        }
 
         Customer? customer;
         CustomerPrivacySummaryDto? summary;
@@ -367,6 +376,12 @@ public class CustomerPrivacyService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerDsarExportDto>();
+
+        if (IsRestrictedStoreSubsetScope())
+        {
+            result.AddErrorMessage("Cross-store customer DSAR exports require Administrator access or access to all active stores.");
+            return result;
+        }
 
         Customer? customer;
         using (var readScope = efCoreScopeProvider.CreateScope())
@@ -1069,6 +1084,12 @@ public class CustomerPrivacyService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerErasureResultDto>();
+
+        if (IsRestrictedStoreSubsetScope())
+        {
+            result.AddErrorMessage("Cross-store customer erasure requires Administrator access or access to all active stores.");
+            return result;
+        }
 
         if (string.IsNullOrWhiteSpace(parameters.Reason))
         {

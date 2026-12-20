@@ -246,9 +246,15 @@ public class Phase19BackInStockWaitlistTests : IClassFixture<ServiceTestFixture>
         var getHttp = new DefaultHttpContext();
         unsubController.ControllerContext = new ControllerContext { HttpContext = getHttp };
 
-        // GET renders confirmation HTML and MUST NOT mutate subscription status
+        // GET renders confirmation view and MUST NOT mutate subscription status
         var getResult = await unsubController.Index(token, CancellationToken.None);
-        getResult.ShouldBeOfType<ContentResult>();
+        var getView = getResult.ShouldBeOfType<ViewResult>();
+        getView.ViewName.ShouldBe(BackInStockUnsubscribeController.ViewName);
+        var getVm = getView.Model.ShouldBeOfType<BackInStockUnsubscribeController.WaitlistUnsubscribeViewModel>();
+        getVm.Token.ShouldBe(token);
+        getVm.IsProcessed.ShouldBeFalse();
+        getVm.HeadingKey.ShouldBe("waitlist.unsubscribeHeading");
+        getVm.MessageKey.ShouldBe("waitlist.unsubscribeConfirmMessage");
         var validatedStillActive = await _backInStockService.ValidateUnsubscribeTokenAsync(token);
         validatedStillActive.ShouldNotBeNull();
         validatedStillActive!.Status.ShouldBe(BackInStockSubscriptionStatus.Active);

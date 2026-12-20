@@ -816,10 +816,11 @@ public class ProductService(
                 return false;
             }
 
-            // Find cheapest available variant
+            // Find cheapest available variant using active effective sale price
+            var nowUtc = DateTime.UtcNow;
             var newDefault = variants
                 .Where(v => v.Id != currentDefault.Id && IsVariantAvailable(v))
-                .OrderBy(v => v.Price)
+                .OrderBy(v => v.GetEffectiveSalePricing(nowUtc).EffectivePrice)
                 .FirstOrDefault();
 
             if (newDefault == null)
@@ -872,13 +873,41 @@ public class ProductService(
     /// Applies ordering to product query based on OrderBy parameter.
     /// Note: Popularity ordering is handled separately in QueryProducts.
     /// </summary>
-    private static IQueryable<Product> ApplyOrdering(IQueryable<Product> query, ProductOrderBy orderBy)
+    private static IQueryable<Product> ApplyOrdering(
+        IQueryable<Product> query,
+        ProductOrderBy orderBy,
+        bool isSqlite,
+        DateTime nowUtc)
     {
         return orderBy switch
         {
-            // Cast decimal to double for SQLite compatibility
-            ProductOrderBy.PriceAsc => query.OrderBy(p => (double)p.Price),
-            ProductOrderBy.PriceDesc => query.OrderByDescending(p => (double)p.Price),
+            // Order by active effective sale price (cast decimal to double on SQLite for provider compatibility)
+            ProductOrderBy.PriceAsc => isSqlite
+                ? query.OrderBy(p =>
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price)
+                : query.OrderBy(p =>
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? p.PreviousPrice.Value
+                        : p.Price),
+            ProductOrderBy.PriceDesc => isSqlite
+                ? query.OrderByDescending(p =>
+                    (p.OnSale && p.PreviousPrice != null && (double)p.PreviousPrice.Value > (double)p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? (double)p.PreviousPrice.Value
+                        : (double)p.Price)
+                : query.OrderByDescending(p =>
+                    (p.OnSale && p.PreviousPrice != null && p.PreviousPrice.Value > p.Price &&
+                     ((p.SaleStartUtc != null && p.SaleStartUtc.Value > nowUtc) ||
+                      (p.SaleEndUtc != null && p.SaleEndUtc.Value < nowUtc)))
+                        ? p.PreviousPrice.Value
+                        : p.Price),
             ProductOrderBy.DateCreated => query.OrderByDescending(p => p.DateCreated),
             ProductOrderBy.DateUpdated => query.OrderByDescending(p => p.DateUpdated),
             ProductOrderBy.ProductRoot => query.OrderBy(p => p.ProductRoot.RootName),
@@ -1055,8 +1084,13 @@ public class ProductService(
         using var scope = efCoreScopeProvider.CreateScope();
         var result = await scope.ExecuteWithContextAsync(async db =>
         {
+            var nowUtc = DateTime.UtcNow;
             var query = db.Products
+                .AsNoTracking()
                 .Where(p => p.ProductRoot.Collections.Any(c => c.Id == collectionId))
+                .Where(p => p.ProductRoot.Status == ProductStatus.Active &&
+                            (p.ProductRoot.PublishAtUtc == null || p.ProductRoot.PublishAtUtc <= nowUtc) &&
+                            (p.ProductRoot.UnpublishAtUtc == null || p.ProductRoot.UnpublishAtUtc > nowUtc))
                 .Where(p => p.AvailableForPurchase && p.CanPurchase)
                 .Where(p => p.Default); // Only default variants for consistency
 
@@ -1066,16 +1100,29 @@ public class ProductService(
                 query = query.Where(p => allowedList.Contains(p.ProductRootId));
             }
 
-            var prices = await query
-                .Select(p => p.Price)
+            // Load minimal pricing fields and compute active effective sale prices + min/max in memory (SQLite-safe)
+            var priceRows = await query
+                .Select(p => new
+                {
+                    p.Price,
+                    p.OnSale,
+                    p.PreviousPrice,
+                    p.SaleStartUtc,
+                    p.SaleEndUtc
+                })
                 .ToListAsync(cancellationToken);
 
-            if (prices.Count == 0)
+            if (priceRows.Count == 0)
             {
                 return (0m, 1000m); // Default range if no products
             }
 
-            return (prices.Min(), prices.Max());
+            var effectivePrices = priceRows
+                .Select(p => ProductSalePricingExtensions.GetEffectiveSalePricing(
+                    p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, nowUtc).EffectivePrice)
+                .ToList();
+
+            return (effectivePrices.Min(), effectivePrices.Max());
         });
         scope.Complete();
         return result;
@@ -1413,31 +1460,55 @@ public class ProductService(
 
         if (parameters.MinPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             // SQLite decimal comparisons can translate to ef_compare, which is unavailable
             // in some SQLite runtime setups. Cast to double for a provider-safe comparison.
             if (db.Database.IsSqlite())
             {
                 var minPrice = (double)parameters.MinPrice.Value;
-                baseQuery = baseQuery.Where(x => (double)x.Price >= minPrice);
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && (double)x.PreviousPrice.Value > (double)x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? (double)x.PreviousPrice.Value
+                        : (double)x.Price) >= minPrice);
             }
             else
             {
-                baseQuery = baseQuery.Where(x => x.Price >= parameters.MinPrice.Value);
+                var minPrice = parameters.MinPrice.Value;
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && x.PreviousPrice.Value > x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? x.PreviousPrice.Value
+                        : x.Price) >= minPrice);
             }
         }
 
         if (parameters.MaxPrice.HasValue)
         {
+            var saleNow = DateTime.UtcNow;
             // SQLite decimal comparisons can translate to ef_compare, which is unavailable
             // in some SQLite runtime setups. Cast to double for a provider-safe comparison.
             if (db.Database.IsSqlite())
             {
                 var maxPrice = (double)parameters.MaxPrice.Value;
-                baseQuery = baseQuery.Where(x => (double)x.Price <= maxPrice);
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && (double)x.PreviousPrice.Value > (double)x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? (double)x.PreviousPrice.Value
+                        : (double)x.Price) <= maxPrice);
             }
             else
             {
-                baseQuery = baseQuery.Where(x => x.Price <= parameters.MaxPrice.Value);
+                var maxPrice = parameters.MaxPrice.Value;
+                baseQuery = baseQuery.Where(x =>
+                    ((x.OnSale && x.PreviousPrice != null && x.PreviousPrice.Value > x.Price &&
+                      ((x.SaleStartUtc != null && x.SaleStartUtc.Value > saleNow) ||
+                       (x.SaleEndUtc != null && x.SaleEndUtc.Value < saleNow)))
+                        ? x.PreviousPrice.Value
+                        : x.Price) <= maxPrice);
             }
         }
 
@@ -1534,6 +1605,9 @@ public class ProductService(
             List<Guid> orderedIds;
             int totalCount;
 
+            var isSqlite = db.Database.IsSqlite();
+            var pricingNowUtc = DateTime.UtcNow;
+
             // Handle Popularity ordering specially - requires aggregating sales data
             if (parameters.OrderBy == ProductOrderBy.Popularity)
             {
@@ -1556,7 +1630,7 @@ public class ProductService(
                 // Fallback to standard ordering when there is zero sales data
                 if (totalSoldCount == 0)
                 {
-                    var orderedQuery = ApplyOrdering(resultQuery, ProductOrderBy.PriceAsc);
+                    var orderedQuery = ApplyOrdering(resultQuery, ProductOrderBy.PriceAsc, isSqlite, pricingNowUtc);
                     orderedIds = await orderedQuery
                         .Skip(skip)
                         .Take(pageSize)
@@ -1598,7 +1672,9 @@ public class ProductService(
                         var unsoldSkip = Math.Max(0, skip - totalSoldCount);
                         var unsoldQuery = ApplyOrdering(
                             resultQuery.Where(p => !soldProductIdQuery.Contains(p.Id)),
-                            ProductOrderBy.PriceAsc);
+                            ProductOrderBy.PriceAsc,
+                            isSqlite,
+                            pricingNowUtc);
 
                         var unsoldIds = await unsoldQuery
                             .Skip(unsoldSkip)
@@ -1629,7 +1705,7 @@ public class ProductService(
                 }
                 else
                 {
-                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy, isSqlite, pricingNowUtc);
                 }
                 orderedIds = await orderedQuery
                     .Skip(pageIndex * pageSize)
@@ -1917,7 +1993,7 @@ public class ProductService(
                 }
                 else
                 {
-                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy);
+                    orderedQuery = ApplyOrdering(resultQuery, parameters.OrderBy, db.Database.IsSqlite(), DateTime.UtcNow);
                 }
 
                 // Project directly to DTO with database-level aggregations
@@ -1958,28 +2034,52 @@ public class ProductService(
                     .ToListAsync(cancellationToken);
             }
 
-            // Get min/max prices: load only ProductRootId + Price, aggregate in memory
-            // This avoids SQLite's ef_min/ef_max decimal function issues while staying efficient
+            // Get min/max effective prices: load minimal pricing columns and aggregate in memory
+            // This avoids SQLite's ef_min/ef_max decimal function issues while honoring scheduled sales
             if (items.Count > 0)
             {
+                var summaryNowUtc = DateTime.UtcNow;
                 var productRootIds = items.Select(x => x.ProductRootId).Distinct().ToList();
 
-                // Load only 2 columns - very lightweight even for many variants
-                var prices = await db.Products
+                var priceRows = await db.Products
                     .Where(p => productRootIds.Contains(p.ProductRootId))
-                    .Select(p => new { p.ProductRootId, p.Price })
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.ProductRootId,
+                        p.Price,
+                        p.OnSale,
+                        p.PreviousPrice,
+                        p.SaleStartUtc,
+                        p.SaleEndUtc
+                    })
                     .AsNoTracking()
                     .ToListAsync(cancellationToken);
 
-                // Aggregate in memory - fast for this small dataset
-                var priceDict = prices
+                var effectiveByProductId = new Dictionary<Guid, decimal>(priceRows.Count);
+                var effectiveRows = priceRows
+                    .Select(p =>
+                    {
+                        var effectivePrice = ProductSalePricingExtensions.GetEffectiveSalePricing(
+                            p.Price, p.OnSale, p.PreviousPrice, p.SaleStartUtc, p.SaleEndUtc, summaryNowUtc).EffectivePrice;
+                        effectiveByProductId[p.Id] = effectivePrice;
+                        return (p.ProductRootId, EffectivePrice: effectivePrice);
+                    })
+                    .ToList();
+
+                var priceDict = effectiveRows
                     .GroupBy(p => p.ProductRootId)
                     .ToDictionary(
                         g => g.Key,
-                        g => (Min: g.Min(p => p.Price), Max: g.Max(p => p.Price)));
+                        g => (Min: g.Min(p => p.EffectivePrice), Max: g.Max(p => p.EffectivePrice)));
 
                 foreach (var item in items)
                 {
+                    if (effectiveByProductId.TryGetValue(item.Id, out var effectiveDefaultPrice))
+                    {
+                        item.Price = effectiveDefaultPrice;
+                    }
+
                     if (priceDict.TryGetValue(item.ProductRootId, out var range))
                     {
                         item.MinPrice = range.Min;

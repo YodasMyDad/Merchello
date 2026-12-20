@@ -44,267 +44,89 @@ public class BackorderPromotionService(
         await warehouseLock.WaitAsync(cancellationToken);
         try
         {
-            // Phase 1: Discover candidate product IDs demanded by awaiting-stock orders at this warehouse
-            // so we can acquire matching InventoryService stock locks in canonical sorted order.
-            HashSet<Guid> candidateProductIds;
-            using (var discoverScope = efCoreScopeProvider.CreateScope())
-            {
-                candidateProductIds = await discoverScope.ExecuteWithContextAsync(async db =>
-                {
-                    var lineProductIds = await db.LineItems
-                        .AsNoTracking()
-                        .Where(li =>
-                            li.LineItemType == LineItemType.Product &&
-                            li.ProductId.HasValue &&
-                            li.Quantity > 0 &&
-                            li.Order != null &&
-                            li.Order.WarehouseId == warehouseId &&
-                            li.Order.Status == OrderStatus.AwaitingStock &&
-                            li.Order.Invoice != null &&
-                            !li.Order.Invoice.IsCancelled &&
-                            !li.Order.Invoice.IsDeleted)
-                        .Select(li => li.ProductId!.Value)
-                        .Distinct()
-                        .ToListAsync(cancellationToken);
+            var promotedCount = 0;
+            var attemptedOrderIds = new HashSet<Guid>();
+            var filterProductId = productId;
 
-                    var resolved = new HashSet<Guid>();
-                    foreach (var pid in lineProductIds)
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                // Phase 1: Discover candidate product IDs demanded by awaiting-stock orders at this warehouse
+                // so we can acquire matching InventoryService stock locks in canonical sorted order.
+                var candidateProductIds = await DiscoverCandidateProductIdsAsync(warehouseId, cancellationToken);
+                if (candidateProductIds.Count == 0)
+                {
+                    break;
+                }
+
+                if (filterProductId != Guid.Empty && !candidateProductIds.Contains(filterProductId))
+                {
+                    break;
+                }
+
+                // Phase 2: Acquire InventoryService stock locks in sorted order and re-verify live physical stock
+                // and strict FIFO eligibility immediately before EACH single order promotion.
+                // Releasing stock locks before calling UpdateOrderStatusAsync (which takes InvoicePaymentLocks)
+                // preserves global lock hierarchy (zero StockLocks <-> InvoicePaymentLocks cycle), while re-verifying
+                // per order eliminates multi-order TOCTOU drift if concurrent stock adjustments occur mid-batch.
+                Guid? nextOrderId = null;
+                for (var lockAttempt = 0; lockAttempt < 3; lockAttempt++)
+                {
+                    var stockLocks = InventoryService.GetSortedStockLocks(candidateProductIds, warehouseId);
+                    var acquiredStockLocks = 0;
+                    HashSet<Guid>? missingProductIds = null;
+                    try
                     {
-                        var comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
-                        if (comps.Count > 0)
+                        foreach (var sem in stockLocks)
                         {
-                            foreach (var comp in comps)
-                            {
-                                resolved.Add(comp.ComponentProductId);
-                            }
+                            await sem.WaitAsync(cancellationToken);
+                            acquiredStockLocks++;
+                        }
+
+                        var eval = await EvaluateNextPromotableOrderLockedAsync(
+                            warehouseId,
+                            filterProductId,
+                            candidateProductIds,
+                            attemptedOrderIds,
+                            cancellationToken);
+
+                        if (eval.MissingProductIds is { Count: > 0 })
+                        {
+                            missingProductIds = eval.MissingProductIds;
                         }
                         else
                         {
-                            resolved.Add(pid);
+                            nextOrderId = eval.NextOrderId;
+                            break;
+                        }
+                    }
+                    finally
+                    {
+                        for (var i = acquiredStockLocks - 1; i >= 0; i--)
+                        {
+                            stockLocks[i].Release();
                         }
                     }
 
-                    return resolved;
-                });
-                discoverScope.Complete();
-            }
-
-            if (candidateProductIds.Count == 0)
-            {
-                return 0;
-            }
-
-            if (productId != Guid.Empty && !candidateProductIds.Contains(productId))
-            {
-                return 0;
-            }
-
-            // Phase 2: Acquire InventoryService stock locks in sorted order while computing the
-            // authoritative physical-stock snapshot and strict FIFO promotion list.
-            // Release stock locks before calling UpdateOrderStatusAsync (which takes InvoicePaymentLocks)
-            // so there is zero lock-order cycle between StockLocks and InvoicePaymentLocks.
-            List<Guid> ordersToPromote;
-            var stockLocks = InventoryService.GetSortedStockLocks(candidateProductIds, warehouseId);
-            var acquiredStockLocks = 0;
-            try
-            {
-                foreach (var sem in stockLocks)
-                {
-                    await sem.WaitAsync(cancellationToken);
-                    acquiredStockLocks++;
-                }
-
-                using (var scope = efCoreScopeProvider.CreateScope())
-                {
-                    ordersToPromote = await scope.ExecuteWithContextAsync(async db =>
+                    if (missingProductIds != null)
                     {
-                        // Load all active AwaitingStock orders at this warehouse in strict FIFO order
-                        var awaitingOrders = await db.Orders
-                            .AsNoTracking()
-                            .Include(o => o.LineItems)
-                            .Include(o => o.Invoice)
-                                .ThenInclude(i => i!.Payments)
-                            .AsSplitQuery()
-                            .Where(o =>
-                                o.WarehouseId == warehouseId &&
-                                o.Status == OrderStatus.AwaitingStock &&
-                                o.Invoice != null &&
-                                !o.Invoice.IsCancelled &&
-                                !o.Invoice.IsDeleted)
-                            .OrderBy(o => o.DateCreated)
-                            .ThenBy(o => o.Id)
-                            .ToListAsync(cancellationToken);
-
-                        if (awaitingOrders.Count == 0)
-                        {
-                            return new List<Guid>();
-                        }
-
-                        // Expand each order's product demands (resolving exploded bundles into leaf components)
-                        var bundleComponentCache = new Dictionary<Guid, List<ProductBundleComponent>>();
-                        var orderDemands = new List<(Guid OrderId, bool IsEligibleForFulfilment, Dictionary<Guid, int> Demands)>(awaitingOrders.Count);
-                        var allDemandProductIds = new HashSet<Guid>();
-
-                        foreach (var order in awaitingOrders)
-                        {
-                            var demands = new Dictionary<Guid, int>();
-                            var productLines = (order.LineItems ?? [])
-                                .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && li.Quantity > 0);
-
-                            foreach (var li in productLines)
-                            {
-                                var pid = li.ProductId!.Value;
-                                if (!bundleComponentCache.TryGetValue(pid, out var comps))
-                                {
-                                    comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
-                                    bundleComponentCache[pid] = comps;
-                                }
-
-                                if (comps.Count > 0)
-                                {
-                                    foreach (var comp in comps)
-                                    {
-                                        var qty = comp.Quantity * li.Quantity;
-                                        demands[comp.ComponentProductId] = demands.GetValueOrDefault(comp.ComponentProductId) + qty;
-                                        allDemandProductIds.Add(comp.ComponentProductId);
-                                    }
-                                }
-                                else
-                                {
-                                    demands[pid] = demands.GetValueOrDefault(pid) + li.Quantity;
-                                    allDemandProductIds.Add(pid);
-                                }
-                            }
-
-                            var isEligible = IsInvoiceEligibleForPromotion(order.Invoice);
-                            orderDemands.Add((order.Id, isEligible, demands));
-                        }
-
-                        // Short-circuit if the replenished product isn't needed by any awaiting order at this warehouse
-                        if (productId != Guid.Empty && !allDemandProductIds.Contains(productId))
-                        {
-                            return new List<Guid>();
-                        }
-
-                        var productIdsList = allDemandProductIds.ToList();
-                        var productWarehouses = productIdsList.Count > 0
-                            ? await db.ProductWarehouses
-                                .AsNoTracking()
-                                .Where(pw => pw.WarehouseId == warehouseId && productIdsList.Contains(pw.ProductId))
-                                .ToDictionaryAsync(pw => pw.ProductId, cancellationToken)
-                            : [];
-
-                        // Total tracked demand across ALL awaiting-stock orders (paid & unpaid) at this warehouse
-                        // so non-awaiting reservations (ReadyToFulfill/Processing/OnHold/Draft holds) are computed accurately.
-                        var totalAwaitingDemand = new Dictionary<Guid, int>();
-                        foreach (var (_, _, demands) in orderDemands)
-                        {
-                            foreach (var (pid, qty) in demands)
-                            {
-                                if (productWarehouses.TryGetValue(pid, out var pw) && pw.TrackStock)
-                                {
-                                    totalAwaitingDemand[pid] = totalAwaitingDemand.GetValueOrDefault(pid) + qty;
-                                }
-                            }
-                        }
-
-                        // Physical stock available to satisfy awaiting orders without encroaching on non-awaiting reservations
-                        var remainingForAwaiting = new Dictionary<Guid, int>();
-                        foreach (var (pid, awaitingQty) in totalAwaitingDemand)
-                        {
-                            var pw = productWarehouses[pid];
-                            var nonAwaitingReserved = Math.Max(0, pw.ReservedStock - awaitingQty);
-                            remainingForAwaiting[pid] = Math.Max(0, pw.Stock - nonAwaitingReserved);
-                        }
-
-                        var promotable = new List<Guid>();
-                        var fifoBlockedProducts = new HashSet<Guid>();
-
-                        foreach (var (orderId, isEligibleForFulfilment, demands) in orderDemands)
-                        {
-                            // Unpaid/abandoned orders must neither promote nor block paid customers behind them in FIFO order.
-                            if (!isEligibleForFulfilment)
-                            {
-                                continue;
-                            }
-
-                            var canPromote = true;
-                            var blockingProducts = new List<Guid>();
-
-                            foreach (var (pid, qty) in demands)
-                            {
-                                if (!productWarehouses.TryGetValue(pid, out var pw) || !pw.TrackStock)
-                                {
-                                    continue;
-                                }
-
-                                if (fifoBlockedProducts.Contains(pid) ||
-                                    remainingForAwaiting.GetValueOrDefault(pid, 0) < qty)
-                                {
-                                    canPromote = false;
-                                    blockingProducts.Add(pid);
-                                }
-                            }
-
-                            if (canPromote)
-                            {
-                                foreach (var (pid, qty) in demands)
-                                {
-                                    if (remainingForAwaiting.ContainsKey(pid))
-                                    {
-                                        remainingForAwaiting[pid] -= qty;
-                                    }
-                                }
-
-                                promotable.Add(orderId);
-                            }
-                            else
-                            {
-                                // Preserve strict FIFO fairness AND prevent multi-line starvation:
-                                // 1) Block younger orders from jumping ahead on constrained products.
-                                // 2) Reserve this older order's already-available lines from remainingForAwaiting
-                                //    so younger orders cannot steal physical stock that backs this older order.
-                                foreach (var blockedPid in blockingProducts)
-                                {
-                                    fifoBlockedProducts.Add(blockedPid);
-                                }
-
-                                foreach (var (pid, qty) in demands)
-                                {
-                                    if (remainingForAwaiting.TryGetValue(pid, out var avail) && avail > 0)
-                                    {
-                                        remainingForAwaiting[pid] = Math.Max(0, avail - qty);
-                                    }
-                                }
-                            }
-                        }
-
-                        return promotable;
-                    });
-
-                    scope.Complete();
+                        candidateProductIds.UnionWith(missingProductIds);
+                    }
                 }
-            }
-            finally
-            {
-                for (var i = acquiredStockLocks - 1; i >= 0; i--)
+
+                if (!nextOrderId.HasValue)
                 {
-                    stockLocks[i].Release();
+                    break;
                 }
-            }
 
-            if (ordersToPromote.Count == 0)
-            {
-                return 0;
-            }
+                // Once we have verified the replenished product is demanded and started promoting,
+                // subsequent loop iterations evaluate all awaiting orders at this warehouse.
+                filterProductId = Guid.Empty;
+                attemptedOrderIds.Add(nextOrderId.Value);
 
-            var promotedCount = 0;
-            foreach (var orderId in ordersToPromote)
-            {
                 var updateResult = await invoiceService.UpdateOrderStatusAsync(
                     new UpdateOrderStatusParameters
                     {
-                        OrderId = orderId,
+                        OrderId = nextOrderId.Value,
                         NewStatus = OrderStatus.ReadyToFulfill,
                         ExpectedCurrentStatus = OrderStatus.AwaitingStock,
                         Reason = "Stock replenished — promoted from backorder queue (FIFO)"
@@ -316,14 +138,14 @@ public class BackorderPromotionService(
                     promotedCount++;
                     logger.LogInformation(
                         "Promoted backordered order {OrderId} from AwaitingStock to ReadyToFulfill at warehouse {WarehouseId}.",
-                        orderId,
+                        nextOrderId.Value,
                         warehouseId);
                 }
                 else
                 {
                     logger.LogWarning(
                         "Failed to promote backordered order {OrderId} at warehouse {WarehouseId}: {Error}",
-                        orderId,
+                        nextOrderId.Value,
                         warehouseId,
                         updateResult.Messages.FirstOrDefault()?.Message ?? "Unknown error");
                 }
@@ -335,6 +157,330 @@ public class BackorderPromotionService(
         {
             warehouseLock.Release();
         }
+    }
+
+    private async Task<HashSet<Guid>> DiscoverCandidateProductIdsAsync(
+        Guid warehouseId,
+        CancellationToken cancellationToken)
+    {
+        using var discoverScope = efCoreScopeProvider.CreateScope();
+        var candidateProductIds = await discoverScope.ExecuteWithContextAsync(async db =>
+        {
+            var lineProductIds = await db.LineItems
+                .AsNoTracking()
+                .Where(li =>
+                    li.LineItemType == LineItemType.Product &&
+                    li.ProductId.HasValue &&
+                    li.Quantity > 0 &&
+                    li.Order != null &&
+                    li.Order.WarehouseId == warehouseId &&
+                    li.Order.Status == OrderStatus.AwaitingStock &&
+                    li.Order.Invoice != null &&
+                    !li.Order.Invoice.IsCancelled &&
+                    !li.Order.Invoice.IsDeleted)
+                .Select(li => li.ProductId!.Value)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            var resolved = new HashSet<Guid>();
+            foreach (var pid in lineProductIds)
+            {
+                var comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
+                if (comps.Count > 0)
+                {
+                    foreach (var comp in comps)
+                    {
+                        resolved.Add(comp.ComponentProductId);
+                    }
+                }
+                else
+                {
+                    resolved.Add(pid);
+                }
+            }
+
+            return resolved;
+        });
+        discoverScope.Complete();
+        return candidateProductIds;
+    }
+
+    private async Task<(Guid? NextOrderId, HashSet<Guid>? MissingProductIds)> EvaluateNextPromotableOrderLockedAsync(
+        Guid warehouseId,
+        Guid filterProductId,
+        HashSet<Guid> lockedProductIds,
+        HashSet<Guid> attemptedOrderIds,
+        CancellationToken cancellationToken)
+    {
+        using var scope = efCoreScopeProvider.CreateScope();
+        var evaluation = await scope.ExecuteWithContextAsync(async db =>
+        {
+            // Load all active AwaitingStock orders at this warehouse in strict FIFO order
+            var awaitingOrders = await db.Orders
+                .AsNoTracking()
+                .Include(o => o.LineItems)
+                .Include(o => o.Invoice)
+                    .ThenInclude(i => i!.Payments)
+                .AsSplitQuery()
+                .Where(o =>
+                    o.WarehouseId == warehouseId &&
+                    o.Status == OrderStatus.AwaitingStock &&
+                    o.Invoice != null &&
+                    !o.Invoice.IsCancelled &&
+                    !o.Invoice.IsDeleted)
+                .OrderBy(o => o.DateCreated)
+                .ThenBy(o => o.Id)
+                .ToListAsync(cancellationToken);
+
+            if (awaitingOrders.Count == 0)
+            {
+                return (NextOrderId: (Guid?)null, MissingProductIds: (HashSet<Guid>?)null);
+            }
+
+            // Expand each order's product demands (resolving exploded bundles into leaf components)
+            var bundleComponentCache = new Dictionary<Guid, List<ProductBundleComponent>>();
+            var orderDemands = new List<(Guid OrderId, bool IsEligibleForFulfilment, Dictionary<Guid, int> Demands)>(awaitingOrders.Count);
+            var allDemandProductIds = new HashSet<Guid>();
+
+            foreach (var order in awaitingOrders)
+            {
+                var demands = new Dictionary<Guid, int>();
+                var productLines = (order.LineItems ?? [])
+                    .Where(li => li.LineItemType == LineItemType.Product && li.ProductId.HasValue && li.Quantity > 0);
+
+                foreach (var li in productLines)
+                {
+                    var pid = li.ProductId!.Value;
+                    if (!bundleComponentCache.TryGetValue(pid, out var comps))
+                    {
+                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, pid, cancellationToken);
+                        bundleComponentCache[pid] = comps;
+                    }
+
+                    if (comps.Count > 0)
+                    {
+                        foreach (var comp in comps)
+                        {
+                            var qty = comp.Quantity * li.Quantity;
+                            demands[comp.ComponentProductId] = demands.GetValueOrDefault(comp.ComponentProductId) + qty;
+                            allDemandProductIds.Add(comp.ComponentProductId);
+                        }
+                    }
+                    else
+                    {
+                        demands[pid] = demands.GetValueOrDefault(pid) + li.Quantity;
+                        allDemandProductIds.Add(pid);
+                    }
+                }
+
+                var isEligible = IsInvoiceEligibleForPromotion(order.Invoice);
+                orderDemands.Add((order.Id, isEligible, demands));
+            }
+
+            // Ensure every demanded product had its InventoryService stock lock acquired before making a decision
+            var missingLocks = allDemandProductIds
+                .Where(pid => !lockedProductIds.Contains(pid))
+                .ToHashSet();
+            if (missingLocks.Count > 0)
+            {
+                return (NextOrderId: (Guid?)null, MissingProductIds: missingLocks);
+            }
+
+            // Short-circuit if the replenished product isn't needed by any awaiting order at this warehouse
+            if (filterProductId != Guid.Empty && !allDemandProductIds.Contains(filterProductId))
+            {
+                return (NextOrderId: (Guid?)null, MissingProductIds: (HashSet<Guid>?)null);
+            }
+
+            var productIdsList = allDemandProductIds.ToList();
+            var productWarehouses = productIdsList.Count > 0
+                ? await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => pw.WarehouseId == warehouseId && productIdsList.Contains(pw.ProductId))
+                    .ToDictionaryAsync(pw => pw.ProductId, cancellationToken)
+                : [];
+
+            // Total tracked demand across ALL awaiting-stock orders (paid & unpaid) at this warehouse
+            // so non-awaiting reservations (ReadyToFulfill/Processing/OnHold/Draft holds) are computed accurately.
+            var totalAwaitingDemand = new Dictionary<Guid, int>();
+            foreach (var (_, _, demands) in orderDemands)
+            {
+                foreach (var (pid, qty) in demands)
+                {
+                    if (productWarehouses.TryGetValue(pid, out var pw) && pw.TrackStock)
+                    {
+                        totalAwaitingDemand[pid] = totalAwaitingDemand.GetValueOrDefault(pid) + qty;
+                    }
+                }
+            }
+
+            // Load active non-awaiting order demand at this warehouse for demanded products so we ALWAYS
+            // protect physical stock already committed to ReadyToFulfill/Processing orders (even across
+            // multi-pass promotions when ReservedStock has drifted below total demand) and guard Pending/
+            // OnHold/FulfilmentFailed holds when ReservedStock drifted below totalAwaitingDemand.
+            var committedNonAwaitingDemand = new Dictionary<Guid, int>();
+            var pendingHoldNonAwaitingDemand = new Dictionary<Guid, int>();
+            if (totalAwaitingDemand.Count > 0)
+            {
+                var nonAwaitingLines = await db.LineItems
+                    .AsNoTracking()
+                    .Where(li =>
+                        li.LineItemType == LineItemType.Product &&
+                        li.ProductId.HasValue &&
+                        li.Quantity > 0 &&
+                        li.Order != null &&
+                        li.Order.WarehouseId == warehouseId &&
+                        (li.Order.Status == OrderStatus.Pending ||
+                         li.Order.Status == OrderStatus.ReadyToFulfill ||
+                         li.Order.Status == OrderStatus.Processing ||
+                         li.Order.Status == OrderStatus.OnHold ||
+                         li.Order.Status == OrderStatus.FulfilmentFailed) &&
+                        li.Order.Invoice != null &&
+                        !li.Order.Invoice.IsCancelled &&
+                        !li.Order.Invoice.IsDeleted)
+                    .Select(li => new { ProductId = li.ProductId!.Value, li.Quantity, li.Order!.Status })
+                    .ToListAsync(cancellationToken);
+
+                foreach (var line in nonAwaitingLines)
+                {
+                    if (!bundleComponentCache.TryGetValue(line.ProductId, out var comps))
+                    {
+                        comps = await InventoryService.ResolveExplodedBundleComponentsInDbAsync(db, line.ProductId, cancellationToken);
+                        bundleComponentCache[line.ProductId] = comps;
+                    }
+
+                    var targetMap = line.Status is OrderStatus.ReadyToFulfill or OrderStatus.Processing
+                        ? committedNonAwaitingDemand
+                        : pendingHoldNonAwaitingDemand;
+
+                    if (comps.Count > 0)
+                    {
+                        foreach (var comp in comps)
+                        {
+                            if (totalAwaitingDemand.ContainsKey(comp.ComponentProductId))
+                            {
+                                targetMap[comp.ComponentProductId] =
+                                    targetMap.GetValueOrDefault(comp.ComponentProductId) + (comp.Quantity * line.Quantity);
+                            }
+                        }
+                    }
+                    else if (totalAwaitingDemand.ContainsKey(line.ProductId))
+                    {
+                        targetMap[line.ProductId] =
+                            targetMap.GetValueOrDefault(line.ProductId) + line.Quantity;
+                    }
+                }
+            }
+
+            // Physical stock available to satisfy awaiting orders without encroaching on non-awaiting reservations
+            var remainingForAwaiting = new Dictionary<Guid, int>();
+            foreach (var (pid, awaitingQty) in totalAwaitingDemand)
+            {
+                var pw = productWarehouses[pid];
+                var effectiveStock = Math.Max(0, pw.Stock);
+                var effectiveReserved = Math.Max(0, pw.ReservedStock);
+                var derivedNonAwaitingReserved = Math.Max(0, effectiveReserved - awaitingQty);
+                var committedDemand = committedNonAwaitingDemand.GetValueOrDefault(pid, 0);
+                var guardedNonAwaitingReserved = Math.Max(derivedNonAwaitingReserved, committedDemand);
+
+                if (effectiveReserved < awaitingQty)
+                {
+                    var observedWithHolds = Math.Min(
+                        effectiveReserved,
+                        committedDemand + pendingHoldNonAwaitingDemand.GetValueOrDefault(pid, 0));
+                    guardedNonAwaitingReserved = Math.Max(guardedNonAwaitingReserved, observedWithHolds);
+                }
+
+                if (effectiveReserved < awaitingQty + committedDemand)
+                {
+                    logger.LogWarning(
+                        "Product {ProductId} at warehouse {WarehouseId} has ReservedStock ({ReservedStock}) lower than awaiting ({AwaitingDemand}) + committed non-awaiting ({CommittedDemand}) demand; guarding non-awaiting baseline at {NonAwaitingReserved}.",
+                        pid,
+                        warehouseId,
+                        pw.ReservedStock,
+                        awaitingQty,
+                        committedDemand,
+                        guardedNonAwaitingReserved);
+                }
+
+                remainingForAwaiting[pid] = Math.Max(0, effectiveStock - guardedNonAwaitingReserved);
+            }
+
+            var fifoBlockedProducts = new HashSet<Guid>();
+
+            foreach (var (orderId, isEligibleForFulfilment, demands) in orderDemands)
+            {
+                // Unpaid/abandoned orders must neither promote nor block paid customers behind them in FIFO order.
+                if (!isEligibleForFulfilment)
+                {
+                    continue;
+                }
+
+                // If an eligible order already failed to transition in this pass, treat it as still blocking FIFO
+                // without retrying it in an infinite loop.
+                if (attemptedOrderIds.Contains(orderId))
+                {
+                    foreach (var (pid, qty) in demands)
+                    {
+                        if (productWarehouses.TryGetValue(pid, out var pw) && pw.TrackStock)
+                        {
+                            fifoBlockedProducts.Add(pid);
+                            if (remainingForAwaiting.TryGetValue(pid, out var avail) && avail > 0)
+                            {
+                                remainingForAwaiting[pid] = Math.Max(0, avail - qty);
+                            }
+                        }
+                    }
+
+                    continue;
+                }
+
+                var canPromote = true;
+                var blockingProducts = new List<Guid>();
+
+                foreach (var (pid, qty) in demands)
+                {
+                    if (!productWarehouses.TryGetValue(pid, out var pw) || !pw.TrackStock)
+                    {
+                        continue;
+                    }
+
+                    if (fifoBlockedProducts.Contains(pid) ||
+                        remainingForAwaiting.GetValueOrDefault(pid, 0) < qty)
+                    {
+                        canPromote = false;
+                        blockingProducts.Add(pid);
+                    }
+                }
+
+                if (canPromote)
+                {
+                    return (NextOrderId: (Guid?)orderId, MissingProductIds: (HashSet<Guid>?)null);
+                }
+
+                // Preserve strict FIFO fairness AND prevent multi-line starvation:
+                // 1) Block younger orders from jumping ahead on constrained products.
+                // 2) Reserve this older order's already-available lines from remainingForAwaiting
+                //    so younger orders cannot steal physical stock that backs this older order.
+                foreach (var blockedPid in blockingProducts)
+                {
+                    fifoBlockedProducts.Add(blockedPid);
+                }
+
+                foreach (var (pid, qty) in demands)
+                {
+                    if (remainingForAwaiting.TryGetValue(pid, out var avail) && avail > 0)
+                    {
+                        remainingForAwaiting[pid] = Math.Max(0, avail - qty);
+                    }
+                }
+            }
+
+            return (NextOrderId: (Guid?)null, MissingProductIds: (HashSet<Guid>?)null);
+        });
+
+        scope.Complete();
+        return evaluation;
     }
 
     private bool IsInvoiceEligibleForPromotion(Invoice? invoice)

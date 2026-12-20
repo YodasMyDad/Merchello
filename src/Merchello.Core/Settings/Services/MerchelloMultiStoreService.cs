@@ -781,6 +781,7 @@ public class MerchelloMultiStoreService(
         }
 
         await InvalidateStoreCachesAsync(storeId, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Search, ct);
         result.ResultObject = true;
         return result;
     }
@@ -1296,6 +1297,7 @@ public class MerchelloMultiStoreService(
         MerchelloStoreSettingsService.ClearRuntimeSnapshotCache();
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreDirectory, ct);
         await cacheService.RemoveByTagAsync(Constants.CacheTags.StoreSettings, ct);
+        await cacheService.RemoveByTagAsync(Constants.CacheTags.Sitemap, ct);
         if (storeId.HasValue && storeId.Value != Guid.Empty)
         {
             await cacheService.RemoveByTagAsync(StoreCacheKeyHelper.BuildStoreTag(storeId.Value), ct);

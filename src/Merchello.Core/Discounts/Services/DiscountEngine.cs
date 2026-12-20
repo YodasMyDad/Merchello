@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Customers.Services.Interfaces;
 using Merchello.Core.Discounts.Models;
@@ -118,7 +119,7 @@ public class DiscountEngine(
             if (discount.RewardType == DiscountRewardType.PaymentFee)
             {
                 var feeResult = CalculatePaymentFeeReward(discount, effectiveContext);
-                ApplyMaxDiscountCap(feeResult, discount, effectiveContext.CurrencyCode);
+                ApplyMaxDiscountCap(feeResult, discount, effectiveContext);
                 return Task.FromResult(feeResult);
             }
 
@@ -130,7 +131,7 @@ public class DiscountEngine(
                 DiscountCategory.FreeShipping => CalculateFreeShipping(discount, effectiveContext),
                 _ => DiscountCalculationResult.Failed($"Unknown discount category: {discount.Category}")
             };
-            ApplyMaxDiscountCap(result, discount, effectiveContext.CurrencyCode);
+            ApplyMaxDiscountCap(result, discount, effectiveContext);
             return Task.FromResult(result);
         }
         catch (Exception ex)
@@ -650,6 +651,18 @@ public class DiscountEngine(
                 context.BasketId,
                 context.ExcludeInvoiceId,
                 ct);
+            if (!hasPriorOrders &&
+                !string.IsNullOrWhiteSpace(context.ShippingAddress?.Email) &&
+                !string.Equals(context.ShippingAddress.Email.Trim(), resolvedEmail?.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                hasPriorOrders = await discountService.HasPriorOrdersAsync(
+                    null,
+                    context.ShippingAddress.Email,
+                    context.BasketId,
+                    context.ExcludeInvoiceId,
+                    ct);
+            }
+
             if (hasPriorOrders)
             {
                 return DiscountValidationResult.Invalid(
@@ -816,8 +829,8 @@ public class DiscountEngine(
             return result;
         }
 
-        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, matchingItems);
-        if (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m)
+        var (effectiveValueType, effectiveValue, hasMatchedReward) = ResolveEffectiveRewardValue(discount, context, matchingItems);
+        if (!hasMatchedReward || (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m))
         {
             return result;
         }
@@ -962,8 +975,8 @@ public class DiscountEngine(
             Discount = discount
         };
 
-        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
-        if (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m)
+        var (effectiveValueType, effectiveValue, hasMatchedReward) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        if (!hasMatchedReward || (effectiveValueType != DiscountValueType.Free && effectiveValue <= 0m))
         {
             return result;
         }
@@ -1036,7 +1049,12 @@ public class DiscountEngine(
             return result;
         }
 
-        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        var (effectiveValueType, effectiveValue, hasMatchedReward) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        if (!hasMatchedReward)
+        {
+            return result;
+        }
+
         var feeDiscount = effectiveValueType switch
         {
             DiscountValueType.Free => context.PaymentFeeTotal,
@@ -1053,7 +1071,7 @@ public class DiscountEngine(
         return result;
     }
 
-    private (DiscountValueType ValueType, decimal Value) ResolveEffectiveRewardValue(
+    private (DiscountValueType ValueType, decimal Value, bool HasMatchedReward) ResolveEffectiveRewardValue(
         Discount discount,
         DiscountContext context,
         IReadOnlyList<DiscountContextLineItem> qualifyingItems)
@@ -1074,8 +1092,8 @@ public class DiscountEngine(
                 .FirstOrDefault();
 
             return matchedTier != null
-                ? (matchedTier.ValueType, matchedTier.Value)
-                : (discount.ValueType, 0m);
+                ? (matchedTier.ValueType, matchedTier.Value, true)
+                : (discount.ValueType, 0m, false);
         }
 
         // 2. Per-currency fixed amount override when ValueType is FixedAmount
@@ -1091,12 +1109,24 @@ public class DiscountEngine(
                         string.Equals(kvp.Key, context.PresentmentCurrencyCode, StringComparison.OrdinalIgnoreCase));
                     if (!string.IsNullOrEmpty(presentmentMatch.Key))
                     {
-                        var val = !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
-                                  !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                                  context.PresentmentToStoreRate > 0m
-                            ? currencyService.Round(presentmentMatch.Value * context.PresentmentToStoreRate, context.CurrencyCode)
-                            : presentmentMatch.Value;
-                        return (DiscountValueType.FixedAmount, val);
+                        var isDifferentCurrency = !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
+                            !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+                        if (!isDifferentCurrency)
+                        {
+                            return (DiscountValueType.FixedAmount, presentmentMatch.Value, true);
+                        }
+
+                        if (context.PresentmentToStoreRate is > 0m)
+                        {
+                            var val = currencyService.Round(
+                                presentmentMatch.Value * context.PresentmentToStoreRate.Value,
+                                context.CurrencyCode);
+                            return (DiscountValueType.FixedAmount, val, true);
+                        }
+
+                        // Fail closed on missing/invalid FX rate: skip CurrencyValues[presentmentCurrency]
+                        // and fall back to store-currency values below.
                     }
                 }
 
@@ -1106,13 +1136,13 @@ public class DiscountEngine(
                         string.Equals(kvp.Key, context.CurrencyCode, StringComparison.OrdinalIgnoreCase));
                     if (!string.IsNullOrEmpty(match.Key))
                     {
-                        return (DiscountValueType.FixedAmount, match.Value);
+                        return (DiscountValueType.FixedAmount, match.Value, true);
                     }
                 }
             }
         }
 
-        return (discount.ValueType, discount.Value);
+        return (discount.ValueType, discount.Value, true);
     }
 
     private DiscountCalculationResult CalculateFreeShipping(Discount discount, DiscountContext context)
@@ -1210,16 +1240,46 @@ public class DiscountEngine(
         }
 
         // Support 100% Free, Percentage off shipping, and FixedAmount off shipping.
-        // Legacy FreeShipping rows created with default ValueType = FixedAmount (0) and Value = 0 treat Value <= 0 as 100% free.
-        var (effectiveValueType, effectiveValue) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
-        var shippingDiscount = effectiveValueType switch
+        // Distinguish "no tier matched" (0m) from legacy untiered FreeShipping rows created with default
+        // ValueType = FixedAmount (0) and Value <= 0 (treated as 100% free only when untiered and non-percentage).
+        var (effectiveValueType, effectiveValue, hasMatchedReward) = ResolveEffectiveRewardValue(discount, context, context.LineItems);
+        if (!hasMatchedReward)
         {
-            DiscountValueType.Percentage when effectiveValue > 0m => currencyService.Round(
-                eligibleShippingTotal * (Math.Clamp(effectiveValue, 0m, 100m) / 100m),
-                context.CurrencyCode),
-            DiscountValueType.FixedAmount when effectiveValue > 0m => Math.Min(effectiveValue, eligibleShippingTotal),
-            _ => eligibleShippingTotal // DiscountValueType.Free or legacy FreeShipping with Value <= 0
-        };
+            return result;
+        }
+
+        decimal shippingDiscount;
+        if (effectiveValueType == DiscountValueType.Free)
+        {
+            shippingDiscount = eligibleShippingTotal;
+        }
+        else if (effectiveValueType == DiscountValueType.Percentage)
+        {
+            shippingDiscount = effectiveValue > 0m
+                ? currencyService.Round(
+                    eligibleShippingTotal * (Math.Clamp(effectiveValue, 0m, 100m) / 100m),
+                    context.CurrencyCode)
+                : 0m;
+        }
+        else if (effectiveValueType == DiscountValueType.FixedAmount)
+        {
+            if (effectiveValue > 0m)
+            {
+                shippingDiscount = Math.Min(effectiveValue, eligibleShippingTotal);
+            }
+            else if (discount.Tiers.Count == 0 && discount.Value <= 0m && discount.ValueType != DiscountValueType.Percentage)
+            {
+                shippingDiscount = eligibleShippingTotal;
+            }
+            else
+            {
+                shippingDiscount = 0m;
+            }
+        }
+        else
+        {
+            shippingDiscount = 0m;
+        }
 
         shippingDiscount = Math.Clamp(shippingDiscount, 0m, maxShippingTotal);
         result.ShippingDiscountAmount = shippingDiscount;
@@ -1265,14 +1325,77 @@ public class DiscountEngine(
         return eligible;
     }
 
-    private void ApplyMaxDiscountCap(DiscountCalculationResult result, Discount discount, string currencyCode)
+    private void ApplyMaxDiscountCap(DiscountCalculationResult result, Discount discount, DiscountContext context)
     {
         if (!result.Success || !discount.MaxDiscountAmount.HasValue || discount.MaxDiscountAmount.Value <= 0m)
         {
             return;
         }
 
+        var currencyCode = context.CurrencyCode;
         var cap = currencyService.Round(discount.MaxDiscountAmount.Value, currencyCode);
+
+        // When ApplyAfterTax is enabled under net pricing (and buyer is not tax-exempt),
+        // MaxDiscountAmount caps total gross (after-tax) savings across discounted lines
+        // (including BuyXGetY lines whose calculator returns pre-tax equivalents without applying the cap).
+        if (discount.ApplyAfterTax && !context.PricesIncludeTax && !context.IsTaxExempt && result.DiscountedLineItems.Count > 0)
+        {
+            var lineLookup = new Dictionary<Guid, DiscountContextLineItem>();
+            foreach (var li in context.LineItems)
+            {
+                lineLookup.TryAdd(li.LineItemId, li);
+            }
+
+            var lineEntries = new List<(DiscountedLineItem Item, decimal GrossSavings, decimal TaxMultiplier)>();
+            foreach (var item in result.DiscountedLineItems)
+            {
+                if (item.TotalDiscount <= 0m)
+                {
+                    continue;
+                }
+
+                var taxMultiplier = lineLookup.TryGetValue(item.LineItemId, out var ctxLine)
+                    ? GetTaxMultiplier(ctxLine)
+                    : 1m;
+                var grossSavings = currencyService.Round(item.TotalDiscount * taxMultiplier, currencyCode);
+                lineEntries.Add((item, grossSavings, taxMultiplier));
+            }
+
+            var totalGrossSavings = currencyService.Round(lineEntries.Sum(e => e.GrossSavings), currencyCode);
+            if (totalGrossSavings <= cap || totalGrossSavings <= 0m)
+            {
+                return;
+            }
+
+            var remainingGrossCap = cap;
+            for (var i = 0; i < lineEntries.Count; i++)
+            {
+                var (item, grossSavings, taxMultiplier) = lineEntries[i];
+                var targetGross = i == lineEntries.Count - 1
+                    ? Math.Min(grossSavings, remainingGrossCap)
+                    : Math.Min(grossSavings, currencyService.Round(cap * (grossSavings / totalGrossSavings), currencyCode));
+                targetGross = Math.Max(0m, targetGross);
+                remainingGrossCap = Math.Max(0m, currencyService.Round(remainingGrossCap - targetGross, currencyCode));
+
+                var scaledPreTax = Math.Clamp(
+                    currencyService.Round(targetGross / taxMultiplier, currencyCode),
+                    0m,
+                    item.TotalDiscount);
+
+                item.TotalDiscount = scaledPreTax;
+                item.DiscountPerUnit = item.DiscountedQuantity > 0
+                    ? currencyService.Round(scaledPreTax / item.DiscountedQuantity, currencyCode)
+                    : 0m;
+                item.DiscountedUnitPrice = Math.Max(0m, item.OriginalUnitPrice - item.DiscountPerUnit);
+            }
+
+            result.DiscountedLineItems.RemoveAll(i => i.TotalDiscount <= 0m);
+            var cappedSum = currencyService.Round(result.DiscountedLineItems.Sum(i => i.TotalDiscount), currencyCode);
+            result.ProductDiscountAmount = cappedSum;
+            result.TotalDiscountAmount = cappedSum;
+            return;
+        }
+
         if (result.TotalDiscountAmount <= cap)
         {
             return;
@@ -1384,7 +1507,16 @@ public class DiscountEngine(
             .ThenBy(d => d.Id)
             .ToList();
 
-        // Fast path: if all candidate discounts are mutually combinable, no conflict exists
+        var hasNonMonotonicCandidate = sorted.Any(d =>
+            d.RequirementType != DiscountRequirementType.None ||
+            d.Category == DiscountCategory.BuyXGetY ||
+            d.Tiers.Count > 0 ||
+            d.MaxDiscountAmount is > 0m ||
+            d.RuleTree != null);
+
+        // Fast path: only skip search when all candidates are mutually combinable AND none have
+        // thresholds, tiers, BOGO spend triggers, caps, or rule trees where a prior discount can
+        // reduce the subtotal below a later discount's threshold or cap.
         var allCombinable = true;
         for (var i = 0; i < sorted.Count && allCombinable; i++)
         {
@@ -1398,14 +1530,14 @@ public class DiscountEngine(
             }
         }
 
-        if (allCombinable)
+        if (allCombinable && !hasNonMonotonicCandidate)
         {
             return sorted;
         }
 
         // Bound combinatorial search cleanly for very large discount sets
-        const int maxSearchCandidates = 16;
-        const int maxEvaluatedSubsets = 256;
+        const int maxSearchCandidates = 12;
+        const int maxEvaluatedSubsets = 512;
 
         List<Discount> candidates;
         if (sorted.Count > maxSearchCandidates)
@@ -1434,37 +1566,101 @@ public class DiscountEngine(
             candidates = sorted;
         }
 
-        // Enumerate maximal combinable subsets with a strict node budget to prevent exponential stalls
+        var candidateCount = candidates.Count;
+        var compatMasks = new int[candidateCount];
+        for (var i = 0; i < candidateCount; i++)
+        {
+            for (var j = i + 1; j < candidateCount; j++)
+            {
+                if (CanCombine(candidates[i], candidates[j]))
+                {
+                    compatMasks[i] |= 1 << j;
+                    compatMasks[j] |= 1 << i;
+                }
+            }
+        }
+
+        // Collect maximal cliques first (plus single-blocker drops when non-monotonic rules exist),
+        // then fill remaining subset budget via BFS over ALL valid combinable subsets by cardinality
+        // so optimal proper subsets (e.g. [B, C] or [B]) are evaluated alongside maximal cliques.
+        var subsetMasks = new HashSet<int>();
+        const int maxMaximalCliques = 128;
         const int maxVisitedNodes = 2048;
         var visitedNodes = 0;
-        var maximalSubsets = new List<List<Discount>>();
-        CollectMaximalCombinableSubsets(candidates, 0, [], maximalSubsets, maxEvaluatedSubsets, ref visitedNodes, maxVisitedNodes);
+        var maximalMasks = new List<int>();
+        CollectMaximalCombinableMasks(candidateCount, compatMasks, 0, 0, maximalMasks, maxMaximalCliques, ref visitedNodes, maxVisitedNodes);
 
-        // When any candidate has minimum spend/quantity thresholds or tiered rewards, a smaller higher-priority
-        // discount in a maximal clique can reduce the running subtotal below a larger discount's threshold;
-        // always include singletons so BestDiscountWins evaluates each discount standalone too.
-        var hasThresholdOrTiered = candidates.Any(d =>
-            d.RequirementType != DiscountRequirementType.None ||
-            d.Category == DiscountCategory.BuyXGetY ||
-            !string.IsNullOrWhiteSpace(d.TieredConfigJson));
-        if (hasThresholdOrTiered)
+        foreach (var mask in maximalMasks)
         {
-            foreach (var candidate in candidates)
+            if (subsetMasks.Count >= maxEvaluatedSubsets)
             {
-                maximalSubsets.Add([candidate]);
+                break;
+            }
+
+            subsetMasks.Add(mask);
+            if (hasNonMonotonicCandidate)
+            {
+                for (var bit = 0; bit < candidateCount && subsetMasks.Count < maxEvaluatedSubsets; bit++)
+                {
+                    if ((mask & (1 << bit)) != 0)
+                    {
+                        var withoutOne = mask ^ (1 << bit);
+                        if (withoutOne != 0)
+                        {
+                            subsetMasks.Add(withoutOne);
+                        }
+                    }
+                }
+            }
+        }
+
+        var bfsQueue = new Queue<(int Mask, int NextIndex)>();
+        bfsQueue.Enqueue((0, 0));
+        while (bfsQueue.Count > 0 && subsetMasks.Count < maxEvaluatedSubsets)
+        {
+            var (currentMask, nextIdx) = bfsQueue.Dequeue();
+            for (var i = nextIdx; i < candidateCount && subsetMasks.Count < maxEvaluatedSubsets; i++)
+            {
+                if ((currentMask & compatMasks[i]) == currentMask)
+                {
+                    var nextMask = currentMask | (1 << i);
+                    subsetMasks.Add(nextMask);
+                    if (i + 1 < candidateCount)
+                    {
+                        bfsQueue.Enqueue((nextMask, i + 1));
+                    }
+                }
+            }
+        }
+
+        var candidateSubsets = new List<List<Discount>>(subsetMasks.Count + 1);
+        foreach (var mask in subsetMasks.OrderBy(m => BitOperations.PopCount((uint)m)).ThenBy(m => m))
+        {
+            var subset = new List<Discount>(BitOperations.PopCount((uint)mask));
+            for (var i = 0; i < candidateCount; i++)
+            {
+                if ((mask & (1 << i)) != 0)
+                {
+                    subset.Add(candidates[i]);
+                }
+            }
+
+            if (subset.Count > 0)
+            {
+                candidateSubsets.Add(subset);
             }
         }
 
         // Always include the priority-greedy baseline so BestDiscountWins never underperforms Priority mode
         var greedyBaseline = FilterCombinableDiscounts(sorted);
-        maximalSubsets.Add(greedyBaseline);
+        candidateSubsets.Add(greedyBaseline);
 
         List<Discount> bestSubset = greedyBaseline;
         decimal bestSavings = -1m;
         int bestCodeCount = -1;
         int bestMinPriority = int.MaxValue;
 
-        foreach (var subset in maximalSubsets)
+        foreach (var subset in candidateSubsets)
         {
             if (subset.Count == 0)
             {
@@ -1499,11 +1695,12 @@ public class DiscountEngine(
         return bestSubset;
     }
 
-    private void CollectMaximalCombinableSubsets(
-        List<Discount> candidates,
+    private static void CollectMaximalCombinableMasks(
+        int candidateCount,
+        int[] compatMasks,
         int startIndex,
-        List<Discount> current,
-        List<List<Discount>> results,
+        int currentMask,
+        List<int> results,
         int maxResults,
         ref int visitedNodes,
         int maxVisitedNodes)
@@ -1516,15 +1713,20 @@ public class DiscountEngine(
         visitedNodes++;
 
         var extended = false;
-        for (var i = startIndex; i < candidates.Count; i++)
+        for (var i = startIndex; i < candidateCount; i++)
         {
-            var next = candidates[i];
-            if (current.All(existing => CanCombine(existing, next)))
+            if ((currentMask & compatMasks[i]) == currentMask)
             {
                 extended = true;
-                current.Add(next);
-                CollectMaximalCombinableSubsets(candidates, i + 1, current, results, maxResults, ref visitedNodes, maxVisitedNodes);
-                current.RemoveAt(current.Count - 1);
+                CollectMaximalCombinableMasks(
+                    candidateCount,
+                    compatMasks,
+                    i + 1,
+                    currentMask | (1 << i),
+                    results,
+                    maxResults,
+                    ref visitedNodes,
+                    maxVisitedNodes);
                 if (results.Count >= maxResults || visitedNodes >= maxVisitedNodes)
                 {
                     return;
@@ -1532,14 +1734,12 @@ public class DiscountEngine(
             }
         }
 
-        if (!extended && current.Count > 0)
+        if (!extended && currentMask != 0)
         {
-            // Verify maximality against earlier skipped candidates before recording
             var canStillAddEarlier = false;
             for (var i = 0; i < startIndex; i++)
             {
-                var earlier = candidates[i];
-                if (!current.Contains(earlier) && current.All(existing => CanCombine(existing, earlier)))
+                if ((currentMask & (1 << i)) == 0 && (currentMask & compatMasks[i]) == currentMask)
                 {
                     canStillAddEarlier = true;
                     break;
@@ -1548,7 +1748,7 @@ public class DiscountEngine(
 
             if (!canStillAddEarlier)
             {
-                results.Add([.. current]);
+                results.Add(currentMask);
             }
         }
     }

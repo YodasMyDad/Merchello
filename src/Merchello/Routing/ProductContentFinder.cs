@@ -91,8 +91,23 @@ public class ProductContentFinder(
                     var firstSegment = path[..firstSlash];
                     var languagesOverview = await localizationService.GetConfiguredLanguagesAsync();
                     var matchedLang = languagesOverview.Languages.FirstOrDefault(l =>
-                        string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(l.IsoCode, firstSegment, StringComparison.OrdinalIgnoreCase));
+                    if (matchedLang == null)
+                    {
+                        var neutralMatches = languagesOverview.Languages
+                            .Where(l => string.Equals(l.IsoCode.Split('-')[0], firstSegment, StringComparison.OrdinalIgnoreCase))
+                            .ToList();
+                        if (neutralMatches.Count == 1)
+                        {
+                            matchedLang = neutralMatches[0];
+                        }
+                        else if (neutralMatches.Count > 1 && !string.IsNullOrWhiteSpace(requestedCulture))
+                        {
+                            matchedLang = neutralMatches.FirstOrDefault(l =>
+                                string.Equals(l.IsoCode, requestedCulture, StringComparison.OrdinalIgnoreCase));
+                        }
+                    }
+
                     if (matchedLang != null)
                     {
                         resolvedCulture = matchedLang.IsoCode;

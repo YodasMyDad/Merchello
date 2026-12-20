@@ -140,6 +140,10 @@ internal static class OrderDataSyncResyncHelper
         return (desiredPaid, desiredRefund, isPartial);
     }
 
+    internal static bool IsDeliveredFulfillmentStatus(string? status) =>
+        !string.IsNullOrWhiteSpace(status) &&
+        status.Contains("DELIVERED", StringComparison.OrdinalIgnoreCase);
+
     internal static bool ShouldUpdateTrackingField(
         string? existingValue,
         string? incomingValue,
@@ -463,12 +467,33 @@ internal static class OrderDataSyncResyncHelper
                         }
                     }
                 }
-
-                if (ShouldUpdateTrackingField(existing.PrimaryTrackingNumber, incomingTrackingNumber, opts.UpdateMode) ||
-                    ShouldUpdateTrackingField(existing.PrimaryTrackingUrl, incomingTrackingUrl, opts.UpdateMode) ||
-                    ShouldUpdateTrackingField(existing.PrimaryCarrier, incomingCarrier, opts.UpdateMode))
+                else
                 {
-                    return true;
+                    var singleEntry = incomingFulfillments.FirstOrDefault();
+                    var effTrackingNumber = singleEntry?.TrackingNumber ?? incomingTrackingNumber;
+                    var effTrackingUrl = singleEntry?.TrackingUrl ?? incomingTrackingUrl;
+                    var effCarrier = singleEntry?.TrackingCompany ?? incomingCarrier;
+
+                    if (singleEntry != null &&
+                        (singleEntry.DeliveredAtUtc.HasValue || IsDeliveredFulfillmentStatus(singleEntry.Status)) &&
+                        existing.PrimaryShipmentStatus != ShipmentStatus.Delivered)
+                    {
+                        return true;
+                    }
+
+                    if (singleEntry != null &&
+                        !string.IsNullOrWhiteSpace(singleEntry.ExternalId) &&
+                        existingExternalIdSet.Count == 0)
+                    {
+                        return true;
+                    }
+
+                    if (ShouldUpdateTrackingField(existing.PrimaryTrackingNumber, effTrackingNumber, opts.UpdateMode) ||
+                        ShouldUpdateTrackingField(existing.PrimaryTrackingUrl, effTrackingUrl, opts.UpdateMode) ||
+                        ShouldUpdateTrackingField(existing.PrimaryCarrier, effCarrier, opts.UpdateMode))
+                    {
+                        return true;
+                    }
                 }
             }
         }

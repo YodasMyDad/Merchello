@@ -29,6 +29,9 @@ public partial class LuceneSearchProvider(
 
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly SemaphoreSlim _initLock = new(1, 1);
+    private readonly object _pendingRebuildMutationsLock = new();
+    private Dictionary<Guid, bool> _pendingRebuildMutations = [];
+    private int _rebuildInProgress;
     private readonly Dictionary<Guid, IndexedProductDoc> _documents = [];
     private readonly Dictionary<string, HashSet<Guid>> _invertedIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<Guid>> _stemIndex = new(StringComparer.OrdinalIgnoreCase);
@@ -295,6 +298,22 @@ public partial class LuceneSearchProvider(
 
     public override async Task IndexProductAsync(Guid productRootId, CancellationToken ct = default)
     {
+        if (Volatile.Read(ref _rebuildInProgress) > 0)
+        {
+            lock (_pendingRebuildMutationsLock)
+            {
+                if (Volatile.Read(ref _rebuildInProgress) > 0)
+                {
+                    _pendingRebuildMutations[productRootId] = true;
+                }
+            }
+        }
+
+        await IndexProductCoreAsync(productRootId, recordIfRebuilding: true, ct);
+    }
+
+    private async Task IndexProductCoreAsync(Guid productRootId, bool recordIfRebuilding, CancellationToken ct)
+    {
         var nowUtc = DateTime.UtcNow;
         ProductRoot? root;
         List<ProductRootTranslation> translations;
@@ -368,6 +387,17 @@ public partial class LuceneSearchProvider(
         _lock.EnterWriteLock();
         try
         {
+            if (recordIfRebuilding && Volatile.Read(ref _rebuildInProgress) > 0)
+            {
+                lock (_pendingRebuildMutationsLock)
+                {
+                    if (Volatile.Read(ref _rebuildInProgress) > 0)
+                    {
+                        _pendingRebuildMutations[productRootId] = true;
+                    }
+                }
+            }
+
             if (defaultStoreId.HasValue)
             {
                 _defaultStoreId = defaultStoreId;
@@ -401,6 +431,17 @@ public partial class LuceneSearchProvider(
         _lock.EnterWriteLock();
         try
         {
+            if (Volatile.Read(ref _rebuildInProgress) > 0)
+            {
+                lock (_pendingRebuildMutationsLock)
+                {
+                    if (Volatile.Read(ref _rebuildInProgress) > 0)
+                    {
+                        _pendingRebuildMutations[productRootId] = false;
+                    }
+                }
+            }
+
             RemoveDocumentUnlocked(productRootId);
             _lastUpdatedUtc = DateTime.UtcNow;
         }
@@ -434,116 +475,170 @@ public partial class LuceneSearchProvider(
 
     private async Task RebuildIndexCoreAsync(CancellationToken ct)
     {
-        var nowUtc = DateTime.UtcNow;
-        List<ProductRoot> roots;
-        Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
-        Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
-        Dictionary<Guid, SearchProductMetricsHelper.StoreMetricsBreakdown<int>> salesByRoot;
-        Dictionary<Guid, SearchProductMetricsHelper.StoreMetricsBreakdown<SearchProductMetricsHelper.RatingAccumulator>> ratingsByRoot;
-        Dictionary<Guid, Dictionary<Guid, int>> collectionSortsByRoot;
-        Guid? defaultStoreId;
-
-        using (var scope = efCoreScopeProvider.CreateScope())
+        // Track concurrent IndexProductAsync / RemoveProductAsync mutations that arrive while the DB snapshot
+        // is being read so swapping _documents never resurrects removed products or clobbers fresher updates.
+        var rebuildMarked = false;
+        lock (_pendingRebuildMutationsLock)
         {
-            (roots, translationsByRoot, explodedBundleWarehouses, salesByRoot, ratingsByRoot, collectionSortsByRoot, defaultStoreId) =
-                await scope.ExecuteWithContextAsync(async db =>
-                {
-                    var foundRoots = await db.RootProducts
-                        .AsNoTracking()
-                        .Where(pr => !pr.NoIndex &&
-                                     pr.Status == ProductStatus.Active &&
-                                     (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
-                                     (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
-                        .Include(pr => pr.ProductType)
-                        .Include(pr => pr.Collections)
-                        .Include(pr => pr.ProductRootTags)
-                            .ThenInclude(prt => prt.ProductTag)
-                        .Include(pr => pr.ProductRootWarehouses)
-                        .Include(pr => pr.Products)
-                            .ThenInclude(p => p.Filters)
-                                .ThenInclude(f => f.ParentGroup)
-                        .Include(pr => pr.Products)
-                            .ThenInclude(p => p.ProductWarehouses)
-                        .AsSplitQuery()
-                        .ToListAsync(ct);
-
-                    var rootIds = foundRoots.Select(r => r.Id).ToList();
-                    var allTranslations = new List<ProductRootTranslation>();
-                    foreach (var chunk in rootIds.Chunk(500))
-                    {
-                        var chunkIds = chunk.ToList();
-                        var rows = await db.ProductRootTranslations
-                            .AsNoTracking()
-                            .Where(t => chunkIds.Contains(t.ProductRootId))
-                            .ToListAsync(ct);
-                        allTranslations.AddRange(rows);
-                    }
-
-                    var bundleIds = foundRoots
-                        .SelectMany(r => r.Products)
-                        .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
-                        .Select(p => p.Id)
-                        .ToList();
-
-                    var bundleWarehouses = bundleIds.Count > 0
-                        ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
-                        : new Dictionary<Guid, HashSet<Guid>>();
-
-                    var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAndStoreAsync(db, rootIds, ct);
-                    var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAndStoreAsync(db, rootIds, ct);
-                    var collectionSorts = await SearchProductMetricsHelper.LoadAllCollectionSortOrdersByRootAsync(db, rootIds, ct);
-                    var defStore = await db.MerchelloStores
-                        .AsNoTracking()
-                        .Where(s => s.IsDefault)
-                        .Select(s => (Guid?)s.Id)
-                        .FirstOrDefaultAsync(ct);
-
-                    return (
-                        foundRoots,
-                        allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()),
-                        bundleWarehouses,
-                        sales,
-                        ratings,
-                        collectionSorts,
-                        defStore);
-                });
-            scope.Complete();
+            _pendingRebuildMutations.Clear();
+            Interlocked.Increment(ref _rebuildInProgress);
+            rebuildMarked = true;
         }
 
-        _lock.EnterWriteLock();
+        List<Guid> dirtyIdsToReplay = [];
         try
         {
-            _defaultStoreId = defaultStoreId;
-            _documents.Clear();
-            _invertedIndex.Clear();
-            _stemIndex.Clear();
-            _sortedTerms.Clear();
-            foreach (var root in roots)
+            var nowUtc = DateTime.UtcNow;
+            List<ProductRoot> roots;
+            Dictionary<Guid, List<ProductRootTranslation>> translationsByRoot;
+            Dictionary<Guid, HashSet<Guid>> explodedBundleWarehouses;
+            Dictionary<Guid, SearchProductMetricsHelper.StoreMetricsBreakdown<int>> salesByRoot;
+            Dictionary<Guid, SearchProductMetricsHelper.StoreMetricsBreakdown<SearchProductMetricsHelper.RatingAccumulator>> ratingsByRoot;
+            Dictionary<Guid, Dictionary<Guid, int>> collectionSortsByRoot;
+            Guid? defaultStoreId;
+
+            using (var scope = efCoreScopeProvider.CreateScope())
             {
-                if (root.Products.Count > 0)
-                {
-                    translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
-                    salesByRoot.TryGetValue(root.Id, out var salesBreakdown);
-                    ratingsByRoot.TryGetValue(root.Id, out var ratingBreakdown);
-                    collectionSortsByRoot.TryGetValue(root.Id, out var collSorts);
-                    AddDocumentUnlocked(BuildDoc(
-                        root,
-                        rootTranslations,
-                        explodedBundleWarehouses,
-                        salesBreakdown,
-                        ratingBreakdown,
-                        collSorts));
-                }
+                (roots, translationsByRoot, explodedBundleWarehouses, salesByRoot, ratingsByRoot, collectionSortsByRoot, defaultStoreId) =
+                    await scope.ExecuteWithContextAsync(async db =>
+                    {
+                        var foundRoots = await db.RootProducts
+                            .AsNoTracking()
+                            .Where(pr => !pr.NoIndex &&
+                                         pr.Status == ProductStatus.Active &&
+                                         (pr.PublishAtUtc == null || pr.PublishAtUtc <= nowUtc) &&
+                                         (pr.UnpublishAtUtc == null || pr.UnpublishAtUtc > nowUtc))
+                            .Include(pr => pr.ProductType)
+                            .Include(pr => pr.Collections)
+                            .Include(pr => pr.ProductRootTags)
+                                .ThenInclude(prt => prt.ProductTag)
+                            .Include(pr => pr.ProductRootWarehouses)
+                            .Include(pr => pr.Products)
+                                .ThenInclude(p => p.Filters)
+                                    .ThenInclude(f => f.ParentGroup)
+                            .Include(pr => pr.Products)
+                                .ThenInclude(p => p.ProductWarehouses)
+                            .AsSplitQuery()
+                            .ToListAsync(ct);
+
+                        var rootIds = foundRoots.Select(r => r.Id).ToList();
+                        var allTranslations = new List<ProductRootTranslation>();
+                        foreach (var chunk in rootIds.Chunk(500))
+                        {
+                            var chunkIds = chunk.ToList();
+                            var rows = await db.ProductRootTranslations
+                                .AsNoTracking()
+                                .Where(t => chunkIds.Contains(t.ProductRootId))
+                                .ToListAsync(ct);
+                            allTranslations.AddRange(rows);
+                        }
+
+                        var bundleIds = foundRoots
+                            .SelectMany(r => r.Products)
+                            .Where(p => p.IsBundle && p.BundleFulfilmentMode == BundleFulfilmentMode.ExplodeComponents)
+                            .Select(p => p.Id)
+                            .ToList();
+
+                        var bundleWarehouses = bundleIds.Count > 0
+                            ? await SearchBundleAvailabilityHelper.ComputeExplodedBundleInStockWarehousesAsync(db, bundleIds, ct)
+                            : new Dictionary<Guid, HashSet<Guid>>();
+
+                        var sales = await SearchProductMetricsHelper.LoadSalesQuantityByRootAndStoreAsync(db, rootIds, ct);
+                        var ratings = await SearchProductMetricsHelper.LoadApprovedRatingsByRootAndStoreAsync(db, rootIds, ct);
+                        var collectionSorts = await SearchProductMetricsHelper.LoadAllCollectionSortOrdersByRootAsync(db, rootIds, ct);
+                        var defStore = await db.MerchelloStores
+                            .AsNoTracking()
+                            .Where(s => s.IsDefault)
+                            .Select(s => (Guid?)s.Id)
+                            .FirstOrDefaultAsync(ct);
+
+                        return (
+                            foundRoots,
+                            allTranslations.GroupBy(t => t.ProductRootId).ToDictionary(g => g.Key, g => g.ToList()),
+                            bundleWarehouses,
+                            sales,
+                            ratings,
+                            collectionSorts,
+                            defStore);
+                    });
+                scope.Complete();
             }
 
-            Volatile.Write(ref _initialized, true);
-            Interlocked.Increment(ref _rebuildCount);
-            _lastRebuiltUtc = DateTime.UtcNow;
-            _lastUpdatedUtc = _lastRebuiltUtc;
+            _lock.EnterWriteLock();
+            try
+            {
+                _defaultStoreId = defaultStoreId;
+                _documents.Clear();
+                _invertedIndex.Clear();
+                _stemIndex.Clear();
+                _sortedTerms.Clear();
+                foreach (var root in roots)
+                {
+                    if (root.Products.Count > 0)
+                    {
+                        translationsByRoot.TryGetValue(root.Id, out var rootTranslations);
+                        salesByRoot.TryGetValue(root.Id, out var salesBreakdown);
+                        ratingsByRoot.TryGetValue(root.Id, out var ratingBreakdown);
+                        collectionSortsByRoot.TryGetValue(root.Id, out var collSorts);
+                        AddDocumentUnlocked(BuildDoc(
+                            root,
+                            rootTranslations,
+                            explodedBundleWarehouses,
+                            salesBreakdown,
+                            ratingBreakdown,
+                            collSorts));
+                    }
+                }
+
+                // Atomically drain concurrent mutations under the same write lock: apply removals immediately
+                // so removed products are never transiently visible, and collect dirty upserts to replay from DB.
+                Dictionary<Guid, bool> capturedMutations;
+                lock (_pendingRebuildMutationsLock)
+                {
+                    capturedMutations = _pendingRebuildMutations;
+                    _pendingRebuildMutations = [];
+                    Interlocked.Decrement(ref _rebuildInProgress);
+                    rebuildMarked = false;
+                }
+
+                foreach (var (mutatedRootId, shouldReindex) in capturedMutations)
+                {
+                    if (!shouldReindex)
+                    {
+                        RemoveDocumentUnlocked(mutatedRootId);
+                    }
+                    else
+                    {
+                        dirtyIdsToReplay.Add(mutatedRootId);
+                    }
+                }
+
+                Volatile.Write(ref _initialized, true);
+                Interlocked.Increment(ref _rebuildCount);
+                _lastRebuiltUtc = DateTime.UtcNow;
+                _lastUpdatedUtc = _lastRebuiltUtc;
+            }
+            finally
+            {
+                _lock.ExitWriteLock();
+            }
         }
         finally
         {
-            _lock.ExitWriteLock();
+            if (rebuildMarked)
+            {
+                lock (_pendingRebuildMutationsLock)
+                {
+                    _pendingRebuildMutations.Clear();
+                    Interlocked.Decrement(ref _rebuildInProgress);
+                }
+            }
+        }
+
+        // Replay products modified concurrently during the rebuild snapshot so latest DB state wins.
+        foreach (var dirtyRootId in dirtyIdsToReplay)
+        {
+            await IndexProductCoreAsync(dirtyRootId, recordIfRebuilding: false, ct);
         }
     }
 

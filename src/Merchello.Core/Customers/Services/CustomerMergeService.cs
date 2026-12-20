@@ -41,6 +41,9 @@ public class CustomerMergeService(
     internal const string MergedFromEmailsExtendedDataKey = "MergedFromEmails";
     private const int MaxNotesLength = 2000;
 
+    private bool IsRestrictedStoreSubsetScope() =>
+        storeContext?.GetScopeFilter() is { IsAllStores: true, AllowedStoreIds: not null };
+
     /// <inheritdoc />
     public async Task<CrudResult<CustomerMergePreviewDto>> PreviewMergeAsync(
         Guid sourceCustomerId,
@@ -48,6 +51,12 @@ public class CustomerMergeService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerMergePreviewDto>();
+
+        if (IsRestrictedStoreSubsetScope())
+        {
+            result.AddErrorMessage("Cross-store customer merge operations require Administrator access or access to all active stores.");
+            return result;
+        }
 
         if (sourceCustomerId == Guid.Empty || targetCustomerId == Guid.Empty)
         {
@@ -231,6 +240,12 @@ public class CustomerMergeService(
         CancellationToken ct = default)
     {
         var result = new CrudResult<CustomerMergeResultDto>();
+
+        if (IsRestrictedStoreSubsetScope())
+        {
+            result.AddErrorMessage("Cross-store customer merge operations require Administrator access or access to all active stores.");
+            return result;
+        }
 
         if (parameters.SourceCustomerId == Guid.Empty || parameters.TargetCustomerId == Guid.Empty)
         {

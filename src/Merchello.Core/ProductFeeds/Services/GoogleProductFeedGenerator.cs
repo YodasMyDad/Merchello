@@ -119,7 +119,8 @@ public class GoogleProductFeedGenerator(
                 batchSize,
                 cancellationToken,
                 run.AllowedProductRootIds,
-                run.AllowedWarehouseIds);
+                run.AllowedWarehouseIds,
+                run.RestrictedCatalogStoreId);
 
             if (batch.Count == 0)
             {
@@ -205,6 +206,10 @@ public class GoogleProductFeedGenerator(
                 }
 
                 await WriteGoogleElementAsync(writer, "availability", item.Availability);
+                await WriteOptionalGoogleElementAsync(
+                    writer,
+                    "availability_date",
+                    ConsumeOverride("availability_date", item.AvailabilityDate));
                 await WriteGoogleElementAsync(writer, "price", item.RegularPriceFormatted);
 
                 var condition = ConsumeOverride("condition", item.Condition) ?? "new";
@@ -342,7 +347,7 @@ public class GoogleProductFeedGenerator(
                                 break;
                             }
 
-                            var absolute = ProductFeedCatalogPipeline.ToAbsoluteUrl(run.BaseUrl, candidateUrl);
+                            var absolute = ProductFeedCatalogPipeline.ToAbsoluteImageUrl(run.BaseUrl, candidateUrl);
                             if (!string.IsNullOrWhiteSpace(absolute) && emittedAdditionalImages.Add(absolute))
                             {
                                 await WriteGoogleElementAsync(writer, "additional_image_link", SanitizeXmlText(absolute));
@@ -373,6 +378,8 @@ public class GoogleProductFeedGenerator(
                     ProductId = product.Id,
                     ProductRootId = product.ProductRootId,
                     ItemId = item.ItemId,
+                    Name = item.Title,
+                    Sku = product.Sku,
                     PromotionIds = promotionIds
                 });
                 itemCount++;

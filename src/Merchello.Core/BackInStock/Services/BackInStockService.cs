@@ -17,6 +17,7 @@ using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Extensions;
+using Merchello.Core.Shared.Helpers;
 using Merchello.Core.Shared.Models;
 using Merchello.Core.Shared.Services.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
@@ -309,6 +310,34 @@ public class BackInStockService(
 
     /// <inheritdoc />
     public async Task<int> ProcessRestockNotificationsAsync(CancellationToken ct = default)
+    {
+        if (storeContext?.IsAllStoresScope == true && multiStoreService != null)
+        {
+            var stores = await multiStoreService.GetAllStoresAsync(includeInactive: false, ct);
+            if (stores.Count > 0)
+            {
+                var totalNotified = 0;
+                foreach (var store in stores)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    using (storeContext.BeginScope(store.Id, store.StoreKey, store.IsDefault))
+                    {
+                        totalNotified += await ProcessRestockNotificationsForCurrentStoreAsync(ct);
+                    }
+                }
+
+                return totalNotified;
+            }
+        }
+
+        return await ProcessRestockNotificationsForCurrentStoreAsync(ct);
+    }
+
+    private async Task<int> ProcessRestockNotificationsForCurrentStoreAsync(CancellationToken ct)
     {
         var lockKey = storeContext?.CurrentStoreId ?? Guid.Empty;
         var storeLock = StoreProcessLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
@@ -1078,13 +1107,23 @@ public class BackInStockService(
             ? normalizedSlug
             : storePathPrefix + normalizedSlug;
 
-        return string.IsNullOrWhiteSpace(baseUrl) ? path : baseUrl + path;
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            return path;
+        }
+
+        return StoreUrlHelper.TryBuildStorefrontUrl(baseUrl, path) ?? (baseUrl + path);
     }
 
     private static string BuildUnsubscribeUrl(string baseUrl, string storePathPrefix, string token)
     {
         var path = $"{storePathPrefix}/waitlist/unsubscribe?token={Uri.EscapeDataString(token)}";
-        return string.IsNullOrWhiteSpace(baseUrl) ? path : baseUrl + path;
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            return path;
+        }
+
+        return StoreUrlHelper.TryBuildStorefrontUrl(baseUrl, path) ?? (baseUrl + path);
     }
 
     private string? ResolveAbsoluteImageUrl(string baseUrl, string? imageRef)
@@ -1105,9 +1144,7 @@ public class BackInStockService(
             return resolved;
         }
 
-        return string.IsNullOrWhiteSpace(baseUrl)
-            ? "/" + resolved.TrimStart('/')
-            : baseUrl + "/" + resolved.TrimStart('/');
+        return StoreUrlHelper.BuildOriginRootUrl(baseUrl, resolved);
     }
 
     private static BackInStockSubscriptionDto MapToDto(BackInStockSubscription sub)

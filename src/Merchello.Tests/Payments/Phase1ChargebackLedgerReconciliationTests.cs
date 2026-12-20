@@ -246,6 +246,9 @@ public class Phase1ChargebackLedgerReconciliationTests
         var customer = dataBuilder.CreateCustomer(email: "chargeback-buyer@example.com");
         var invoice = dataBuilder.CreateInvoice(customer: customer, total: 100m);
         invoice.SubTotal = 100m;
+        invoice.AdjustedSubTotal = 100m;
+        invoice.Tax = 0m;
+        invoice.TaxInStoreCurrency = 0m;
         invoice.CurrencyCode = "USD";
         invoice.StoreCurrencyCode = "USD";
         invoice.DateCreated = DateTime.UtcNow;
@@ -649,6 +652,9 @@ public class Phase1ChargebackLedgerReconciliationTests
 
         var invoice = dataBuilder.CreateInvoice(customer: customer, total: 100m);
         invoice.SubTotal = 100m;
+        invoice.AdjustedSubTotal = 100m;
+        invoice.Tax = 0m;
+        invoice.TaxInStoreCurrency = 0m;
         invoice.CurrencyCode = "USD";
         invoice.StoreCurrencyCode = "USD";
         invoice.DateCreated = DateTime.UtcNow.AddDays(-20);

@@ -215,7 +215,9 @@ public class SubscriptionAdversarialAuditRemediationTests : IClassFixture<Servic
             .FirstAsync(si => si.ProviderInvoiceId == "inv_oos_001");
 
         var renewalOrder = subInv.Invoice!.Orders!.Single();
-        renewalOrder.Status.ShouldBe(OrderStatus.AwaitingStock);
+        // Agent 6 P0-1: Unreserved renewals when AllowBackorder == false must be marked OnHold (NOT AwaitingStock)
+        // so they never corrupt BackorderPromotionService's FIFO backorder pool or steal stock from ReadyToFulfill orders.
+        renewalOrder.Status.ShouldBe(OrderStatus.OnHold);
 
         fulfilmentMock.Verify(
             f => f.SubmitOrderAsync(It.IsAny<SubmitFulfilmentOrderParameters>(), It.IsAny<CancellationToken>()),

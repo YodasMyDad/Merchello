@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Merchello.Authorization;
@@ -46,6 +48,7 @@ public partial class AuditTrailApiController(
     {
         var clampedPage = Math.Max(1, page);
         var clampedPageSize = Math.Clamp(pageSize, 1, 200);
+        var canViewCustomerPii = CanViewCustomerPii();
 
         var result = await auditTrailService.QueryAsync(new AuditTrailQueryParameters
         {
@@ -59,10 +62,10 @@ public partial class AuditTrailApiController(
             FromDate = fromDate,
             ToDate = toDate,
             Page = clampedPage,
-            PageSize = clampedPageSize
+            PageSize = clampedPageSize,
+            CanSearchCustomerPii = canViewCustomerPii
         }, ct);
 
-        var canViewCustomerPii = CanViewCustomerPii();
         return new AuditTrailPageDto(
             result.Items.Select(e => MapToListItemDto(e, canViewCustomerPii)),
             result.TotalItems,
@@ -215,7 +218,7 @@ public partial class AuditTrailApiController(
             FieldName = entry.FieldName,
             ChangeCount = changeCount,
             UserId = entry.UserId,
-            UserName = entry.UserName,
+            UserName = RedactEmailsIfNeeded(entry.UserName, canViewCustomerPii),
             UserEmail = canViewCustomerPii ? entry.UserEmail : null,
             Source = entry.Source,
             CorrelationId = entry.CorrelationId,
@@ -270,7 +273,7 @@ public partial class AuditTrailApiController(
             NewValue = RedactEmailsIfNeeded(entry.NewValue, canViewCustomerPii),
             Changes = changes,
             UserId = entry.UserId,
-            UserName = entry.UserName,
+            UserName = RedactEmailsIfNeeded(entry.UserName, canViewCustomerPii),
             UserEmail = canViewCustomerPii ? entry.UserEmail : null,
             IpAddress = canViewCustomerPii ? entry.IpAddress : null,
             UserAgent = canViewCustomerPii ? entry.UserAgent : null,
@@ -279,8 +282,159 @@ public partial class AuditTrailApiController(
             ParentEntityId = entry.ParentEntityId,
             ParentEntityType = entry.ParentEntityType,
             DateCreated = entry.DateCreated,
-            ExtendedData = entry.ExtendedData ?? []
+            ExtendedData = RedactExtendedDataIfNeeded(entry.ExtendedData, canViewCustomerPii)
         };
+    }
+
+    private static Dictionary<string, object> RedactExtendedDataIfNeeded(
+        Dictionary<string, object>? extendedData,
+        bool canViewCustomerPii)
+    {
+        if (extendedData == null || extendedData.Count == 0)
+        {
+            return [];
+        }
+
+        if (canViewCustomerPii)
+        {
+            return extendedData;
+        }
+
+        var redacted = new Dictionary<string, object>(extendedData.Count, StringComparer.Ordinal);
+        foreach (var (key, value) in extendedData)
+        {
+            if (value != null)
+            {
+                redacted[key] = RedactExtendedValue(value, depth: 0);
+            }
+        }
+
+        return redacted;
+    }
+
+    private static object RedactExtendedValue(object value, int depth)
+    {
+        if (depth >= 8)
+        {
+            return "[Truncated]";
+        }
+
+        if (value is string s)
+        {
+            return RedactEmailsIfNeeded(s, canViewCustomerPii: false) ?? string.Empty;
+        }
+
+        if (value is JsonElement element)
+        {
+            return RedactJsonElement(element, depth + 1) ?? string.Empty;
+        }
+
+        if (value is IDictionary<string, object> dict)
+        {
+            var copy = new Dictionary<string, object>(dict.Count, StringComparer.Ordinal);
+            foreach (var (k, v) in dict)
+            {
+                if (v != null)
+                {
+                    copy[k] = RedactExtendedValue(v, depth + 1);
+                }
+            }
+
+            return copy;
+        }
+
+        if (value is IDictionary rawDict)
+        {
+            var copy = new Dictionary<string, object>(rawDict.Count, StringComparer.Ordinal);
+            foreach (DictionaryEntry entry in rawDict)
+            {
+                var k = entry.Key?.ToString();
+                if (!string.IsNullOrEmpty(k) && entry.Value != null)
+                {
+                    copy[k] = RedactExtendedValue(entry.Value, depth + 1);
+                }
+            }
+
+            return copy;
+        }
+
+        if (value is IEnumerable enumerable)
+        {
+            var list = new List<object>();
+            foreach (var item in enumerable)
+            {
+                if (item != null)
+                {
+                    list.Add(RedactExtendedValue(item, depth + 1));
+                }
+            }
+
+            return list;
+        }
+
+        return value;
+    }
+
+    private static object? RedactJsonElement(JsonElement element, int depth)
+    {
+        if (depth >= 8)
+        {
+            return "[Truncated]";
+        }
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                return RedactEmailsIfNeeded(element.GetString(), canViewCustomerPii: false) ?? string.Empty;
+
+            case JsonValueKind.Object:
+                var obj = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    {
+                        continue;
+                    }
+
+                    var redactedVal = RedactJsonElement(prop.Value, depth + 1);
+                    if (redactedVal != null)
+                    {
+                        obj[prop.Name] = redactedVal;
+                    }
+                }
+
+                return obj;
+
+            case JsonValueKind.Array:
+                var arr = new List<object>();
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (item.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                    {
+                        continue;
+                    }
+
+                    var redactedItem = RedactJsonElement(item, depth + 1);
+                    if (redactedItem != null)
+                    {
+                        arr.Add(redactedItem);
+                    }
+                }
+
+                return arr;
+
+            case JsonValueKind.Number:
+                return element.TryGetInt64(out var l) ? l : (element.TryGetDecimal(out var d) ? d : element.GetDouble());
+
+            case JsonValueKind.True:
+                return true;
+
+            case JsonValueKind.False:
+                return false;
+
+            default:
+                return null;
+        }
     }
 
     private static string GetActionLabel(AuditAction action) => action switch

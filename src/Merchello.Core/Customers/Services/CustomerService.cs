@@ -3296,9 +3296,9 @@ public class CustomerService(
                 (parsedWebsiteUri.Scheme != Uri.UriSchemeHttp && parsedWebsiteUri.Scheme != Uri.UriSchemeHttps))
             {
                 logger.LogWarning(
-                    "Store WebsiteUrl is blank or not an absolute HTTP(S) URL when sending marketing double-opt-in confirmation email for customer {CustomerId}. Generated confirmation link '{ConfirmationUrl}' may be broken in email clients; configure Store Settings > General > Website URL.",
-                    customer.Id,
-                    confirmationUrl);
+                    "Store WebsiteUrl ('{WebsiteUrl}') is blank or not an absolute HTTP(S) URL when sending marketing double-opt-in confirmation email for customer {CustomerId}. Generated confirmation links may be broken in email clients; configure Store Settings > General > Website URL.",
+                    websiteUrl ?? string.Empty,
+                    customer.Id);
             }
 
             await notificationPublisher.PublishAsync(

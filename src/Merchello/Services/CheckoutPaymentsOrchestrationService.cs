@@ -248,10 +248,14 @@ public class CheckoutPaymentsOrchestrationService(
         }
 
         if (invoice.Total <= 0m &&
-            !guardService.IsEligibleForZeroTotalTrialCheckout(currentBasket, invoice, hasVaultedPaymentMethod: shouldSavePaymentMethod))
+            !guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
+                currentBasket,
+                invoice,
+                hasVaultedPaymentMethod: shouldSavePaymentMethod,
+                remainingBalanceDue: invoice.Total))
         {
             return CheckoutApiResult.BadRequest(
-                "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a free trial.");
+                "Zero-total orders must be completed via the zero-total checkout flow, or require a saved payment method for a subscription.");
         }
 
         var trustedWebhookUrl = await ResolveTrustedWebhookUrlAsync(provider.Metadata.WebhookPath, cancellationToken);
@@ -512,12 +516,72 @@ public class CheckoutPaymentsOrchestrationService(
                 });
                 var setupBalanceDue = Math.Max(0m, setupPaymentStatus.BalanceDue);
 
+                // P0-3: When a 100% store-credit / gift-card subscription went through Stripe SetupIntent 3DS redirect,
+                // redeem session gift cards inside setupInvoiceLock before validating $0 remaining balance due,
+                // compensating atomically if eligibility or Stripe SetupIntent confirmation fails.
+                var setupRedeemedGiftCards = new List<CheckoutGiftCardHelper.RedeemedGiftCardEntry>();
+                if (setupBalanceDue > 0m && giftCardService != null)
+                {
+                    Guid? sessionBasketId = setupInvoice.BasketId is { } invBasketId && invBasketId != Guid.Empty
+                        ? invBasketId
+                        : (await checkoutService.GetBasket(new GetBasketParameters(), cancellationToken))?.Id;
+
+                    var setupSession = sessionBasketId.HasValue
+                        ? await checkoutSessionService.GetSessionAsync(sessionBasketId.Value, cancellationToken)
+                        : null;
+
+                    if (setupSession is { AppliedGiftCards.Count: > 0 })
+                    {
+                        var authCustomerId = await CheckoutGiftCardHelper.ResolveAuthenticatedCustomerIdAsync(
+                            memberManager,
+                            customerService,
+                            cancellationToken);
+                        var gcOutcome = await CheckoutGiftCardHelper.RedeemSessionGiftCardsForInvoiceAsync(
+                            giftCardService,
+                            paymentService,
+                            setupInvoice,
+                            setupSession,
+                            setupRedeemedGiftCards,
+                            authCustomerId,
+                            cancellationToken);
+                        if (!gcOutcome.Success)
+                        {
+                            await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                                giftCardService,
+                                paymentService,
+                                logger,
+                                setupInvoice.Id,
+                                setupRedeemedGiftCards,
+                                CancellationToken.None);
+                            return new PaymentReturnResultDto
+                            {
+                                Success = false,
+                                Message = gcOutcome.ErrorMessage ?? "Unable to redeem applied gift card.",
+                                InvoiceId = setupInvoice.Id
+                            };
+                        }
+
+                        setupBalanceDue = Math.Max(0m, gcOutcome.RemainingBalanceDue);
+                    }
+                }
+
                 if (!guardService.IsEligibleForZeroBalanceSubscriptionVaultCheckout(
                         null,
                         setupInvoice,
                         hasVaultedPaymentMethod: true,
                         remainingBalanceDue: setupBalanceDue))
                 {
+                    if (giftCardService != null && setupRedeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            setupInvoice.Id,
+                            setupRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return new PaymentReturnResultDto
                     {
                         Success = false,
@@ -529,26 +593,56 @@ public class CheckoutPaymentsOrchestrationService(
                 var setupReturnHash = Convert.ToHexString(
                     System.Security.Cryptography.SHA256.HashData(
                         System.Text.Encoding.UTF8.GetBytes($"{setupInvoice.Id:N}:{transactionId}")))[..24].ToLowerInvariant();
-                var setupProcessResult = await paymentService.ProcessPaymentAsync(
-                    new ProcessPaymentRequest
+                CrudResult<Payment> setupProcessResult;
+                try
+                {
+                    setupProcessResult = await paymentService.ProcessPaymentAsync(
+                        new ProcessPaymentRequest
+                        {
+                            InvoiceId = setupInvoice.Id,
+                            ProviderAlias = Core.Constants.PaymentProviders.Aliases.Stripe,
+                            MethodAlias = "cards",
+                            PaymentMethodToken = transactionId,
+                            Amount = 0m,
+                            CurrencyCode = setupInvoice.CurrencyCode,
+                            CustomerId = setupInvoice.CustomerId,
+                            CustomerEmail = setupInvoice.BillingAddress?.Email,
+                            CustomerName = setupInvoice.BillingAddress?.Name,
+                            SavePaymentMethod = true,
+                            SetAsDefaultMethod = true,
+                            IdempotencyKey = $"stripe-setup-return:{setupReturnHash}"
+                        },
+                        cancellationToken);
+                }
+                catch
+                {
+                    if (giftCardService != null && setupRedeemedGiftCards.Count > 0)
                     {
-                        InvoiceId = setupInvoice.Id,
-                        ProviderAlias = Core.Constants.PaymentProviders.Aliases.Stripe,
-                        MethodAlias = "cards",
-                        PaymentMethodToken = transactionId,
-                        Amount = 0m,
-                        CurrencyCode = setupInvoice.CurrencyCode,
-                        CustomerId = setupInvoice.CustomerId,
-                        CustomerEmail = setupInvoice.BillingAddress?.Email,
-                        CustomerName = setupInvoice.BillingAddress?.Name,
-                        SavePaymentMethod = true,
-                        SetAsDefaultMethod = true,
-                        IdempotencyKey = $"stripe-setup-return:{setupReturnHash}"
-                    },
-                    cancellationToken);
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            setupInvoice.Id,
+                            setupRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
+                    throw;
+                }
 
                 if (!setupProcessResult.Success || setupProcessResult.ResultObject == null)
                 {
+                    if (giftCardService != null && setupRedeemedGiftCards.Count > 0)
+                    {
+                        await CheckoutGiftCardHelper.CompensateRedeemedGiftCardsAsync(
+                            giftCardService,
+                            paymentService,
+                            logger,
+                            setupInvoice.Id,
+                            setupRedeemedGiftCards,
+                            CancellationToken.None);
+                    }
+
                     return new PaymentReturnResultDto
                     {
                         Success = false,

@@ -80,7 +80,7 @@ internal sealed class BulkCouponCsvExportActionResult(
 
         // Neutralize spreadsheet formula injection (=, +, -, @, \t, \r, \n), including after leading whitespace
         var sanitized = value;
-        var trimmedStart = sanitized.TrimStart(' ');
+        var trimmedStart = sanitized.TrimStart();
         if (sanitized[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n' ||
             (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n'))
         {

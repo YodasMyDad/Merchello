@@ -296,7 +296,7 @@ public partial class CheckoutValidator(
     /// <inheritdoc />
     public Dictionary<Guid, string> AugmentShippingSelections(List<OrderGroup> groups, Dictionary<Guid, string> selections)
     {
-        var augmented = new Dictionary<Guid, string>(selections);
+        var augmented = new Dictionary<Guid, string>();
         var warehouseCounts = BuildWarehouseGroupCounts(groups);
         var reservedGroupKeys = BuildReservedGroupKeys(groups);
 

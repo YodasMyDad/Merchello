@@ -316,4 +316,10 @@ public class CheckoutStateDto
     /// Store-allowed Click &amp; Collect pickup locations (both available and out-of-stock).
     /// </summary>
     public List<CheckoutShippingOptionDto> PickupLocations { get; set; } = [];
+
+    /// <summary>
+    /// Optional shareable discount code captured via <c>/discount/{code}</c> or <c>?discount=</c>
+    /// that is currently queued waiting for an eligible basket.
+    /// </summary>
+    public string? PendingDiscountCode { get; set; }
 }

@@ -1330,11 +1330,14 @@ public class OrderDataSyncProcessor(
             else if (incomingFulfillments.Count > 1)
             {
                 var matchedExistingIds = new HashSet<Guid>();
+                var matchedShipmentByEntryIndex = new Dictionary<int, Shipment>();
                 var remainingQtyByLineItem = BuildRemainingLineItemQuantities(primaryOrder.LineItems?.ToList() ?? [], existingShipments);
                 primaryOrder.Shipments ??= [];
 
-                foreach (var entry in incomingFulfillments)
+                // Pass 1: Match strictly by ExternalId, then by exact TrackingNumber so later entries cannot be hijacked by untracked fallbacks
+                for (var i = 0; i < incomingFulfillments.Count; i++)
                 {
+                    var entry = incomingFulfillments[i];
                     Shipment? matched = null;
                     if (!string.IsNullOrWhiteSpace(entry.ExternalId))
                     {
@@ -1352,18 +1355,61 @@ public class OrderDataSyncProcessor(
                             string.Equals(s.TrackingNumber?.Trim(), entry.TrackingNumber.Trim(), StringComparison.OrdinalIgnoreCase));
                     }
 
-                    matched ??= existingShipments.FirstOrDefault(s =>
-                        !matchedExistingIds.Contains(s.Id) &&
-                        string.IsNullOrWhiteSpace(s.TrackingNumber));
-
                     if (matched != null)
                     {
                         matchedExistingIds.Add(matched.Id);
+                        matchedShipmentByEntryIndex[i] = matched;
+                    }
+                }
+
+                // Pass 2: Untracked fallback ONLY when the existing shipment has no conflicting ExternalFulfillmentId
+                for (var i = 0; i < incomingFulfillments.Count; i++)
+                {
+                    if (matchedShipmentByEntryIndex.ContainsKey(i))
+                    {
+                        continue;
+                    }
+
+                    var entry = incomingFulfillments[i];
+                    var entryExtId = entry.ExternalId?.Trim();
+                    var fallback = existingShipments.FirstOrDefault(s =>
+                    {
+                        if (matchedExistingIds.Contains(s.Id) || !string.IsNullOrWhiteSpace(s.TrackingNumber))
+                        {
+                            return false;
+                        }
+
+                        string? storedExtId = null;
+                        if (s.ExtendedData.TryGetValue(ExternalFulfillmentIdExtendedDataKey, out var storedIdObj))
+                        {
+                            storedExtId = storedIdObj.UnwrapJsonElement()?.ToString()?.Trim();
+                        }
+
+                        return string.IsNullOrWhiteSpace(storedExtId) ||
+                               (!string.IsNullOrWhiteSpace(entryExtId) &&
+                                string.Equals(storedExtId, entryExtId, StringComparison.OrdinalIgnoreCase));
+                    });
+
+                    if (fallback != null)
+                    {
+                        matchedExistingIds.Add(fallback.Id);
+                        matchedShipmentByEntryIndex[i] = fallback;
+                    }
+                }
+
+                for (var i = 0; i < incomingFulfillments.Count; i++)
+                {
+                    var entry = incomingFulfillments[i];
+                    if (matchedShipmentByEntryIndex.TryGetValue(i, out var matched))
+                    {
                         var shipmentModified = false;
                         if (!string.IsNullOrWhiteSpace(entry.ExternalId) &&
                             !matched.ExtendedData.ContainsKey(ExternalFulfillmentIdExtendedDataKey))
                         {
-                            matched.ExtendedData[ExternalFulfillmentIdExtendedDataKey] = entry.ExternalId.Trim();
+                            matched.ExtendedData = new Dictionary<string, object>(matched.ExtendedData, StringComparer.OrdinalIgnoreCase)
+                            {
+                                [ExternalFulfillmentIdExtendedDataKey] = entry.ExternalId.Trim()
+                            };
                             shipmentModified = true;
                         }
                         var isEntryDelivered = targetStatus == OrderStatus.Completed ||
@@ -1443,7 +1489,21 @@ public class OrderDataSyncProcessor(
                 var effCarrier = singleEntry?.TrackingCompany ?? incomingCarrier;
                 var shipmentModified = false;
 
-                if (targetStatus == OrderStatus.Completed && primaryShipment.Status != ShipmentStatus.Delivered)
+                if (!string.IsNullOrWhiteSpace(singleEntry?.ExternalId) &&
+                    !primaryShipment.ExtendedData.ContainsKey(ExternalFulfillmentIdExtendedDataKey))
+                {
+                    primaryShipment.ExtendedData = new Dictionary<string, object>(primaryShipment.ExtendedData, StringComparer.OrdinalIgnoreCase)
+                    {
+                        [ExternalFulfillmentIdExtendedDataKey] = singleEntry.ExternalId.Trim()
+                    };
+                    shipmentModified = true;
+                }
+
+                var isSingleDelivered = targetStatus == OrderStatus.Completed ||
+                                        singleEntry?.DeliveredAtUtc.HasValue == true ||
+                                        IsDeliveredFulfillmentStatus(singleEntry?.Status);
+
+                if (isSingleDelivered && primaryShipment.Status != ShipmentStatus.Delivered)
                 {
                     primaryShipment.Status = ShipmentStatus.Delivered;
                     primaryShipment.ShippedDate ??= singleEntry?.FulfilledAtUtc ?? shipDate;
@@ -1865,8 +1925,7 @@ public class OrderDataSyncProcessor(
     }
 
     private static bool IsDeliveredFulfillmentStatus(string? status) =>
-        !string.IsNullOrWhiteSpace(status) &&
-        status.Contains("DELIVERED", StringComparison.OrdinalIgnoreCase);
+        OrderDataSyncResyncHelper.IsDeliveredFulfillmentStatus(status);
 
     private Address BuildAddress(DataSyncMappedRow row, string prefix, string email) =>
         addressFactory.CreateAddress(

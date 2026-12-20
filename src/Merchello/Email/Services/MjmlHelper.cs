@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
+using Merchello.Core;
 using Merchello.Core.Accounting.Extensions;
 using Merchello.Core.Accounting.Models;
 using Merchello.Core.Checkout.Models;
@@ -9,6 +12,7 @@ using Merchello.Core.Email.Helpers;
 using Merchello.Core.Email.Models;
 using Merchello.Core.Locality.Models;
 using Merchello.Core.Notifications.Base;
+using Merchello.Core.Payments.Models;
 using Merchello.Core.Settings.Models;
 using Merchello.Core.Settings.Services.Interfaces;
 using Merchello.Core.Shared.Helpers;
@@ -98,10 +102,18 @@ public class MjmlHelper : IMjmlHelper
         _theme = settings?.Value.Theme ?? new EmailThemeSettings();
     }
 
-    public IHtmlContent EmailStart(string title, string? preview = null)
+    public IHtmlContent EmailStart(string title, string? preview = null) =>
+        EmailStart(title, preview, culture: null);
+
+    public IHtmlContent EmailStart(string title, string? preview, string? culture)
     {
+        var resolvedCulture = ResolveCultureInfo(culture);
+        var lang = !string.IsNullOrWhiteSpace(resolvedCulture.Name) ? resolvedCulture.Name : "en";
+        var dir = resolvedCulture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
+        var buttonTextColor = EmailColorContrastHelper.GetContrastingTextColor(_theme.PrimaryColor);
+
         var sb = new StringBuilder();
-        sb.AppendLine("<mjml>");
+        sb.AppendLine($"<mjml lang=\"{HtmlEncode(lang)}\" dir=\"{dir}\">");
         sb.AppendLine("  <mj-head>");
         sb.AppendLine($"    <mj-title>{HtmlEncode(title)}</mj-title>");
         if (!string.IsNullOrEmpty(preview))
@@ -112,7 +124,7 @@ public class MjmlHelper : IMjmlHelper
         sb.AppendLine($"      <mj-all font-family=\"{HtmlEncode(_theme.FontFamily)}\" />");
         sb.AppendLine($"      <mj-text font-size=\"14px\" color=\"{HtmlEncode(_theme.TextColor)}\" line-height=\"1.6\" />");
         sb.AppendLine($"      <mj-section background-color=\"{HtmlEncode(_theme.ContentBackgroundColor)}\" padding=\"20px\" />");
-        sb.AppendLine($"      <mj-button background-color=\"{HtmlEncode(_theme.PrimaryColor)}\" color=\"#ffffff\" border-radius=\"4px\" />");
+        sb.AppendLine($"      <mj-button background-color=\"{HtmlEncode(_theme.PrimaryColor)}\" color=\"{HtmlEncode(buttonTextColor)}\" border-radius=\"4px\" />");
         sb.AppendLine("    </mj-attributes>");
         sb.AppendLine("  </mj-head>");
         sb.AppendLine($"  <mj-body background-color=\"{HtmlEncode(_theme.BackgroundColor)}\">");
@@ -153,9 +165,11 @@ public class MjmlHelper : IMjmlHelper
         return new HtmlString(sb.ToString());
     }
 
-    public IHtmlContent Footer(EmailStoreContext store) => Footer(store, null);
+    public IHtmlContent Footer(EmailStoreContext store) => Footer(store, null, null);
 
-    public IHtmlContent Footer(EmailStoreContext store, string? unsubscribeUrl)
+    public IHtmlContent Footer(EmailStoreContext store, string? unsubscribeUrl) => Footer(store, unsubscribeUrl, null);
+
+    public IHtmlContent Footer(EmailStoreContext store, string? unsubscribeUrl, string? unsubscribePrompt)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"<mj-section background-color=\"{HtmlEncode(_theme.BackgroundColor)}\" padding=\"20px\">");
@@ -226,12 +240,15 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("    </mj-text>");
         }
 
-        // Unsubscribe link (for abandoned cart / marketing emails)
+        // Unsubscribe link (for abandoned cart / waitlist / review / marketing emails)
         var safeUnsubscribeUrl = ResolveSafeEmailUrl(unsubscribeUrl, store.WebsiteUrl);
         if (!string.IsNullOrEmpty(safeUnsubscribeUrl))
         {
+            var promptText = !string.IsNullOrWhiteSpace(unsubscribePrompt)
+                ? unsubscribePrompt.Trim()
+                : "Don't want cart reminder emails?";
             sb.AppendLine($"    <mj-text align=\"center\" color=\"{HtmlEncode(_theme.SecondaryTextColor)}\" font-size=\"11px\" padding-top=\"8px\">");
-            sb.AppendLine($"      Don't want cart reminder emails? <a href=\"{HtmlEncode(safeUnsubscribeUrl)}\" style=\"color: {HtmlEncode(_theme.SecondaryTextColor)}; text-decoration: underline;\">Unsubscribe</a>");
+            sb.AppendLine($"      {HtmlEncode(promptText)} <a href=\"{HtmlEncode(safeUnsubscribeUrl)}\" style=\"color: {HtmlEncode(_theme.SecondaryTextColor)}; text-decoration: underline;\">Unsubscribe</a>");
             sb.AppendLine("    </mj-text>");
         }
 
@@ -250,7 +267,8 @@ public class MjmlHelper : IMjmlHelper
         }
 
         var bg = backgroundColor ?? _theme.PrimaryColor;
-        return new HtmlString($"<mj-button href=\"{HtmlEncode(safeUrl)}\" background-color=\"{HtmlEncode(bg)}\">{HtmlEncode(text)}</mj-button>");
+        var textColor = EmailColorContrastHelper.GetContrastingTextColor(bg);
+        return new HtmlString($"<mj-button href=\"{HtmlEncode(safeUrl)}\" background-color=\"{HtmlEncode(bg)}\" color=\"{HtmlEncode(textColor)}\">{HtmlEncode(text)}</mj-button>");
     }
 
     public IHtmlContent Text(string content, bool bold = false, string? fontSize = null)
@@ -306,10 +324,13 @@ public class MjmlHelper : IMjmlHelper
             .SelectMany(o => o.LineItems ?? Enumerable.Empty<LineItem>())
             .Where(li => li.LineItemType == LineItemType.Product
                       || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard
                       || li.LineItemType == LineItemType.Addon)
             .ToList() ?? [];
         var parentLineItems = allLineItems
-            .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom)
+            .Where(li => li.LineItemType == LineItemType.Product
+                      || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard)
             .ToList();
 
         var invoiceCulture = LineItemDisplayExtensions.ResolveCultureOrInvariant(invoice.Culture);
@@ -341,6 +362,7 @@ public class MjmlHelper : IMjmlHelper
                 }
 
                 var options = item.GetSelectedOptions();
+                var customProperties = item.GetCustomProperties();
                 var backorderNote = item.GetBackorderOrPreOrderNote(invoiceCulture);
 
                 sb.AppendLine("      <tr style=\"border-bottom: 1px solid #ecedee;\">");
@@ -349,6 +371,18 @@ public class MjmlHelper : IMjmlHelper
                 if (options.Count > 0)
                 {
                     sb.AppendLine($"          <div style=\"font-size: 13px; color: #666;\">{HtmlEncode(options.FormatOptionsCommaSeparated())}</div>");
+                }
+                if (customProperties.Count > 0)
+                {
+                    foreach (var prop in customProperties)
+                    {
+                        var propLabel = FormatCustomPropertyKey(prop.Key);
+                        var propVal = FormatCustomPropertyValue(prop.Value);
+                        if (!string.IsNullOrWhiteSpace(propLabel) && !string.IsNullOrWhiteSpace(propVal))
+                        {
+                            sb.AppendLine($"          <div style=\"font-size: 12px; color: #666; margin-top: 2px;\">{HtmlEncode(propLabel)}: {HtmlEncode(propVal)}</div>");
+                        }
+                    }
                 }
                 if (!string.IsNullOrWhiteSpace(backorderNote))
                 {
@@ -388,8 +422,9 @@ public class MjmlHelper : IMjmlHelper
 
         if (invoice.Tax > 0)
         {
+            var taxLabel = invoice.PricesIncludeTax ? "Tax (included)" : "Tax";
             sb.AppendLine("      <tr>");
-            sb.AppendLine($"        <td style=\"padding: 5px 0;\">Tax</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0;\">{taxLabel}</td>");
             sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(invoice.Tax, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
@@ -399,6 +434,14 @@ public class MjmlHelper : IMjmlHelper
             sb.AppendLine("      <tr>");
             sb.AppendLine($"        <td style=\"padding: 5px 0;\">Shipping</td>");
             sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(shippingTotal, currencyCode, currencySymbol))}</td>");
+            sb.AppendLine("      </tr>");
+        }
+
+        if (invoice.PaymentFee is > 0m)
+        {
+            sb.AppendLine("      <tr>");
+            sb.AppendLine("        <td style=\"padding: 5px 0;\">Payment Fee</td>");
+            sb.AppendLine($"        <td style=\"padding: 5px 0; text-align: right;\">{HtmlEncode(FormatCurrency(invoice.PaymentFee.Value, currencyCode, currencySymbol))}</td>");
             sb.AppendLine("      </tr>");
         }
 
@@ -418,6 +461,34 @@ public class MjmlHelper : IMjmlHelper
         sb.AppendLine($"        <td style=\"padding: 10px 0; font-weight: bold;\">Total</td>");
         sb.AppendLine($"        <td style=\"padding: 10px 0; text-align: right; font-weight: bold; font-size: 18px;\">{HtmlEncode(FormatCurrency(invoice.Total, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
         sb.AppendLine("      </tr>");
+
+        var appliedCredits = (invoice.Payments ?? [])
+            .Where(p => p.PaymentType == PaymentType.Payment &&
+                        p.PaymentSuccess &&
+                        p.CaptureStatus != PaymentCaptureStatus.Voided &&
+                        string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
+                        p.Amount > 0m)
+            .ToList();
+
+        if (appliedCredits.Count > 0)
+        {
+            foreach (var credit in appliedCredits)
+            {
+                var creditLabel = !string.IsNullOrWhiteSpace(credit.PaymentMethod)
+                    ? credit.PaymentMethod
+                    : "Gift Card / Store Credit";
+                sb.AppendLine("      <tr>");
+                sb.AppendLine($"        <td style=\"padding: 4px 0; color: #065f46;\">{HtmlEncode(creditLabel)}</td>");
+                sb.AppendLine($"        <td style=\"padding: 4px 0; text-align: right; color: #065f46;\">-{HtmlEncode(FormatCurrency(credit.Amount, currencyCode, currencySymbol))}</td>");
+                sb.AppendLine("      </tr>");
+            }
+
+            var remainingBalance = Math.Max(0m, invoice.Total - appliedCredits.Sum(c => c.Amount));
+            sb.AppendLine("      <tr style=\"border-top: 1px solid #ecedee;\">");
+            sb.AppendLine("        <td style=\"padding: 8px 0; font-weight: bold;\">Balance After Credit</td>");
+            sb.AppendLine($"        <td style=\"padding: 8px 0; text-align: right; font-weight: bold;\">{HtmlEncode(FormatCurrency(remainingBalance, currencyCode, currencySymbol))}{currencyCodeSuffix}</td>");
+            sb.AppendLine("      </tr>");
+        }
 
         sb.AppendLine("    </mj-table>");
         sb.AppendLine("  </mj-column>");
@@ -467,29 +538,46 @@ public class MjmlHelper : IMjmlHelper
     }
 
     public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencySymbol = null) =>
-        LineItemsTable(items, _defaultCurrencyCode, currencySymbol);
+        LineItemsTable(items, _defaultCurrencyCode, currencySymbol, hidePrices: false, culture: null);
 
-    public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol)
+    public IHtmlContent LineItemsTable(IEnumerable<LineItem> items, string? currencyCode, string? currencySymbol) =>
+        LineItemsTable(items, currencyCode, currencySymbol, hidePrices: false, culture: null);
+
+    public IHtmlContent LineItemsTable(
+        IEnumerable<LineItem> items,
+        string? currencyCode,
+        string? currencySymbol,
+        bool hidePrices,
+        string? culture = null)
     {
         var effectiveCurrencyCode = !string.IsNullOrWhiteSpace(currencyCode)
             ? currencyCode.Trim().ToUpperInvariant()
             : _defaultCurrencyCode;
         var symbol = ResolveCurrencySymbol(effectiveCurrencyCode, currencySymbol);
+        var effectiveCulture = !string.IsNullOrWhiteSpace(culture)
+            ? LineItemDisplayExtensions.ResolveCultureOrInvariant(culture)
+            : CultureInfo.CurrentUICulture;
         var sb = new StringBuilder();
         var allLineItems = items
             .Where(li => li.LineItemType == LineItemType.Product
                       || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard
                       || li.LineItemType == LineItemType.Addon)
             .ToList();
         var parentLineItems = allLineItems
-            .Where(li => li.LineItemType == LineItemType.Product || li.LineItemType == LineItemType.Custom)
+            .Where(li => li.LineItemType == LineItemType.Product
+                      || li.LineItemType == LineItemType.Custom
+                      || li.LineItemType == LineItemType.GiftCard)
             .ToList();
 
         sb.AppendLine("<mj-table>");
         sb.AppendLine("  <tr style=\"border-bottom: 1px solid #ecedee;\">");
         sb.AppendLine("    <th style=\"padding: 10px 0; text-align: left;\">Item</th>");
         sb.AppendLine("    <th style=\"padding: 10px 0; text-align: center;\">Qty</th>");
-        sb.AppendLine("    <th style=\"padding: 10px 0; text-align: right;\">Price</th>");
+        if (!hidePrices)
+        {
+            sb.AppendLine("    <th style=\"padding: 10px 0; text-align: right;\">Price</th>");
+        }
         sb.AppendLine("  </tr>");
 
         foreach (var item in parentLineItems)
@@ -508,7 +596,8 @@ public class MjmlHelper : IMjmlHelper
             }
 
             var options = item.GetSelectedOptions();
-            var backorderNote = item.GetBackorderOrPreOrderNote(CultureInfo.CurrentUICulture);
+            var customProperties = item.GetCustomProperties();
+            var backorderNote = item.GetBackorderOrPreOrderNote(effectiveCulture);
 
             sb.AppendLine("  <tr style=\"border-bottom: 1px solid #ecedee;\">");
             sb.AppendLine("    <td style=\"padding: 10px 0;\">");
@@ -517,6 +606,18 @@ public class MjmlHelper : IMjmlHelper
             {
                 sb.AppendLine($"      <div style=\"font-size: 13px; color: #666;\">{HtmlEncode(options.FormatOptionsCommaSeparated())}</div>");
             }
+            if (customProperties.Count > 0)
+            {
+                foreach (var prop in customProperties)
+                {
+                    var propLabel = FormatCustomPropertyKey(prop.Key);
+                    var propVal = FormatCustomPropertyValue(prop.Value);
+                    if (!string.IsNullOrWhiteSpace(propLabel) && !string.IsNullOrWhiteSpace(propVal))
+                    {
+                        sb.AppendLine($"      <div style=\"font-size: 12px; color: #666; margin-top: 2px;\">{HtmlEncode(propLabel)}: {HtmlEncode(propVal)}</div>");
+                    }
+                }
+            }
             if (!string.IsNullOrWhiteSpace(backorderNote))
             {
                 sb.AppendLine($"      <div style=\"font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 3px;\">{HtmlEncode(backorderNote)}</div>");
@@ -524,14 +625,24 @@ public class MjmlHelper : IMjmlHelper
             foreach (var addon in itemAddons)
             {
                 var addonName = string.IsNullOrWhiteSpace(addon.Name) ? addon.Sku : addon.Name;
-                var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
-                var addonAmount = Math.Abs(addon.Amount);
-                sb.AppendLine(
-                    $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, effectiveCurrencyCode, symbol))})</div>");
+                if (hidePrices)
+                {
+                    sb.AppendLine($"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)}</div>");
+                }
+                else
+                {
+                    var addonAmountPrefix = addon.Amount >= 0 ? "+" : "-";
+                    var addonAmount = Math.Abs(addon.Amount);
+                    sb.AppendLine(
+                        $"      <div style=\"font-size: 12px; color: #666; margin-top: 3px;\">{HtmlEncode(addonName)} ({addonAmountPrefix}{HtmlEncode(FormatCurrency(addonAmount, effectiveCurrencyCode, symbol))})</div>");
+                }
             }
             sb.AppendLine("    </td>");
             sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: center;\">{item.Quantity}</td>");
-            sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, effectiveCurrencyCode, symbol))}</td>");
+            if (!hidePrices)
+            {
+                sb.AppendLine($"    <td style=\"padding: 10px 0; text-align: right;\">{HtmlEncode(FormatCurrency(displayLineTotal, effectiveCurrencyCode, symbol))}</td>");
+            }
             sb.AppendLine("  </tr>");
         }
 
@@ -664,8 +775,12 @@ public class MjmlHelper : IMjmlHelper
                     var productUrl = ResolveSafeEmailUrl(product.Url);
                     if (!string.IsNullOrWhiteSpace(productUrl))
                     {
+                        var buttonBg = !string.IsNullOrWhiteSpace(surfaceStyle?.Button?.BackgroundColor)
+                            ? surfaceStyle!.Button!.BackgroundColor
+                            : _theme.PrimaryColor;
+                        var buttonTextColor = EmailColorContrastHelper.GetContrastingTextColor(buttonBg);
                         sb.AppendLine(
-                            $"    <mj-button href=\"{HtmlEncode(productUrl)}\"{BuildMjmlAttributes(surfaceStyle?.Button, _theme.PrimaryColor, "#ffffff")}>View Product</mj-button>");
+                            $"    <mj-button href=\"{HtmlEncode(productUrl)}\"{BuildMjmlAttributes(surfaceStyle?.Button, _theme.PrimaryColor, buttonTextColor)}>View Product</mj-button>");
                     }
                     sb.AppendLine("  </mj-column>");
                 }
@@ -897,6 +1012,72 @@ public class MjmlHelper : IMjmlHelper
         }
 
         return $"{currencySymbol}{amount.ToString("N2", CultureInfo.InvariantCulture)}";
+    }
+
+    private static CultureInfo ResolveCultureInfo(string? culture)
+    {
+        if (!string.IsNullOrWhiteSpace(culture))
+        {
+            try
+            {
+                return CultureInfo.GetCultureInfo(culture.Trim());
+            }
+            catch (CultureNotFoundException)
+            {
+                // Fall through to current UI culture
+            }
+        }
+
+        return CultureInfo.CurrentUICulture;
+    }
+
+    private static string FormatCustomPropertyKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return string.Empty;
+        }
+
+        var normalized = Regex.Replace(key.Trim(), @"[_-]+", " ");
+        normalized = Regex.Replace(normalized, @"([a-z0-9])([A-Z])", "$1 $2");
+        normalized = Regex.Replace(normalized, @"\s+", " ").Trim();
+        return string.Join(' ', normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => char.ToUpperInvariant(w[0]) + (w.Length > 1 ? w[1..] : string.Empty)));
+    }
+
+    private static string FormatCustomPropertyValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("merchello-upload:", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = trimmed.Split(':', 3);
+            if (parts.Length == 3 && !string.IsNullOrWhiteSpace(parts[2]))
+            {
+                var fileName = Path.GetFileName(parts[2].Trim());
+                if (!string.IsNullOrWhiteSpace(fileName))
+                {
+                    return fileName;
+                }
+            }
+
+            return "Uploaded file";
+        }
+
+        var hashMatch = Regex.Match(trimmed, @"^[0-9a-fA-F]{32}(?:\.([a-zA-Z0-9]{1,8}))?$");
+        if (hashMatch.Success)
+        {
+            var ext = hashMatch.Groups[1].Value;
+            return !string.IsNullOrWhiteSpace(ext)
+                ? $"Uploaded file ({ext.ToUpperInvariant()})"
+                : "Uploaded file";
+        }
+
+        return trimmed;
     }
 
     private static string HtmlEncode(string? value)

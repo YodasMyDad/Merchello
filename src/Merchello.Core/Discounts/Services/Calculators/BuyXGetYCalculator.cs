@@ -438,11 +438,23 @@ public class BuyXGetYCalculator(ICurrencyService currencyService) : IBuyXGetYCal
                     string.Equals(kvp.Key, context.PresentmentCurrencyCode, StringComparison.OrdinalIgnoreCase));
                 if (!string.IsNullOrEmpty(presentmentMatch.Key))
                 {
-                    return !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
-                           !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase) &&
-                           context.PresentmentToStoreRate > 0m
-                        ? currencyService.Round(presentmentMatch.Value * context.PresentmentToStoreRate, context.CurrencyCode)
-                        : presentmentMatch.Value;
+                    var isDifferentCurrency = !string.IsNullOrWhiteSpace(context.CurrencyCode) &&
+                        !string.Equals(context.PresentmentCurrencyCode, context.CurrencyCode, StringComparison.OrdinalIgnoreCase);
+
+                    if (!isDifferentCurrency)
+                    {
+                        return presentmentMatch.Value;
+                    }
+
+                    if (context.PresentmentToStoreRate is > 0m)
+                    {
+                        return currencyService.Round(
+                            presentmentMatch.Value * context.PresentmentToStoreRate.Value,
+                            context.CurrencyCode);
+                    }
+
+                    // Fail closed on missing/invalid FX rate: skip CurrencyValues[presentmentCurrency]
+                    // and fall back to store-currency values below.
                 }
             }
 

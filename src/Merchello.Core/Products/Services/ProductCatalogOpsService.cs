@@ -45,6 +45,7 @@ public class ProductCatalogOpsService(
     public const int MaxBulkEditProducts = 200;
     private const int MaxVendorLength = 200;
     private const int MaxSkuLength = 150;
+    private static readonly SemaphoreSlim CloneLock = new(1, 1);
     private readonly ProductCollectionFactory _collectionFactory = productCollectionFactory ?? new ProductCollectionFactory();
     private readonly SellingPlanFactory _sellingPlanFactory = sellingPlanFactory ?? new SellingPlanFactory();
 
@@ -215,11 +216,14 @@ public class ProductCatalogOpsService(
         ProductRoot? clonedRoot = null;
         List<(Guid VariantId, Guid WarehouseId, int Stock, int? ReorderPoint, int? ReorderQuantity)> stockToInitialize = [];
 
-        // Phase 2: Short write scope to persist the cloned graph atomically
+        // Phase 2: Short write scope serialized by CloneLock so concurrent clones never generate duplicate SKUs or RootUrls
         bool saved;
-        using (var writeScope = efCoreScopeProvider.CreateScope())
+        await CloneLock.WaitAsync(cancellationToken);
+        try
         {
-            saved = await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
+            using (var writeScope = efCoreScopeProvider.CreateScope())
+            {
+                saved = await writeScope.ExecuteWriteWithContextAsync<bool>(async db =>
             {
                 var taxGroup = await db.TaxGroups.FindAsync([source.TaxGroupId], cancellationToken);
                 var productType = await db.ProductTypes.FindAsync([source.ProductTypeId], cancellationToken);
@@ -449,8 +453,9 @@ public class ProductCatalogOpsService(
                         ? newRootName
                         : (srcVariant.Name ?? newRootName);
                     var uniqueSku = GenerateUniqueSku(srcVariant.Sku, skuSuffix, usedSkus);
-                    var baseVariantSlug = slugHelper.GenerateSlug(
-                        isSingleVariant ? newRootName : $"{newRootName}-{srcVariant.Name}");
+                    var baseVariantSlug = isSingleVariant
+                        ? uniqueRootSlug
+                        : slugHelper.GenerateSlug($"{newRootName}-{srcVariant.Name}");
                     var uniqueVariantUrl = GenerateUniqueLocalSlug(
                         string.IsNullOrWhiteSpace(baseVariantSlug) ? uniqueRootSlug : baseVariantSlug,
                         usedVariantUrls);
@@ -615,10 +620,15 @@ public class ProductCatalogOpsService(
                 return result.Success;
             });
 
-            if (saved && result.Success)
-            {
-                writeScope.Complete();
+                if (saved && result.Success)
+                {
+                    writeScope.Complete();
+                }
             }
+        }
+        finally
+        {
+            CloneLock.Release();
         }
 
         if (!saved || !result.Success || clonedRoot == null)
@@ -626,23 +636,45 @@ public class ProductCatalogOpsService(
             return result;
         }
 
-        // Auto-assign cloned product to current store if catalog restrictions are active
-        if (multiStoreService != null &&
-            storeContext != null &&
-            !storeContext.IsAllStoresScope &&
-            storeContext.CurrentStoreId != Guid.Empty)
+        // Auto-assign cloned product to owning store(s) if catalog restrictions are active
+        if (multiStoreService != null && storeContext != null)
         {
-            var assignTask = multiStoreService.AssignProductToStoreAsync(
-                storeContext.CurrentStoreId,
-                clonedRoot.Id,
-                cancellationToken);
-            if (assignTask != null)
+            var scopeFilter = storeContext.GetScopeFilter();
+            if (!scopeFilter.IsAllStores && scopeFilter.StoreId != Guid.Empty)
             {
-                await assignTask;
+                var assignTask = multiStoreService.AssignProductToStoreAsync(
+                    scopeFilter.StoreId,
+                    clonedRoot.Id,
+                    cancellationToken);
+                if (assignTask != null)
+                {
+                    await assignTask;
+                }
+            }
+            else if (scopeFilter.IsAllStores && scopeFilter.AllowedStoreIds is { Count: > 0 })
+            {
+                var sourceStoreIds = await multiStoreService.GetProductStoreIdsAsync(source.Id, cancellationToken);
+                var targetStoreIds = sourceStoreIds
+                    .Where(id => scopeFilter.AllowedStoreIds.Contains(id))
+                    .Distinct()
+                    .ToList();
+
+                foreach (var targetStoreId in targetStoreIds)
+                {
+                    var assignTask = multiStoreService.AssignProductToStoreAsync(
+                        targetStoreId,
+                        clonedRoot.Id,
+                        cancellationToken);
+                    if (assignTask != null)
+                    {
+                        await assignTask;
+                    }
+                }
             }
         }
 
         // Copy non-zero warehouse stock via WarehouseService when requested (ZeroStock == false)
+        var anyStockCopied = false;
         foreach (var item in stockToInitialize)
         {
             var stockResult = await warehouseService.SetProductStock(
@@ -658,7 +690,11 @@ public class ProductCatalogOpsService(
                 },
                 cancellationToken);
 
-            if (!stockResult.Success)
+            if (stockResult.Success)
+            {
+                anyStockCopied = true;
+            }
+            else
             {
                 var stockError = stockResult.Messages.FirstOrDefault()?.Message ?? "Failed to copy warehouse stock.";
                 logger.LogWarning(
@@ -673,6 +709,29 @@ public class ProductCatalogOpsService(
                     ResultMessageType = Shared.Models.Enums.ResultMessageType.Warning,
                     Message = $"Stock copy failed for warehouse {item.WarehouseId}: {stockError}"
                 });
+            }
+        }
+
+        if (anyStockCopied)
+        {
+            var clonedVariantIds = clonedRoot.Products.Select(p => p.Id).ToList();
+            using var refreshScope = efCoreScopeProvider.CreateScope();
+            var refreshedWarehouses = await refreshScope.ExecuteWithContextAsync(async db =>
+                await db.ProductWarehouses
+                    .AsNoTracking()
+                    .Where(pw => clonedVariantIds.Contains(pw.ProductId))
+                    .ToListAsync(cancellationToken));
+            refreshScope.Complete();
+
+            var refreshedByVariant = refreshedWarehouses
+                .GroupBy(pw => pw.ProductId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            foreach (var variant in clonedRoot.Products)
+            {
+                if (refreshedByVariant.TryGetValue(variant.Id, out var updatedWarehouses))
+                {
+                    variant.ProductWarehouses = updatedWarehouses;
+                }
             }
         }
 
@@ -799,9 +858,11 @@ public class ProductCatalogOpsService(
                             }
                         }
 
-                        // Load target product roots with collections, tags, warehouses, and variants
+                        // Load target product roots with collections, join rows, tags, warehouses, and variants
                         var roots = await db.RootProducts
                             .Include(pr => pr.Collections)
+                            .Include(pr => pr.ProductRootCollections)
+                                .ThenInclude(prc => prc.Collection)
                             .Include(pr => pr.ProductRootTags)
                                 .ThenInclude(prt => prt.ProductTag)
                             .Include(pr => pr.ProductRootWarehouses)
@@ -822,9 +883,11 @@ public class ProductCatalogOpsService(
                             return false;
                         }
 
-                        // Preload manual collections to add (automated collections are rule-managed)
+                        // Preload manual collections to add (automated collections are rule-managed);
+                        // deduplicate overlapping add/remove IDs so EF Core never removes + adds the same composite PK.
                         var addCollectionIds = request.AddCollectionIds?.Distinct().ToList() ?? [];
                         var removeCollectionIds = request.RemoveCollectionIds?.Distinct().ToHashSet() ?? [];
+                        removeCollectionIds.ExceptWith(addCollectionIds);
                         var collectionsToAdd = addCollectionIds.Count > 0
                             ? await db.ProductCollections
                                 .Where(c => addCollectionIds.Contains(c.Id) && c.CollectionType == CollectionType.Manual)
@@ -834,9 +897,13 @@ public class ProductCatalogOpsService(
                         // Preload existing normalized tags & stage brand-new tags in memory only until
                         // at least one non-cancelled root references them (avoids orphan ProductTag rows).
                         var addTagNames = NormalizeDistinctTags(request.AddTags);
+                        var addTagNormalized = addTagNames
+                            .Select(t => t.Normalized)
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
                         var removeTagKeys = NormalizeDistinctTags(request.RemoveTags)
                             .Select(t => t.Normalized)
                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        removeTagKeys.ExceptWith(addTagNormalized);
 
                         var tagsByNormalized = new Dictionary<string, ProductTag>(StringComparer.OrdinalIgnoreCase);
                         var pendingNewTags = new Dictionary<Guid, ProductTag>();
@@ -863,9 +930,10 @@ public class ProductCatalogOpsService(
                             }
                         }
 
-                        // Validate warehouses to add
+                        // Validate warehouses to add (deduplicate overlapping add/remove IDs)
                         var addWarehouseIds = request.AddWarehouseIds?.Distinct().ToList() ?? [];
                         var removeWarehouseIds = request.RemoveWarehouseIds?.Distinct().ToHashSet() ?? [];
+                        removeWarehouseIds.ExceptWith(addWarehouseIds);
                         var validAddWarehouseIds = addWarehouseIds.Count > 0
                             ? (await db.Warehouses
                                 .AsNoTracking()
@@ -916,9 +984,10 @@ public class ProductCatalogOpsService(
                                 }
                             }
 
-                            var originalCollections = root.Collections.ToList();
                             var addedTagLinks = new List<ProductRootTag>();
                             var removedTagLinks = new List<ProductRootTag>();
+                            var addedCollectionLinks = new List<ProductRootCollection>();
+                            var removedCollectionLinks = new List<ProductRootCollection>();
                             var addedRootWarehouses = new List<ProductRootWarehouse>();
                             var removedRootWarehouses = new List<ProductRootWarehouse>();
                             var addedVariantWarehouses = new List<(Product Variant, ProductWarehouse Row)>();
@@ -928,6 +997,18 @@ public class ProductCatalogOpsService(
                             if (request.Status.HasValue)
                             {
                                 root.Status = request.Status.Value;
+                                if (request.Status.Value == ProductStatus.Active)
+                                {
+                                    if (root.UnpublishAtUtc.HasValue && root.UnpublishAtUtc.Value <= nowUtc)
+                                    {
+                                        root.UnpublishAtUtc = null;
+                                    }
+
+                                    if (root.PublishAtUtc.HasValue && root.PublishAtUtc.Value > nowUtc)
+                                    {
+                                        root.PublishAtUtc = null;
+                                    }
+                                }
                             }
 
                             if (request.TaxGroupId.HasValue)
@@ -971,22 +1052,30 @@ public class ProductCatalogOpsService(
                                 }
                             }
 
-                            var addedCollectionLinks = new List<ProductRootCollection>();
-
-                            // Collections: remove then add (Manual collections only; Automated collections refresh on save)
+                            // Collections: remove then add (Manual collections only; Automated collections refresh on save).
+                            // Operate directly on ProductRootCollection join rows so cancel rollback preserves SortOrder & IsAutomatic.
                             if (removeCollectionIds.Count > 0)
                             {
-                                foreach (var col in root.Collections
-                                    .Where(c => c.CollectionType == CollectionType.Manual && removeCollectionIds.Contains(c.Id))
-                                    .ToList())
+                                var linksToRemove = root.ProductRootCollections
+                                    .Where(prc => removeCollectionIds.Contains(prc.CollectionId) &&
+                                                  prc.Collection?.CollectionType == CollectionType.Manual)
+                                    .ToList();
+                                foreach (var link in linksToRemove)
                                 {
-                                    root.Collections.Remove(col);
+                                    root.ProductRootCollections.Remove(link);
+                                    if (link.Collection != null)
+                                    {
+                                        root.Collections.Remove(link.Collection);
+                                    }
+
+                                    db.ProductRootCollections.Remove(link);
+                                    removedCollectionLinks.Add(link);
                                 }
                             }
 
                             if (collectionsToAdd.Count > 0)
                             {
-                                var currentColIds = root.Collections.Select(c => c.Id).ToHashSet();
+                                var currentColIds = root.ProductRootCollections.Select(prc => prc.CollectionId).ToHashSet();
                                 foreach (var col in collectionsToAdd.Values)
                                 {
                                     if (!currentColIds.Contains(col.Id))
@@ -996,6 +1085,12 @@ public class ProductCatalogOpsService(
                                         var link = _collectionFactory.CreateMembership(col.Id, root.Id, sortOrder: nextSort, isAutomatic: false);
                                         link.Collection = col;
                                         link.ProductRoot = root;
+                                        root.ProductRootCollections.Add(link);
+                                        if (!root.Collections.Any(c => c.Id == col.Id))
+                                        {
+                                            root.Collections.Add(col);
+                                        }
+
                                         db.ProductRootCollections.Add(link);
                                         addedCollectionLinks.Add(link);
                                         currentColIds.Add(col.Id);
@@ -1093,6 +1188,17 @@ public class ProductCatalogOpsService(
                                     }
                                 }
 
+                                // Single sale-state invariant: OnSale requires a strictly greater PreviousPrice
+                                if ((request.PriceAdjustment != null || request.CompareAtPriceAdjustment != null) &&
+                                    variant.OnSale &&
+                                    (!variant.PreviousPrice.HasValue || variant.PreviousPrice.Value <= variant.Price))
+                                {
+                                    variant.OnSale = false;
+                                    variant.SaleStartUtc = null;
+                                    variant.SaleEndUtc = null;
+                                    variantModified = true;
+                                }
+
                                 if (variantModified)
                                 {
                                     variant.DateUpdated = nowUtc;
@@ -1130,13 +1236,23 @@ public class ProductCatalogOpsService(
 
                                 foreach (var addedColLink in addedCollectionLinks)
                                 {
+                                    root.ProductRootCollections.Remove(addedColLink);
+                                    if (addedColLink.Collection != null)
+                                    {
+                                        root.Collections.Remove(addedColLink.Collection);
+                                    }
+
                                     db.Entry(addedColLink).State = EntityState.Detached;
                                 }
-
-                                root.Collections.Clear();
-                                foreach (var col in originalCollections)
+                                foreach (var removedColLink in removedCollectionLinks)
                                 {
-                                    root.Collections.Add(col);
+                                    db.Entry(removedColLink).State = EntityState.Unchanged;
+                                    root.ProductRootCollections.Add(removedColLink);
+                                    if (removedColLink.Collection != null &&
+                                        !root.Collections.Any(c => c.Id == removedColLink.CollectionId))
+                                    {
+                                        root.Collections.Add(removedColLink.Collection);
+                                    }
                                 }
 
                                 foreach (var addedPrw in addedRootWarehouses)
@@ -1426,7 +1542,7 @@ public class ProductCatalogOpsService(
         if (adjustment.Mode == BulkCompareAtPriceMode.Clear)
         {
             variant.PreviousPrice = null;
-            variant.OnSale = adjustment.SetOnSale ?? false;
+            variant.OnSale = false;
             variant.SaleStartUtc = null;
             variant.SaleEndUtc = null;
             return true;

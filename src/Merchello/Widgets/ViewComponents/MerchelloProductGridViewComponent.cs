@@ -123,6 +123,7 @@ public class MerchelloProductGridViewComponent(
         }
 
         var cards = new List<MerchelloProductCardViewModel>(resolvedProducts.Count);
+        var productsWithRequiredOptions = new HashSet<Guid>();
 
         foreach (var product in resolvedProducts)
         {
@@ -189,6 +190,11 @@ public class MerchelloProductGridViewComponent(
                 rootGroups.Count > 0 &&
                 rootGroups.All(g => !g.AllowOneTimePurchase);
 
+            if (MerchelloProductCardViewComponent.HasRequiredOptions(product))
+            {
+                productsWithRequiredOptions.Add(product.Id);
+            }
+
             cards.Add(new MerchelloProductCardViewModel
             {
                 ProductId = product.Id,
@@ -227,6 +233,8 @@ public class MerchelloProductGridViewComponent(
             CardViewName = resolvedCardView,
             CssClass = cssClass
         };
+
+        ViewData["ProductsWithRequiredOptions"] = productsWithRequiredOptions;
 
         return View(ResolveWidgetViewPath("ProductGrid", viewName), model);
     }

@@ -283,7 +283,7 @@ public class DraftOrderCheckoutController(
     [ApiExplorerSettings(IgnoreApi = true)]
     public async Task<IActionResult> HostedDraftLanding(string token, CancellationToken ct = default)
     {
-        if (!settings.Value.EnableCheckout)
+        if (!settings.Value.EnableCheckout || !MatchesActiveStorePrefix())
         {
             return NotFound();
         }
@@ -296,6 +296,29 @@ public class DraftOrderCheckoutController(
         }
 
         return startResult;
+    }
+
+    private bool MatchesActiveStorePrefix()
+    {
+        var routeValues = RouteData?.Values;
+        var storePrefix = routeValues != null && routeValues.TryGetValue("storePrefix", out var p) ? p?.ToString() : null;
+        var storePrefix1 = routeValues != null && routeValues.TryGetValue("storePrefix1", out var p1) ? p1?.ToString() : null;
+        var storePrefix2 = routeValues != null && routeValues.TryGetValue("storePrefix2", out var p2) ? p2?.ToString() : null;
+
+        var rawPrefix = !string.IsNullOrEmpty(storePrefix1) && !string.IsNullOrEmpty(storePrefix2)
+            ? $"/{storePrefix1}/{storePrefix2}"
+            : !string.IsNullOrEmpty(storePrefix)
+                ? $"/{storePrefix}"
+                : string.Empty;
+
+        var routePrefix = StoreRoutingHelper.NormalizePathPrefix(rawPrefix);
+        if (string.IsNullOrEmpty(routePrefix))
+        {
+            return true;
+        }
+
+        var stashedPrefix = StoreRoutingHelper.GetStashedPathPrefix(HttpContext);
+        return string.Equals(routePrefix, stashedPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private string ResolveSafeLocalRedirect(string? candidate)

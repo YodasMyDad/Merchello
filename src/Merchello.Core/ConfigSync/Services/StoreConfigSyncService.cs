@@ -5,6 +5,7 @@ using Merchello.Core.Accounting.Models;
 using Merchello.Core.Accounting.Services;
 using Merchello.Core.Caching;
 using Merchello.Core.Caching.Services.Interfaces;
+using Merchello.Core.Checkout.Models;
 using Merchello.Core.ConfigSync.Dtos;
 using Merchello.Core.ConfigSync.Services.Interfaces;
 using Merchello.Core.Data;
@@ -129,6 +130,9 @@ public partial class StoreConfigSyncService(
                     PricesIncludeTax = store?.PricesIncludeTax ?? false,
                     ShippingPricesIncludeTax = store?.ShippingPricesIncludeTax ?? false,
                     FreezeBasketPrices = store?.FreezeBasketPrices ?? false,
+                    PriceFreezeDurationMinutes = store?.PriceFreezeDurationMinutes ?? 1440,
+                    EnableCrossBorderDynamicVat = store?.EnableCrossBorderDynamicVat ?? false,
+                    HomeTaxCountryCode = store?.HomeTaxCountryCode,
                     ShowStockLevels = store?.ShowStockLevels ?? false,
                     LowStockThreshold = store?.LowStockThreshold ?? 5,
                     InvoiceNumberPrefix = store?.InvoiceNumberPrefix ?? "INV-",
@@ -137,7 +141,12 @@ public partial class StoreConfigSyncService(
                     DiscountSelectionMode = (store?.DiscountSelectionMode ?? DiscountSelectionMode.Priority).ToString(),
                     TaxCalculationSource = (store?.TaxCalculationSource ?? TaxCalculationSource.Destination).ToString(),
                     MeasurementSystem = (store?.MeasurementSystem ?? MeasurementSystem.Metric).ToString(),
+                    StoreMode = (store?.StoreMode ?? StoreMode.Simple).ToString(),
                     HeadlessCatalogRequireApiKey = store?.HeadlessCatalogRequireApiKey ?? false,
+                    Checkout = NormalizeCheckoutSettings(store?.Checkout),
+                    Policies = NormalizePoliciesSettings(store?.Policies),
+                    AbandonedCheckout = NormalizeAbandonedCheckoutSettings(store?.AbandonedCheckout),
+                    InvoiceReminders = NormalizeInvoiceRemindersSettings(store?.InvoiceReminders),
                     Reviews = store?.Reviews ?? new MerchelloStoreReviewsSettings(),
                     Returns = store?.Returns ?? new MerchelloStoreReturnsSettings(),
                     BackInStock = store?.BackInStock ?? new MerchelloStoreBackInStockSettings(),
@@ -377,10 +386,8 @@ public partial class StoreConfigSyncService(
         string? syncedStoreKey = null;
         ConfigSyncDiffResultDto diff;
 
-        using (var scope = efCoreScopeProvider.CreateScope())
+        async Task<ConfigSyncDiffResultDto> EvaluateAndStageAsync(MerchelloDbContext db)
         {
-            diff = await scope.ExecuteWriteWithContextAsync(async db =>
-            {
                 var report = new ConfigSyncDiffResultDto { DryRun = !persist };
 
                 MerchelloStore? store;
@@ -1114,16 +1121,32 @@ public partial class StoreConfigSyncService(
                     }
                 }
 
-                if (persist)
-                {
-                    await db.SaveChangesAsync(ct);
-                }
-
                 report.CreateCount = report.Items.Count(i => i.ChangeType == "Create");
                 report.UpdateCount = report.Items.Count(i => i.ChangeType == "Update");
                 report.UnchangedCount = report.Items.Count(i => i.ChangeType == "Unchanged");
                 return report;
-            });
+        }
+
+        using (var scope = efCoreScopeProvider.CreateScope())
+        {
+            if (persist)
+            {
+                diff = await scope.ExecuteWriteWithContextAsync(async db =>
+                {
+                    var report = await EvaluateAndStageAsync(db);
+                    if (crud.Success)
+                    {
+                        await db.SaveChangesAsync(ct);
+                    }
+
+                    return report;
+                }, ct);
+            }
+            else
+            {
+                diff = await scope.ExecuteWithContextAsync(EvaluateAndStageAsync);
+            }
+
             if (!crud.Success)
             {
                 return crud;
@@ -1208,6 +1231,200 @@ public partial class StoreConfigSyncService(
         {
             crud.AddErrorMessage($"Invalid discount selection mode '{dto.DiscountSelectionMode}'.");
             isValid = false;
+        }
+
+        if (dto.PriceFreezeDurationMinutes is < 1 or > 43200)
+        {
+            crud.AddErrorMessage("Price freeze duration must be between 1 and 43,200 minutes.");
+            isValid = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.HomeTaxCountryCode))
+        {
+            var homeCountry = dto.HomeTaxCountryCode.Trim();
+            if (homeCountry.Length != 2 || !homeCountry.All(char.IsAsciiLetter))
+            {
+                crud.AddErrorMessage("Home tax country code must be a valid 2-letter ISO country code.");
+                isValid = false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.StoreMode) &&
+            !Enum.TryParse<StoreMode>(dto.StoreMode.Trim(), ignoreCase: true, out _))
+        {
+            crud.AddErrorMessage($"Invalid store mode '{dto.StoreMode}'.");
+            isValid = false;
+        }
+
+        if (dto.Checkout != null)
+        {
+            var checkout = dto.Checkout;
+            foreach (var (label, color) in new[]
+            {
+                ("Checkout header background color", checkout.HeaderBackgroundColor),
+                ("Checkout primary color", checkout.PrimaryColor),
+                ("Checkout accent color", checkout.AccentColor),
+                ("Checkout background color", checkout.BackgroundColor),
+                ("Checkout text color", checkout.TextColor),
+                ("Checkout error color", checkout.ErrorColor)
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(color) && !HexColorRegex().IsMatch(color.Trim()))
+                {
+                    crud.AddErrorMessage($"{label} must be a valid hex color (e.g., #1f2937).");
+                    isValid = false;
+                }
+            }
+
+            if (checkout.LogoMaxWidth is < 1 or > 1000)
+            {
+                crud.AddErrorMessage("Checkout logo max width must be between 1 and 1,000 pixels.");
+                isValid = false;
+            }
+
+            foreach (var (label, font) in new[]
+            {
+                ("Checkout heading font family", checkout.HeadingFontFamily),
+                ("Checkout body font family", checkout.BodyFontFamily)
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(font))
+                {
+                    var trimmedFont = font.Trim();
+                    if (trimmedFont.Length > 200 || !SafeFontFamilyRegex().IsMatch(trimmedFont))
+                    {
+                        crud.AddErrorMessage($"{label} contains invalid characters or exceeds 200 characters.");
+                        isValid = false;
+                    }
+                }
+            }
+
+            if (!Enum.IsDefined(checkout.LogoPosition))
+            {
+                crud.AddErrorMessage("Invalid checkout logo position.");
+                isValid = false;
+            }
+
+            if (!Enum.IsDefined(checkout.GuestCheckoutPolicy))
+            {
+                crud.AddErrorMessage("Invalid guest checkout policy.");
+                isValid = false;
+            }
+
+            if (!Enum.IsDefined(checkout.CompanyFieldMode))
+            {
+                crud.AddErrorMessage("Invalid checkout company field mode.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(checkout.ConfirmationRedirectUrl) &&
+                !IsSafeHttpOrRelativeUrl(checkout.ConfirmationRedirectUrl.Trim(), requireHttpsForAbsolute: false))
+            {
+                crud.AddErrorMessage("Checkout confirmation redirect URL must be a valid relative path starting with '/' or an HTTP/HTTPS URL.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(checkout.CustomScriptUrl) &&
+                !IsSafeHttpOrRelativeUrl(checkout.CustomScriptUrl.Trim(), requireHttpsForAbsolute: true))
+            {
+                crud.AddErrorMessage("Checkout custom script URL must be a valid relative path starting with '/' or an HTTPS URL.");
+                isValid = false;
+            }
+        }
+
+        if (dto.Policies != null)
+        {
+            foreach (var (label, url) in new[]
+            {
+                ("Terms URL", dto.Policies.TermsUrl),
+                ("Privacy URL", dto.Policies.PrivacyUrl),
+                ("Refund Policy URL", dto.Policies.RefundPolicyUrl),
+                ("Shipping Policy URL", dto.Policies.ShippingPolicyUrl)
+            })
+            {
+                if (!string.IsNullOrWhiteSpace(url) &&
+                    !IsSafeHttpOrRelativeUrl(url.Trim(), requireHttpsForAbsolute: false))
+                {
+                    crud.AddErrorMessage($"{label} must be a valid relative path starting with '/' or an HTTP/HTTPS URL.");
+                    isValid = false;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Policies.TaxRegistrationNumber) &&
+                dto.Policies.TaxRegistrationNumber.Trim().Length > 100)
+            {
+                crud.AddErrorMessage("VAT / Tax registration number must be 100 characters or fewer.");
+                isValid = false;
+            }
+
+            if (!string.IsNullOrEmpty(dto.Policies.DocumentFooterNotes) &&
+                dto.Policies.DocumentFooterNotes.Length > 1000)
+            {
+                crud.AddErrorMessage("PDF document footer notes must be 1,000 characters or fewer.");
+                isValid = false;
+            }
+        }
+
+        if (dto.AbandonedCheckout != null)
+        {
+            if (dto.AbandonedCheckout.AbandonmentThresholdHours is < 0.5 or > 720)
+            {
+                crud.AddErrorMessage("Abandoned checkout threshold must be between 0.5 and 720 hours.");
+                isValid = false;
+            }
+
+            if (dto.AbandonedCheckout.RecoveryExpiryDays is < 1 or > 365)
+            {
+                crud.AddErrorMessage("Abandoned checkout recovery expiry must be between 1 and 365 days.");
+                isValid = false;
+            }
+
+            if (dto.AbandonedCheckout.CheckIntervalMinutes is < 5 or > 1440)
+            {
+                crud.AddErrorMessage("Abandoned checkout check interval must be between 5 and 1,440 minutes.");
+                isValid = false;
+            }
+
+            if (dto.AbandonedCheckout.FirstEmailDelayHours is < 0 or > 720 ||
+                dto.AbandonedCheckout.ReminderEmailDelayHours is < 0 or > 720 ||
+                dto.AbandonedCheckout.FinalEmailDelayHours is < 0 or > 720)
+            {
+                crud.AddErrorMessage("Abandoned checkout email delays must be between 0 and 720 hours.");
+                isValid = false;
+            }
+
+            if (dto.AbandonedCheckout.MaxRecoveryEmails is < 0 or > 3)
+            {
+                crud.AddErrorMessage("Abandoned checkout max recovery emails must be between 0 and 3.");
+                isValid = false;
+            }
+        }
+
+        if (dto.InvoiceReminders != null)
+        {
+            if (dto.InvoiceReminders.ReminderDaysBeforeDue is < 0 or > 365)
+            {
+                crud.AddErrorMessage("Invoice reminder days before due must be between 0 and 365.");
+                isValid = false;
+            }
+
+            if (dto.InvoiceReminders.OverdueReminderIntervalDays is < 1 or > 365)
+            {
+                crud.AddErrorMessage("Overdue invoice reminder interval must be between 1 and 365 days.");
+                isValid = false;
+            }
+
+            if (dto.InvoiceReminders.MaxOverdueReminders is < 0 or > 50)
+            {
+                crud.AddErrorMessage("Max overdue invoice reminders must be between 0 and 50.");
+                isValid = false;
+            }
+
+            if (dto.InvoiceReminders.CheckIntervalHours is < 1 or > 720)
+            {
+                crud.AddErrorMessage("Invoice reminder check interval must be between 1 and 720 hours.");
+                isValid = false;
+            }
         }
 
         if (dto.BackInStock != null)
@@ -1396,6 +1613,15 @@ public partial class StoreConfigSyncService(
                store.PricesIncludeTax != dto.PricesIncludeTax ||
                store.ShippingPricesIncludeTax != dto.ShippingPricesIncludeTax ||
                store.FreezeBasketPrices != dto.FreezeBasketPrices ||
+               (dto.PriceFreezeDurationMinutes.HasValue &&
+                store.PriceFreezeDurationMinutes != Math.Clamp(dto.PriceFreezeDurationMinutes.Value, 1, 43200)) ||
+               (dto.EnableCrossBorderDynamicVat.HasValue &&
+                store.EnableCrossBorderDynamicVat != dto.EnableCrossBorderDynamicVat.Value) ||
+               (dto.HomeTaxCountryCode != null &&
+                !string.Equals(
+                    store.HomeTaxCountryCode ?? string.Empty,
+                    string.IsNullOrWhiteSpace(dto.HomeTaxCountryCode) ? string.Empty : dto.HomeTaxCountryCode.Trim().ToUpperInvariant(),
+                    StringComparison.OrdinalIgnoreCase)) ||
                store.ShowStockLevels != dto.ShowStockLevels ||
                store.LowStockThreshold != dto.LowStockThreshold ||
                store.InvoiceNumberPrefix != dto.InvoiceNumberPrefix ||
@@ -1406,7 +1632,26 @@ public partial class StoreConfigSyncService(
                  store.DiscountSelectionMode != parsedDiscountMode) ||
                 store.TaxCalculationSource != parsedTaxSource ||
                 store.MeasurementSystem != parsedMeasurement ||
+                (!string.IsNullOrWhiteSpace(dto.StoreMode) &&
+                 Enum.TryParse<StoreMode>(dto.StoreMode.Trim(), true, out var parsedStoreMode) &&
+                 store.StoreMode != parsedStoreMode) ||
                 (dto.HeadlessCatalogRequireApiKey.HasValue && store.HeadlessCatalogRequireApiKey != dto.HeadlessCatalogRequireApiKey.Value) ||
+                (dto.Checkout != null && !string.Equals(
+                    JsonSerializer.Serialize(NormalizeCheckoutSettings(store.Checkout)),
+                    JsonSerializer.Serialize(NormalizeCheckoutSettings(dto.Checkout)),
+                    StringComparison.Ordinal)) ||
+                (dto.Policies != null && !string.Equals(
+                    JsonSerializer.Serialize(NormalizePoliciesSettings(store.Policies)),
+                    JsonSerializer.Serialize(NormalizePoliciesSettings(dto.Policies)),
+                    StringComparison.Ordinal)) ||
+                (dto.AbandonedCheckout != null && !string.Equals(
+                    JsonSerializer.Serialize(NormalizeAbandonedCheckoutSettings(store.AbandonedCheckout)),
+                    JsonSerializer.Serialize(NormalizeAbandonedCheckoutSettings(dto.AbandonedCheckout)),
+                    StringComparison.Ordinal)) ||
+                (dto.InvoiceReminders != null && !string.Equals(
+                    JsonSerializer.Serialize(NormalizeInvoiceRemindersSettings(store.InvoiceReminders)),
+                    JsonSerializer.Serialize(NormalizeInvoiceRemindersSettings(dto.InvoiceReminders)),
+                    StringComparison.Ordinal)) ||
                 (dto.Reviews != null && !string.Equals(
                     System.Text.Json.JsonSerializer.Serialize(store.Reviews ?? new MerchelloStoreReviewsSettings()),
                     System.Text.Json.JsonSerializer.Serialize(dto.Reviews),
@@ -1457,6 +1702,23 @@ public partial class StoreConfigSyncService(
         store.PricesIncludeTax = dto.PricesIncludeTax;
         store.ShippingPricesIncludeTax = dto.ShippingPricesIncludeTax;
         store.FreezeBasketPrices = dto.FreezeBasketPrices;
+        if (dto.PriceFreezeDurationMinutes.HasValue)
+        {
+            store.PriceFreezeDurationMinutes = Math.Clamp(dto.PriceFreezeDurationMinutes.Value, 1, 43200);
+        }
+
+        if (dto.EnableCrossBorderDynamicVat.HasValue)
+        {
+            store.EnableCrossBorderDynamicVat = dto.EnableCrossBorderDynamicVat.Value;
+        }
+
+        if (dto.HomeTaxCountryCode != null)
+        {
+            store.HomeTaxCountryCode = string.IsNullOrWhiteSpace(dto.HomeTaxCountryCode)
+                ? null
+                : dto.HomeTaxCountryCode.Trim().ToUpperInvariant();
+        }
+
         store.ShowStockLevels = dto.ShowStockLevels;
         store.LowStockThreshold = Math.Max(0, dto.LowStockThreshold);
         if (!string.IsNullOrWhiteSpace(dto.InvoiceNumberPrefix)) store.InvoiceNumberPrefix = dto.InvoiceNumberPrefix.Trim();
@@ -1469,9 +1731,34 @@ public partial class StoreConfigSyncService(
         }
         if (Enum.TryParse<TaxCalculationSource>(dto.TaxCalculationSource, true, out var tcs)) store.TaxCalculationSource = tcs;
         if (Enum.TryParse<MeasurementSystem>(dto.MeasurementSystem, true, out var ms)) store.MeasurementSystem = ms;
+        if (!string.IsNullOrWhiteSpace(dto.StoreMode) &&
+            Enum.TryParse<StoreMode>(dto.StoreMode.Trim(), true, out var parsedMode))
+        {
+            store.StoreMode = parsedMode;
+        }
         if (dto.HeadlessCatalogRequireApiKey.HasValue)
         {
             store.HeadlessCatalogRequireApiKey = dto.HeadlessCatalogRequireApiKey.Value;
+        }
+
+        if (dto.Checkout != null)
+        {
+            store.Checkout = NormalizeCheckoutSettings(dto.Checkout);
+        }
+
+        if (dto.Policies != null)
+        {
+            store.Policies = NormalizePoliciesSettings(dto.Policies);
+        }
+
+        if (dto.AbandonedCheckout != null)
+        {
+            store.AbandonedCheckout = NormalizeAbandonedCheckoutSettings(dto.AbandonedCheckout);
+        }
+
+        if (dto.InvoiceReminders != null)
+        {
+            store.InvoiceReminders = NormalizeInvoiceRemindersSettings(dto.InvoiceReminders);
         }
 
         if (dto.Reviews != null)
@@ -1605,6 +1892,127 @@ public partial class StoreConfigSyncService(
                 SecondaryTextColor = string.IsNullOrWhiteSpace(theme.SecondaryTextColor) ? "#666666" : theme.SecondaryTextColor.Trim(),
                 ContentBackgroundColor = string.IsNullOrWhiteSpace(theme.ContentBackgroundColor) ? "#ffffff" : theme.ContentBackgroundColor.Trim()
             }
+        };
+    }
+
+    private static bool IsSafeHttpOrRelativeUrl(string value, bool requireHttpsForAbsolute)
+    {
+        if (value.Length > 500 || value.Contains('\r') || value.Contains('\n'))
+        {
+            return false;
+        }
+
+        if (value.StartsWith('/'))
+        {
+            if (value.StartsWith("//", StringComparison.Ordinal) ||
+                value.StartsWith("/\\", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return Uri.TryCreate(value, UriKind.Relative, out _);
+        }
+
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        if (requireHttpsForAbsolute)
+        {
+            return uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+               uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static MerchelloStoreCheckoutSettings NormalizeCheckoutSettings(MerchelloStoreCheckoutSettings? source)
+    {
+        var checkout = source ?? new MerchelloStoreCheckoutSettings();
+        var terms = checkout.OrderTerms ?? new OrderTermsSettings();
+        return new MerchelloStoreCheckoutSettings
+        {
+            HeaderBackgroundImageMediaKey = checkout.HeaderBackgroundImageMediaKey is { } key && key != Guid.Empty ? key : null,
+            HeaderBackgroundColor = string.IsNullOrWhiteSpace(checkout.HeaderBackgroundColor) ? null : checkout.HeaderBackgroundColor.Trim(),
+            LogoPosition = Enum.IsDefined(checkout.LogoPosition) ? checkout.LogoPosition : LogoPosition.Left,
+            LogoMaxWidth = Math.Clamp(checkout.LogoMaxWidth > 0 ? checkout.LogoMaxWidth : 200, 1, 1000),
+            PrimaryColor = string.IsNullOrWhiteSpace(checkout.PrimaryColor) ? "#000000" : checkout.PrimaryColor.Trim(),
+            AccentColor = string.IsNullOrWhiteSpace(checkout.AccentColor) ? "#0066FF" : checkout.AccentColor.Trim(),
+            BackgroundColor = string.IsNullOrWhiteSpace(checkout.BackgroundColor) ? "#FFFFFF" : checkout.BackgroundColor.Trim(),
+            TextColor = string.IsNullOrWhiteSpace(checkout.TextColor) ? "#333333" : checkout.TextColor.Trim(),
+            ErrorColor = string.IsNullOrWhiteSpace(checkout.ErrorColor) ? "#DC2626" : checkout.ErrorColor.Trim(),
+            HeadingFontFamily = string.IsNullOrWhiteSpace(checkout.HeadingFontFamily) ? "system-ui" : checkout.HeadingFontFamily.Trim(),
+            BodyFontFamily = string.IsNullOrWhiteSpace(checkout.BodyFontFamily) ? "system-ui" : checkout.BodyFontFamily.Trim(),
+            BillingPhoneRequired = checkout.BillingPhoneRequired,
+            RequireMarketingDoubleOptIn = checkout.RequireMarketingDoubleOptIn,
+            GuestCheckoutPolicy = Enum.IsDefined(checkout.GuestCheckoutPolicy) ? checkout.GuestCheckoutPolicy : GuestCheckoutPolicy.AllowGuest,
+            CompanyFieldMode = Enum.IsDefined(checkout.CompanyFieldMode) ? checkout.CompanyFieldMode : CheckoutFieldRequirement.Optional,
+            ShowAddressTwoField = checkout.ShowAddressTwoField,
+            ShowMarketingOptIn = checkout.ShowMarketingOptIn,
+            DefaultMarketingOptIn = checkout.DefaultMarketingOptIn,
+            HideGiftCardInputWhenUnused = checkout.HideGiftCardInputWhenUnused,
+            ShowOrderNotes = checkout.ShowOrderNotes,
+            ShowDeliveryInstructions = checkout.ShowDeliveryInstructions,
+            ShowGiftOptions = checkout.ShowGiftOptions,
+            ConfirmationRedirectUrl = string.IsNullOrWhiteSpace(checkout.ConfirmationRedirectUrl) ? null : checkout.ConfirmationRedirectUrl.Trim(),
+            CustomScriptUrl = string.IsNullOrWhiteSpace(checkout.CustomScriptUrl) ? null : checkout.CustomScriptUrl.Trim(),
+            OrderTerms = new OrderTermsSettings
+            {
+                ShowCheckbox = terms.ShowCheckbox,
+                CheckboxText = string.IsNullOrWhiteSpace(terms.CheckboxText)
+                    ? "I agree to the {terms:Terms & Conditions} and {privacy:Privacy Policy}"
+                    : terms.CheckboxText,
+                CheckboxRequired = terms.CheckboxRequired
+            }
+        };
+    }
+
+    private static MerchelloStorePoliciesSettings NormalizePoliciesSettings(MerchelloStorePoliciesSettings? source)
+    {
+        var policies = source ?? new MerchelloStorePoliciesSettings();
+        return new MerchelloStorePoliciesSettings
+        {
+            TermsContent = policies.TermsContent,
+            PrivacyContent = policies.PrivacyContent,
+            TermsUrl = string.IsNullOrWhiteSpace(policies.TermsUrl) ? null : policies.TermsUrl.Trim(),
+            PrivacyUrl = string.IsNullOrWhiteSpace(policies.PrivacyUrl) ? null : policies.PrivacyUrl.Trim(),
+            RefundPolicyContent = policies.RefundPolicyContent,
+            ShippingPolicyContent = policies.ShippingPolicyContent,
+            RefundPolicyUrl = string.IsNullOrWhiteSpace(policies.RefundPolicyUrl) ? null : policies.RefundPolicyUrl.Trim(),
+            ShippingPolicyUrl = string.IsNullOrWhiteSpace(policies.ShippingPolicyUrl) ? null : policies.ShippingPolicyUrl.Trim(),
+            TaxRegistrationNumber = string.IsNullOrWhiteSpace(policies.TaxRegistrationNumber) ? null : policies.TaxRegistrationNumber.Trim(),
+            DocumentFooterNotes = string.IsNullOrWhiteSpace(policies.DocumentFooterNotes) ? null : policies.DocumentFooterNotes.Trim()
+        };
+    }
+
+    private static MerchelloStoreAbandonedCheckoutSettings NormalizeAbandonedCheckoutSettings(MerchelloStoreAbandonedCheckoutSettings? source)
+    {
+        var abandoned = source ?? new MerchelloStoreAbandonedCheckoutSettings();
+        return new MerchelloStoreAbandonedCheckoutSettings
+        {
+            Enabled = abandoned.Enabled,
+            RequireMarketingConsent = abandoned.RequireMarketingConsent,
+            AbandonmentThresholdHours = Math.Clamp(abandoned.AbandonmentThresholdHours, 0.5, 720.0),
+            RecoveryExpiryDays = Math.Clamp(abandoned.RecoveryExpiryDays, 1, 365),
+            CheckIntervalMinutes = Math.Clamp(abandoned.CheckIntervalMinutes, 5, 1440),
+            FirstEmailDelayHours = Math.Clamp(abandoned.FirstEmailDelayHours, 0, 720),
+            ReminderEmailDelayHours = Math.Clamp(abandoned.ReminderEmailDelayHours, 0, 720),
+            FinalEmailDelayHours = Math.Clamp(abandoned.FinalEmailDelayHours, 0, 720),
+            MaxRecoveryEmails = Math.Clamp(abandoned.MaxRecoveryEmails, 0, 3)
+        };
+    }
+
+    private static MerchelloStoreInvoiceRemindersSettings NormalizeInvoiceRemindersSettings(MerchelloStoreInvoiceRemindersSettings? source)
+    {
+        var reminders = source ?? new MerchelloStoreInvoiceRemindersSettings();
+        return new MerchelloStoreInvoiceRemindersSettings
+        {
+            ReminderDaysBeforeDue = Math.Clamp(reminders.ReminderDaysBeforeDue, 0, 365),
+            OverdueReminderIntervalDays = Math.Clamp(reminders.OverdueReminderIntervalDays, 1, 365),
+            MaxOverdueReminders = Math.Clamp(reminders.MaxOverdueReminders, 0, 50),
+            CheckIntervalHours = Math.Clamp(reminders.CheckIntervalHours, 1, 720)
         };
     }
 }

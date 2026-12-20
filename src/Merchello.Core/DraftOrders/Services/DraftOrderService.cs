@@ -24,6 +24,7 @@ using Merchello.Core.Notifications.Order;
 using Merchello.Core.Payments.Models;
 using Merchello.Core.Payments.Services.Interfaces;
 using Merchello.Core.Payments.Services.Parameters;
+using Merchello.Core.Products.Models;
 using Merchello.Core.Products.Services.Interfaces;
 using Merchello.Core.Settings.Extensions;
 using Merchello.Core.Settings.Models;
@@ -820,6 +821,7 @@ public class DraftOrderService(
             // Lines with an explicit WarehouseId are already held by ReserveDraftInventoryAsync when holdPinned is true;
             // reserve any remaining physical lines (and all lines when no active hold exists).
             var newlyReserved = new List<(Guid ProductId, Guid WarehouseId, int Quantity)>();
+            var backorderedStockKeys = new HashSet<(Guid ProductId, Guid WarehouseId)>();
             var reservationFailed = false;
             foreach (var item in draft.LineItems
                          .OrderBy(li => li.SortOrder)
@@ -833,13 +835,22 @@ public class DraftOrderService(
 
                 if (holdPinned && item.WarehouseId.HasValue)
                 {
+                    if (IsLineItemMarkedBackordered(item.ExtendedData))
+                    {
+                        backorderedStockKeys.Add((item.ProductId!.Value, targetWarehouseId));
+                    }
+
                     continue;
                 }
 
-                CrudResult<bool> reserveRes;
+                CrudResult<StockReservationResult> reserveRes;
                 try
                 {
-                    reserveRes = await inventoryService.ReserveStockAsync(item.ProductId!.Value, targetWarehouseId, item.Quantity, ct);
+                    reserveRes = await inventoryService.ReserveStockDetailedAsync(
+                        item.ProductId!.Value,
+                        targetWarehouseId,
+                        item.Quantity,
+                        cancellationToken: ct);
                 }
                 catch (Exception ex)
                 {
@@ -855,7 +866,7 @@ public class DraftOrderService(
                     break;
                 }
 
-                if (!reserveRes.Success || !reserveRes.ResultObject)
+                if (!reserveRes.Success || reserveRes.ResultObject?.Reserved != true)
                 {
                     var errorDetail = reserveRes.Messages.FirstOrDefault()?.Message ?? "Insufficient stock.";
                     logger.LogWarning(
@@ -871,6 +882,10 @@ public class DraftOrderService(
                 }
 
                 newlyReserved.Add((item.ProductId.Value, targetWarehouseId, item.Quantity));
+                if (reserveRes.ResultObject.IsBackordered)
+                {
+                    backorderedStockKeys.Add((item.ProductId.Value, targetWarehouseId));
+                }
             }
 
             if (reservationFailed)
@@ -1059,13 +1074,18 @@ public class DraftOrderService(
                                     ? ConvertToStoreCurrency(trackedDraft.ShippingAmount)
                                     : 0m;
 
+                                var anyBackordered = group.Any(item =>
+                                    item.ProductId.HasValue &&
+                                    item.Quantity > 0 &&
+                                    backorderedStockKeys.Contains((item.ProductId.Value, groupWarehouseId)));
+
                                 var order = orderFactory.Create(
                                     invoice,
                                     groupWarehouseId,
                                     orderShippingOptionId,
                                     orderShippingCost,
                                     orderShippingCostInStore,
-                                    OrderStatus.Pending);
+                                    anyBackordered ? OrderStatus.AwaitingStock : OrderStatus.Pending);
                                 order.StoreId = invoice.StoreId;
 
                                 foreach (var item in group)
@@ -1086,6 +1106,12 @@ public class DraftOrderService(
                                     if (item.TaxGroupId.HasValue)
                                     {
                                         li.ExtendedData[Constants.ExtendedDataKeys.TaxGroupId] = item.TaxGroupId.Value.ToString();
+                                    }
+
+                                    if (item.ProductId.HasValue &&
+                                        backorderedStockKeys.Contains((item.ProductId.Value, groupWarehouseId)))
+                                    {
+                                        li.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
                                     }
 
                                     order.LineItems!.Add(li);
@@ -2190,8 +2216,12 @@ public class DraftOrderService(
         {
             try
             {
-                var res = await inventoryService.ReserveStockAsync(item.ProductId!.Value, item.WarehouseId!.Value, item.Quantity, ct);
-                if (!res.Success)
+                var res = await inventoryService.ReserveStockDetailedAsync(
+                    item.ProductId!.Value,
+                    item.WarehouseId!.Value,
+                    item.Quantity,
+                    cancellationToken: ct);
+                if (!res.Success || res.ResultObject?.Reserved != true)
                 {
                     var reason = res.Messages.FirstOrDefault()?.Message ?? $"Insufficient stock to hold '{item.Name}'.";
                     logger.LogWarning("Unable to reserve temporary draft stock for product {ProductId} on draft {DraftNumber}: {Error}",
@@ -2202,6 +2232,15 @@ public class DraftOrderService(
                     }
 
                     return (false, reason);
+                }
+
+                if (res.ResultObject.IsBackordered)
+                {
+                    item.ExtendedData[Constants.ExtendedDataKeys.IsBackorder] = true;
+                }
+                else
+                {
+                    item.ExtendedData.Remove(Constants.ExtendedDataKeys.IsBackorder);
                 }
 
                 reserved.Add((item.ProductId.Value, item.WarehouseId.Value, item.Quantity));
@@ -2401,6 +2440,22 @@ public class DraftOrderService(
             dto.Company,
             dto.Phone,
             dto.Email);
+    }
+
+    private static bool IsLineItemMarkedBackordered(Dictionary<string, object>? extendedData)
+    {
+        if (extendedData == null || !extendedData.TryGetValue(Constants.ExtendedDataKeys.IsBackorder, out var raw))
+        {
+            return false;
+        }
+
+        var unwrapped = raw.UnwrapJsonElement();
+        return unwrapped switch
+        {
+            bool b => b,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => false
+        };
     }
 
     private Address CloneAddress(Address source) =>
