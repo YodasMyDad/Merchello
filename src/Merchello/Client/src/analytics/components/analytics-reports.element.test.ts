@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@umbraco-cms/backoffice/element-api", () => ({
   UmbElementMixin: (base: new (...args: never[]) => HTMLElement) => base,
@@ -11,12 +11,15 @@ const apiMocks = vi.hoisted(() => ({
   getCustomerCohortReport: vi.fn(),
   getPaymentReconciliationReport: vi.fn(),
   getDimensionalSalesReport: vi.fn(),
+  getCurrentUserPermissions: vi.fn(),
 }));
 
 vi.mock("@api/merchello-api.js", () => ({
   MerchelloApi: apiMocks,
 }));
 
+import { applyCurrentUserPermissions, resetPermissionsCache } from "@permissions/services/permissions.store.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import "@analytics/components/analytics-tax-report.element.js";
 import "@analytics/components/analytics-product-report.element.js";
 import "@analytics/components/analytics-inventory-report.element.js";
@@ -33,6 +36,20 @@ import type { MerchelloAnalyticsDimensionReportElement } from "@analytics/compon
 describe("analytics child report components", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetPermissionsCache();
+    applyCurrentUserPermissions({
+      hasSectionAccess: true,
+      isAdmin: false,
+      permissions: [
+        MERCHELLO_PERMISSIONS.reportsRead,
+        MERCHELLO_PERMISSIONS.catalogRead,
+        MERCHELLO_PERMISSIONS.settingsRead,
+      ],
+    });
+  });
+
+  afterEach(() => {
+    resetPermissionsCache();
   });
 
   it("tax report resets store filters on reloadTrigger, preserves toolbar on error, and renders totals row", async () => {
@@ -125,6 +142,9 @@ describe("analytics child report components", () => {
         totalReservedUnits: 2, totalAvailableUnits: 8, totalBackorderedUnits: 0,
         totalInventoryCostValue: 400, totalInventoryRetailValue: 1000, averageSellThroughRatePercent: 50,
         lowStockCount: 0, outOfStockCount: 0, deadStockCount: 0, deadStockCostValue: 0,
+        filteredTotalOnHandUnits: 10, filteredTotalReservedUnits: 2, filteredTotalAvailableUnits: 8,
+        filteredTotalInventoryCostValue: 400, filteredTotalInventoryRetailValue: 1000,
+        filteredTotalUnitsSold: 10, filteredAverageSellThroughRatePercent: 50,
         warehouses: [{ id: "wh-1", name: "Central Hub", code: "WH1" }],
         page: 1, pageSize: 50, totalItems: 1, totalPages: 1,
         items: [{
@@ -163,6 +183,59 @@ describe("analytics child report components", () => {
     invEl.reloadTrigger = 1;
     await invEl.updateComplete;
     expect(invEl.getExportQuery().warehouseId).toBeUndefined();
+
+    // Without catalogRead / settingsRead, entity links must not be rendered
+    applyCurrentUserPermissions({
+      hasSectionAccess: true,
+      isAdmin: false,
+      permissions: [MERCHELLO_PERMISSIONS.reportsRead],
+    });
+    await invEl.updateComplete;
+    expect(invEl.shadowRoot?.querySelectorAll("a.entity-link").length ?? 0).toBe(0);
+    invEl.remove();
+  });
+
+  it("inventory report binds totals row strictly to backend filtered totals across pages", async () => {
+    apiMocks.getInventoryValuationReport.mockResolvedValue({
+      data: {
+        currencyCode: "USD", startDate: "2026-11-01", endDate: "2026-11-30", filter: "LowStock",
+        deadStockDays: 60, lowStockThreshold: 5, totalSkus: 100, totalOnHandUnits: 1000,
+        totalReservedUnits: 50, totalAvailableUnits: 950, totalBackorderedUnits: 0,
+        totalInventoryCostValue: 50000, totalInventoryRetailValue: 100000, averageSellThroughRatePercent: 40,
+        lowStockCount: 60, outOfStockCount: 0, deadStockCount: 0, deadStockCostValue: 0,
+        filteredTotalOnHandUnits: 180, filteredTotalReservedUnits: 20, filteredTotalAvailableUnits: 160,
+        filteredTotalInventoryCostValue: 7200, filteredTotalInventoryRetailValue: 18000,
+        filteredTotalUnitsSold: 90, filteredAverageSellThroughRatePercent: 33.3,
+        warehouses: [{ id: "wh-1", name: "Central Hub", code: "WH1" }],
+        page: 1, pageSize: 50, totalItems: 60, totalPages: 2,
+        items: [{
+          productId: "prod-1", productRootId: "root-1", warehouseId: "wh-1", warehouseName: "Central Hub",
+          sku: "JKT-M", productName: "Storm Jacket", variantName: "M", vendor: "Nordic",
+          trackStock: true, onHand: 3, reserved: 1, available: 2, effectiveReorderPoint: 5,
+          unitCost: 40, unitPrice: 100, inventoryCostValue: 120, inventoryRetailValue: 300,
+          unitsSoldInPeriod: 4, sellThroughRatePercent: 57.1, lastSoldUtc: null,
+          daysSinceLastSale: 2, daysOfInventoryRemaining: 10, healthStatus: "LowStock",
+          isLowStock: true, isOutOfStock: false, isDeadStock: false,
+        }],
+      },
+    });
+
+    const invEl = document.createElement("merchello-analytics-inventory-report") as MerchelloAnalyticsInventoryReportElement;
+    invEl.startDate = "2026-11-01";
+    invEl.endDate = "2026-11-30";
+    invEl.currencyCode = "USD";
+    invEl.currencySymbol = "$";
+    document.body.appendChild(invEl);
+    await invEl.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));
+    await invEl.updateComplete;
+
+    const totalsText = invEl.shadowRoot?.querySelector(".totals-row")?.textContent ?? "";
+    expect(totalsText).toContain("180");
+    expect(totalsText).toContain("$7,200.00");
+    expect(totalsText).toContain("90");
+    expect(totalsText).toContain("33.3%");
+    expect(invEl.shadowRoot?.querySelector("merchello-pagination")).not.toBeNull();
     invEl.remove();
   });
 

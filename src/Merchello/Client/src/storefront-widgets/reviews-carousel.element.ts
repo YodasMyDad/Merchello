@@ -6,8 +6,8 @@ import {
   defineCustomElement,
   fetchWidgetLocalization,
   formatWidgetString,
+  resolveProductUrl,
   resolveSafeImageUrl,
-  resolveSafeUrl,
   resolveStoreKey,
   resolveWidgetCulture,
   resolveWidgetDirection,
@@ -33,6 +33,9 @@ export class MerchelloReviewsCarouselElement extends LitElement {
 
   @property({ type: String, attribute: "store-key" })
   storeKey = "";
+
+  @property({ type: String, attribute: "store-prefix" })
+  storePrefix = "";
 
   @property({ type: String })
   culture = "";
@@ -161,6 +164,12 @@ export class MerchelloReviewsCarouselElement extends LitElement {
       text-decoration: underline;
     }
 
+    .card-product:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+
     .card-product img {
       width: 36px;
       height: 36px;
@@ -285,7 +294,7 @@ export class MerchelloReviewsCarouselElement extends LitElement {
 
         <div class="grid" part="grid">
           ${this._data.reviews.map((item) => {
-            const productUrl = resolveSafeUrl(item.productUrl, true);
+            const productUrl = resolveProductUrl(item.productUrl, this.storePrefix);
             const productImg = resolveSafeImageUrl(item.productImageUrl);
             return html`
               <article class="card" part="card">

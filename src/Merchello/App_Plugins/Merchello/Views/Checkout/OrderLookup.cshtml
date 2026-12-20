@@ -194,10 +194,49 @@
             var submitBtn = document.getElementById("order-lookup-submit");
             var errorBox = document.getElementById("order-lookup-client-error");
             var errorText = errorBox ? errorBox.querySelector("p") : null;
+            var defaultSubmitLabel = submitBtn ? submitBtn.textContent : "";
+
+            function setFieldErrorState(input, isInvalid) {
+                if (!input) return;
+                if (isInvalid) {
+                    input.setAttribute("aria-invalid", "true");
+                    input.setAttribute("aria-describedby", "order-lookup-client-error");
+                } else {
+                    input.removeAttribute("aria-invalid");
+                    input.removeAttribute("aria-describedby");
+                }
+            }
+
+            function resetSubmitButton() {
+                if (!submitBtn) return;
+                submitBtn.disabled = false;
+                submitBtn.removeAttribute("aria-busy");
+                if (defaultSubmitLabel) submitBtn.textContent = defaultSubmitLabel;
+            }
+
+            window.addEventListener("pageshow", function (event) {
+                if (event.persisted || (submitBtn && submitBtn.disabled)) {
+                    resetSubmitButton();
+                }
+            });
+
+            if (numberInput) {
+                numberInput.addEventListener("input", function () {
+                    setFieldErrorState(numberInput, false);
+                });
+            }
+            if (emailInput) {
+                emailInput.addEventListener("input", function () {
+                    setFieldErrorState(emailInput, false);
+                });
+            }
+
             form.addEventListener("submit", function (event) {
                 var orderNum = numberInput ? numberInput.value.trim() : "";
                 var emailVal = emailInput ? emailInput.value.trim() : "";
                 var emailValid = emailVal.length > 0 && (!emailInput || emailInput.checkValidity());
+                setFieldErrorState(numberInput, !orderNum);
+                setFieldErrorState(emailInput, !emailValid);
                 if (!orderNum || !emailValid) {
                     event.preventDefault();
                     if (errorBox && errorText) {

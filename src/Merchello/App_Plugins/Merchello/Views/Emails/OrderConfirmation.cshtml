@@ -2,7 +2,12 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Localization.Services.Interfaces
 @using Merchello.Core.Notifications.Invoice
+@using Merchello.Core.Shared.Helpers
+@using Merchello.Core.Shipping.Models
+@using Merchello.Core.Warehouses.Models
+@using Merchello.Core.Warehouses.Services.Interfaces
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @inject ICheckoutLocalizationService CheckoutLocalizationService
 @model EmailModel<InvoiceSavedNotification>
 @{
@@ -13,18 +18,55 @@
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
     var orderStatusUrl = !string.IsNullOrWhiteSpace(Model.OrderStatusUrl)
         ? Model.OrderStatusUrl
-        : (!string.IsNullOrWhiteSpace(storeUrl) ? $"{storeUrl}/checkout/order-lookup" : null);
-    var isLocalPickup = invoice.Orders?.Any(o => o.FulfillmentType == Merchello.Core.Shipping.Models.ShipmentType.LocalPickup) == true;
-    var hasAwaitingStockOrder = invoice.Orders?.Any(o => o.Status == OrderStatus.AwaitingStock) == true;
+        : StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, "/checkout/order-lookup");
+    var orders = invoice.Orders?.ToList() ?? [];
+    var pickupOrders = orders.Where(o => o.FulfillmentType == ShipmentType.LocalPickup).ToList();
+    var hasLocalPickup = pickupOrders.Count > 0;
+    var isAllLocalPickup = orders.Count > 0 && orders.All(o => o.FulfillmentType == ShipmentType.LocalPickup);
+    var isMixedFulfillment = hasLocalPickup && !isAllLocalPickup;
+    var hasAwaitingStockOrder = orders.Any(o => o.Status == OrderStatus.AwaitingStock);
     var localizedStrings = await CheckoutLocalizationService.GetLocalizedStringsAsync(invoice.Culture);
     var awaitingStockNotice = localizedStrings.TryGetValue("checkout.emailAwaitingStockNotice", out var locNotice) && !string.IsNullOrWhiteSpace(locNotice)
         ? locNotice
         : "One or more items in your order are on backorder or pre-order and are currently awaiting stock. We will automatically move your order to fulfilment as soon as stock arrives.";
+
+    var pickupWarehouses = new List<Warehouse>();
+    if (hasLocalPickup)
+    {
+        var seenWhIds = new HashSet<Guid>();
+        foreach (var po in pickupOrders)
+        {
+            var fromShipment = po.Shipments?.FirstOrDefault(s => s.Warehouse != null)?.Warehouse;
+            if (fromShipment != null && seenWhIds.Add(fromShipment.Id))
+            {
+                pickupWarehouses.Add(fromShipment);
+            }
+        }
+
+        var missingWhIds = pickupOrders
+            .Select(o => o.WarehouseId)
+            .Where(id => id != Guid.Empty && !seenWhIds.Contains(id))
+            .Distinct()
+            .ToList();
+        if (missingWhIds.Count > 0 && Context?.RequestServices?.GetService(typeof(IWarehouseService)) is IWarehouseService warehouseService)
+        {
+            foreach (var whId in missingWhIds)
+            {
+                var wh = await warehouseService.GetWarehouseByIdAsync(whId);
+                if (wh != null && seenWhIds.Add(wh.Id))
+                {
+                    pickupWarehouses.Add(wh);
+                }
+            }
+        }
+    }
+
+    var mjml = Html.Mjml() as MjmlHelper;
 }
 
-@Html.Mjml().EmailStart(
-    $"Order #{invoice.InvoiceNumber} Confirmed",
-    "Thank you for your order!")
+@(mjml != null
+    ? mjml.EmailStart($"Order #{invoice.InvoiceNumber} Confirmed", "Thank you for your order!", invoice.Culture)
+    : Html.Mjml().EmailStart($"Order #{invoice.InvoiceNumber} Confirmed", "Thank you for your order!"))
 
 @Html.Mjml().Header(Model.Store)
 
@@ -33,9 +75,13 @@
     @Html.Mjml().Heading("Order Confirmed")
     @Html.Mjml().Text($"Hi {customerName},")
     <mj-text>
-      @if (isLocalPickup)
+      @if (isAllLocalPickup)
       {
         <text>Thank you for your order! We've received it and will send you an email as soon as it is ready for pickup.</text>
+      }
+      else if (isMixedFulfillment)
+      {
+        <text>Thank you for your order! Part of your order is scheduled for local pickup and the remaining items will be shipped. We'll email you updates as items become ready for collection or leave our warehouse.</text>
       }
       else
       {
@@ -57,6 +103,43 @@
 </mj-section>
 
 @Html.Mjml().OrderSummary(invoice)
+
+@if (pickupWarehouses.Count > 0)
+{
+  foreach (var wh in pickupWarehouses)
+  {
+    var openHours = (wh.PickupOperatingHours ?? [])
+        .Where(h => h.IsOpen && !string.IsNullOrWhiteSpace(h.OpenTime) && !string.IsNullOrWhiteSpace(h.CloseTime))
+        .ToList();
+    if (!string.IsNullOrWhiteSpace(wh.PickupInstructions) || !string.IsNullOrWhiteSpace(wh.ExpectedReadyTimeLabel) || openHours.Count > 0 || (isMixedFulfillment && wh.Address != null))
+    {
+<mj-section padding="10px 20px">
+  <mj-column background-color="#f8f9fa" border-radius="6px" padding="16px">
+    <mj-text font-weight="bold" padding-bottom="4px">Pickup Details@(!string.IsNullOrWhiteSpace(wh.Name) ? $" — {wh.Name}" : "")</mj-text>
+    @if (isMixedFulfillment && wh.Address != null)
+    {
+      @Html.Mjml().AddressBlock(wh.Address)
+    }
+    @if (!string.IsNullOrWhiteSpace(wh.ExpectedReadyTimeLabel))
+    {
+      <mj-text><strong>Ready Time:</strong> @wh.ExpectedReadyTimeLabel</mj-text>
+    }
+    @if (!string.IsNullOrWhiteSpace(wh.PickupInstructions))
+    {
+      <mj-text><strong>Pickup Instructions:</strong> @wh.PickupInstructions</mj-text>
+    }
+    @if (openHours.Count > 0)
+    {
+      <mj-text>
+        <strong>Opening Hours:</strong>
+        @string.Join(" · ", openHours.Select(h => $"{h.DayOfWeek.ToString()[..3]}: {h.OpenTime}–{h.CloseTime}"))
+      </mj-text>
+    }
+  </mj-column>
+</mj-section>
+    }
+  }
+}
 
 @if (invoice.IsGift || !string.IsNullOrWhiteSpace(invoice.CustomerNote) || !string.IsNullOrWhiteSpace(invoice.DeliveryInstructions))
 {
@@ -90,7 +173,7 @@
   @if (invoice.ShippingAddress != null)
   {
   <mj-column>
-    @Html.Mjml().AddressBlock(invoice.ShippingAddress, isLocalPickup ? "Pickup Location" : "Shipping Address")
+    @Html.Mjml().AddressBlock(invoice.ShippingAddress, isAllLocalPickup ? "Pickup Location" : "Shipping Address")
   </mj-column>
   }
   @if (invoice.BillingAddress != null)

@@ -3,25 +3,25 @@
 @using Merchello.Core.Notifications.Return
 @using Merchello.Core.Returns.Extensions
 @using Merchello.Core.Returns.Models
+@using Merchello.Core.Shared.Services.Interfaces
 @using Merchello.Email.Extensions
+@inject ICurrencyService CurrencyService
 @model EmailModel<ReturnRefundedNotification>
 @{
     var ret = Model.Notification.Return;
     var invoice = ret.Invoice;
     var invoiceNumber = invoice?.InvoiceNumber ?? ret.InvoiceId.ToString("N")[..8].ToUpperInvariant();
     var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name) ? invoice.BillingAddress.Name : "there";
-    var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol) ? invoice.CurrencySymbol : "$";
-    var currencyCode = !string.IsNullOrWhiteSpace(ret.CurrencyCode) ? ret.CurrencyCode.ToUpperInvariant() : string.Empty;
-    var zeroDecimalCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "JPY", "KRW", "VND", "CLP", "ISK", "HUF", "TWD", "UGX" };
-    var threeDecimalCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND" };
-    var numberFormat = zeroDecimalCurrencies.Contains(currencyCode)
-        ? "N0"
-        : threeDecimalCurrencies.Contains(currencyCode)
-            ? "N3"
-            : "N2";
-    var formattedRefund = $"{currencySymbol}{Model.Notification.RefundAmount.ToString(numberFormat, CultureInfo.InvariantCulture)}" +
+    var currencyCode = !string.IsNullOrWhiteSpace(ret.CurrencyCode)
+        ? ret.CurrencyCode.ToUpperInvariant()
+        : (invoice?.CurrencyCode?.ToUpperInvariant() ?? string.Empty);
+    var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol)
+        ? invoice.CurrencySymbol
+        : (!string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetCurrency(currencyCode).Symbol : "$");
+    var decimals = !string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetDecimalPlaces(currencyCode) : 2;
+    var formattedRefund = CurrencyService.FormatWithSymbol(Model.Notification.RefundAmount, currencySymbol, decimals) +
                           (!string.IsNullOrWhiteSpace(currencyCode) ? $" {currencyCode}" : string.Empty);
-    var formattedRestockingFee = $"{currencySymbol}{ret.RestockingFee.ToString(numberFormat, CultureInfo.InvariantCulture)}";
+    var formattedRestockingFee = CurrencyService.FormatWithSymbol(ret.RestockingFee, currencySymbol, decimals);
 }
 
 @Html.Mjml().EmailStart(

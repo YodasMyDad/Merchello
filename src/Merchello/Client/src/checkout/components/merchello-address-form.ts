@@ -18,6 +18,26 @@ export class MerchelloAddressFormElement extends LightDomElement {
   @property({ type: Boolean })
   public requirePhone = false;
 
+  private _lookupBlurTimer: number | null = null;
+
+  public override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._lookupBlurTimer !== null) {
+      window.clearTimeout(this._lookupBlurTimer);
+      this._lookupBlurTimer = null;
+    }
+  }
+
+  private _scheduleLookupClose(prefix: "shipping" | "billing"): void {
+    if (this._lookupBlurTimer !== null) {
+      window.clearTimeout(this._lookupBlurTimer);
+    }
+    this._lookupBlurTimer = window.setTimeout(() => {
+      this._lookupBlurTimer = null;
+      this.engine.setAddressLookupOpen(prefix, false);
+    }, 150);
+  }
+
   private _isLookupSupported(countryCode: string): boolean {
     const cfg = this.engine.state.addressLookupConfig;
     if (!cfg?.isEnabled) return false;
@@ -286,7 +306,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
             .value=${lookup.query}
             @input=${(e: Event) => this.engine.onAddressLookupInput(prefix, (e.target as HTMLInputElement).value)}
             @keydown=${(e: KeyboardEvent) => this._onLookupKeydown(e)}
-            @blur=${() => window.setTimeout(() => this.engine.setAddressLookupOpen(prefix, false), 150)}
+            @blur=${() => this._scheduleLookupClose(prefix)}
             placeholder=${this.engine.t("checkout.addressLookupPlaceholder", "Start typing your address or postcode...")}
             class="checkout-field-input checkout-field-input--trailing"
           />
@@ -310,6 +330,7 @@ export class MerchelloAddressFormElement extends LightDomElement {
               <ul
                 id="${prefix}-lookup-list"
                 role="listbox"
+                @mousedown=${(e: MouseEvent) => e.preventDefault()}
                 class="absolute z-30 mt-1 w-full rounded-lg border border-gray-200 bg-surface shadow-lg max-h-64 overflow-y-auto divide-y divide-gray-100"
               >
                 ${lookup.suggestions.map(

@@ -12,6 +12,7 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
+import "@shared/components/merchello-empty-state.element.js";
 import type {
   CustomerCohortPeriodCellDto,
   CustomerCohortReportDto,
@@ -270,7 +271,12 @@ export class MerchelloAnalyticsCohortReportElement extends UmbElementMixin(LitEl
             : this._isLoading
               ? html`<div class="state-box"><uui-loader></uui-loader></div>`
               : !r || r.cohorts.length === 0
-                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                ? html`
+                    <merchello-empty-state
+                      icon="icon-users"
+                      headline=${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}>
+                    </merchello-empty-state>
+                  `
                 : html`
                     <div class="table-container cohort-scroll-container">
                       <uui-table class="merchello-table cohort-table">

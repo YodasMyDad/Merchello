@@ -57,6 +57,16 @@ import type { MerchelloAnalyticsPaymentReportElement } from "@analytics/componen
 import type { MerchelloAnalyticsInventoryReportElement } from "@analytics/components/analytics-inventory-report.element.js";
 import type { MerchelloAnalyticsCohortReportElement } from "@analytics/components/analytics-cohort-report.element.js";
 
+const VALID_ANALYTICS_TABS = new Set<AnalyticsReportTab>([
+  "overview",
+  "tax",
+  "products",
+  "dimensions",
+  "payments",
+  "inventory",
+  "cohorts",
+]);
+
 @customElement("merchello-analytics-workspace")
 export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitElement) {
   #permissions = new MerchelloPermissionsController(this);
@@ -148,6 +158,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   #handleStoreChanged = (): void => {
     this._activeStoreId = getActiveStoreId() ?? null;
     this._storeReloadCounter++;
+    this._exportErrorMessage = "";
     this._clearOverviewState();
     this.#overviewDirty = true;
 
@@ -165,8 +176,32 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     super.connectedCallback();
     this.#isConnected = true;
     this._activeStoreId = getActiveStoreId() ?? null;
+    this._readTabFromUrl();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._initializeWorkspace();
+  }
+
+  private _readTabFromUrl(): void {
+    const tabParam = new URLSearchParams(window.location.search).get("tab") as AnalyticsReportTab | null;
+    if (tabParam && VALID_ANALYTICS_TABS.has(tabParam)) {
+      this._activeTab = tabParam;
+    }
+  }
+
+  private _syncTabToUrl(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (this._activeTab === "overview") {
+      params.delete("tab");
+    } else {
+      params.set("tab", this._activeTab);
+    }
+
+    const queryString = params.toString();
+    const nextUrl = `${window.location.pathname}${queryString ? `?${queryString}` : ""}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
   }
 
   override disconnectedCallback(): void {
@@ -202,7 +237,11 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
     }
 
     void this._loadSettings();
-    void this._loadOverviewData();
+    if (this._activeTab === "overview") {
+      void this._loadOverviewData();
+    } else {
+      this._isLoading = false;
+    }
   }
 
   private async _loadSettings(): Promise<void> {
@@ -342,6 +381,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
   private _handleTabSelect(tab: AnalyticsReportTab): void {
     this._activeTab = tab;
     this._exportErrorMessage = "";
+    this._syncTabToUrl();
     if (tab === "overview" && this.#overviewDirty && this._hasReportsPermission()) {
       void this._loadOverviewData();
     }
@@ -689,8 +729,11 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
 
     const activeTabMeta = tabs.find(([id]) => id === this._activeTab) ?? tabs[0];
     const activeExportDatasetLabel = this._activeTab === "overview"
-      ? localizeTerm(this, "merchelloAnalytics_totalSalesBreakdown", "Total sales breakdown")
+      ? localizeTerm(this, "merchelloAnalytics_salesBreakdownDataset", "Sales Breakdown")
       : localizeTerm(this, activeTabMeta[1], activeTabMeta[2]);
+    const exportScopeLabel = this._activeTab === "overview"
+      ? localizeTerm(this, "merchelloAnalytics_exportSalesBreakdown", "Export Sales Breakdown")
+      : "";
     const dismissLabel = localizeTerm(this, "merchelloAnalytics_dismiss", "Dismiss");
 
     return html`
@@ -701,6 +744,7 @@ export class MerchelloAnalyticsWorkspaceElement extends UmbElementMixin(LitEleme
             .compareState=${this._compareState}
             granularity=${this._granularity}
             activeTabLabel=${activeExportDatasetLabel}
+            exportScopeLabel=${exportScopeLabel}
             ?showCompareControls=${this._activeTab === "overview"}
             ?isExporting=${this._isExporting}
             .exportingFormat=${!this._exportingBestSellers ? this._exportingFormat : null}

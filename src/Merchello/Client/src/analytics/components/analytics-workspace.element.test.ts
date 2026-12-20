@@ -80,6 +80,7 @@ describe("merchello-analytics-workspace", () => {
 
   afterEach(() => {
     resetPermissionsCache();
+    window.history.replaceState(window.history.state, "", window.location.pathname);
   });
 
   it("blocks all API calls and renders access-denied message when user lacks ReportsRead permission", async () => {
@@ -161,6 +162,34 @@ describe("merchello-analytics-workspace", () => {
     expect(bestSellersEl?.errorMessage).toBe("Best sellers timed out");
     expect(el.shadowRoot?.querySelector("merchello-analytics-breakdown")).not.toBeNull();
 
+    el.remove();
+  });
+
+  it("syncs active tab to ?tab= query param and preserves history state", async () => {
+    applyCurrentUserPermissions({
+      hasSectionAccess: true,
+      isAdmin: true,
+      permissions: [MERCHELLO_PERMISSIONS.reportsRead],
+    });
+
+    const el = document.createElement("merchello-analytics-workspace") as MerchelloAnalyticsWorkspaceElement;
+    document.body.appendChild(el);
+    await el.updateComplete;
+    await Promise.resolve();
+    await el.updateComplete;
+
+    const tabs = Array.from(el.shadowRoot?.querySelectorAll("uui-tab") ?? []) as HTMLElement[];
+    const taxTab = tabs.find((t) => t.textContent?.includes("Tax liability"));
+    taxTab!.click();
+    await el.updateComplete;
+
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("tax");
+
+    const overviewTab = tabs.find((t) => t.textContent?.includes("Overview"));
+    overviewTab!.click();
+    await el.updateComplete;
+
+    expect(new URLSearchParams(window.location.search).get("tab")).toBeNull();
     el.remove();
   });
 });

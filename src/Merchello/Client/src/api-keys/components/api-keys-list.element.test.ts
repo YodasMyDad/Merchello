@@ -138,4 +138,17 @@ describe("api keys list element", () => {
     expect((element as unknown as { _keys: CommerceApiKeyDto[] })._keys).toHaveLength(1);
     expect((element as unknown as { _assignablePermissions: unknown[] })._assignablePermissions).toHaveLength(1);
   });
+
+  it("clears revealed plaintext secret when switching stores", () => {
+    const element = new MerchelloApiKeysListElement();
+    element.connectedCallback();
+    (element as unknown as { _revealedResult: unknown })._revealedResult = {
+      apiKey: makeKey(),
+      plaintextKey: "mk_live_secret_value",
+    };
+
+    window.dispatchEvent(new CustomEvent("merchello:store-changed"));
+    expect((element as unknown as { _revealedResult: unknown })._revealedResult).toBeNull();
+    element.disconnectedCallback();
+  });
 });

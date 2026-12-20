@@ -1050,6 +1050,15 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
     const allPickupOrders =
       this._fulfillmentData.orders.length > 0 &&
       this._fulfillmentData.orders.every((o) => o.isLocalPickup);
+    const remainingOrders = this._fulfillmentData.orders.filter((o) =>
+      o.lineItems.some((li) => li.remainingQuantity > 0),
+    );
+    const allRemainingPickup =
+      remainingOrders.length > 0 && remainingOrders.every((o) => o.isLocalPickup);
+    const primaryFulfilActionLabel =
+      allPickupOrders || allRemainingPickup
+        ? localizeTerm(this, "merchelloOrders_preparePickup", "Prepare Pickup")
+        : createShipmentLabel;
 
     if (allShipments.length === 0) {
       const emptyHeadline = allPickupOrders
@@ -1074,9 +1083,7 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
               "merchelloOrders_noShippableItemsRemaining",
               "There are no shippable physical items remaining on this order.",
             );
-      const emptyActionLabel = allPickupOrders
-        ? localizeTerm(this, "merchelloOrders_preparePickup", "Prepare Pickup")
-        : createShipmentLabel;
+      const emptyActionLabel = primaryFulfilActionLabel;
 
       return html`
         <div class="shipments-view">
@@ -1108,7 +1115,11 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
       <div class="shipments-view">
         ${this._renderOutstandingPaymentWarning()}
         <div class="header">
-          <h2>${localizeTerm(this, "merchelloOrders_shipments", "Shipments")}</h2>
+          <h2>
+            ${allPickupOrders
+              ? localizeTerm(this, "merchelloOrders_localPickupBadge", "Local Pickup")
+              : localizeTerm(this, "merchelloOrders_shipments", "Shipments")}
+          </h2>
           <div class="summary">
             <span class="status-badge ${this._fulfillmentData.overallStatusCssClass}">
               ${localizeFulfilmentStatusLabel(this, this._fulfillmentData.overallStatus)}
@@ -1124,10 +1135,10 @@ export class MerchelloShipmentsViewElement extends UmbElementMixin(LitElement) {
                     look="primary"
                     color="positive"
                     compact
-                    label=${createShipmentLabel}
+                    label=${primaryFulfilActionLabel}
                     @click=${this._openFulfillmentModal}
                   >
-                    ${createShipmentLabel}
+                    ${primaryFulfilActionLabel}
                   </uui-button>
                 `
               : nothing}

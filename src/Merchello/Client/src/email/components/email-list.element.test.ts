@@ -70,6 +70,7 @@ vi.mock("@api/store-settings.js", () => ({
 }));
 
 vi.mock("@shared/utils/navigation.js", () => ({
+  getStoreSettingsTabHref: () => "#/settings?tab=email",
   navigateToEmailCreate: vi.fn(),
   navigateToEmailDetail,
 }));

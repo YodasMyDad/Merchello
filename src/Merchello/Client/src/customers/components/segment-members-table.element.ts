@@ -12,6 +12,7 @@ import { MERCHELLO_CUSTOMER_PICKER_MODAL } from "@customers/modals/customer-pick
 import { formatShortDate } from "@shared/utils/formatting.js";
 import { getCustomerDetailHref } from "@shared/utils/navigation.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import "@shared/components/pagination.element.js";
 import "@shared/components/merchello-empty-state.element.js";
@@ -36,6 +37,12 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   #loadedSegmentId?: string;
   #loadRequestId = 0;
 
+  #handleStoreChanged = (): void => {
+    if (!this.segmentId) return;
+    this._page = 1;
+    void this._loadMembers();
+  };
+
   constructor() {
     super();
     this.consumeContext(UMB_MODAL_MANAGER_CONTEXT, (context) => {
@@ -49,6 +56,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     if (this.segmentId && this.#loadedSegmentId !== this.segmentId) {
       this.#loadedSegmentId = this.segmentId;
       void this._loadMembers();
@@ -58,6 +66,7 @@ export class MerchelloSegmentMembersTableElement extends UmbElementMixin(LitElem
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this.#loadedSegmentId = undefined;
   }
 

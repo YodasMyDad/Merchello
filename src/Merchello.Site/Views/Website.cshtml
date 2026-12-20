@@ -62,7 +62,6 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <base href="/" />
     <title>@documentTitle</title>
     @if (!string.IsNullOrWhiteSpace(metaDescription))
     {
@@ -253,23 +252,6 @@
                     </li>
                 </ul>
             </nav>
-            </div>
-
-            <div class="site-mobile-drawer-footer" x-show="$store.country.countries.length > 0" x-cloak>
-                <label for="mobileCountrySelect" class="form-label small fw-semibold mb-2">
-                    Shipping Country (<span x-text="$store.currency.code"></span>)
-                </label>
-                <select id="mobileCountrySelect"
-                        class="form-select"
-                        :value="$store.country.code"
-                        :disabled="$store.country.isLoading"
-                        @@change="$store.country.setCountry($event.target.value)">
-                    <template x-for="country in $store.country.countries" :key="country.code">
-                        <option :value="country.code"
-                                :selected="country.code === $store.country.code"
-                                x-text="country.name"></option>
-                    </template>
-                </select>
             </div>
         </div>
     </div>

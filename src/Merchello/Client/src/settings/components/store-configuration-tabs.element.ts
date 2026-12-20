@@ -26,7 +26,15 @@ import {
   type StoreConfigurationEmailSocialLinkDto,
 } from "@api/merchello-api.js";
 import type { EmailSmtpStatusDto } from "@email/types/email.types.js";
-import { getEmailsListHref, getOverviewDashboardHref, getStoresListHref } from "@shared/utils/navigation.js";
+import {
+  getDiscountsListHref,
+  getEmailsListHref,
+  getInventoryWaitlistHref,
+  getOverviewDashboardHref,
+  getProvidersViewHref,
+  getStoresListHref,
+  navigateToProviders,
+} from "@shared/utils/navigation.js";
 import { refreshStoreSettings, requestMerchelloTreeReload } from "@api/store-settings.js";
 import type { CurrencyDto, StoreModeValue } from "@setup/types/setup.types.js";
 import type {
@@ -38,13 +46,20 @@ import type {
   StoreConfigurationReturnsDto,
   StoreConfigurationReviewsDto,
 } from "@settings/types/store-configuration.types.js";
+import {
+  SELF_SAVING_TABS,
+  SETTINGS_NAV_CATEGORIES,
+  isValidHttpsUrl,
+  parseDecimalInRange,
+  parseIntegerInRange,
+  resolveSettingsTabParam,
+} from "@settings/utils/store-configuration-validation.js";
 import "@umbraco-cms/backoffice/tiptap";
 import "@umbraco-cms/backoffice/imaging";
 import "@settings/components/ucp-flow-tester.element.js";
 import "@settings/components/custom-order-statuses-tab.element.js";
 import "@settings/components/return-reasons-tab.element.js";
 import "@settings/components/document-templates-tab.element.js";
-import "@settings/components/search-providers-tab.element.js";
 import "@settings/components/config-sync-tab.element.js";
 import "@mcp/components/mcp-settings-tab.element.js";
 import type { MerchelloMcpSettingsTabElement } from "@mcp/components/mcp-settings-tab.element.js";
@@ -88,13 +103,24 @@ const UCP_TOGGLE_DEFAULTS: Record<UcpToggleField, boolean> = {
 };
 
 const handledDeepLinkProposalIds = new Set<string>();
-const SELF_SAVING_TABS: ReadonlySet<SettingsTabKey> = new Set([
-  "return-reasons",
-  "order-statuses",
-  "document-templates",
-  "search",
-  "config-sync",
-]);
+
+type NumericFieldKey =
+  | "priceFreezeDurationMinutes"
+  | "backInStockMinimumAvailableStock"
+  | "backInStockNotificationBatchSize"
+  | "backInStockMaxNotificationsPerRun"
+  | "backInStockExpireAfterDays"
+  | "returnsWindowDays"
+  | "returnsRestockingFeePercentage"
+  | "reviewsMaxPhotosPerReview"
+  | "reviewsMaxPhotoSizeMb"
+  | "reviewsInvitationDelayDays"
+  | "reviewsReminderDelayDays";
+
+interface SettingsValidationIssue {
+  tab: SettingsTabKey;
+  message: string;
+}
 
 const DEFAULT_RETURNS_CONFIG: StoreConfigurationReturnsDto = {
   enableCustomerSelfServiceReturns: true,
@@ -169,6 +195,18 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   @state()
   private _emailLogoMaxWidthError: string | null = null;
 
+  @state()
+  private _numericDrafts: Partial<Record<NumericFieldKey, string>> = {};
+
+  @state()
+  private _numericErrors: Partial<Record<NumericFieldKey, string>> = {};
+
+  @state()
+  private _hasMcpValidationError = false;
+
+  @state()
+  private _redirectedFromSearchTab = false;
+
   @query("merchello-mcp-settings-tab")
   private _mcpSettingsTab?: MerchelloMcpSettingsTabElement;
 
@@ -177,6 +215,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   #modalManager?: UmbModalManagerContext;
   #pendingDeepLinkProposalId: string | null = null;
   #loadRequestId = 0;
+  #invoicePreviewRequestId = 0;
   #loadedDataTypeKey: string | null = null;
 
   constructor() {
@@ -200,18 +239,220 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   #canSaveConfiguration(): boolean {
+    const showFooter = !SELF_SAVING_TABS.has(this._activeTab) || this._isDirty;
     return (
+      showFooter &&
       Boolean(this._configuration) &&
       !this._isLoading &&
       !this._isSaving &&
+      !this._getFirstValidationIssue() &&
       this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)
     );
   }
 
-  #onStoreChanged = (): void => {
-    this._isDirty = false;
+  private _markDirty(): void {
+    this._isDirty = true;
+    this.#dispatchSaveState();
+  }
+
+  private _resetDraftValidationState(): void {
     this._emailLogoMaxWidthInput = null;
     this._emailLogoMaxWidthError = null;
+    this._numericDrafts = {};
+    this._numericErrors = {};
+    this._hasMcpValidationError = false;
+    this._mcpSettingsTab?.resetDraftValidation();
+  }
+
+  private _clearInvoiceNumberPreview(): void {
+    this.#invoicePreviewRequestId++;
+    this._invoiceNumberPreview = null;
+  }
+
+  private _clearNumericFieldState(...keys: NumericFieldKey[]): void {
+    let draftsChanged = false;
+    let errorsChanged = false;
+    const nextDrafts = { ...this._numericDrafts };
+    const nextErrors = { ...this._numericErrors };
+    for (const key of keys) {
+      if (key in nextDrafts) {
+        delete nextDrafts[key];
+        draftsChanged = true;
+      }
+      if (key in nextErrors) {
+        delete nextErrors[key];
+        errorsChanged = true;
+      }
+    }
+    if (draftsChanged) this._numericDrafts = nextDrafts;
+    if (errorsChanged) this._numericErrors = nextErrors;
+  }
+
+  private _handleIntegerDraftInput(
+    key: NumericFieldKey,
+    raw: string,
+    min: number,
+    max: number | undefined,
+    errorMessage: string,
+    onValid: (value: number) => void,
+  ): void {
+    this._numericDrafts = { ...this._numericDrafts, [key]: raw };
+    const result = parseIntegerInRange(raw, min, max);
+    if (!result.valid || result.value === undefined) {
+      this._numericErrors = { ...this._numericErrors, [key]: errorMessage };
+      this._markDirty();
+      return;
+    }
+
+    if (key in this._numericErrors) {
+      const nextErrors = { ...this._numericErrors };
+      delete nextErrors[key];
+      this._numericErrors = nextErrors;
+    }
+    onValid(result.value);
+    this._markDirty();
+  }
+
+  private _handleDecimalDraftInput(
+    key: NumericFieldKey,
+    raw: string,
+    min: number,
+    max: number,
+    errorMessage: string,
+    onValid: (value: number) => void,
+  ): void {
+    this._numericDrafts = { ...this._numericDrafts, [key]: raw };
+    const result = parseDecimalInRange(raw, min, max);
+    if (!result.valid || result.value === undefined) {
+      this._numericErrors = { ...this._numericErrors, [key]: errorMessage };
+      this._markDirty();
+      return;
+    }
+
+    if (key in this._numericErrors) {
+      const nextErrors = { ...this._numericErrors };
+      delete nextErrors[key];
+      this._numericErrors = nextErrors;
+    }
+    onValid(result.value);
+    this._markDirty();
+  }
+
+  private _hasReturnsResolutionError(): boolean {
+    if (!this._configuration) return false;
+    const returns = this._getReturnsConfig();
+    return (
+      returns.enableCustomerSelfServiceReturns &&
+      !returns.allowRefundResolution &&
+      !returns.allowStoreCreditResolution &&
+      !returns.allowExchangeResolution
+    );
+  }
+
+  private _getSocialLinkUrlError(url: string | null | undefined): string | null {
+    if (isValidHttpsUrl(url)) {
+      return null;
+    }
+    return localizeTerm(
+      this,
+      "merchelloSettings_socialLinkHttpsError",
+      "Enter a valid https:// URL (for example, https://example.com).",
+    );
+  }
+
+  private _getFirstValidationIssue(): SettingsValidationIssue | null {
+    if (!this._configuration) return null;
+
+    const store = this._configuration.store;
+    const bis = this._getBackInStockConfig();
+    const returns = this._getReturnsConfig();
+    const reviews = this._getReviewsConfig();
+
+    if (store.freezeBasketPrices && this._numericErrors.priceFreezeDurationMinutes) {
+      return { tab: "store", message: this._numericErrors.priceFreezeDurationMinutes };
+    }
+
+    if (bis.enabled) {
+      const bisKeys: NumericFieldKey[] = [
+        "backInStockMinimumAvailableStock",
+        "backInStockNotificationBatchSize",
+        "backInStockMaxNotificationsPerRun",
+        "backInStockExpireAfterDays",
+      ];
+      for (const key of bisKeys) {
+        const err = this._numericErrors[key];
+        if (err) return { tab: "store", message: err };
+      }
+    }
+
+    if (returns.enableCustomerSelfServiceReturns) {
+      if (this._numericErrors.returnsWindowDays) {
+        return { tab: "returns", message: this._numericErrors.returnsWindowDays };
+      }
+      if (this._hasReturnsResolutionError()) {
+        return {
+          tab: "returns",
+          message: localizeTerm(
+            this,
+            "merchelloSettings_returnsResolutionRequiredError",
+            "Enable at least one self-service return resolution (Refund, Store Credit, or Exchange).",
+          ),
+        };
+      }
+    }
+    if (this._numericErrors.returnsRestockingFeePercentage) {
+      return { tab: "returns", message: this._numericErrors.returnsRestockingFeePercentage };
+    }
+
+    if (reviews.enabled) {
+      if (reviews.allowPhotoUploads) {
+        if (this._numericErrors.reviewsMaxPhotosPerReview) {
+          return { tab: "reviews", message: this._numericErrors.reviewsMaxPhotosPerReview };
+        }
+        if (this._numericErrors.reviewsMaxPhotoSizeMb) {
+          return { tab: "reviews", message: this._numericErrors.reviewsMaxPhotoSizeMb };
+        }
+      }
+      if (reviews.enableReviewInvitations) {
+        if (this._numericErrors.reviewsInvitationDelayDays) {
+          return { tab: "reviews", message: this._numericErrors.reviewsInvitationDelayDays };
+        }
+        if (reviews.sendReminderEmail && this._numericErrors.reviewsReminderDelayDays) {
+          return { tab: "reviews", message: this._numericErrors.reviewsReminderDelayDays };
+        }
+      }
+    }
+
+    if (this._emailLogoMaxWidthError) {
+      return { tab: "email", message: this._emailLogoMaxWidthError };
+    }
+
+    const socialLinks = this._configuration.email.socialLinks ?? [];
+    for (const link of socialLinks) {
+      const err = this._getSocialLinkUrlError(link.url);
+      if (err) {
+        return { tab: "email", message: err };
+      }
+    }
+
+    if (this._hasMcpValidationError || this._mcpSettingsTab?.hasValidationErrors) {
+      return {
+        tab: "mcp",
+        message: localizeTerm(
+          this,
+          "merchelloSettings_mcpValidationError",
+          "Fix invalid numeric limits in AI & MCP settings before saving.",
+        ),
+      };
+    }
+
+    return null;
+  }
+
+  #onStoreChanged = (): void => {
+    this._isDirty = false;
+    this._resetDraftValidationState();
+    this._clearInvoiceNumberPreview();
     this._configuration = null;
     this._isSaving = false;
     void this._loadConfiguration();
@@ -230,30 +471,17 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const tabParam = params.get("tab")?.trim().toLowerCase();
     const proposalId = params.get("mcpProposal")?.trim();
 
-    if (proposalId || tabParam === "mcp") {
+    if (proposalId) {
       this._activeTab = "mcp";
-    } else if (tabParam === "store") {
-      this._activeTab = "store";
-    } else if (tabParam === "policies") {
-      this._activeTab = "policies";
-    } else if (tabParam === "checkout") {
-      this._activeTab = "checkout";
-    } else if (tabParam === "email") {
-      this._activeTab = "email";
-    } else if (tabParam === "reviews") {
-      this._activeTab = "reviews";
-    } else if (tabParam === "ucp") {
-      this._activeTab = "ucp";
-    } else if (tabParam === "order-statuses") {
-      this._activeTab = "order-statuses";
-    } else if (tabParam === "return-reasons") {
-      this._activeTab = "return-reasons";
-    } else if (tabParam === "document-templates") {
-      this._activeTab = "document-templates";
-    } else if (tabParam === "search") {
-      this._activeTab = "search";
-    } else if (tabParam === "config-sync") {
-      this._activeTab = "config-sync";
+    } else {
+      const resolved = resolveSettingsTabParam(tabParam);
+      if (resolved.redirectToSearchProviders) {
+        this._redirectedFromSearchTab = true;
+        this._activeTab = "store";
+        navigateToProviders("search");
+      } else if (resolved.tab) {
+        this._activeTab = resolved.tab;
+      }
     }
 
     if (proposalId && !handledDeepLinkProposalIds.has(proposalId)) {
@@ -374,8 +602,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (this._isAllStoresSelectedInMultiStore()) {
       this._configuration = null;
       this._isDirty = false;
-      this._emailLogoMaxWidthInput = null;
-      this._emailLogoMaxWidthError = null;
+      this._resetDraftValidationState();
+      this._clearInvoiceNumberPreview();
       this._errorMessage = null;
       this._isLoading = false;
       this.#dispatchSaveState();
@@ -384,6 +612,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._isLoading = true;
     this._errorMessage = null;
+    this._clearInvoiceNumberPreview();
     this.#dispatchSaveState();
 
     const [configurationResult, editorSettingsResult, countriesResult, currenciesResult, smtpResult] = await Promise.all([
@@ -426,8 +655,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = configurationResult.data;
     this._isDirty = false;
-    this._emailLogoMaxWidthInput = null;
-    this._emailLogoMaxWidthError = null;
+    this._resetDraftValidationState();
 
     const dataTypeKey = editorSettingsResult.data?.dataTypeKey ?? null;
     if (dataTypeKey) {
@@ -513,12 +741,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (this._emailLogoMaxWidthInput !== null) {
       this._handleEmailLogoMaxWidthBlur();
     }
-    if (this._emailLogoMaxWidthError) {
-      this._activeTab = "email";
+    const validationIssue = this._getFirstValidationIssue();
+    if (validationIssue) {
+      this._setActiveTab(validationIssue.tab);
       this.#notificationContext?.peek("warning", {
         data: {
           headline: localizeTerm(this, "merchelloSettings_validationHeadline", "Validation"),
-          message: this._emailLogoMaxWidthError,
+          message: validationIssue.message,
         },
       });
       return;
@@ -569,8 +798,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     this._configuration = data;
     this._isDirty = false;
-    this._emailLogoMaxWidthInput = null;
-    this._emailLogoMaxWidthError = null;
+    this._resetDraftValidationState();
     this._errorMessage = null;
     void refreshStoreSettings();
     window.dispatchEvent(new CustomEvent("merchello:ucp-settings-saved"));
@@ -595,16 +823,65 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   #dispatchSaveState(): void {
-    const showFooter = !SELF_SAVING_TABS.has(this._activeTab);
+    const showFooter = !SELF_SAVING_TABS.has(this._activeTab) || this._isDirty;
+    const hasValidationError = Boolean(this._getFirstValidationIssue());
     window.dispatchEvent(
       new CustomEvent("merchello:settings-save-state", {
         detail: {
           isSaving: this._isSaving,
-          canSave: showFooter && Boolean(this._configuration) && !this._isLoading && !this._isSaving,
+          canSave:
+            showFooter &&
+            Boolean(this._configuration) &&
+            !this._isLoading &&
+            !this._isSaving &&
+            !hasValidationError,
           showFooter,
         },
       }),
     );
+  }
+
+  private async _handleDiscardChanges(): Promise<void> {
+    if (!this._isDirty || this._isSaving) return;
+
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloSettings_discardUnsavedHeadline",
+            "Discard Unsaved Changes?",
+          ),
+          content: localizeTerm(
+            this,
+            "merchelloSettings_discardChangesConfirmContent",
+            "Revert all unsaved Store Settings edits back to the last saved values?",
+          ),
+          confirmLabel: localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes"),
+          color: "danger",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
+    await this._loadConfiguration();
+  }
+
+  private async _handleConfigImported(): Promise<void> {
+    this._isDirty = false;
+    this._resetDraftValidationState();
+    await refreshStoreSettings();
+    if (!this.isConnected) return;
+    await this._loadConfiguration();
+  }
+
+  private _handleMcpValidationChange(e: CustomEvent<{ isValid: boolean }>): void {
+    this._hasMcpValidationError = !e.detail.isValid;
+    this._markDirty();
   }
 
   private _setActiveTab(tab: SettingsTabKey): void {
@@ -622,6 +899,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _updateReturnsConfig(patch: Partial<StoreConfigurationReturnsDto>): void {
     if (!this._configuration) return;
+    if (patch.enableCustomerSelfServiceReturns === false) {
+      this._clearNumericFieldState("returnsWindowDays");
+    }
     this._configuration = {
       ...this._configuration,
       returns: {
@@ -629,7 +909,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...patch,
       },
     };
-    this._isDirty = true;
+    this._markDirty();
   }
 
   private _getBackInStockConfig(): StoreConfigurationBackInStockDto {
@@ -641,6 +921,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _updateBackInStockConfig(patch: Partial<StoreConfigurationBackInStockDto>): void {
     if (!this._configuration) return;
+    if (patch.enabled === false) {
+      this._clearNumericFieldState(
+        "backInStockMinimumAvailableStock",
+        "backInStockNotificationBatchSize",
+        "backInStockMaxNotificationsPerRun",
+        "backInStockExpireAfterDays",
+      );
+    }
     this._configuration = {
       ...this._configuration,
       backInStock: {
@@ -648,7 +936,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...patch,
       },
     };
-    this._isDirty = true;
+    this._markDirty();
   }
 
   private _toPropertyValueMap(values: UmbPropertyValueData[]): Record<string, unknown> {
@@ -961,7 +1249,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   private _handleEmailHeaderBackgroundColorChange(e: Event): void {
     if (!this._configuration) return;
     const value = this._getColorValueFromEvent(e);
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       email: {
@@ -969,11 +1256,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         headerBackgroundColor: value || null,
       },
     };
+    this._markDirty();
   }
 
   private _handleClearEmailHeaderBackgroundColor(): void {
     if (!this._configuration) return;
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       email: {
@@ -981,13 +1268,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         headerBackgroundColor: null,
       },
     };
+    this._markDirty();
   }
 
   private _handleEmailLogoMaxWidthChange(e: Event): void {
     if (!this._configuration) return;
     const raw = (e.target as HTMLInputElement).value;
     this._emailLogoMaxWidthInput = raw;
-    this._isDirty = true;
 
     const trimmed = raw.trim();
     if (!/^\d+$/.test(trimmed)) {
@@ -996,6 +1283,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         "merchelloSettings_emailLogoMaxWidthRangeError",
         "Enter a width between 40 and 400 pixels.",
       );
+      this._markDirty();
       return;
     }
 
@@ -1006,6 +1294,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         "merchelloSettings_emailLogoMaxWidthRangeError",
         "Enter a width between 40 and 400 pixels.",
       );
+      this._markDirty();
       return;
     }
 
@@ -1017,6 +1306,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMaxWidth: parsed,
       },
     };
+    this._markDirty();
   }
 
   private _handleEmailLogoMaxWidthBlur(): void {
@@ -1028,6 +1318,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         "merchelloSettings_emailLogoMaxWidthRangeError",
         "Enter a width between 40 and 400 pixels.",
       );
+      this.#dispatchSaveState();
       return;
     }
 
@@ -1042,13 +1333,13 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         logoMaxWidth: clamped,
       },
     };
+    this.#dispatchSaveState();
   }
 
   private _handleAddEmailSocialLink(): void {
     if (!this._configuration) return;
     const existing = this._configuration.email.socialLinks ?? [];
     if (existing.length >= 10) return;
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       email: {
@@ -1056,6 +1347,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         socialLinks: [...existing, { platform: "Website", label: "", url: "" }],
       },
     };
+    this._markDirty();
   }
 
   private _handleUpdateEmailSocialLink(
@@ -1066,7 +1358,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const existing = this._configuration.email.socialLinks ?? [];
     if (index < 0 || index >= existing.length) return;
     const updated = existing.map((link, idx) => (idx === index ? { ...link, ...patch } : link));
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       email: {
@@ -1074,12 +1365,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         socialLinks: updated,
       },
     };
+    this._markDirty();
   }
 
   private _handleRemoveEmailSocialLink(index: number): void {
     if (!this._configuration) return;
     const existing = this._configuration.email.socialLinks ?? [];
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       email: {
@@ -1087,6 +1378,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         socialLinks: existing.filter((_, idx) => idx !== index),
       },
     };
+    this._markDirty();
   }
 
   private _handleEmailThemeColorChange(field: EmailThemeColorField, e: Event): void {
@@ -1175,8 +1467,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             .value=${value}
             ?disabled=${!canWriteSettings}
             @change=${(e: Event) => {
-              this._isDirty = true;
               onChange(e);
+              this._markDirty();
             }}>
           </uui-color-picker>
           ${value
@@ -1198,8 +1490,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     label,
                   )}
                   @click=${() => {
-                    this._isDirty = true;
                     onClear();
+                    this._markDirty();
                   }}>
                   ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
                 </uui-button>
@@ -1237,13 +1529,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     if (!this._configuration) return;
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
+    const nextPrefix = this._getStringFromPropertyValue(values.invoiceNumberPrefix);
+    if (nextPrefix !== this._configuration.store.invoiceNumberPrefix) {
+      this._clearInvoiceNumberPreview();
+    }
 
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       store: {
         ...this._configuration.store,
-        invoiceNumberPrefix: this._getStringFromPropertyValue(values.invoiceNumberPrefix),
+        invoiceNumberPrefix: nextPrefix,
         name: this._getStringFromPropertyValue(values.name),
         email: this._getStringOrNullFromPropertyValue(values.email),
         phone: this._getStringOrNullFromPropertyValue(values.phone),
@@ -1266,6 +1561,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ),
       },
     };
+    this._markDirty();
   }
 
   private _getInvoiceRemindersDatasetValue(): UmbPropertyValueData[] {
@@ -1283,7 +1579,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const dataset = e.target as UmbPropertyDatasetElement;
     const values = this._toPropertyValueMap(dataset.value ?? []);
 
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       invoiceReminders: {
@@ -1306,6 +1601,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ),
       },
     };
+    this._markDirty();
   }
 
   private _getPoliciesDatasetValue(): UmbPropertyValueData[] {
@@ -1347,7 +1643,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       ? this._getStringOrNullFromPropertyValue(values.shippingPolicyUrl)
       : this._configuration.policies.shippingPolicyUrl;
 
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       policies: {
@@ -1375,6 +1670,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         privacyUrl,
       },
     };
+    this._markDirty();
   }
 
   private _getCheckoutBrandingDatasetValue(): UmbPropertyValueData[] {
@@ -1509,6 +1805,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         },
       },
     };
+    this._markDirty();
   }
 
   private _getAbandonedCheckoutDatasetValue(): UmbPropertyValueData[] {
@@ -1576,6 +1873,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         maxRecoveryEmails: Math.max(0, Math.min(3, Math.trunc(rawMaxEmails))),
       },
     };
+    this._markDirty();
   }
 
   private _getEmailSettingsDatasetValue(): UmbPropertyValueData[] {
@@ -1618,6 +1916,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         },
       },
     };
+    this._markDirty();
   }
 
   private _getUcpDatasetValue(): UmbPropertyValueData[] {
@@ -1671,6 +1970,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         webhookTimeoutSeconds: this._getNullableIntFromPropertyValue(values.webhookTimeoutSeconds),
       },
     };
+    this._markDirty();
   }
 
   private async _handleSwitchStoreMode(targetMode: StoreModeValue): Promise<void> {
@@ -1805,6 +2105,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _renderStoreTab(): unknown {
     const store = this._configuration!.store;
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const isSimple = store.storeMode !== "advanced";
     const currencyOptions = this._currencies.map((c) => ({
       name: `${c.code} (${c.symbol}) — ${c.name}`,
@@ -1959,11 +2260,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                       "merchelloSettings_baseCurrencyLabel",
                       "Base Currency",
                     )}
+                    ?disabled=${!canWriteSettings}
                     .options=${currencyOptions}
                     @change=${(e: Event) => {
-                      if (!this._configuration) return;
+                      if (!canWriteSettings || !this._configuration) return;
                       const code = (e.target as HTMLSelectElement).value;
-                      this._isDirty = true;
                       this._configuration = {
                         ...this._configuration,
                         store: {
@@ -1971,6 +2272,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                           storeCurrencyCode: code,
                         },
                       };
+                      this._markDirty();
                     }}>
                   </uui-select>
                 `}
@@ -1995,11 +2297,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 "merchelloSettings_defaultShippingCountryLabel",
                 "Default Shipping Country",
               )}
+              ?disabled=${!canWriteSettings}
               .options=${countryOptions}
               @change=${(e: Event) => {
-                if (!this._configuration) return;
+                if (!canWriteSettings || !this._configuration) return;
                 const code = (e.target as HTMLSelectElement).value || null;
-                this._isDirty = true;
                 this._configuration = {
                   ...this._configuration,
                   store: {
@@ -2007,6 +2309,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     defaultShippingCountry: code,
                   },
                 };
+                this._markDirty();
               }}>
             </uui-select>
           </div>
@@ -2023,7 +2326,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_invoicePrefixDescription",
               "Prefix used when generating invoice numbers.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
 
           <umb-property
@@ -2034,7 +2338,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_storeNameDescription",
               "Displayed in checkout and customer-facing views.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
 
           <umb-property
@@ -2045,7 +2350,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_storeEmailDescription",
               "Primary contact email used for store communications and support contact links.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="phone"
@@ -2055,7 +2361,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_storePhoneDescription",
               "Store contact number shown in customer-facing checkout and email footer areas.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
 
           <umb-property
@@ -2067,6 +2374,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Media item used as the store logo. Use PNG or JPEG for PDF invoices, packing slips, and quotes (SVG and WebP are not supported in PDFs).",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.MediaPicker"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "multiple", value: false }, { alias: "validationLimit", value: { min: 0, max: 1 } }]}>
           </umb-property>
 
@@ -2078,7 +2386,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_websiteUrlDescription",
               "Public storefront base URL. Leave blank to automatically use the current store URL from the active request.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="address"
@@ -2088,7 +2397,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_storeAddressDescription",
               "Store address shown in email footers and customer statement PDFs.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="taxRegistrationNumber"
@@ -2102,7 +2412,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_taxRegistrationNumberDescription",
               "Optional VAT, GST, or tax registration number printed on PDF invoices, packing slips, and quotes.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="documentFooterNotes"
@@ -2116,7 +2427,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_documentFooterNotesDescription",
               "Optional notes printed in the footer of PDF invoices, packing slips, and quotes (up to 1,000 characters; up to 6 wrapped lines appear on PDFs).",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
 
           <umb-property
@@ -2131,7 +2443,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_displayPricesIncTaxDescription",
               "Controls whether storefront prices are shown including tax by default.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="showStockLevels"
@@ -2145,7 +2458,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_showStockLevelsDescription",
               "Shows available stock quantities on product-facing views when enabled.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="lowStockThreshold"
@@ -2160,6 +2474,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Inventory count at or below this value is considered low stock.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
         </umb-property-dataset>
@@ -2191,6 +2506,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "How many days before an invoice due date to send the first reminder.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
           <umb-property
@@ -2206,6 +2522,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Number of days between overdue reminder emails.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
           <umb-property
@@ -2221,6 +2538,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Maximum number of overdue reminders to send per invoice.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 0 }]}>
           </umb-property>
           <umb-property
@@ -2236,6 +2554,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "How often the reminder job checks for invoices that need reminder emails.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 1 }]}>
           </umb-property>
         </umb-property-dataset>
@@ -2273,6 +2592,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       "Expire Subscriptions After (Days)",
     );
 
+    const manageWaitlistLabel = localizeTerm(
+      this,
+      "merchelloSettings_manageWaitlistLink",
+      "Manage Waitlist",
+    );
+
     return html`
       <uui-box
         headline=${localizeTerm(
@@ -2280,6 +2605,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           "merchelloSettings_backInStockHeadline",
           "Back-in-Stock Waitlist",
         )}>
+        <div slot="header-actions">
+          <uui-button look="secondary" compact label=${manageWaitlistLabel} href=${getInventoryWaitlistHref()}>
+            ${manageWaitlistLabel}
+          </uui-button>
+        </div>
         <umb-property-layout
           label=${enabledLabel}
           description=${localizeTerm(
@@ -2317,14 +2647,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     min="1"
                     max="10000"
                     ?disabled=${!canWriteSettings}
-                    .value=${String(bis.minimumAvailableStock)}
-                    @input=${(e: Event) => {
-                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 1) {
-                        this._updateBackInStockConfig({ minimumAvailableStock: parsed });
-                      }
-                    }}
+                    ?error=${Boolean(this._numericErrors.backInStockMinimumAvailableStock)}
+                    .value=${this._numericDrafts.backInStockMinimumAvailableStock ?? String(bis.minimumAvailableStock)}
+                    @input=${(e: Event) =>
+                      this._handleIntegerDraftInput(
+                        "backInStockMinimumAvailableStock",
+                        (e.target as HTMLInputElement).value,
+                        1,
+                        10000,
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_rangeErrorMin1Max10000",
+                          "Enter a whole number between 1 and 10,000.",
+                        ),
+                        (val) => this._updateBackInStockConfig({ minimumAvailableStock: val }),
+                      )}
                   ></uui-input>
+                  ${this._numericErrors.backInStockMinimumAvailableStock
+                    ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockMinimumAvailableStock}</div>`
+                    : nothing}
                 </div>
               </umb-property-layout>
 
@@ -2342,14 +2683,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     min="1"
                     max="1000"
                     ?disabled=${!canWriteSettings}
-                    .value=${String(bis.notificationBatchSize)}
-                    @input=${(e: Event) => {
-                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) {
-                        this._updateBackInStockConfig({ notificationBatchSize: parsed });
-                      }
-                    }}
+                    ?error=${Boolean(this._numericErrors.backInStockNotificationBatchSize)}
+                    .value=${this._numericDrafts.backInStockNotificationBatchSize ?? String(bis.notificationBatchSize)}
+                    @input=${(e: Event) =>
+                      this._handleIntegerDraftInput(
+                        "backInStockNotificationBatchSize",
+                        (e.target as HTMLInputElement).value,
+                        1,
+                        1000,
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_rangeErrorMin1Max1000",
+                          "Enter a whole number between 1 and 1,000.",
+                        ),
+                        (val) => this._updateBackInStockConfig({ notificationBatchSize: val }),
+                      )}
                   ></uui-input>
+                  ${this._numericErrors.backInStockNotificationBatchSize
+                    ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockNotificationBatchSize}</div>`
+                    : nothing}
                 </div>
               </umb-property-layout>
 
@@ -2367,14 +2719,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     min="1"
                     max="5000"
                     ?disabled=${!canWriteSettings}
-                    .value=${String(bis.maxNotificationsPerRun)}
-                    @input=${(e: Event) => {
-                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 5000) {
-                        this._updateBackInStockConfig({ maxNotificationsPerRun: parsed });
-                      }
-                    }}
+                    ?error=${Boolean(this._numericErrors.backInStockMaxNotificationsPerRun)}
+                    .value=${this._numericDrafts.backInStockMaxNotificationsPerRun ?? String(bis.maxNotificationsPerRun)}
+                    @input=${(e: Event) =>
+                      this._handleIntegerDraftInput(
+                        "backInStockMaxNotificationsPerRun",
+                        (e.target as HTMLInputElement).value,
+                        1,
+                        5000,
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_rangeErrorMin1Max5000",
+                          "Enter a whole number between 1 and 5,000.",
+                        ),
+                        (val) => this._updateBackInStockConfig({ maxNotificationsPerRun: val }),
+                      )}
                   ></uui-input>
+                  ${this._numericErrors.backInStockMaxNotificationsPerRun
+                    ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockMaxNotificationsPerRun}</div>`
+                    : nothing}
                 </div>
               </umb-property-layout>
 
@@ -2392,14 +2755,25 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     min="0"
                     max="3650"
                     ?disabled=${!canWriteSettings}
-                    .value=${String(bis.expireAfterDays)}
-                    @input=${(e: Event) => {
-                      const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      if (Number.isFinite(parsed) && parsed >= 0) {
-                        this._updateBackInStockConfig({ expireAfterDays: parsed });
-                      }
-                    }}
+                    ?error=${Boolean(this._numericErrors.backInStockExpireAfterDays)}
+                    .value=${this._numericDrafts.backInStockExpireAfterDays ?? String(bis.expireAfterDays)}
+                    @input=${(e: Event) =>
+                      this._handleIntegerDraftInput(
+                        "backInStockExpireAfterDays",
+                        (e.target as HTMLInputElement).value,
+                        0,
+                        3650,
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_rangeErrorMin0Max3650",
+                          "Enter a whole number between 0 and 3,650.",
+                        ),
+                        (val) => this._updateBackInStockConfig({ expireAfterDays: val }),
+                      )}
                   ></uui-input>
+                  ${this._numericErrors.backInStockExpireAfterDays
+                    ? html`<div class="field-error" role="alert">${this._numericErrors.backInStockExpireAfterDays}</div>`
+                    : nothing}
                 </div>
               </umb-property-layout>
             `
@@ -2628,14 +3002,62 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           </umb-property>
         </umb-property-dataset>
       </uui-box>
+    `;
+  }
 
+  private _renderReturnsTab(): unknown {
+    return html`
       ${this._renderReturnsPolicyBox()}
+      <div class="instant-save-section-note" role="note">
+        <uui-icon name="icon-info"></uui-icon>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloSettings_returnReasonsInstantSaveNote",
+            "Return reasons below save immediately as you add, edit, or reorder them. Returns & RMA Policy settings above are saved with Save settings.",
+          )}
+        </span>
+      </div>
+      <merchello-return-reasons-tab></merchello-return-reasons-tab>
     `;
   }
 
   private _renderReturnsPolicyBox(): unknown {
     const returns = this._getReturnsConfig();
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const selfServiceDisabled = !canWriteSettings || !returns.enableCustomerSelfServiceReturns;
+    const enableSelfServiceLabel = localizeTerm(
+      this,
+      "merchelloSettings_enableSelfServiceReturnsLabel",
+      "Customer Self-Service Returns",
+    );
+    const returnWindowLabel = localizeTerm(
+      this,
+      "merchelloSettings_returnWindowDaysLabel",
+      "Return Window (Days)",
+    );
+    const requireShippedLabel = localizeTerm(
+      this,
+      "merchelloSettings_requireShippedForSelfServiceLabel",
+      "Require Order Shipped",
+    );
+    const restockingFeeLabel = localizeTerm(
+      this,
+      "merchelloSettings_defaultRestockingFeeLabel",
+      "Default Restocking Fee (%)",
+    );
+    const autoRestockLabel = localizeTerm(
+      this,
+      "merchelloSettings_autoRestockDefaultLabel",
+      "Auto-Restock Resellable Items by Default",
+    );
+    const resolutionError = this._hasReturnsResolutionError()
+      ? localizeTerm(
+          this,
+          "merchelloSettings_returnsResolutionRequiredError",
+          "Enable at least one self-service return resolution (Refund, Store Credit, or Exchange).",
+        )
+      : null;
 
     return html`
       <uui-box
@@ -2646,11 +3068,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         )}
       >
         <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_enableSelfServiceReturnsLabel",
-            "Customer Self-Service Returns",
-          )}
+          label=${enableSelfServiceLabel}
           description=${localizeTerm(
             this,
             "merchelloSettings_enableSelfServiceReturnsDescription",
@@ -2659,84 +3077,131 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         >
           <div slot="editor">
             <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_enableSelfServiceReturnsLabel",
-                "Customer Self-Service Returns",
-              )}
+              label=${enableSelfServiceLabel}
               .checked=${returns.enableCustomerSelfServiceReturns}
               ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 this._updateReturnsConfig({
                   enableCustomerSelfServiceReturns: (e.target as HTMLInputElement).checked,
                 })}
-            ></uui-toggle>
+            >
+              <uui-visually-hidden>${enableSelfServiceLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_returnWindowDaysLabel", "Return Window (Days)")}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_returnWindowDaysDescription",
-            "Number of days after delivery or shipment that customers can request a return. Set to 0 for no time limit.",
-          )}
-        >
-          <div slot="editor">
-            <uui-input
-              type="number"
-              min="0"
-              max="3650"
-              label=${localizeTerm(this, "merchelloSettings_returnWindowDaysLabel", "Return Window (Days)")}
-              .value=${String(returns.returnWindowDays)}
-              ?disabled=${!canWriteSettings}
-              @input=${(e: Event) => {
-                const raw = (e.target as HTMLInputElement).value.trim();
-                if (raw === "") return;
-                const parsed = Number.parseInt(raw, 10);
-                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 3650) {
-                  this._updateReturnsConfig({ returnWindowDays: parsed });
-                }
-              }}
-            ></uui-input>
-          </div>
-        </umb-property-layout>
+        <div class="dependent-group ${returns.enableCustomerSelfServiceReturns ? "" : "dependent-group--disabled"}">
+          <umb-property-layout
+            label=${returnWindowLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_returnWindowDaysDescription",
+              "Number of days after delivery or shipment that customers can request a return. Set to 0 for no time limit.",
+            )}
+          >
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="0"
+                max="3650"
+                label=${returnWindowLabel}
+                .value=${this._numericDrafts.returnsWindowDays ?? String(returns.returnWindowDays)}
+                ?error=${Boolean(this._numericErrors.returnsWindowDays)}
+                ?disabled=${selfServiceDisabled}
+                @input=${(e: Event) =>
+                  this._handleIntegerDraftInput(
+                    "returnsWindowDays",
+                    (e.target as HTMLInputElement).value,
+                    0,
+                    3650,
+                    localizeTerm(
+                      this,
+                      "merchelloSettings_rangeErrorMin0Max3650",
+                      "Enter a whole number between 0 and 3,650.",
+                    ),
+                    (val) => this._updateReturnsConfig({ returnWindowDays: val }),
+                  )}
+              ></uui-input>
+              ${this._numericErrors.returnsWindowDays
+                ? html`<div class="field-error" role="alert">${this._numericErrors.returnsWindowDays}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${requireShippedLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_requireShippedForSelfServiceDescription",
+              "Only allow customer self-service returns once the order has been shipped or completed.",
+            )}
+          >
+            <div slot="editor">
+              <uui-toggle
+                label=${requireShippedLabel}
+                .checked=${returns.requireShippedForSelfService}
+                ?disabled=${selfServiceDisabled}
+                @change=${(e: Event) =>
+                  this._updateReturnsConfig({
+                    requireShippedForSelfService: (e.target as HTMLInputElement).checked,
+                  })}
+              >
+                <uui-visually-hidden>${requireShippedLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_allowedReturnResolutionsLabel",
+              "Allowed Self-Service Resolutions",
+            )}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_allowedReturnResolutionsDescription",
+              "Choose which return resolution types customers may request in the Account Portal.",
+            )}
+          >
+            <div slot="editor">
+              <div class="returns-resolution-toggles">
+                <uui-toggle
+                  label=${localizeTerm(this, "merchelloReturns_typeRefund", "Refund")}
+                  .checked=${returns.allowRefundResolution}
+                  ?disabled=${selfServiceDisabled}
+                  @change=${(e: Event) =>
+                    this._updateReturnsConfig({
+                      allowRefundResolution: (e.target as HTMLInputElement).checked,
+                    })}
+                ></uui-toggle>
+                <uui-toggle
+                  label=${localizeTerm(this, "merchelloReturns_typeStoreCredit", "Store Credit")}
+                  .checked=${returns.allowStoreCreditResolution}
+                  ?disabled=${selfServiceDisabled}
+                  @change=${(e: Event) =>
+                    this._updateReturnsConfig({
+                      allowStoreCreditResolution: (e.target as HTMLInputElement).checked,
+                    })}
+                ></uui-toggle>
+                <uui-toggle
+                  label=${localizeTerm(this, "merchelloReturns_typeExchange", "Exchange")}
+                  .checked=${returns.allowExchangeResolution}
+                  ?disabled=${selfServiceDisabled}
+                  @change=${(e: Event) =>
+                    this._updateReturnsConfig({
+                      allowExchangeResolution: (e.target as HTMLInputElement).checked,
+                    })}
+                ></uui-toggle>
+              </div>
+              ${resolutionError
+                ? html`<div class="field-error" role="alert">${resolutionError}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+        </div>
 
         <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_requireShippedForSelfServiceLabel",
-            "Require Order Shipped",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_requireShippedForSelfServiceDescription",
-            "Only allow customer self-service returns once the order has been shipped or completed.",
-          )}
-        >
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_requireShippedForSelfServiceLabel",
-                "Require Order Shipped",
-              )}
-              .checked=${returns.requireShippedForSelfService}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReturnsConfig({
-                  requireShippedForSelfService: (e.target as HTMLInputElement).checked,
-                })}
-            ></uui-toggle>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_defaultRestockingFeeLabel",
-            "Default Restocking Fee (%)",
-          )}
+          label=${restockingFeeLabel}
           description=${localizeTerm(
             this,
             "merchelloSettings_defaultRestockingFeeDescription",
@@ -2749,74 +3214,32 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               step="0.5"
               min="0"
               max="100"
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_defaultRestockingFeeLabel",
-                "Default Restocking Fee (%)",
-              )}
-              .value=${String(returns.defaultRestockingFeePercentage)}
+              label=${restockingFeeLabel}
+              .value=${this._numericDrafts.returnsRestockingFeePercentage ?? String(returns.defaultRestockingFeePercentage)}
+              ?error=${Boolean(this._numericErrors.returnsRestockingFeePercentage)}
               ?disabled=${!canWriteSettings}
-              @input=${(e: Event) => {
-                const raw = (e.target as HTMLInputElement).value.trim();
-                if (raw === "") return;
-                const parsed = Number.parseFloat(raw);
-                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
-                  this._updateReturnsConfig({ defaultRestockingFeePercentage: parsed });
-                }
-              }}
+              @input=${(e: Event) =>
+                this._handleDecimalDraftInput(
+                  "returnsRestockingFeePercentage",
+                  (e.target as HTMLInputElement).value,
+                  0,
+                  100,
+                  localizeTerm(
+                    this,
+                    "merchelloSettings_rangeErrorMin0Max100Percent",
+                    "Enter a percentage between 0 and 100.",
+                  ),
+                  (val) => this._updateReturnsConfig({ defaultRestockingFeePercentage: val }),
+                )}
             ></uui-input>
+            ${this._numericErrors.returnsRestockingFeePercentage
+              ? html`<div class="field-error" role="alert">${this._numericErrors.returnsRestockingFeePercentage}</div>`
+              : nothing}
           </div>
         </umb-property-layout>
 
         <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_allowedReturnResolutionsLabel",
-            "Allowed Self-Service Resolutions",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_allowedReturnResolutionsDescription",
-            "Choose which return resolution types customers may request in the Account Portal.",
-          )}
-        >
-          <div slot="editor" class="returns-resolution-toggles">
-            <uui-toggle
-              label=${localizeTerm(this, "merchelloReturns_typeRefund", "Refund")}
-              .checked=${returns.allowRefundResolution}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReturnsConfig({
-                  allowRefundResolution: (e.target as HTMLInputElement).checked,
-                })}
-            ></uui-toggle>
-            <uui-toggle
-              label=${localizeTerm(this, "merchelloReturns_typeStoreCredit", "Store Credit")}
-              .checked=${returns.allowStoreCreditResolution}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReturnsConfig({
-                  allowStoreCreditResolution: (e.target as HTMLInputElement).checked,
-                })}
-            ></uui-toggle>
-            <uui-toggle
-              label=${localizeTerm(this, "merchelloReturns_typeExchange", "Exchange")}
-              .checked=${returns.allowExchangeResolution}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReturnsConfig({
-                  allowExchangeResolution: (e.target as HTMLInputElement).checked,
-                })}
-            ></uui-toggle>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_autoRestockDefaultLabel",
-            "Auto-Restock Resellable Items by Default",
-          )}
+          label=${autoRestockLabel}
           description=${localizeTerm(
             this,
             "merchelloSettings_autoRestockDefaultDescription",
@@ -2825,18 +3248,16 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         >
           <div slot="editor">
             <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_autoRestockDefaultLabel",
-                "Auto-Restock Resellable Items by Default",
-              )}
+              label=${autoRestockLabel}
               .checked=${returns.autoRestockResellableByDefault}
               ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 this._updateReturnsConfig({
                   autoRestockResellableByDefault: (e.target as HTMLInputElement).checked,
                 })}
-            ></uui-toggle>
+            >
+              <uui-visually-hidden>${autoRestockLabel}</uui-visually-hidden>
+            </uui-toggle>
           </div>
         </umb-property-layout>
 
@@ -2928,6 +3349,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     const previewHeaderBg = checkout.headerBackgroundColor || checkout.backgroundColor;
     const previewHeaderText = this._getContrastingTextColor(previewHeaderBg, checkout.textColor);
     const previewPrimaryText = this._getContrastingTextColor(checkout.primaryColor, "#FFFFFF");
+    const previewLogoKey = configuration.store.logoMediaKey;
+    const previewHeaderBgImageKey = checkout.headerBackgroundImageMediaKey;
+    const previewLogoMaxWidth = Math.min(240, Math.max(40, checkout.logoMaxWidth || 160));
 
     const checkoutDataset = this._getCheckoutBrandingDatasetValue();
     const subset = (aliases: readonly string[]): UmbPropertyValueData[] =>
@@ -2972,7 +3396,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           `
         : nothing}
 
-      <uui-box headline=${localizeTerm(this, "merchelloSettings_checkoutBrandingHeadline", "Branding & Appearance")}>
+      <div class="checkout-branding-split">
+        <div class="checkout-branding-column">
+          <uui-box headline=${localizeTerm(this, "merchelloSettings_checkoutBrandingHeadline", "Branding & Appearance")}>
         <umb-property-dataset
           .value=${subset([
             "headerBackgroundImageMediaKey",
@@ -3127,6 +3553,124 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           </umb-property>
         </umb-property-dataset>
       </uui-box>
+        </div>
+
+        <aside class="checkout-preview-column">
+          <uui-box
+            headline=${localizeTerm(
+              this,
+              "merchelloSettings_liveCheckoutPreviewHeadline",
+              "Live Checkout Preview",
+            )}>
+            <div
+              class="checkout-theme-preview"
+              style=${`background:${checkout.backgroundColor};color:${checkout.textColor};font-family:${checkout.bodyFontFamily}, system-ui, sans-serif;`}>
+              <div
+                class="checkout-preview-header"
+                style=${`background:${previewHeaderBg};justify-content:${previewLogoAlign};border-bottom:1px solid color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+                ${previewHeaderBgImageKey
+                  ? html`
+                      <umb-imaging-thumbnail
+                        class="checkout-preview-header-bg"
+                        .unique=${previewHeaderBgImageKey}
+                        .width=${640}
+                        .height=${140}
+                        icon="icon-picture"
+                        aria-hidden="true"></umb-imaging-thumbnail>
+                    `
+                  : nothing}
+                <div class="checkout-preview-brand-wrap">
+                  ${previewLogoKey
+                    ? html`
+                        <umb-imaging-thumbnail
+                          class="checkout-preview-logo"
+                          .unique=${previewLogoKey}
+                          .width=${previewLogoMaxWidth}
+                          .height=${48}
+                          icon="icon-picture"
+                          title=${previewStoreName}
+                          style=${`max-width:${previewLogoMaxWidth}px;`}></umb-imaging-thumbnail>
+                      `
+                    : html`
+                        <span
+                          class="checkout-preview-brand"
+                          style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${previewHeaderText};`}>
+                          ${previewStoreName}
+                        </span>
+                      `}
+                </div>
+              </div>
+              <div class="checkout-preview-grid">
+                <div class="checkout-preview-main">
+                  <h4
+                    class="checkout-preview-heading"
+                    style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${checkout.textColor};`}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_previewContactDelivery",
+                      "Contact & Delivery",
+                    )}
+                  </h4>
+                  <div
+                    class="checkout-preview-input"
+                    style=${`border-color:color-mix(in srgb, ${checkout.textColor} 20%, ${checkout.backgroundColor});`}>
+                    customer@example.com
+                  </div>
+                  <div class="checkout-preview-error" style=${`color:${checkout.errorColor};`}>
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_previewValidationMessage",
+                      "Example validation message",
+                    )}
+                  </div>
+                  ${checkout.orderTerms.showCheckbox
+                    ? html`
+                        <div class="checkout-preview-terms">
+                          <span
+                            class="checkout-preview-checkbox"
+                            style=${`border-color:${checkout.accentColor};`}></span>
+                          <span>
+                            ${this._renderPolicyPreviewTermsText(
+                              checkout.orderTerms.checkboxText,
+                              checkout.accentColor,
+                            )}
+                          </span>
+                        </div>
+                      `
+                    : nothing}
+                  <div class="checkout-preview-actions">
+                    <span class="checkout-preview-cta" style=${`background:${checkout.primaryColor};color:${previewPrimaryText};`}>
+                      ${localizeTerm(this, "merchelloSettings_previewPayNow", "Pay Now")}
+                    </span>
+                    <span class="checkout-preview-link" style=${`color:${checkout.accentColor};`}>
+                      ${localizeTerm(
+                        this,
+                        "merchelloSettings_previewReturnToStore",
+                        "Return to store",
+                      )}
+                    </span>
+                  </div>
+                </div>
+                <div
+                  class="checkout-preview-summary"
+                  style=${`background:color-mix(in srgb, ${checkout.textColor} 4%, ${checkout.backgroundColor});border-color:color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
+                  <strong style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;`}>
+                    ${localizeTerm(this, "merchelloSettings_previewOrderSummary", "Order Summary")}
+                  </strong>
+                  <div class="checkout-preview-summary-line">
+                    <span>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}</span>
+                    <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+                  </div>
+                  <div class="checkout-preview-summary-line checkout-preview-summary-total">
+                    <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
+                    <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </uui-box>
+        </aside>
+      </div>
 
       <uui-box headline=${localizeTerm(this, "merchelloSettings_checkoutCustomerFieldsHeadline", "Guest & Customer Fields")}>
         <umb-property-dataset
@@ -3359,7 +3903,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                             ${localizeTerm(
                               this,
                               "merchelloSettings_doubleOptInWebsiteUrlWarning",
-                              "Store Website URL is currently blank (General tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails.",
+                              "Store Website URL is currently blank (Store tab). Configure an absolute store URL so double opt-in confirmation links work in customer emails.",
                             )}
                           </span>
                         </div>
@@ -3455,94 +3999,6 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             ?readonly=${!canWriteSettings}>
           </umb-property>
         </umb-property-dataset>
-      </uui-box>
-
-      <uui-box
-        headline=${localizeTerm(
-          this,
-          "merchelloSettings_liveCheckoutPreviewHeadline",
-          "Live Checkout Preview",
-        )}>
-        <div
-          class="checkout-theme-preview"
-          style=${`background:${checkout.backgroundColor};color:${checkout.textColor};font-family:${checkout.bodyFontFamily}, system-ui, sans-serif;`}>
-          <div
-            class="checkout-preview-header"
-            style=${`background:${previewHeaderBg};justify-content:${previewLogoAlign};border-bottom:1px solid color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
-            <span
-              class="checkout-preview-brand"
-              style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${previewHeaderText};`}>
-              ${previewStoreName}
-            </span>
-          </div>
-          <div class="checkout-preview-grid">
-            <div class="checkout-preview-main">
-              <h4
-                class="checkout-preview-heading"
-                style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;color:${checkout.textColor};`}>
-                ${localizeTerm(
-                  this,
-                  "merchelloSettings_previewContactDelivery",
-                  "Contact & Delivery",
-                )}
-              </h4>
-              <div
-                class="checkout-preview-input"
-                style=${`border-color:color-mix(in srgb, ${checkout.textColor} 20%, ${checkout.backgroundColor});`}>
-                customer@example.com
-              </div>
-              <div class="checkout-preview-error" style=${`color:${checkout.errorColor};`}>
-                ${localizeTerm(
-                  this,
-                  "merchelloSettings_previewValidationMessage",
-                  "Example validation message",
-                )}
-              </div>
-              ${checkout.orderTerms.showCheckbox
-                ? html`
-                    <div class="checkout-preview-terms">
-                      <span
-                        class="checkout-preview-checkbox"
-                        style=${`border-color:${checkout.accentColor};`}></span>
-                      <span>
-                        ${this._renderPolicyPreviewTermsText(
-                          checkout.orderTerms.checkboxText,
-                          checkout.accentColor,
-                        )}
-                      </span>
-                    </div>
-                  `
-                : nothing}
-              <div class="checkout-preview-actions">
-                <span class="checkout-preview-cta" style=${`background:${checkout.primaryColor};color:${previewPrimaryText};`}>
-                  ${localizeTerm(this, "merchelloSettings_previewPayNow", "Pay Now")}
-                </span>
-                <span class="checkout-preview-link" style=${`color:${checkout.accentColor};`}>
-                  ${localizeTerm(
-                    this,
-                    "merchelloSettings_previewReturnToStore",
-                    "Return to store",
-                  )}
-                </span>
-              </div>
-            </div>
-            <div
-              class="checkout-preview-summary"
-              style=${`background:color-mix(in srgb, ${checkout.textColor} 4%, ${checkout.backgroundColor});border-color:color-mix(in srgb, ${checkout.textColor} 14%, ${checkout.backgroundColor});`}>
-              <strong style=${`font-family:${checkout.headingFontFamily}, system-ui, sans-serif;`}>
-                ${localizeTerm(this, "merchelloSettings_previewOrderSummary", "Order Summary")}
-              </strong>
-              <div class="checkout-preview-summary-line">
-                <span>${localizeTerm(this, "merchelloCommon_subtotal", "Subtotal")}</span>
-                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
-              </div>
-              <div class="checkout-preview-summary-line checkout-preview-summary-total">
-                <span>${localizeTerm(this, "merchelloCommon_total", "Total")}</span>
-                <span>${formatCurrency(49.99, configuration.store.storeCurrencyCode)}</span>
-              </div>
-            </div>
-          </div>
-        </div>
       </uui-box>
 
       <uui-box
@@ -3774,6 +4230,24 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         : nothing}
 
       <uui-box headline=${localizeTerm(this, "merchelloCommon_email", "Email")}>
+        <div slot="header-actions">
+          <uui-button
+            look="secondary"
+            compact
+            label=${localizeTerm(
+              this,
+              "merchelloSettings_manageEmailTemplatesLink",
+              "Manage Email Templates",
+            )}
+            href=${getEmailsListHref()}>
+            <uui-icon name="icon-message"></uui-icon>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_manageEmailTemplatesLink",
+              "Manage Email Templates",
+            )}
+          </uui-button>
+        </div>
         <umb-property-dataset
           .value=${this._getEmailSettingsDatasetValue()}
           @change=${this._handleEmailSettingsDatasetChange}>
@@ -3964,77 +4438,82 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "Optional social and website links rendered in the footer of outgoing store emails (up to 10 links).",
           )}>
           <div slot="editor" class="social-links-editor">
-            ${(configuration.email.socialLinks ?? []).map(
-              (link, index) => html`
-                <div class="social-link-row">
-                  <uui-select
-                    label=${localizeTerm(this, "merchelloSettings_socialPlatformLabel", "Platform")}
-                    ?disabled=${!canWriteSettings}
-                    .options=${[
-                      {
-                        value: "Website",
-                        name: localizeTerm(this, "merchelloSettings_socialPlatformWebsite", "Website"),
-                      },
-                      { value: "Instagram", name: "Instagram" },
-                      { value: "Facebook", name: "Facebook" },
-                      { value: "X", name: "X" },
-                      { value: "LinkedIn", name: "LinkedIn" },
-                      { value: "TikTok", name: "TikTok" },
-                      { value: "YouTube", name: "YouTube" },
-                      { value: "Pinterest", name: "Pinterest" },
-                      {
-                        value: "Custom",
-                        name: localizeTerm(this, "merchelloSettings_socialPlatformCustom", "Custom"),
-                      },
-                    ].map((platform) => ({
-                      name: platform.name,
-                      value: platform.value,
-                      selected: (link.platform || "Website").toLowerCase() === platform.value.toLowerCase(),
-                    }))}
-                    @change=${(e: Event) =>
-                      this._handleUpdateEmailSocialLink(index, {
-                        platform: (e.target as HTMLSelectElement).value,
-                      })}>
-                  </uui-select>
-                  <uui-input
-                    type="text"
-                    label=${localizeTerm(this, "merchelloSettings_socialLinkLabel", "Display Label")}
-                    placeholder=${localizeTerm(
-                      this,
-                      "merchelloSettings_socialLinkLabelPlaceholder",
-                      "Label (optional)",
-                    )}
-                    .value=${link.label ?? ""}
-                    ?disabled=${!canWriteSettings}
-                    @input=${(e: Event) =>
-                      this._handleUpdateEmailSocialLink(index, {
-                        label: (e.target as HTMLInputElement).value,
-                      })}>
-                  </uui-input>
-                  <uui-input
-                    type="url"
-                    label=${localizeTerm(this, "merchelloSettings_socialLinkUrl", "URL")}
-                    placeholder="https://..."
-                    .value=${link.url ?? ""}
-                    ?disabled=${!canWriteSettings}
-                    @input=${(e: Event) =>
-                      this._handleUpdateEmailSocialLink(index, {
-                        url: (e.target as HTMLInputElement).value,
-                      })}>
-                  </uui-input>
-                  <uui-button
-                    compact
-                    look="secondary"
-                    color="danger"
-                    label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                    ?disabled=${!canWriteSettings}
-                    @click=${() => this._handleRemoveEmailSocialLink(index)}>
-                    <uui-icon name="icon-trash"></uui-icon>
-                    ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
-                  </uui-button>
+            ${(configuration.email.socialLinks ?? []).map((link, index) => {
+              const urlError = this._getSocialLinkUrlError(link.url);
+              return html`
+                <div class="social-link-item">
+                  <div class="social-link-row">
+                    <uui-select
+                      label=${localizeTerm(this, "merchelloSettings_socialPlatformLabel", "Platform")}
+                      ?disabled=${!canWriteSettings}
+                      .options=${[
+                        {
+                          value: "Website",
+                          name: localizeTerm(this, "merchelloSettings_socialPlatformWebsite", "Website"),
+                        },
+                        { value: "Instagram", name: "Instagram" },
+                        { value: "Facebook", name: "Facebook" },
+                        { value: "X", name: "X" },
+                        { value: "LinkedIn", name: "LinkedIn" },
+                        { value: "TikTok", name: "TikTok" },
+                        { value: "YouTube", name: "YouTube" },
+                        { value: "Pinterest", name: "Pinterest" },
+                        {
+                          value: "Custom",
+                          name: localizeTerm(this, "merchelloSettings_socialPlatformCustom", "Custom"),
+                        },
+                      ].map((platform) => ({
+                        name: platform.name,
+                        value: platform.value,
+                        selected: (link.platform || "Website").toLowerCase() === platform.value.toLowerCase(),
+                      }))}
+                      @change=${(e: Event) =>
+                        this._handleUpdateEmailSocialLink(index, {
+                          platform: (e.target as HTMLSelectElement).value,
+                        })}>
+                    </uui-select>
+                    <uui-input
+                      type="text"
+                      label=${localizeTerm(this, "merchelloSettings_socialLinkLabel", "Display Label")}
+                      placeholder=${localizeTerm(
+                        this,
+                        "merchelloSettings_socialLinkLabelPlaceholder",
+                        "Label (optional)",
+                      )}
+                      .value=${link.label ?? ""}
+                      ?disabled=${!canWriteSettings}
+                      @input=${(e: Event) =>
+                        this._handleUpdateEmailSocialLink(index, {
+                          label: (e.target as HTMLInputElement).value,
+                        })}>
+                    </uui-input>
+                    <uui-input
+                      type="url"
+                      label=${localizeTerm(this, "merchelloSettings_socialLinkUrl", "URL")}
+                      placeholder="https://..."
+                      .value=${link.url ?? ""}
+                      ?error=${Boolean(urlError)}
+                      ?disabled=${!canWriteSettings}
+                      @input=${(e: Event) =>
+                        this._handleUpdateEmailSocialLink(index, {
+                          url: (e.target as HTMLInputElement).value,
+                        })}>
+                    </uui-input>
+                    <uui-button
+                      compact
+                      look="secondary"
+                      color="danger"
+                      label=${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                      ?disabled=${!canWriteSettings}
+                      @click=${() => this._handleRemoveEmailSocialLink(index)}>
+                      <uui-icon name="icon-trash"></uui-icon>
+                      ${localizeTerm(this, "merchelloCommon_remove", "Remove")}
+                    </uui-button>
+                  </div>
+                  ${urlError ? html`<div class="field-error" role="alert">${urlError}</div>` : nothing}
                 </div>
-              `,
-            )}
+              `;
+            })}
             ${(configuration.email.socialLinks ?? []).length < 10
               ? html`
                   <div>
@@ -4127,7 +4606,28 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
   }
 
   private _renderUcpTab(): unknown {
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     return html`
+      <div class="developer-scope-callout" role="note">
+        <uui-icon name="icon-globe"></uui-icon>
+        <div>
+          <strong>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpIntroTitle",
+              "What is Universal Commerce Protocol (UCP)?",
+            )}
+          </strong>
+          <p>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_ucpIntroBody",
+              "UCP is an open agentic-commerce standard that lets AI shopping assistants and partner platforms discover your catalogue, calculate shipping and discounts, and complete checkouts via standardised endpoints. Most merchants can keep the defaults unless integrating with external UCP shopping agents.",
+            )}
+          </p>
+        </div>
+      </div>
+
       <umb-property-dataset
         .value=${this._getUcpDatasetValue()}
         @change=${this._handleUcpDatasetChange}>
@@ -4141,7 +4641,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpPublicBaseUrlDescription",
               "Override the public base URL used in UCP manifest URLs and strict mode. Leave empty to use the store website URL.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextBox"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="allowedAgents"
@@ -4155,7 +4656,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpAllowedAgentsDescription",
               "Restrict access to specific agent profile URIs (one per line). Use * to allow all agents.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea">
+            property-editor-ui-alias="Umb.PropertyEditorUi.TextArea"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="webhookTimeoutSeconds"
@@ -4170,6 +4672,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "Timeout in seconds (1–300) for outbound UCP agent webhook calls.",
             )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Integer"
+            ?readonly=${!canWriteSettings}
             .config=${[{ alias: "min", value: 1 }, { alias: "max", value: 300 }]}>
           </umb-property>
         </uui-box>
@@ -4188,7 +4691,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityCheckoutDesc",
               "Allow agents to create and manage checkout sessions.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="capabilityOrder"
@@ -4198,7 +4702,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityOrderDesc",
               "Allow agents to retrieve order details and status after checkout.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="capabilityCart"
@@ -4208,7 +4713,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityCartDesc",
               "Allow agents to create and manage shopping carts prior to checkout.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="capabilityIdentityLinking"
@@ -4222,7 +4728,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityIdentityDesc",
               "Allow agents to link external buyer identities via OAuth 2.0.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="capabilityCatalogSearch"
@@ -4236,7 +4743,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityCatalogSearchDesc",
               "Allow agents to search products with query filters and pagination.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="capabilityCatalogLookup"
@@ -4250,7 +4758,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpCapabilityCatalogLookupDesc",
               "Allow agents to look up products by ID/SKU and inspect interactive variants.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
         </uui-box>
 
@@ -4264,7 +4773,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpExtensionDiscountDesc",
               "Expose discount and promotional code support to agents during checkout.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="extensionFulfillment"
@@ -4274,7 +4784,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpExtensionFulfilmentDesc",
               "Expose shipping and fulfilment options to agents during checkout.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="extensionBuyerConsent"
@@ -4288,7 +4799,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpExtensionBuyerConsentDesc",
               "Expose buyer consent purposes such as marketing opt-in during checkout.",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
           <umb-property
             alias="extensionAp2Mandates"
@@ -4298,7 +4810,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               "merchelloSettings_ucpExtensionAp2Desc",
               "Enable AP2 cryptographic mandate verification (merchant_authorization and checkout_mandate).",
             )}
-            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle">
+            property-editor-ui-alias="Umb.PropertyEditorUi.Toggle"
+            ?readonly=${!canWriteSettings}>
           </umb-property>
         </uui-box>
 
@@ -4322,11 +4835,11 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _handleMcpConfigChange(e: CustomEvent<StoreConfigurationMcpDto>): void {
     if (!this._configuration) return;
-    this._isDirty = true;
     this._configuration = {
       ...this._configuration,
       mcp: e.detail,
     };
+    this._markDirty();
   }
 
   private _renderMcpTab(): unknown {
@@ -4343,7 +4856,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       <merchello-mcp-settings-tab
         .mcpConfig=${mcp}
         .canWriteSettings=${this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite)}
-        @mcp-config-change=${this._handleMcpConfigChange}>
+        @mcp-config-change=${this._handleMcpConfigChange}
+        @mcp-validation-change=${this._handleMcpValidationChange}>
       </merchello-mcp-settings-tab>
     `;
   }
@@ -4402,7 +4916,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
   private _updateReviewsConfig(patch: Partial<StoreConfigurationReviewsDto>): void {
     if (!this._configuration) return;
-    this._isDirty = true;
+    if (patch.enabled === false) {
+      this._clearNumericFieldState(
+        "reviewsMaxPhotosPerReview",
+        "reviewsMaxPhotoSizeMb",
+        "reviewsInvitationDelayDays",
+        "reviewsReminderDelayDays",
+      );
+    } else {
+      if (patch.allowPhotoUploads === false) {
+        this._clearNumericFieldState("reviewsMaxPhotosPerReview", "reviewsMaxPhotoSizeMb");
+      }
+      if (patch.enableReviewInvitations === false) {
+        this._clearNumericFieldState("reviewsInvitationDelayDays", "reviewsReminderDelayDays");
+      } else if (patch.sendReminderEmail === false) {
+        this._clearNumericFieldState("reviewsReminderDelayDays");
+      }
+    }
     this._configuration = {
       ...this._configuration,
       reviews: {
@@ -4410,14 +4940,80 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         ...patch,
       },
     };
-    this.#dispatchSaveState();
+    this._markDirty();
   }
 
   private _renderReviewsTab(): unknown {
     const reviews = this._getReviewsConfig();
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
+    const reviewsChildrenDisabled = !canWriteSettings || !reviews.enabled;
     const triggerValue = String(this._normalizeInvitationTriggerValue(reviews.invitationTrigger));
     const sortValue = String(this._normalizeDefaultSortValue(reviews.defaultSort));
+    const reviewsEnabledLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsEnabledLabel",
+      "Enable Product Reviews",
+    );
+    const autoApproveVerifiedLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsAutoApproveVerifiedLabel",
+      "Auto-Approve Verified Buyer Reviews",
+    );
+    const autoApproveUnverifiedLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsAutoApproveUnverifiedLabel",
+      "Auto-Approve Unverified Reviews",
+    );
+    const allowGuestLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsAllowGuestLabel",
+      "Allow Guest Reviews",
+    );
+    const requireVerifiedLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsRequireVerifiedLabel",
+      "Require Verified Purchase",
+    );
+    const allowPhotosLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsAllowPhotosLabel",
+      "Allow Photo Uploads",
+    );
+    const maxPhotosLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsMaxPhotosLabel",
+      "Max Photos per Review",
+    );
+    const maxPhotoSizeLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsMaxPhotoSizeLabel",
+      "Max Photo Size (MB)",
+    );
+    const enableInvitationsLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsEnableInvitationsLabel",
+      "Enable Review Invitation Emails",
+    );
+    const invitationDelayLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsInvitationDelayDaysLabel",
+      "Invitation Delay (Days)",
+    );
+    const sendReminderLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsSendReminderLabel",
+      "Send Follow-Up Reminder",
+    );
+    const reminderDelayLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsReminderDelayDaysLabel",
+      "Reminder Delay (Days)",
+    );
+    const requireConsentLabel = localizeTerm(
+      this,
+      "merchelloSettings_reviewsRequireConsentLabel",
+      "Require Marketing Consent",
+    );
 
     const triggerOptions = [
       {
@@ -4468,7 +5064,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           "Product Reviews & Moderation",
         )}>
         <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsEnabledLabel", "Enable Product Reviews")}
+          label=${reviewsEnabledLabel}
           description=${localizeTerm(
             this,
             "merchelloSettings_reviewsEnabledDescription",
@@ -4476,377 +5072,385 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           )}>
           <div slot="editor">
             <uui-toggle
-              label=${localizeTerm(this, "merchelloSettings_reviewsEnabledLabel", "Enable Product Reviews")}
+              label=${reviewsEnabledLabel}
               .checked=${reviews.enabled}
               ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 this._updateReviewsConfig({ enabled: (e.target as HTMLInputElement).checked })}>
+              <uui-visually-hidden>${reviewsEnabledLabel}</uui-visually-hidden>
             </uui-toggle>
           </div>
         </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsAutoApproveVerifiedLabel",
-            "Auto-Approve Verified Buyer Reviews",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsAutoApproveVerifiedDescription",
-            "Automatically publish reviews submitted by verified purchasers without manual moderation.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsAutoApproveVerifiedLabel",
-                "Auto-Approve Verified Buyer Reviews",
-              )}
-              .checked=${reviews.autoApproveVerified}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ autoApproveVerified: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+        <div class="dependent-group ${reviews.enabled ? "" : "dependent-group--disabled"}">
+          <umb-property-layout
+            label=${autoApproveVerifiedLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsAutoApproveVerifiedDescription",
+              "Automatically publish reviews submitted by verified purchasers without manual moderation.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${autoApproveVerifiedLabel}
+                .checked=${reviews.autoApproveVerified}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ autoApproveVerified: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${autoApproveVerifiedLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsAutoApproveUnverifiedLabel",
-            "Auto-Approve Unverified Reviews",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsAutoApproveUnverifiedDescription",
-            "Automatically publish reviews when no matching order is found. Recommended off to prevent spam.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsAutoApproveUnverifiedLabel",
-                "Auto-Approve Unverified Reviews",
-              )}
-              .checked=${reviews.autoApproveUnverified}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ autoApproveUnverified: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${autoApproveUnverifiedLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsAutoApproveUnverifiedDescription",
+              "Automatically publish reviews when no matching order is found. Recommended off to prevent spam.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${autoApproveUnverifiedLabel}
+                .checked=${reviews.autoApproveUnverified}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ autoApproveUnverified: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${autoApproveUnverifiedLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsAllowGuestLabel", "Allow Guest Reviews")}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsAllowGuestDescription",
-            "Allow shoppers who are not signed into a customer account to submit product reviews.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(this, "merchelloSettings_reviewsAllowGuestLabel", "Allow Guest Reviews")}
-              .checked=${reviews.allowGuestReviews}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ allowGuestReviews: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${allowGuestLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsAllowGuestDescription",
+              "Allow shoppers who are not signed into a customer account to submit product reviews.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${allowGuestLabel}
+                .checked=${reviews.allowGuestReviews}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ allowGuestReviews: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${allowGuestLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsRequireVerifiedLabel",
-            "Require Verified Purchase",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsRequireVerifiedDescription",
-            "Only accept reviews from verified buyers (either via invitation token or matched email/order history).",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsRequireVerifiedLabel",
-                "Require Verified Purchase",
-              )}
-              .checked=${reviews.requireVerifiedToReview}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ requireVerifiedToReview: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${requireVerifiedLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsRequireVerifiedDescription",
+              "Only accept reviews from verified buyers (either via invitation token or matched email/order history).",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${requireVerifiedLabel}
+                .checked=${reviews.requireVerifiedToReview}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ requireVerifiedToReview: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${requireVerifiedLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsDefaultSortDescription",
-            "Initial sort order used by storefront product review widgets.",
-          )}>
-          <div slot="editor">
-            <uui-select
-              label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
-              .options=${sortOptions}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({
-                  defaultSort: Number((e.target as HTMLSelectElement).value) || 0,
-                })}>
-            </uui-select>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsDefaultSortDescription",
+              "Initial sort order used by storefront product review widgets.",
+            )}>
+            <div slot="editor">
+              <uui-select
+                label=${localizeTerm(this, "merchelloSettings_reviewsDefaultSortLabel", "Default Review Sort Order")}
+                .options=${sortOptions}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({
+                    defaultSort: Number((e.target as HTMLSelectElement).value) || 0,
+                  })}>
+              </uui-select>
+            </div>
+          </umb-property-layout>
+        </div>
       </uui-box>
 
-      <uui-box
-        headline=${localizeTerm(
-          this,
-          "merchelloSettings_reviewsPhotosHeadline",
-          "Customer Photo Uploads",
-        )}>
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsAllowPhotosLabel", "Allow Photo Uploads")}
-          description=${localizeTerm(
+      <div class="dependent-group dependent-box-stack ${reviews.enabled ? "" : "dependent-group--disabled"}">
+        <uui-box
+          headline=${localizeTerm(
             this,
-            "merchelloSettings_reviewsAllowPhotosDescription",
-            "Let reviewers attach product photos (JPEG, PNG, or WebP) validated by magic bytes.",
+            "merchelloSettings_reviewsPhotosHeadline",
+            "Customer Photo Uploads",
           )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(this, "merchelloSettings_reviewsAllowPhotosLabel", "Allow Photo Uploads")}
-              .checked=${reviews.allowPhotoUploads}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ allowPhotoUploads: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${allowPhotosLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsAllowPhotosDescription",
+              "Let reviewers attach product photos (JPEG, PNG, or WebP) validated by magic bytes.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${allowPhotosLabel}
+                .checked=${reviews.allowPhotoUploads}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ allowPhotoUploads: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${allowPhotosLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotosLabel", "Max Photos per Review")}
-          description=${localizeTerm(
+          <umb-property-layout
+            label=${maxPhotosLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsMaxPhotosDescription",
+              "Maximum number of photos a reviewer can attach to a single review (1–10).",
+            )}>
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="1"
+                max="10"
+                label=${maxPhotosLabel}
+                .value=${this._numericDrafts.reviewsMaxPhotosPerReview ?? String(reviews.maxPhotosPerReview)}
+                ?error=${Boolean(this._numericErrors.reviewsMaxPhotosPerReview)}
+                ?disabled=${reviewsChildrenDisabled || !reviews.allowPhotoUploads}
+                @input=${(e: Event) =>
+                  this._handleIntegerDraftInput(
+                    "reviewsMaxPhotosPerReview",
+                    (e.target as HTMLInputElement).value,
+                    1,
+                    10,
+                    localizeTerm(
+                      this,
+                      "merchelloSettings_rangeErrorMin1Max10",
+                      "Enter a whole number between 1 and 10.",
+                    ),
+                    (val) => this._updateReviewsConfig({ maxPhotosPerReview: val }),
+                  )}>
+              </uui-input>
+              ${this._numericErrors.reviewsMaxPhotosPerReview
+                ? html`<div class="field-error" role="alert">${this._numericErrors.reviewsMaxPhotosPerReview}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${maxPhotoSizeLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsMaxPhotoSizeDescription",
+              "Maximum upload size per review photo in megabytes (1–25 MB).",
+            )}>
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="1"
+                max="25"
+                label=${maxPhotoSizeLabel}
+                .value=${this._numericDrafts.reviewsMaxPhotoSizeMb ?? String(reviews.maxPhotoSizeMb)}
+                ?error=${Boolean(this._numericErrors.reviewsMaxPhotoSizeMb)}
+                ?disabled=${reviewsChildrenDisabled || !reviews.allowPhotoUploads}
+                @input=${(e: Event) =>
+                  this._handleIntegerDraftInput(
+                    "reviewsMaxPhotoSizeMb",
+                    (e.target as HTMLInputElement).value,
+                    1,
+                    25,
+                    localizeTerm(
+                      this,
+                      "merchelloSettings_rangeErrorMin1Max25",
+                      "Enter a whole number between 1 and 25.",
+                    ),
+                    (val) => this._updateReviewsConfig({ maxPhotoSizeMb: val }),
+                  )}>
+              </uui-input>
+              ${this._numericErrors.reviewsMaxPhotoSizeMb
+                ? html`<div class="field-error" role="alert">${this._numericErrors.reviewsMaxPhotoSizeMb}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+        </uui-box>
+
+        <uui-box
+          headline=${localizeTerm(
             this,
-            "merchelloSettings_reviewsMaxPhotosDescription",
-            "Maximum number of photos a reviewer can attach to a single review (1–10).",
+            "merchelloSettings_reviewsInvitationsHeadline",
+            "Automated Post-Purchase Invitations",
           )}>
-          <div slot="editor">
-            <uui-input
-              type="number"
-              min="1"
-              max="10"
-              label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotosLabel", "Max Photos per Review")}
-              .value=${String(reviews.maxPhotosPerReview)}
-              ?disabled=${!canWriteSettings || !reviews.allowPhotoUploads}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 10) {
-                  this._updateReviewsConfig({ maxPhotosPerReview: parsed });
-                }
-              }}>
-            </uui-input>
-          </div>
-        </umb-property-layout>
+          <umb-property-layout
+            label=${enableInvitationsLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsEnableInvitationsDescription",
+              "Automatically schedule verified review request emails after fulfilment or payment.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${enableInvitationsLabel}
+                .checked=${reviews.enableReviewInvitations}
+                ?disabled=${reviewsChildrenDisabled}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ enableReviewInvitations: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${enableInvitationsLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
 
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotoSizeLabel", "Max Photo Size (MB)")}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsMaxPhotoSizeDescription",
-            "Maximum upload size per review photo in megabytes (1–25 MB).",
-          )}>
-          <div slot="editor">
-            <uui-input
-              type="number"
-              min="1"
-              max="25"
-              label=${localizeTerm(this, "merchelloSettings_reviewsMaxPhotoSizeLabel", "Max Photo Size (MB)")}
-              .value=${String(reviews.maxPhotoSizeMb)}
-              ?disabled=${!canWriteSettings || !reviews.allowPhotoUploads}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 25) {
-                  this._updateReviewsConfig({ maxPhotoSizeMb: parsed });
-                }
-              }}>
-            </uui-input>
-          </div>
-        </umb-property-layout>
-      </uui-box>
+          <umb-property-layout
+            label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsInvitationTriggerDescription",
+              "Order lifecycle event that schedules the post-purchase review invitation.",
+            )}>
+            <div slot="editor">
+              <uui-select
+                label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
+                .options=${triggerOptions}
+                ?disabled=${reviewsChildrenDisabled || !reviews.enableReviewInvitations}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({
+                    invitationTrigger: Number((e.target as HTMLSelectElement).value) || 0,
+                  })}>
+              </uui-select>
+            </div>
+          </umb-property-layout>
 
-      <uui-box
-        headline=${localizeTerm(
-          this,
-          "merchelloSettings_reviewsInvitationsHeadline",
-          "Automated Post-Purchase Invitations",
-        )}>
-        <umb-property-layout
-          label=${localizeTerm(
+          <umb-property-layout
+            label=${invitationDelayLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsInvitationDelayDaysDescription",
+              "Number of days after the trigger event before sending the initial review request.",
+            )}>
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="0"
+                max="90"
+                label=${invitationDelayLabel}
+                .value=${this._numericDrafts.reviewsInvitationDelayDays ?? String(reviews.invitationDelayDays)}
+                ?error=${Boolean(this._numericErrors.reviewsInvitationDelayDays)}
+                ?disabled=${reviewsChildrenDisabled || !reviews.enableReviewInvitations}
+                @input=${(e: Event) =>
+                  this._handleIntegerDraftInput(
+                    "reviewsInvitationDelayDays",
+                    (e.target as HTMLInputElement).value,
+                    0,
+                    90,
+                    localizeTerm(
+                      this,
+                      "merchelloSettings_rangeErrorMin0Max90",
+                      "Enter a whole number between 0 and 90.",
+                    ),
+                    (val) => this._updateReviewsConfig({ invitationDelayDays: val }),
+                  )}>
+              </uui-input>
+              ${this._numericErrors.reviewsInvitationDelayDays
+                ? html`<div class="field-error" role="alert">${this._numericErrors.reviewsInvitationDelayDays}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${sendReminderLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsSendReminderDescription",
+              "Send one polite reminder if the customer has not reviewed after the first email.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${sendReminderLabel}
+                .checked=${reviews.sendReminderEmail}
+                ?disabled=${reviewsChildrenDisabled || !reviews.enableReviewInvitations}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ sendReminderEmail: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${sendReminderLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${reminderDelayLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsReminderDelayDaysDescription",
+              "Days after the first invitation email before sending a single reminder.",
+            )}>
+            <div slot="editor">
+              <uui-input
+                type="number"
+                min="1"
+                max="60"
+                label=${reminderDelayLabel}
+                .value=${this._numericDrafts.reviewsReminderDelayDays ?? String(reviews.reminderDelayDays)}
+                ?error=${Boolean(this._numericErrors.reviewsReminderDelayDays)}
+                ?disabled=${reviewsChildrenDisabled || !reviews.enableReviewInvitations || !reviews.sendReminderEmail}
+                @input=${(e: Event) =>
+                  this._handleIntegerDraftInput(
+                    "reviewsReminderDelayDays",
+                    (e.target as HTMLInputElement).value,
+                    1,
+                    60,
+                    localizeTerm(
+                      this,
+                      "merchelloSettings_rangeErrorMin1Max60",
+                      "Enter a whole number between 1 and 60.",
+                    ),
+                    (val) => this._updateReviewsConfig({ reminderDelayDays: val }),
+                  )}>
+              </uui-input>
+              ${this._numericErrors.reviewsReminderDelayDays
+                ? html`<div class="field-error" role="alert">${this._numericErrors.reviewsReminderDelayDays}</div>`
+                : nothing}
+            </div>
+          </umb-property-layout>
+
+          <umb-property-layout
+            label=${requireConsentLabel}
+            description=${localizeTerm(
+              this,
+              "merchelloSettings_reviewsRequireConsentDescription",
+              "Only send review invitations to customers who opted into marketing communications.",
+            )}>
+            <div slot="editor">
+              <uui-toggle
+                label=${requireConsentLabel}
+                .checked=${reviews.requireMarketingConsent}
+                ?disabled=${reviewsChildrenDisabled || !reviews.enableReviewInvitations}
+                @change=${(e: Event) =>
+                  this._updateReviewsConfig({ requireMarketingConsent: (e.target as HTMLInputElement).checked })}>
+                <uui-visually-hidden>${requireConsentLabel}</uui-visually-hidden>
+              </uui-toggle>
+            </div>
+          </umb-property-layout>
+        </uui-box>
+      </div>
+    `;
+  }
+
+  private _renderInstantSaveNote(): unknown {
+    return html`
+      <div class="instant-save-section-note" role="note">
+        <uui-icon name="icon-check"></uui-icon>
+        <span>
+          ${localizeTerm(
             this,
-            "merchelloSettings_reviewsEnableInvitationsLabel",
-            "Enable Review Invitation Emails",
+            "merchelloSettings_instantSaveSectionNote",
+            "Changes in this section save immediately without clicking Save settings.",
           )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsEnableInvitationsDescription",
-            "Automatically schedule verified review request emails after fulfilment or payment.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsEnableInvitationsLabel",
-                "Enable Review Invitation Emails",
-              )}
-              .checked=${reviews.enableReviewInvitations}
-              ?disabled=${!canWriteSettings}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ enableReviewInvitations: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsInvitationTriggerDescription",
-            "Order lifecycle event that schedules the post-purchase review invitation.",
-          )}>
-          <div slot="editor">
-            <uui-select
-              label=${localizeTerm(this, "merchelloSettings_reviewsInvitationTriggerLabel", "Invitation Trigger")}
-              .options=${triggerOptions}
-              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({
-                  invitationTrigger: Number((e.target as HTMLSelectElement).value) || 0,
-                })}>
-            </uui-select>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsInvitationDelayDaysLabel",
-            "Invitation Delay (Days)",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsInvitationDelayDaysDescription",
-            "Number of days after the trigger event before sending the initial review request.",
-          )}>
-          <div slot="editor">
-            <uui-input
-              type="number"
-              min="0"
-              max="90"
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsInvitationDelayDaysLabel",
-                "Invitation Delay (Days)",
-              )}
-              .value=${String(reviews.invitationDelayDays)}
-              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 90) {
-                  this._updateReviewsConfig({ invitationDelayDays: parsed });
-                }
-              }}>
-            </uui-input>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsSendReminderLabel",
-            "Send Follow-Up Reminder",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsSendReminderDescription",
-            "Send one polite reminder if the customer has not reviewed after the first email.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsSendReminderLabel",
-                "Send Follow-Up Reminder",
-              )}
-              .checked=${reviews.sendReminderEmail}
-              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ sendReminderEmail: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsReminderDelayDaysLabel",
-            "Reminder Delay (Days)",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsReminderDelayDaysDescription",
-            "Days after the first invitation email before sending a single reminder.",
-          )}>
-          <div slot="editor">
-            <uui-input
-              type="number"
-              min="1"
-              max="60"
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsReminderDelayDaysLabel",
-                "Reminder Delay (Days)",
-              )}
-              .value=${String(reviews.reminderDelayDays)}
-              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations || !reviews.sendReminderEmail}
-              @input=${(e: Event) => {
-                const parsed = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 60) {
-                  this._updateReviewsConfig({ reminderDelayDays: parsed });
-                }
-              }}>
-            </uui-input>
-          </div>
-        </umb-property-layout>
-
-        <umb-property-layout
-          label=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsRequireConsentLabel",
-            "Require Marketing Consent",
-          )}
-          description=${localizeTerm(
-            this,
-            "merchelloSettings_reviewsRequireConsentDescription",
-            "Only send review invitations to customers who opted into marketing communications.",
-          )}>
-          <div slot="editor">
-            <uui-toggle
-              label=${localizeTerm(
-                this,
-                "merchelloSettings_reviewsRequireConsentLabel",
-                "Require Marketing Consent",
-              )}
-              .checked=${reviews.requireMarketingConsent}
-              ?disabled=${!canWriteSettings || !reviews.enableReviewInvitations}
-              @change=${(e: Event) =>
-                this._updateReviewsConfig({ requireMarketingConsent: (e.target as HTMLInputElement).checked })}>
-            </uui-toggle>
-          </div>
-        </umb-property-layout>
-      </uui-box>
+        </span>
+      </div>
     `;
   }
 
@@ -4858,6 +5462,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
         return this._renderPoliciesTab();
       case "checkout":
         return this._renderCheckoutTab();
+      case "returns":
+        return this._renderReturnsTab();
       case "email":
         return this._renderEmailTab();
       case "reviews":
@@ -4867,22 +5473,35 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       case "mcp":
         return this._renderMcpTab();
       case "order-statuses":
-        return html`<merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>`;
-      case "return-reasons":
-        return html`<merchello-return-reasons-tab></merchello-return-reasons-tab>`;
+        return html`
+          ${this._renderInstantSaveNote()}
+          <merchello-custom-order-statuses-tab></merchello-custom-order-statuses-tab>
+        `;
       case "document-templates":
-        return html`<merchello-document-templates-tab></merchello-document-templates-tab>`;
-      case "search":
-        return html`<merchello-search-providers-tab></merchello-search-providers-tab>`;
+        return html`
+          ${this._renderInstantSaveNote()}
+          <merchello-document-templates-tab></merchello-document-templates-tab>
+        `;
       case "config-sync":
-        return html`<merchello-config-sync-tab></merchello-config-sync-tab>`;
+        return html`
+          ${this._renderInstantSaveNote()}
+          <merchello-config-sync-tab
+            .hasUnsavedSettings=${this._isDirty}
+            @config-imported=${this._handleConfigImported}>
+          </merchello-config-sync-tab>
+        `;
       default:
         return nothing;
     }
   }
 
   private async _refreshInvoiceNumberPreview(template?: string | null, prefix?: string | null): Promise<void> {
+    const requestId = ++this.#invoicePreviewRequestId;
+    const previewStoreId = getActiveStoreId();
     const { data } = await MerchelloApi.getInvoiceNumberPreview(template, prefix);
+    if (!this.isConnected || requestId !== this.#invoicePreviewRequestId || getActiveStoreId() !== previewStoreId) {
+      return;
+    }
     if (data) {
       this._invoiceNumberPreview = data;
     }
@@ -4992,7 +5611,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
 
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const updateStorePatch = (patch: Partial<StoreConfigurationDto["store"]>) => {
-      if (!this._configuration) return;
+      if (!canWriteSettings || !this._configuration) return;
+      if (patch.freezeBasketPrices === false) {
+        this._clearNumericFieldState("priceFreezeDurationMinutes");
+      }
       this._configuration = {
         ...this._configuration,
         store: {
@@ -5000,7 +5622,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           ...patch,
         },
       };
-      this._isDirty = true;
+      this._markDirty();
     };
 
     const invoiceTemplateLabel = localizeTerm(
@@ -5092,8 +5714,10 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
               label=${invoiceTemplateLabel}
               .value=${store.invoiceNumberTemplate ?? ""}
               placeholder="${store.invoiceNumberPrefix || 'INV-'}{YYYY}-{SEQ:00000}"
+              ?disabled=${!canWriteSettings}
               @input=${(e: Event) => {
                 const val = (e.target as HTMLInputElement).value;
+                this._clearInvoiceNumberPreview();
                 updateStorePatch({ invoiceNumberTemplate: val || null });
               }}
             ></uui-input>
@@ -5136,6 +5760,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           <div slot="editor">
             <uui-select
               label=${roundingLabel}
+              ?disabled=${!canWriteSettings}
               .options=${roundingOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ orderRoundingMode: Number((e.target as HTMLSelectElement).value) })}
@@ -5153,6 +5778,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           <div slot="editor">
             <uui-select
               label=${taxSourceLabel}
+              ?disabled=${!canWriteSettings}
               .options=${taxSourceOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ taxCalculationSource: Number((e.target as HTMLSelectElement).value) })}
@@ -5167,7 +5793,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             "merchelloSettings_discountSelectionModeDescription",
             "Controls how non-combinable discounts compete at checkout. Priority Order uses lowest priority number first; Best Discount Wins evaluates valid combinations and applies whichever saves the shopper the most.",
           )}>
-          <div slot="editor">
+          <div slot="editor" class="editor-with-link">
             <uui-select
               label=${discountSelectionModeLabel}
               .options=${discountSelectionModeOptions}
@@ -5177,6 +5803,9 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                   discountSelectionMode: (e.target as HTMLSelectElement).value as "Priority" | "BestDiscountWins",
                 })}
             ></uui-select>
+            <a class="inline-nav-link" href=${getDiscountsListHref()}>
+              ${localizeTerm(this, "merchelloSettings_manageDiscountsLink", "Manage Discounts")}
+            </a>
           </div>
         </umb-property-layout>
 
@@ -5190,6 +5819,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
           <div slot="editor">
             <uui-select
               label=${measurementLabel}
+              ?disabled=${!canWriteSettings}
               .options=${measurementOptions}
               @change=${(e: Event) =>
                 updateStorePatch({ measurementSystem: Number((e.target as HTMLSelectElement).value) })}
@@ -5208,6 +5838,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             <uui-toggle
               label=${freezePricesLabel}
               .checked=${freezePrices}
+              ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 updateStorePatch({ freezeBasketPrices: (e.target as HTMLInputElement).checked })}>
               <uui-visually-hidden>${freezePricesLabel}</uui-visually-hidden>
@@ -5237,18 +5868,50 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                     )}
                     type="number"
                     min="1"
-                    .value=${String(freezeDuration)}
-                    @input=${(e: Event) => {
-                      const val = Number.parseInt((e.target as HTMLInputElement).value, 10);
-                      updateStorePatch({
-                        priceFreezeDurationMinutes: Number.isFinite(val) && val > 0 ? val : 1440,
-                      });
-                    }}
+                    ?disabled=${!canWriteSettings}
+                    ?error=${Boolean(this._numericErrors.priceFreezeDurationMinutes)}
+                    .value=${this._numericDrafts.priceFreezeDurationMinutes ?? String(freezeDuration)}
+                    @input=${(e: Event) =>
+                      this._handleIntegerDraftInput(
+                        "priceFreezeDurationMinutes",
+                        (e.target as HTMLInputElement).value,
+                        1,
+                        undefined,
+                        localizeTerm(
+                          this,
+                          "merchelloSettings_rangeErrorMin1",
+                          "Enter a whole number of at least 1.",
+                        ),
+                        (val) => updateStorePatch({ priceFreezeDurationMinutes: val }),
+                      )}
                   ></uui-input>
+                  ${this._numericErrors.priceFreezeDurationMinutes
+                    ? html`<div class="field-error" role="alert">${this._numericErrors.priceFreezeDurationMinutes}</div>`
+                    : nothing}
                 </div>
               </umb-property-layout>
             `
           : nothing}
+
+        <div class="developer-scope-callout tax-pricing-callout" role="note">
+          <uui-icon name="icon-info"></uui-icon>
+          <div>
+            <strong>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_grossVsDisplayTaxTitle",
+                "Gross Pricing vs Display Prices Inc Tax",
+              )}
+            </strong>
+            <p>
+              ${localizeTerm(
+                this,
+                "merchelloSettings_grossVsDisplayTaxBody",
+                "Catalogue Prices Include Tax (Gross Pricing) controls how product prices are stored and calculated (VAT/GST backed out from stored gross prices vs added on top of net prices). Display Prices Inc Tax above controls only whether storefront shoppers see tax-inclusive prices by default.",
+              )}
+            </p>
+          </div>
+        </div>
 
         <umb-property-layout
           label=${catalogPricesIncludeTaxLabel}
@@ -5261,6 +5924,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             <uui-toggle
               label=${catalogPricesIncludeTaxLabel}
               .checked=${pricesIncludeTax}
+              ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 updateStorePatch({ pricesIncludeTax: (e.target as HTMLInputElement).checked })}>
               <uui-visually-hidden>${catalogPricesIncludeTaxLabel}</uui-visually-hidden>
@@ -5279,6 +5943,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             <uui-toggle
               label=${shippingPricesIncludeTaxLabel}
               .checked=${shippingPricesIncludeTax}
+              ?disabled=${!canWriteSettings}
               @change=${(e: Event) =>
                 updateStorePatch({ shippingPricesIncludeTax: (e.target as HTMLInputElement).checked })}>
               <uui-visually-hidden>${shippingPricesIncludeTaxLabel}</uui-visually-hidden>
@@ -5307,6 +5972,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                       "Enable cross-border dynamic VAT",
                     )}
                     .checked=${enableCrossBorderDynamicVat}
+                    ?disabled=${!canWriteSettings}
                     @change=${(e: Event) =>
                       updateStorePatch({ enableCrossBorderDynamicVat: (e.target as HTMLInputElement).checked })}>
                     <uui-visually-hidden>
@@ -5330,6 +5996,7 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
                 <div slot="editor">
                   <uui-select
                     label=${homeTaxCountryLabel}
+                    ?disabled=${!canWriteSettings}
                     .options=${homeCountryOptions}
                     @change=${(e: Event) =>
                       updateStorePatch({ homeTaxCountryCode: (e.target as HTMLSelectElement).value || null })}
@@ -5542,42 +6209,23 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       value: s.id,
       selected: Boolean(activeStore && s.id.toLowerCase() === activeStore.id.toLowerCase()),
     }));
+    const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
     const manageStoresLabel = localizeTerm(
       this,
       "merchelloSettings_manageStores",
       "Manage Stores",
     );
-    const tabStoreLabel = localizeTerm(this, "merchelloCommon_store", "Store");
-    const tabPoliciesLabel = localizeTerm(this, "merchelloSettings_tabPolicies", "Policies");
-    const tabCheckoutLabel = localizeTerm(this, "merchelloSettings_tabCheckout", "Checkout");
-    const tabEmailLabel = localizeTerm(this, "merchelloCommon_email", "Email");
-    const tabReviewsLabel = localizeTerm(this, "merchelloSettings_tabReviews", "Reviews");
-    const tabUcpLabel = localizeTerm(this, "merchello_settingsUcpTab", "UCP");
-    const tabMcpLabel = localizeTerm(this, "merchelloSettings_tabMcp", "AI & MCP");
-    const tabOrderStatusesLabel = localizeTerm(
+    const firstIssue = this._getFirstValidationIssue();
+    const canSaveNow = this.#canSaveConfiguration();
+    const saveChangesLabel = this._isSaving
+      ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+      : localizeTerm(this, "merchelloSettings_saveChangesButton", "Save Changes");
+    const discardLabel = localizeTerm(this, "merchelloCommon_discard", "Discard");
+    const instantBadgeLabel = localizeTerm(this, "merchelloSettings_instantSaveBadge", "Instant");
+    const instantBadgeTitle = localizeTerm(
       this,
-      "merchelloSettings_tabOrderStatuses",
-      "Order Statuses",
-    );
-    const tabReturnReasonsLabel = localizeTerm(
-      this,
-      "merchelloSettings_tabReturnReasons",
-      "Return Reasons",
-    );
-    const tabDocumentTemplatesLabel = localizeTerm(
-      this,
-      "merchelloSettings_tabDocumentTemplates",
-      "Document Templates",
-    );
-    const tabSearchProvidersLabel = localizeTerm(
-      this,
-      "merchelloSettings_tabSearchProviders",
-      "Search Providers",
-    );
-    const tabConfigSyncLabel = localizeTerm(
-      this,
-      "merchelloSettings_tabConfigSync",
-      "Config Sync",
+      "merchelloSettings_instantSaveBadgeTitle",
+      "Changes in this section save immediately",
     );
 
     return html`
@@ -5634,65 +6282,197 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
             </div>
           `
         : nothing}
-      ${this._renderErrorBanner()}
-      ${this._isDirty
+
+      ${this._redirectedFromSearchTab
         ? html`
-            <div class="unsaved-banner" role="status">
-              <uui-icon name="icon-edit"></uui-icon>
-              <span>
-                ${localizeTerm(
-                  this,
-                  "merchelloSettings_unsavedChangesBanner",
-                  "You have unsaved configuration changes.",
-                )}
-              </span>
+            <div class="developer-scope-callout search-moved-banner" role="status">
+              <uui-icon name="icon-search"></uui-icon>
+              <div class="search-moved-copy">
+                <strong>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_searchMovedTitle",
+                    "Search Providers have moved to Providers",
+                  )}
+                </strong>
+                <p>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_searchMovedBody",
+                    "Configure search providers and index health alongside Payments, Shipping, Tax, and Address Lookup.",
+                  )}
+                </p>
+              </div>
+              <uui-button
+                look="primary"
+                compact
+                label=${localizeTerm(this, "merchelloSettings_openSearchProviders", "Open Search Providers")}
+                href=${getProvidersViewHref("search")}>
+                ${localizeTerm(this, "merchelloSettings_openSearchProviders", "Open Search Providers")}
+              </uui-button>
             </div>
           `
         : nothing}
 
-      <uui-tab-group class="tabs">
-        <uui-tab label=${tabStoreLabel} ?active=${this._activeTab === "store"} @click=${() => this._setActiveTab("store")}>
-          ${tabStoreLabel}
-        </uui-tab>
-        <uui-tab label=${tabPoliciesLabel} ?active=${this._activeTab === "policies"} @click=${() => this._setActiveTab("policies")}>
-          ${tabPoliciesLabel}
-        </uui-tab>
-        <uui-tab label=${tabCheckoutLabel} ?active=${this._activeTab === "checkout"} @click=${() => this._setActiveTab("checkout")}>
-          ${tabCheckoutLabel}
-        </uui-tab>
-        <uui-tab label=${tabEmailLabel} ?active=${this._activeTab === "email"} @click=${() => this._setActiveTab("email")}>
-          ${tabEmailLabel}
-        </uui-tab>
-        <uui-tab label=${tabReviewsLabel} ?active=${this._activeTab === "reviews"} @click=${() => this._setActiveTab("reviews")}>
-          ${tabReviewsLabel}
-        </uui-tab>
-        <uui-tab .label=${tabUcpLabel} ?active=${this._activeTab === "ucp"} @click=${() => this._setActiveTab("ucp")}>
-          ${tabUcpLabel}
-        </uui-tab>
-        <uui-tab label=${tabMcpLabel} ?active=${this._activeTab === "mcp"} @click=${() => this._setActiveTab("mcp")}>
-          ${tabMcpLabel}
-        </uui-tab>
-        <uui-tab label=${tabOrderStatusesLabel} ?active=${this._activeTab === "order-statuses"} @click=${() => this._setActiveTab("order-statuses")}>
-          ${tabOrderStatusesLabel}
-        </uui-tab>
-        <uui-tab label=${tabReturnReasonsLabel} ?active=${this._activeTab === "return-reasons"} @click=${() => this._setActiveTab("return-reasons")}>
-          ${tabReturnReasonsLabel}
-        </uui-tab>
-        <uui-tab label=${tabDocumentTemplatesLabel} ?active=${this._activeTab === "document-templates"} @click=${() => this._setActiveTab("document-templates")}>
-          ${tabDocumentTemplatesLabel}
-        </uui-tab>
-        <uui-tab label=${tabSearchProvidersLabel} ?active=${this._activeTab === "search"} @click=${() => this._setActiveTab("search")}>
-          ${tabSearchProvidersLabel}
-        </uui-tab>
-        <uui-tab label=${tabConfigSyncLabel} ?active=${this._activeTab === "config-sync"} @click=${() => this._setActiveTab("config-sync")}>
-          ${tabConfigSyncLabel}
-        </uui-tab>
-      </uui-tab-group>
+      ${this._renderErrorBanner()}
 
-      <div class="tab-content">
-        ${this._renderCurrentTab()}
+      ${this._isDirty
+        ? html`
+            <div class="unsaved-banner ${firstIssue ? "unsaved-banner--error" : ""}" role="status">
+              <div class="unsaved-banner-message">
+                <uui-icon name=${firstIssue ? "icon-alert" : "icon-edit"}></uui-icon>
+                <span>
+                  ${firstIssue
+                    ? firstIssue.message
+                    : localizeTerm(
+                        this,
+                        "merchelloSettings_unsavedChangesBanner",
+                        "You have unsaved configuration changes.",
+                      )}
+                </span>
+              </div>
+              <div class="unsaved-banner-actions">
+                ${firstIssue && firstIssue.tab !== this._activeTab
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${localizeTerm(this, "merchelloSettings_viewIssueButton", "Go to Issue")}
+                        @click=${() => this._setActiveTab(firstIssue.tab)}>
+                        ${localizeTerm(this, "merchelloSettings_viewIssueButton", "Go to Issue")}
+                      </uui-button>
+                    `
+                  : nothing}
+                ${canWriteSettings
+                  ? html`
+                      <uui-button
+                        look="secondary"
+                        compact
+                        label=${discardLabel}
+                        ?disabled=${this._isSaving}
+                        @click=${() => void this._handleDiscardChanges()}>
+                        ${discardLabel}
+                      </uui-button>
+                      <uui-button
+                        look="primary"
+                        color="positive"
+                        compact
+                        label=${saveChangesLabel}
+                        .state=${this._isSaving ? "waiting" : undefined}
+                        ?disabled=${!canSaveNow}
+                        @click=${() => void this._handleSave()}>
+                        ${saveChangesLabel}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+            </div>
+          `
+        : nothing}
+
+      <div class="settings-mobile-nav">
+        <label class="settings-mobile-nav-label" for="settings-section-select">
+          ${localizeTerm(this, "merchelloSettings_mobileSectionLabel", "Settings Section")}
+        </label>
+        <select
+          id="settings-section-select"
+          class="settings-mobile-select"
+          .value=${this._activeTab}
+          @change=${(e: Event) => {
+            const next = (e.target as HTMLSelectElement).value as SettingsTabKey;
+            this._setActiveTab(next);
+          }}>
+          ${SETTINGS_NAV_CATEGORIES.map(
+            (category) => html`
+              <optgroup label=${localizeTerm(this, category.labelKey, category.fallbackLabel)}>
+                ${category.items.map(
+                  (item) => html`
+                    <option value=${item.tab} ?selected=${this._activeTab === item.tab}>
+                      ${localizeTerm(this, item.labelKey, item.fallbackLabel)}${item.instantSave
+                        ? ` (${instantBadgeLabel})`
+                        : ""}
+                    </option>
+                  `,
+                )}
+              </optgroup>
+            `,
+          )}
+        </select>
+      </div>
+
+      <div class="settings-shell">
+        <nav
+          class="settings-rail"
+          aria-label=${localizeTerm(this, "merchelloSettings_navigationAria", "Store Settings Navigation")}
+          @keydown=${this._handleRailKeydown}>
+          ${SETTINGS_NAV_CATEGORIES.map(
+            (category) => html`
+              <div class="settings-rail-group">
+                <div class="settings-rail-category">
+                  ${localizeTerm(this, category.labelKey, category.fallbackLabel)}
+                </div>
+                <ul class="settings-rail-list">
+                  ${category.items.map((item) => {
+                    const isActive = this._activeTab === item.tab;
+                    const itemLabel = localizeTerm(this, item.labelKey, item.fallbackLabel);
+                    return html`
+                      <li>
+                        <button
+                          type="button"
+                          class="settings-rail-item ${isActive ? "settings-rail-item--active" : ""}"
+                          data-tab=${item.tab}
+                          aria-current=${isActive ? "page" : nothing}
+                          @click=${() => this._setActiveTab(item.tab)}>
+                          <uui-icon name=${item.icon}></uui-icon>
+                          <span class="settings-rail-item-label">${itemLabel}</span>
+                          ${item.instantSave
+                            ? html`
+                                <span
+                                  class="settings-instant-badge"
+                                  title=${instantBadgeTitle}>
+                                  ${instantBadgeLabel}
+                                </span>
+                              `
+                            : nothing}
+                        </button>
+                      </li>
+                    `;
+                  })}
+                </ul>
+              </div>
+            `,
+          )}
+        </nav>
+
+        <div class="tab-content">
+          ${this._renderCurrentTab()}
+        </div>
       </div>
     `;
+  }
+
+  private _handleRailKeydown(e: KeyboardEvent): void {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") {
+      return;
+    }
+    const nav = e.currentTarget as HTMLElement | null;
+    const buttons = Array.from(nav?.querySelectorAll<HTMLButtonElement>("button.settings-rail-item") ?? []);
+    if (buttons.length === 0) return;
+    const currentIndex = buttons.indexOf(e.target as HTMLButtonElement);
+    if (currentIndex === -1) return;
+
+    e.preventDefault();
+    let nextIndex = currentIndex;
+    if (e.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % buttons.length;
+    } else if (e.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (e.key === "Home") {
+      nextIndex = 0;
+    } else if (e.key === "End") {
+      nextIndex = buttons.length - 1;
+    }
+    buttons[nextIndex]?.focus();
   }
 
   static override readonly styles = css`
@@ -5700,19 +6480,235 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       display: block;
     }
 
-    .tabs {
+    .settings-shell {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: var(--uui-size-space-5);
+      align-items: start;
+    }
+
+    .settings-rail {
+      position: sticky;
+      top: var(--uui-size-space-4);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      padding: var(--uui-size-space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-3);
+    }
+
+    .settings-rail-group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+    }
+
+    .settings-rail-category {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--uui-color-text-alt);
+      padding-block: var(--uui-size-space-1);
+      padding-inline: var(--uui-size-space-2);
+    }
+
+    .settings-rail-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .settings-rail-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding-block: var(--uui-size-space-2);
+      padding-inline: var(--uui-size-space-3);
+      border: none;
+      border-inline-start: 3px solid transparent;
+      border-radius: var(--uui-border-radius);
+      background: transparent;
+      color: var(--uui-color-text);
+      font-family: inherit;
+      font-size: var(--uui-type-small-size);
+      font-weight: 500;
+      text-align: start;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .settings-rail-item:hover {
+      background: var(--uui-color-surface-emphasis);
+    }
+
+    .settings-rail-item:focus-visible {
+      outline: 2px solid var(--uui-color-focus);
+      outline-offset: -2px;
+    }
+
+    .settings-rail-item--active {
+      background: var(--uui-color-selected);
+      color: var(--uui-color-selected-contrast);
+      border-inline-start-color: var(--uui-color-interactive);
+      font-weight: 600;
+    }
+
+    .settings-rail-item--active:hover {
+      background: var(--uui-color-selected);
+    }
+
+    .settings-rail-item uui-icon {
+      flex-shrink: 0;
+      font-size: 1rem;
+    }
+
+    .settings-rail-item-label {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .settings-instant-badge {
+      flex-shrink: 0;
+      font-size: 0.68rem;
+      font-weight: 600;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 999px;
+      background: var(--uui-color-surface-alt);
+      color: var(--uui-color-text-alt);
+      border: 1px solid var(--uui-color-border);
+    }
+
+    .settings-rail-item--active .settings-instant-badge {
+      background: color-mix(in srgb, var(--uui-color-selected-contrast) 16%, transparent);
+      color: var(--uui-color-selected-contrast);
+      border-color: color-mix(in srgb, var(--uui-color-selected-contrast) 32%, transparent);
+    }
+
+    .settings-mobile-nav {
+      display: none;
       margin-bottom: var(--uui-size-space-4);
+    }
+
+    .settings-mobile-nav-label {
+      display: block;
+      margin-bottom: var(--uui-size-space-1);
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+      color: var(--uui-color-text);
+    }
+
+    .settings-mobile-select {
+      width: 100%;
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border: 1px solid var(--uui-color-border);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      color: var(--uui-color-text);
+      font-family: inherit;
+      font-size: var(--uui-type-default-size);
+    }
+
+    @media (max-width: 959px) {
+      .settings-shell {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .settings-rail {
+        display: none;
+      }
+
+      .settings-mobile-nav {
+        display: block;
+      }
     }
 
     .tab-content {
       display: grid;
       gap: var(--uui-size-space-4);
       padding-bottom: var(--uui-size-space-4);
+      min-width: 0;
     }
 
     .tab-content > umb-property-dataset {
       display: grid;
       gap: var(--uui-size-space-4);
+    }
+
+    .instant-save-section-note {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      padding: var(--uui-size-space-2) var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface-alt);
+      border: 1px solid var(--uui-color-border);
+      color: var(--uui-color-text-alt);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .instant-save-section-note uui-icon {
+      flex-shrink: 0;
+      color: var(--uui-color-interactive);
+    }
+
+    .search-moved-banner {
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-bottom: var(--uui-size-space-4);
+    }
+
+    .search-moved-copy {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .editor-with-link {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+      align-items: flex-start;
+    }
+
+    .inline-nav-link {
+      color: var(--uui-color-interactive);
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+      text-decoration: underline;
+    }
+
+    .tax-pricing-callout {
+      margin-block: var(--uui-size-space-3);
+    }
+
+    .dependent-group {
+      transition: opacity 140ms ease;
+    }
+
+    .dependent-group--disabled {
+      opacity: 0.55;
+    }
+
+    .dependent-box-stack {
+      display: grid;
+      gap: var(--uui-size-space-4);
+    }
+
+    .social-link-item {
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
     }
 
     .retry-actions {
@@ -5937,17 +6933,69 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       color: var(--uui-color-text-alt);
     }
 
+    .checkout-branding-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--uui-size-space-4);
+      align-items: start;
+    }
+
+    @media (min-width: 1200px) {
+      .checkout-branding-split {
+        grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.95fr);
+      }
+
+      .checkout-preview-column {
+        position: sticky;
+        top: var(--uui-size-space-4);
+        container-type: inline-size;
+      }
+    }
+
+    .checkout-branding-column,
+    .checkout-preview-column {
+      min-width: 0;
+    }
+
     .checkout-theme-preview {
       border: 1px solid var(--uui-color-border);
       border-radius: var(--uui-border-radius);
       overflow: hidden;
-      max-width: 720px;
+      width: 100%;
     }
 
     .checkout-preview-header {
+      position: relative;
+      overflow: hidden;
       display: flex;
       align-items: center;
+      min-height: 58px;
       padding: 14px 20px;
+    }
+
+    .checkout-preview-header-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.35;
+      pointer-events: none;
+    }
+
+    .checkout-preview-brand-wrap {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+    }
+
+    .checkout-preview-logo {
+      display: block;
+      width: auto;
+      height: auto;
+      max-height: 48px;
+      object-fit: contain;
     }
 
     .checkout-preview-brand {
@@ -5960,6 +7008,12 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       grid-template-columns: 1.4fr 1fr;
       gap: 16px;
       padding: 18px 20px;
+    }
+
+    @container (max-width: 420px) {
+      .checkout-preview-grid {
+        grid-template-columns: 1fr;
+      }
     }
 
     @media (max-width: 640px) {
@@ -6011,7 +7065,8 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     .checkout-preview-actions {
       display: flex;
       align-items: center;
-      gap: 14px;
+      flex-wrap: wrap;
+      gap: 10px 14px;
       margin-top: 4px;
     }
 
@@ -6022,12 +7077,14 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
       color: #ffffff;
       font-size: 0.82rem;
       font-weight: 600;
+      white-space: nowrap;
     }
 
     .checkout-preview-link {
       font-size: 0.82rem;
       font-weight: 600;
       text-decoration: underline;
+      white-space: nowrap;
     }
 
     .checkout-preview-summary {
@@ -6054,16 +7111,46 @@ export class MerchelloStoreConfigurationTabsElement extends UmbElementMixin(LitE
     }
 
     .unsaved-banner {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3);
+      margin-bottom: var(--uui-size-space-4);
+      padding: var(--uui-size-space-2) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-surface);
+      border: 1px solid var(--uui-color-border-emphasis);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      box-shadow: var(--uui-shadow-depth-2, 0 2px 6px rgba(0, 0, 0, 0.08));
+      color: var(--uui-color-text);
+      font-size: var(--uui-type-small-size);
+    }
+
+    .unsaved-banner--error {
+      border-inline-start-color: var(--uui-color-danger-standalone);
+    }
+
+    .unsaved-banner-message {
       display: flex;
       align-items: center;
       gap: var(--uui-size-space-2);
-      margin-bottom: var(--uui-size-space-3);
-      padding: var(--uui-size-space-2) var(--uui-size-space-3);
-      border-radius: var(--uui-border-radius);
-      background: var(--uui-color-surface-alt);
-      border: 1px solid var(--uui-color-border-emphasis);
-      color: var(--uui-color-text);
-      font-size: var(--uui-type-small-size);
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .unsaved-banner--error .unsaved-banner-message uui-icon {
+      color: var(--uui-color-danger-standalone);
+    }
+
+    .unsaved-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+      flex-wrap: wrap;
     }
 
     .store-mode-row {

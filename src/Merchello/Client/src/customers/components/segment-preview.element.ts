@@ -284,7 +284,7 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
     return formatCurrency(value, getCurrencyCode());
   }
 
-  private _renderStatisticsCard(): unknown {
+  private _renderStatisticsCard(wrapInBox = true): unknown {
     if (this.liveMode && (!this.criteria || this.criteria.length === 0)) {
       return nothing;
     }
@@ -294,39 +294,36 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
     }
 
     if (this._isLoadingStats && !this._statistics) {
-      return html`
-        <uui-box>
-          <div class="stats-loading"><uui-loader></uui-loader></div>
-        </uui-box>
-      `;
+      const loadingContent = html`<div class="stats-loading"><uui-loader></uui-loader></div>`;
+      return wrapInBox ? html`<uui-box>${loadingContent}</uui-box>` : loadingContent;
     }
 
     if (!this._statistics) {
       return nothing;
     }
 
-    return html`
-      <uui-box>
-        <div class="statistics-grid">
-          <div class="stat-card">
-            <div class="stat-value">${formatNumber(this._statistics.totalMembers, 0)}</div>
-            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalMembers", "Total members")}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${formatNumber(this._statistics.activeMembers, 0)}</div>
-            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_activeMembers", "Active members")}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${this._formatCurrency(this._statistics.totalRevenue)}</div>
-            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalRevenue", "Total revenue")}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-value">${this._formatCurrency(this._statistics.averageOrderValue)}</div>
-            <div class="stat-label">${localizeTerm(this, "merchelloCustomers_fieldAverageOrderValue", "Average order value")}</div>
-          </div>
+    const grid = html`
+      <div class="statistics-grid">
+        <div class="stat-card">
+          <div class="stat-value">${formatNumber(this._statistics.totalMembers, 0)}</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalMembers", "Total members")}</div>
         </div>
-      </uui-box>
+        <div class="stat-card">
+          <div class="stat-value">${formatNumber(this._statistics.activeMembers, 0)}</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloCustomers_activeMembers", "Active members")}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">${this._formatCurrency(this._statistics.totalRevenue)}</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloCustomers_totalRevenue", "Total revenue")}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">${this._formatCurrency(this._statistics.averageOrderValue)}</div>
+          <div class="stat-label">${localizeTerm(this, "merchelloCustomers_fieldAverageOrderValue", "Average order value")}</div>
+        </div>
+      </div>
     `;
+
+    return wrapInBox ? html`<uui-box>${grid}</uui-box>` : grid;
   }
 
   private _renderLoadingState(): unknown {
@@ -448,50 +445,52 @@ export class MerchelloSegmentPreviewElement extends UmbElementMixin(LitElement) 
 
     if (this.compact) {
       return html`
-        <div class="preview-container">
-          ${showHeader
-            ? html`
-                <div class="header-actions">
-                  <span class="matching-count">
-                    ${this._totalItems === 1
-                      ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", formatNumber(this._totalItems, 0))
-                      : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", formatNumber(this._totalItems, 0))}
-                  </span>
-                  <div class="compact-actions">
-                    ${this.fullPreviewHref
-                      ? html`
-                          <uui-button
-                            compact
-                            look="secondary"
-                            href=${this.fullPreviewHref}
-                            label=${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}>
-                            ${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}
-                          </uui-button>
-                        `
-                      : nothing}
-                    <uui-button
-                      compact
-                      look="secondary"
-                      label=${localizeTerm(this, "merchelloCustomers_refreshPreview", "Refresh preview")}
-                      @click=${this._handleRefresh}
-                      ?disabled=${this._isLoading}>
-                      <uui-icon name="icon-sync"></uui-icon>
-                    </uui-button>
+        <uui-box headline=${localizeTerm(this, "merchelloCustomers_livePreviewHeadline", "Live preview")}>
+          <div class="preview-container">
+            ${showHeader
+              ? html`
+                  <div class="header-actions">
+                    <span class="matching-count">
+                      ${this._totalItems === 1
+                        ? localizeTerm(this, "merchelloCustomers_matchingCustomersSingular", "%0% customer matches the criteria", formatNumber(this._totalItems, 0))
+                        : localizeTerm(this, "merchelloCustomers_matchingCustomersPlural", "%0% customers match the criteria", formatNumber(this._totalItems, 0))}
+                    </span>
+                    <div class="compact-actions">
+                      ${this.fullPreviewHref
+                        ? html`
+                            <uui-button
+                              compact
+                              look="secondary"
+                              href=${this.fullPreviewHref}
+                              label=${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}>
+                              ${localizeTerm(this, "merchelloCustomers_viewMatchingCustomers", "View matching customers")}
+                            </uui-button>
+                          `
+                        : nothing}
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCustomers_refreshPreview", "Refresh preview")}
+                        @click=${this._handleRefresh}
+                        ?disabled=${this._isLoading}>
+                        <uui-icon name="icon-sync"></uui-icon>
+                      </uui-button>
+                    </div>
                   </div>
-                </div>
-              `
-            : nothing}
+                `
+              : nothing}
 
-          ${this._isLoading && !this._statistics
-            ? this._renderLoadingState()
-            : this._errorMessage
-              ? this._renderErrorState()
-              : this._validationMessages.length > 0
-                ? this._renderValidationState()
-                : !this.criteria || this.criteria.length === 0
-                  ? this._renderEmptyState()
-                  : this._renderStatisticsCard()}
-        </div>
+            ${this._isLoading && !this._statistics
+              ? this._renderLoadingState()
+              : this._errorMessage
+                ? this._renderErrorState()
+                : this._validationMessages.length > 0
+                  ? this._renderValidationState()
+                  : !this.criteria || this.criteria.length === 0
+                    ? this._renderEmptyState()
+                    : this._renderStatisticsCard(false)}
+          </div>
+        </uui-box>
       `;
     }
 

@@ -6,7 +6,7 @@ import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { formatNumber } from "@shared/utils/formatting.js";
-import { getStoreSettingsTabHref } from "@shared/utils/navigation.js";
+import { getEmailsListHref, getStoreSettingsTabHref } from "@shared/utils/navigation.js";
 import type {
   AccountActivationInviteResultDto,
   AccountActivationSummaryDto,
@@ -190,11 +190,11 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
       return;
     }
 
-    if (this._mode === "bulk" && this._summary && !this._summary.hasEnabledEmailTemplate) {
+    if (this._summary && !this._summary.hasEnabledEmailTemplate) {
       this._errorMessage = localizeTerm(
         this,
         "merchelloCustomers_activationMissingEmailBody",
-        "Enable the built-in Customer Account Activation email template (customer.account_activation) so invited shoppers receive their signed claim link.",
+        "Enable the built-in Customer Account Activation email template so invited shoppers receive their account activation link.",
       );
       return;
     }
@@ -331,32 +331,42 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
                   ${localizeTerm(
                     this,
                     "merchelloCustomers_activationMissingEmailBody",
-                    "Enable the built-in Customer Account Activation email template (customer.account_activation) so invited shoppers receive their signed claim link.",
+                    "Enable the built-in Customer Account Activation email template so invited shoppers receive their account activation link.",
                   )}
                 </p>
-                ${this._canEnableEmailTemplate
-                  ? html`
-                      <uui-button
-                        compact
-                        look="primary"
-                        color="positive"
-                        label=${localizeTerm(
-                          this,
-                          "merchelloCustomers_enableActivationEmailButton",
-                          "Enable starter email template",
-                        )}
-                        ?disabled=${this._isEnablingEmail}
-                        @click=${this._handleEnableEmailTemplate}>
-                        ${this._isEnablingEmail
-                          ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
-                          : localizeTerm(
-                              this,
-                              "merchelloCustomers_enableActivationEmailButton",
-                              "Enable starter email template",
-                            )}
-                      </uui-button>
-                    `
-                  : nothing}
+                <div class="warning-actions">
+                  ${this._canEnableEmailTemplate
+                    ? html`
+                        <uui-button
+                          compact
+                          look="primary"
+                          color="positive"
+                          label=${localizeTerm(
+                            this,
+                            "merchelloCustomers_enableActivationEmailButton",
+                            "Enable starter email template",
+                          )}
+                          ?disabled=${this._isEnablingEmail}
+                          @click=${this._handleEnableEmailTemplate}>
+                          ${this._isEnablingEmail
+                            ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
+                            : localizeTerm(
+                                this,
+                                "merchelloCustomers_enableActivationEmailButton",
+                                "Enable starter email template",
+                              )}
+                        </uui-button>
+                      `
+                    : nothing}
+                  <uui-button
+                    compact
+                    look="secondary"
+                    href=${getEmailsListHref()}
+                    @click=${this._handleClose}
+                    label=${localizeTerm(this, "merchelloCustomers_openEmails", "Open Emails")}>
+                    ${localizeTerm(this, "merchelloCustomers_openEmails", "Open Emails")}
+                  </uui-button>
+                </div>
               </div>
             </div>
           `
@@ -515,7 +525,7 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
                           ${localizeTerm(
                             this,
                             "merchelloCustomers_activationOverviewIntro",
-                            "Send cryptographically signed, single-use activation links so migrated or guest customers can choose a password and claim their historical orders safely.",
+                            "Send secure, single-use activation links so migrated or guest customers can choose a password and claim their historical orders safely.",
                           )}
                         </p>
                         <div class="kpi-grid">
@@ -686,7 +696,7 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
             color="positive"
             .state=${this._isSending ? "waiting" : undefined}
             label=${sendButtonLabel}
-            ?disabled=${this._isLoading || this._isSending || (!isSelectedMode && summary?.hasEnabledEmailTemplate === false)}>
+            ?disabled=${this._isLoading || this._isSending || summary?.hasEnabledEmailTemplate === false}>
             ${this._isSending
               ? localizeTerm(this, "merchelloCustomers_sendingActivationInvites", "Sending invites...")
               : sendButtonLabel}
@@ -808,6 +818,13 @@ export class MerchelloAccountActivationModalElement extends UmbModalBaseElement<
 
       .warning-body p {
         margin: 0;
+      }
+
+      .warning-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+        align-items: center;
       }
 
       .error-banner {

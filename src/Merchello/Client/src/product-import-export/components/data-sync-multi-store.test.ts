@@ -41,6 +41,7 @@ vi.mock("@umbraco-cms/backoffice/external/lit", () => {
       }
       return target;
     },
+    property: () => (_proto: unknown, _key: string) => {},
     state: () => (_proto: unknown, _key: string) => {},
     query: () => (_proto: unknown, _key: string) => {},
   };
@@ -116,6 +117,9 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
       return true;
     }
     hasAny(): boolean {
+      return true;
+    }
+    hasAll(): boolean {
       return true;
     }
   },

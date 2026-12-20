@@ -1,11 +1,13 @@
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Inventory
 @using Merchello.Email.Extensions
+@using Merchello.Email.Services
 @model EmailModel<BackInStockNotification>
 @{
     var n = Model.Notification;
     var heading = $"{n.ProductName} Is Back in Stock!";
     var preheader = $"Good news — {n.ProductName} is available again at {Model.Store.Name}";
+    var mjml = Html.Mjml() as MjmlHelper;
 }
 
 @Html.Mjml().EmailStart(heading, preheader)
@@ -62,5 +64,7 @@
   </mj-column>
 </mj-section>
 
-@Html.Mjml().Footer(Model.Store, n.UnsubscribeUrl)
+@(mjml != null
+    ? mjml.Footer(Model.Store, n.UnsubscribeUrl, "Don't want back-in-stock waitlist alerts?")
+    : Html.Mjml().Footer(Model.Store, n.UnsubscribeUrl))
 @Html.Mjml().EmailEnd()

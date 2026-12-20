@@ -40,12 +40,14 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
   #isReorderInFlight = false;
   #pendingReorderIds: string[] | null = null;
   #reorderDebounceHandle?: number;
 
   @state() private _statuses: CustomOrderStatusDto[] = [];
   @state() private _isLoading = true;
+  @state() private _loadError: string | null = null;
   @state() private _togglingIds: Set<string> = new Set();
 
   #statusSorter = new UmbSorterController<CustomOrderStatusDto>(this, {
@@ -71,7 +73,17 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
     });
   }
 
+  #cancelPendingReorder(): void {
+    if (this.#reorderDebounceHandle !== undefined) {
+      window.clearTimeout(this.#reorderDebounceHandle);
+      this.#reorderDebounceHandle = undefined;
+    }
+    this.#pendingReorderIds = null;
+  }
+
   #handleStoreChanged = (): void => {
+    this.#cancelPendingReorder();
+    this.#loadRequestId++;
     void this._loadStatuses();
   };
 
@@ -85,11 +97,9 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
   override disconnectedCallback(): void {
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this.#isConnected = false;
+    this.#loadRequestId++;
     this.#statusSorter.disable();
-    if (this.#reorderDebounceHandle !== undefined) {
-      window.clearTimeout(this.#reorderDebounceHandle);
-      this.#reorderDebounceHandle = undefined;
-    }
+    this.#cancelPendingReorder();
     super.disconnectedCallback();
   }
 
@@ -107,13 +117,22 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
   }
 
   private async _loadStatuses(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
+    this._loadError = null;
     const { data, error } = await MerchelloApi.getCustomOrderStatuses();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
+      this._loadError =
+        error.message ||
+        localizeTerm(
+          this,
+          "merchelloSettings_failedToLoadCustomStatuses",
+          "Unable to load custom order statuses.",
+        );
       this.#notificationContext?.peek("danger", {
-        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
+        data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: this._loadError },
       });
     } else if (data) {
       this._statuses = data;
@@ -316,26 +335,41 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
 
         ${this._isLoading
           ? html`<div class="loading"><uui-loader></uui-loader></div>`
-          : this._statuses.length === 0
+          : this._loadError
             ? html`
-                <merchello-empty-state
-                  icon="icon-tag"
-                  headline=${localizeTerm(this, "merchelloSettings_noCustomStatuses", "No custom order statuses defined yet.")}
-                >
-                  ${this._canWrite
-                    ? html`
-                        <uui-button slot="actions" look="primary" label=${addLabel} @click=${() => void this._openStatusModal()}>
-                          <uui-icon name="icon-add"></uui-icon>
-                          ${addLabel}
-                        </uui-button>
-                      `
-                    : nothing}
-                </merchello-empty-state>
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._loadError}</span>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadStatuses()}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
               `
-            : nothing}
+            : this._statuses.length === 0
+              ? html`
+                  <merchello-empty-state
+                    icon="icon-tag"
+                    headline=${localizeTerm(this, "merchelloSettings_noCustomStatuses", "No custom order statuses defined yet.")}
+                  >
+                    ${this._canWrite
+                      ? html`
+                          <uui-button slot="actions" look="primary" label=${addLabel} @click=${() => void this._openStatusModal()}>
+                            <uui-icon name="icon-add"></uui-icon>
+                            ${addLabel}
+                          </uui-button>
+                        `
+                      : nothing}
+                  </merchello-empty-state>
+                `
+              : nothing}
 
         <!-- Always keep container mounted for UmbSorterController -->
-        <div class="sortable-list" ?hidden=${this._isLoading || this._statuses.length === 0}>
+        <div class="sortable-list" ?hidden=${this._isLoading || Boolean(this._loadError) || this._statuses.length === 0}>
           ${this._statuses.map(
             (status, index) => html`
               <div
@@ -374,17 +408,36 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                   ${this._canWrite
                     ? html`
                         <uui-toggle
-                          label=${localizeTerm(this, "merchelloCommon_active", "Active")}
+                          label=${localizeTerm(
+                            this,
+                            "merchelloSettings_toggleReasonActiveAria",
+                            "Toggle %0% active",
+                            status.name,
+                          )}
                           .checked=${status.isActive}
                           ?disabled=${this._togglingIds.has(status.id)}
                           @change=${(e: Event) =>
                             void this._toggleActive(status, (e.target as HTMLInputElement).checked)}
-                        ></uui-toggle>
+                        >
+                          <uui-visually-hidden>
+                            ${localizeTerm(
+                              this,
+                              "merchelloSettings_toggleReasonActiveAria",
+                              "Toggle %0% active",
+                              status.name,
+                            )}
+                          </uui-visually-hidden>
+                        </uui-toggle>
                         <div class="move-buttons">
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloSettings_moveUp", "Move up")}
+                            label=${localizeTerm(
+                              this,
+                              "merchelloSettings_moveReasonUpAria",
+                              "Move %0% up",
+                              status.name,
+                            )}
                             ?disabled=${index === 0}
                             @click=${() => this._moveStatus(index, -1)}
                           >
@@ -393,7 +446,12 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                           <uui-button
                             compact
                             look="secondary"
-                            label=${localizeTerm(this, "merchelloSettings_moveDown", "Move down")}
+                            label=${localizeTerm(
+                              this,
+                              "merchelloSettings_moveReasonDownAria",
+                              "Move %0% down",
+                              status.name,
+                            )}
                             ?disabled=${index === this._statuses.length - 1}
                             @click=${() => this._moveStatus(index, 1)}
                           >
@@ -403,7 +461,7 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                         <uui-button
                           compact
                           look="secondary"
-                          label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                          label=${localizeTerm(this, "merchelloSettings_editReasonAria", "Edit %0%", status.name)}
                           @click=${() => void this._openStatusModal(status)}
                         >
                           <uui-icon name="icon-edit"></uui-icon>
@@ -412,7 +470,7 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
                           compact
                           look="secondary"
                           color="danger"
-                          label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                          label=${localizeTerm(this, "merchelloSettings_deleteReasonAria", "Delete %0%", status.name)}
                           @click=${() => void this._deleteStatus(status)}
                         >
                           <uui-icon name="icon-trash"></uui-icon>
@@ -450,6 +508,21 @@ export class MerchelloCustomOrderStatusesTabElement extends UmbElementMixin(LitE
       display: flex;
       justify-content: center;
       padding: var(--uui-size-space-6);
+    }
+
+    .error-banner {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3) var(--uui-size-space-4);
+      border-radius: var(--uui-border-radius);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      font-size: 0.875rem;
+    }
+
+    .error-banner span {
+      flex: 1;
     }
 
     .sortable-list {

@@ -66,13 +66,16 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
     this._fields = data ?? [];
 
     const existingConfig = provider.configuration ?? {};
+    const isCreatingStoreOverride = Boolean(provider.inheritsGlobal && !provider.isStoreOverride);
     this._values = {};
     const savedSecrets = new Set<string>();
 
     for (const field of this._fields) {
       const rawValue = existingConfig[field.key];
       if ((field.isSensitive || field.fieldType === "Password") && isMaskedProviderSecret(rawValue)) {
-        savedSecrets.add(field.key);
+        if (!isCreatingStoreOverride) {
+          savedSecrets.add(field.key);
+        }
         this._values[field.key] = "";
       } else {
         this._values[field.key] = rawValue ?? field.defaultValue ?? "";
@@ -177,159 +180,177 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
       case "Text":
       case "Url":
         return html`
-          <div class="form-field">
-            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-            <uui-input
-              id="${field.key}"
-              label="${field.label}"
-              type="${field.fieldType === "Url" ? "url" : "text"}"
-              .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
-              @input=${(e: Event) =>
-                this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
-            ></uui-input>
-          </div>
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+            ?mandatory=${field.isRequired}
+          >
+            <div slot="editor">
+              <uui-input
+                id="${field.key}"
+                label="${field.label}"
+                type="${field.fieldType === "Url" ? "url" : "text"}"
+                .value=${value}
+                placeholder="${field.placeholder ?? ""}"
+                ?required=${field.isRequired}
+                @input=${(e: Event) =>
+                  this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
+              ></uui-input>
+            </div>
+          </umb-property-layout>
         `;
 
       case "Password": {
         const isVisible = this._visibleSecrets.has(field.key);
         const hasSavedSecret = this._savedSecretKeys.has(field.key);
         return html`
-          <div class="form-field">
-            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-            <div class="password-field-wrapper">
-              <uui-input
-                id="${field.key}"
-                label="${field.label}"
-                type="${isVisible ? "text" : "password"}"
-                .value=${value}
-                placeholder=${hasSavedSecret
-                  ? localizeTerm(
-                      this,
-                      "merchelloProviders_leaveBlankKeepSecret",
-                      "Leave blank to keep existing secret",
-                    )
-                  : (field.placeholder ?? "")}
-                ?required=${field.isRequired && !hasSavedSecret}
-                @input=${(e: Event) =>
-                  this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
-              ></uui-input>
-              <uui-button
-                compact
-                look="secondary"
-                label=${isVisible
-                  ? localizeTerm(this, "merchelloProviders_hide", "Hide")
-                  : localizeTerm(this, "merchelloProviders_show", "Show")}
-                ?disabled=${!value}
-                @click=${() => this._toggleSecretVisibility(field.key)}
-              >
-                <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
-              </uui-button>
-            </div>
-            ${hasSavedSecret && !value
-              ? html`<small class="sensitive-note">
-                  ${localizeTerm(
-                    this,
-                    "merchelloProviders_savedSecurelyNote",
-                    "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
-                  )}
-                </small>`
-              : field.isSensitive && value
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+            ?mandatory=${field.isRequired && !hasSavedSecret}
+          >
+            <div slot="editor">
+              <div class="password-field-wrapper">
+                <uui-input
+                  id="${field.key}"
+                  label="${field.label}"
+                  type="${isVisible ? "text" : "password"}"
+                  .value=${value}
+                  placeholder=${hasSavedSecret
+                    ? localizeTerm(
+                        this,
+                        "merchelloProviders_leaveBlankKeepSecret",
+                        "Leave blank to keep existing secret",
+                      )
+                    : (field.placeholder ?? "")}
+                  ?required=${field.isRequired && !hasSavedSecret}
+                  @input=${(e: Event) =>
+                    this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
+                ></uui-input>
+                <uui-button
+                  compact
+                  look="secondary"
+                  label=${isVisible
+                    ? localizeTerm(this, "merchelloProviders_hideNamed", "Hide %0%", field.label)
+                    : localizeTerm(this, "merchelloProviders_showNamed", "Show %0%", field.label)}
+                  ?disabled=${!value}
+                  @click=${() => this._toggleSecretVisibility(field.key)}
+                >
+                  <uui-icon name="${isVisible ? "icon-eye-slash" : "icon-eye"}"></uui-icon>
+                </uui-button>
+              </div>
+              ${hasSavedSecret && !value
                 ? html`<small class="sensitive-note">
                     ${localizeTerm(
                       this,
-                      "merchelloProviders_newValueEncryptedNote",
-                      "New value will be encrypted when saved.",
+                      "merchelloProviders_savedSecurelyNote",
+                      "Saved securely — leave blank to keep existing value, or enter a new value to replace.",
                     )}
                   </small>`
-                : nothing}
-          </div>
+                : field.isSensitive && value
+                  ? html`<small class="sensitive-note">
+                      ${localizeTerm(
+                        this,
+                        "merchelloProviders_newValueEncryptedNote",
+                        "New value will be encrypted when saved.",
+                      )}
+                    </small>`
+                  : nothing}
+            </div>
+          </umb-property-layout>
         `;
       }
 
       case "Textarea":
         return html`
-          <div class="form-field">
-            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-            <uui-textarea
-              id="${field.key}"
-              label="${field.label}"
-              .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
-              @input=${(e: Event) =>
-                this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
-            ></uui-textarea>
-          </div>
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+            ?mandatory=${field.isRequired}
+          >
+            <div slot="editor">
+              <uui-textarea
+                id="${field.key}"
+                label="${field.label}"
+                .value=${value}
+                placeholder="${field.placeholder ?? ""}"
+                ?required=${field.isRequired}
+                @input=${(e: Event) =>
+                  this._handleValueChange(field.key, (e.target as HTMLTextAreaElement).value)}
+              ></uui-textarea>
+            </div>
+          </umb-property-layout>
         `;
 
       case "Checkbox":
         return html`
-          <div class="form-field checkbox-field">
-            <uui-checkbox
-              id="${field.key}"
-              label="${field.label}"
-              ?checked=${value === "true"}
-              @change=${(e: Event) =>
-                this._handleCheckboxChange(field.key, (e.target as HTMLInputElement).checked)}
-            >
-              ${field.label}
-            </uui-checkbox>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-          </div>
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+          >
+            <div slot="editor">
+              <uui-checkbox
+                id="${field.key}"
+                label="${field.label}"
+                .checked=${value === "true"}
+                @change=${(e: Event) =>
+                  this._handleCheckboxChange(field.key, (e.target as HTMLInputElement).checked)}
+              >
+                ${field.label}
+              </uui-checkbox>
+            </div>
+          </umb-property-layout>
         `;
 
       case "Select":
         return html`
-          <div class="form-field">
-            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-            <uui-select
-              id="${field.key}"
-              label="${field.label}"
-              .options=${this._getSelectFieldOptions(field, value)}
-              ?required=${field.isRequired}
-              @change=${(e: Event) =>
-                this._handleValueChange(field.key, (e.target as HTMLSelectElement).value)}
-            ></uui-select>
-          </div>
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+            ?mandatory=${field.isRequired}
+          >
+            <div slot="editor">
+              <uui-select
+                id="${field.key}"
+                label="${field.label}"
+                .options=${this._getSelectFieldOptions(field, value)}
+                ?required=${field.isRequired}
+                @change=${(e: Event) =>
+                  this._handleValueChange(field.key, (e.target as HTMLSelectElement).value)}
+              ></uui-select>
+            </div>
+          </umb-property-layout>
         `;
 
       case "Number":
       case "Currency":
       case "Percentage":
         return html`
-          <div class="form-field">
-            <label for="${field.key}">${field.label}${field.isRequired ? " *" : ""}</label>
-            ${field.description
-              ? html`<p class="field-description">${field.description}</p>`
-              : nothing}
-            <uui-input
-              id="${field.key}"
-              label="${field.label}"
-              type="number"
-              step=${field.fieldType === "Number" ? "1" : "0.01"}
-              .value=${value}
-              placeholder="${field.placeholder ?? ""}"
-              ?required=${field.isRequired}
-              @input=${(e: Event) =>
-                this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
-            ></uui-input>
-          </div>
+          <umb-property-layout
+            orientation="vertical"
+            label=${field.label}
+            description=${field.description ?? ""}
+            ?mandatory=${field.isRequired}
+          >
+            <div slot="editor">
+              <uui-input
+                id="${field.key}"
+                label="${field.label}"
+                type="number"
+                step=${field.fieldType === "Number" ? "1" : "0.01"}
+                .value=${value}
+                placeholder="${field.placeholder ?? ""}"
+                ?required=${field.isRequired}
+                @input=${(e: Event) =>
+                  this._handleValueChange(field.key, (e.target as HTMLInputElement).value)}
+              ></uui-input>
+            </div>
+          </umb-property-layout>
         `;
 
       default:
@@ -388,6 +409,30 @@ export class MerchelloAddressLookupProviderConfigModalElement extends UmbModalBa
                       <div class="error-message">
                         <uui-icon name="icon-alert"></uui-icon>
                         ${this._errorMessage}
+                      </div>
+                    `
+                  : nothing}
+
+                ${provider?.inheritsGlobal && !provider?.isStoreOverride
+                  ? html`
+                      <div class="info-banner" role="note">
+                        <uui-icon name="icon-info"></uui-icon>
+                        <div>
+                          <strong>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsHeadline",
+                              "Creating a store override",
+                            )}
+                          </strong>
+                          <p>
+                            ${localizeTerm(
+                              this,
+                              "merchelloProviders_storeOverrideSecretsMessage",
+                              "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving.",
+                            )}
+                          </p>
+                        </div>
                       </div>
                     `
                   : nothing}

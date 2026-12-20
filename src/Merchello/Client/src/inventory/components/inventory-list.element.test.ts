@@ -214,9 +214,9 @@ describe("Phase 8: merchello-inventory-list", () => {
       expect.objectContaining({ stockStatus: "backorder-open", page: 1 }),
     );
 
-    // Switch to Movement History tab via real tab click
-    const movementsTab = el.shadowRoot?.querySelector('uui-tab[label="Movement History"]') as HTMLElement;
-    movementsTab.click();
+    // Switch to Movement History mode (rendered by top-level workspaceView tab without nested tabs)
+    expect(el.shadowRoot?.querySelector("uui-tab-group")).toBeNull();
+    el.mode = "movements";
     await settle(el);
 
     expect(getMovements).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 25 }));

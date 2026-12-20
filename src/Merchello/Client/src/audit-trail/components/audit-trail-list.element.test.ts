@@ -119,4 +119,26 @@ describe("audit trail list element", () => {
     expect(getAuditEntityHref("CommerceApiKey", "key-1")).toContain("edit/api-keys");
     expect(getAuditEntityHref("UnknownEntity", "abc")).toBeNull();
   });
+
+  it("parses searchTerm and entityType query parameters on connect", () => {
+    window.history.replaceState({}, "", "?searchTerm=INV-2042&entityType=Invoice");
+    const element = new MerchelloAuditTrailListElement();
+    element.connectedCallback();
+
+    const state = element as unknown as {
+      _searchTerm: string;
+      _entityType: string;
+      _buildQueryParams(): Record<string, unknown>;
+    };
+
+    expect(state._searchTerm).toBe("INV-2042");
+    expect(state._entityType).toBe("Invoice");
+    expect(state._buildQueryParams()).toMatchObject({
+      searchTerm: "INV-2042",
+      entityType: "Invoice",
+    });
+
+    element.disconnectedCallback();
+    window.history.replaceState({}, "", window.location.pathname);
+  });
 });

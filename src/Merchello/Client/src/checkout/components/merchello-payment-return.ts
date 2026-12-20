@@ -1,6 +1,11 @@
 import { html, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkoutApi, resolveCheckoutBaseUrl, resolveStoreHomeUrl } from "../api/checkout-api.js";
+import {
+  checkoutApi,
+  resolveCheckoutBaseUrl,
+  resolveCheckoutRedirectUrl,
+  resolveStoreHomeUrl,
+} from "../api/checkout-api.js";
 import { safeRedirect } from "../utils/security.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -89,7 +94,10 @@ export class MerchelloPaymentReturnElement extends LightDomElement {
       if (result.success && result.paymentId) {
         if (result.invoiceId) {
           this._status = "success";
-          const target = result.redirectUrl || `${resolveCheckoutBaseUrl()}/confirmation/${result.invoiceId}`;
+          const target = resolveCheckoutRedirectUrl(
+            result.redirectUrl,
+            `${resolveCheckoutBaseUrl()}/confirmation/${result.invoiceId}`,
+          );
           this._redirectTimer = window.setTimeout(() => {
             safeRedirect(target);
           }, 1200);

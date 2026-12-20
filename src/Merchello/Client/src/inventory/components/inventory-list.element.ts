@@ -1,5 +1,5 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -8,7 +8,7 @@ import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
-import { getVariantDetailHref } from "@shared/utils/navigation.js";
+import { getProductDetailHref, getVariantDetailHref } from "@shared/utils/navigation.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -43,7 +43,7 @@ type ReasonPresetKey = "restock" | "countCorrection" | "damaged" | "returnRestoc
 
 @customElement("merchello-inventory-list")
 export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
-  @state() private _activeTab: InventoryTab = "stock";
+  @property({ type: String }) mode: InventoryTab = "stock";
   @state() private _isSimpleMode = isSimpleMode();
 
   // Shared location data
@@ -98,6 +98,8 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
     this._selectedWarehouseId = "";
     this._movementsWarehouseId = "";
     this._stockPage = 1;
+    this._movementsLoaded = false;
+    this._movements = [];
     this._movementsPage = 1;
     this._activeAction = null;
     void this._loadInitialData();
@@ -145,13 +147,21 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
     return !this._isSimpleMode && this._warehouses.length > 1 && this._canEditStock;
   }
 
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("mode") && this.mode === "movements" && !this._movementsLoaded && !this._isLoadingMovements) {
+      void this._loadMovements();
+    }
+  }
+
   private async _loadInitialData(): Promise<void> {
     const { data: warehouses } = await MerchelloApi.getWarehousesList();
     if (!this.#isConnected) return;
     this._warehouses = warehouses ?? [];
-    await this._loadStock();
-    if (this._activeTab === "movements") {
+    if (this.mode === "movements") {
       await this._loadMovements();
+    } else {
+      await this._loadStock();
     }
   }
 
@@ -213,11 +223,38 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
     }
   }
 
-  private _handleTabSelect(tab: InventoryTab): void {
-    this._activeTab = tab;
-    if (tab === "movements" && !this._movementsLoaded) {
-      void this._loadMovements();
+  private _clearStockSearch(): void {
+    if (this.#stockSearchTimer) {
+      clearTimeout(this.#stockSearchTimer);
+      this.#stockSearchTimer = undefined;
     }
+    this._pendingStockSearch = "";
+    this._stockSearch = "";
+    this._stockPage = 1;
+    void this._loadStock();
+  }
+
+  private _clearMovementsSearch(): void {
+    if (this.#movementsSearchTimer) {
+      clearTimeout(this.#movementsSearchTimer);
+      this.#movementsSearchTimer = undefined;
+    }
+    this._pendingMovementsSearch = "";
+    this._movementsSearch = "";
+    this._movementsPage = 1;
+    void this._loadMovements();
+  }
+
+  private _getProductLinkHref(
+    productRootId?: string | null,
+    productId?: string | null,
+    variantCount?: number,
+  ): string | null {
+    if (!productRootId) return null;
+    if (!productId || productId === productRootId || (variantCount !== undefined && variantCount <= 1)) {
+      return getProductDetailHref(productRootId);
+    }
+    return getVariantDetailHref(productRootId, productId);
   }
 
   private _handleStockSearchInput(e: Event): void {
@@ -971,25 +1008,41 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
     };
     const hasFilters = this._hasStockFilters();
 
+    const searchPlaceholder = this._showLocationColumn
+      ? localizeTerm(
+          this,
+          "merchelloWarehouses_inventorySearchPlaceholder",
+          "Search by product, SKU, vendor, or location...",
+        )
+      : localizeTerm(
+          this,
+          "merchelloWarehouses_inventorySimpleSearchPlaceholder",
+          "Search by product or SKU...",
+        );
+
     return html`
       <div class="filters">
         <div class="filters-top">
           <div class="search-box">
             <uui-input
               type="search"
-              label=${localizeTerm(
-                this,
-                "merchelloWarehouses_inventorySearchPlaceholder",
-                "Search by product, SKU, vendor, or location...",
-              )}
-              placeholder=${localizeTerm(
-                this,
-                "merchelloWarehouses_inventorySearchPlaceholder",
-                "Search by product, SKU, vendor, or location...",
-              )}
+              label=${searchPlaceholder}
+              placeholder=${searchPlaceholder}
               .value=${this._pendingStockSearch}
               @input=${this._handleStockSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
+              ${this._pendingStockSearch
+                ? html`
+                    <uui-button
+                      slot="append"
+                      compact
+                      look="default"
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      @click=${this._clearStockSearch}>
+                      <uui-icon name="icon-wrong"></uui-icon>
+                    </uui-button>
+                  `
+                : nothing}
             </uui-input>
           </div>
           <div class="filter-dropdowns">
@@ -1103,9 +1156,8 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
 
   private _renderStockRow(item: WarehouseInventoryItemDto): unknown {
     const badgeClass = `badge badge-${item.stockStatusCssClass || "default"}`;
-    const detailHref = item.productRootId
-      ? getVariantDetailHref(item.productRootId, item.productId)
-      : null;
+    const variantCount = (item as WarehouseInventoryItemDto & { variantCount?: number }).variantCount;
+    const detailHref = this._getProductLinkHref(item.productRootId, item.productId, variantCount);
     const statusLabel = localizeStatusLabel(
       this,
       item.stockStatusLabel || item.stockStatus || "In Stock",
@@ -1247,6 +1299,18 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
               .value=${this._pendingMovementsSearch}
               @input=${this._handleMovementsSearchInput}>
               <uui-icon name="icon-search" slot="prepend"></uui-icon>
+              ${this._pendingMovementsSearch
+                ? html`
+                    <uui-button
+                      slot="append"
+                      compact
+                      look="default"
+                      label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      @click=${this._clearMovementsSearch}>
+                      <uui-icon name="icon-wrong"></uui-icon>
+                    </uui-button>
+                  `
+                : nothing}
             </uui-input>
           </div>
           <div class="filter-dropdowns">
@@ -1343,9 +1407,8 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
                     <uui-table-head-cell>${localizeTerm(this, "merchelloWarehouses_actor", "Actor")}</uui-table-head-cell>
                   </uui-table-head>
                   ${this._movements.map((m) => {
-                    const detailHref = m.productRootId
-                      ? getVariantDetailHref(m.productRootId, m.productId)
-                      : null;
+                    const variantCount = (m as InventoryMovementDto & { variantCount?: number }).variantCount;
+                    const detailHref = this._getProductLinkHref(m.productRootId, m.productId, variantCount);
                     return html`
                       <uui-table-row>
                         <uui-table-cell class="nowrap">${this._formatDate(m.dateCreatedUtc)}</uui-table-cell>
@@ -1408,26 +1471,7 @@ export class MerchelloInventoryListElement extends UmbElementMixin(LitElement) {
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="content layout-container">
-          <div class="tab-bar">
-            <uui-tab-group>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloWarehouses_stockLevelsTab", "Stock Levels")}
-                ?active=${this._activeTab === "stock"}
-                @click=${() => this._handleTabSelect("stock")}>
-                <uui-icon slot="icon" name="icon-layers"></uui-icon>
-                ${localizeTerm(this, "merchelloWarehouses_stockLevelsTab", "Stock Levels")}
-              </uui-tab>
-              <uui-tab
-                label=${localizeTerm(this, "merchelloWarehouses_movementHistoryTab", "Movement History")}
-                ?active=${this._activeTab === "movements"}
-                @click=${() => this._handleTabSelect("movements")}>
-                <uui-icon slot="icon" name="icon-history"></uui-icon>
-                ${localizeTerm(this, "merchelloWarehouses_movementHistoryTab", "Movement History")}
-              </uui-tab>
-            </uui-tab-group>
-          </div>
-
-          ${this._activeTab === "stock" ? this._renderStockTab() : this._renderMovementsTab()}
+          ${this.mode === "movements" ? this._renderMovementsTab() : this._renderStockTab()}
         </div>
       </umb-body-layout>
     `;

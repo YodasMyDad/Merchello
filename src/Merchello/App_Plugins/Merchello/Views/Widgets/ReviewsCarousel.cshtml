@@ -1,4 +1,7 @@
 @model MerchelloReviewsCarouselViewModel
+@{
+    var storePrefix = ViewData["StorePrefix"] as string;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/reviews-carousel.js"></script>
@@ -9,4 +12,5 @@
                             min-rating="@Model.MinRating"
                             heading="@Model.Heading"
                             store-key="@Model.StoreKey"
+                            store-prefix="@storePrefix"
                             culture="@Model.Culture"></merchello-reviews-carousel>

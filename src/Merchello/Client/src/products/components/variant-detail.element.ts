@@ -25,7 +25,10 @@ import "@products/components/variant-stock-display.element.js";
 import "@products/components/product-packages.element.js";
 import "@products/components/product-filters.element.js";
 import "@products/components/product-shipping-exclusions.element.js";
-import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
+import type {
+  StockSettingsChangeDetail,
+  StockValidationChangeDetail,
+} from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
 import type { FiltersChangeDetail } from "@products/components/product-filters.element.js";
 import type { ShippingExclusionsChangeDetail } from "@products/components/product-shipping-exclusions.element.js";
@@ -77,6 +80,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
   /** Copy of variant data for editing */
   @state() private _formData: Partial<ProductVariantDto> = {};
   @state() private _fieldErrors: Record<string, string> = {};
+  @state() private _stockValidationErrors: Record<string, string> = {};
 
   // ============================================
   // State: Filters
@@ -179,6 +183,7 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     this._variant = variant;
     this._formData = { ...variant };
+    this._stockValidationErrors = {};
     this._isLoading = false;
     this._errorMessage = null;
     // Load filters for this variant
@@ -385,9 +390,11 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
 
     const validation = validateVariant(this._formData);
     this._fieldErrors = validation.errors;
-    if (!validation.isValid) {
+    const stockErrors = Object.values(this._stockValidationErrors).filter(Boolean);
+    if (!validation.isValid || stockErrors.length > 0) {
       const firstError =
         Object.values(validation.errors)[0] ||
+        stockErrors[0] ||
         localizeTerm(
           this,
           "merchelloProducts_fixValidationErrorsBeforeSaving",
@@ -760,7 +767,10 @@ export class MerchelloVariantDetailElement extends UmbElementMixin(LitElement) {
           .warehouseStock=${this._formData.warehouseStock ?? []}
           .totalAvailableStock=${this._formData.totalStock ?? 0}
           .totalReservedStock=${this._formData.totalReservedStock ?? 0}
-          @stock-settings-change=${this._handleStockSettingsChange}>
+          @stock-settings-change=${this._handleStockSettingsChange}
+          @stock-validation-change=${(e: CustomEvent<StockValidationChangeDetail>) => {
+            this._stockValidationErrors = e.detail.errors;
+          }}>
         </merchello-variant-stock-display>
       </div>
     `;

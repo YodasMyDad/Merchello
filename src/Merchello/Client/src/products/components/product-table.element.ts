@@ -222,6 +222,27 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
     };
   }
 
+  private _getColumnTooltip(column: ProductColumnKey): string | undefined {
+    switch (column) {
+      case "status":
+        return localizeTerm(
+          this,
+          "merchelloProducts_columnStatusHint",
+          "Publishing lifecycle status (Active, Draft, or Archived).",
+        );
+      case "purchaseable":
+        return this.columns.includes("status")
+          ? localizeTerm(
+              this,
+              "merchelloProducts_columnAvailabilityHint",
+              "Storefront purchasability based on variant settings and stock.",
+            )
+          : undefined;
+      default:
+        return undefined;
+    }
+  }
+
   private _renderHeaderCell(column: ProductColumnKey): unknown {
     if (column === "select") {
       const visibleSelectedCount = this._getVisibleSelectedCount();
@@ -267,7 +288,8 @@ export class MerchelloProductTableElement extends UmbElementMixin(LitElement) {
       `;
     }
 
-    return html`<uui-table-head-cell class=${numericHeaderClass}>${columnLabel}</uui-table-head-cell>`;
+    const columnTooltip = this._getColumnTooltip(column);
+    return html`<uui-table-head-cell class=${numericHeaderClass} title=${columnTooltip ?? nothing}>${columnLabel}</uui-table-head-cell>`;
   }
 
   private _renderCell(product: ProductListItemDto, column: ProductColumnKey): unknown {

@@ -11,6 +11,9 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
+import "@shared/components/pagination.element.js";
+import "@shared/components/merchello-empty-state.element.js";
+import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import type { PaymentReconciliationReportDto } from "@analytics/types/analytics.types.js";
 
 @customElement("merchello-analytics-payment-report")
@@ -127,6 +130,22 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
     void this._loadReport();
   }
 
+  private _hasActiveFilters(): boolean {
+    return Boolean(this._paymentProviderAlias || this._currencyFilter);
+  }
+
+  private _handleClearFilters(): void {
+    this._paymentProviderAlias = "";
+    this._currencyFilter = "";
+    this._page = 1;
+    void this._loadReport();
+  }
+
+  private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._page = e.detail.page;
+    void this._loadReport();
+  }
+
   private _fmtCurrency(val: number, overrideCurrency?: string): string {
     return formatCurrency(
       val,
@@ -185,6 +204,7 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
     const totalLabel = r && r.totalPages > 1
       ? localizeTerm(this, "merchelloAnalytics_reportTotal", "Report total")
       : localizeTerm(this, "merchelloAnalytics_total", "Total");
+    const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
 
     const reportCurrency = (this.currencyCode || r?.currencyCode || "").toUpperCase();
 
@@ -251,7 +271,23 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
             : this._isLoading
               ? html`<div class="state-box"><uui-loader></uui-loader></div>`
               : !r || r.items.length === 0
-                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                ? this._hasActiveFilters()
+                  ? html`
+                      <merchello-empty-state
+                        icon="icon-search"
+                        headline=${localizeTerm(this, "merchelloAnalytics_noMatchingResults", "No results match these filters")}
+                        message=${localizeTerm(this, "merchelloAnalytics_noMatchingResultsMessage", "Try adjusting or clearing your filters to view report data.")}>
+                        <uui-button slot="actions" look="secondary" @click=${this._handleClearFilters} label=${clearFiltersLabel}>
+                          ${clearFiltersLabel}
+                        </uui-button>
+                      </merchello-empty-state>
+                    `
+                  : html`
+                      <merchello-empty-state
+                        icon="icon-credit-card"
+                        headline=${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}>
+                      </merchello-empty-state>
+                    `
                 : html`
                     <div class="table-container">
                       <uui-table class="merchello-table">
@@ -361,17 +397,16 @@ export class MerchelloAnalyticsPaymentReportElement extends UmbElementMixin(LitE
 
                     ${r.totalPages > 1
                       ? html`
-                          <div class="pagination-bar">
-                            <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
-                            <div class="pagination-buttons">
-                              <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
-                                ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
-                              </uui-button>
-                              <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
-                                ${localizeTerm(this, "merchelloCommon_next", "Next")}
-                              </uui-button>
-                            </div>
-                          </div>
+                          <merchello-pagination
+                            .state=${{
+                              page: r.page,
+                              pageSize: r.pageSize,
+                              totalItems: r.totalItems,
+                              totalPages: r.totalPages,
+                            }}
+                            ?disabled=${this._isLoading}
+                            @page-change=${this._handlePageChange}>
+                          </merchello-pagination>
                         `
                       : ""}
                   `}

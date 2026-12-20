@@ -1,7 +1,9 @@
 @using System.Globalization
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Payment
+@using Merchello.Core.Shared.Services.Interfaces
 @using Merchello.Email.Extensions
+@inject ICurrencyService CurrencyService
 @model EmailModel<PaymentRefundedNotification>
 @{
     var originalPayment = Model.Notification.OriginalPayment;
@@ -11,11 +13,14 @@
     var customerName = !string.IsNullOrWhiteSpace(invoice?.BillingAddress?.Name)
         ? invoice.BillingAddress.Name
         : "there";
-    var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol) ? invoice.CurrencySymbol : "$";
     var currencyCode = !string.IsNullOrWhiteSpace(refundPayment.CurrencyCode)
         ? refundPayment.CurrencyCode.ToUpperInvariant()
         : (invoice?.CurrencyCode?.ToUpperInvariant() ?? string.Empty);
-    var formattedRefund = $"{currencySymbol}{Model.Notification.RefundAmount.ToString("N2", CultureInfo.InvariantCulture)}" +
+    var currencySymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol)
+        ? invoice.CurrencySymbol
+        : (!string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetCurrency(currencyCode).Symbol : "$");
+    var decimals = !string.IsNullOrWhiteSpace(currencyCode) ? CurrencyService.GetDecimalPlaces(currencyCode) : 2;
+    var formattedRefund = CurrencyService.FormatWithSymbol(Model.Notification.RefundAmount, currencySymbol, decimals) +
                           (!string.IsNullOrWhiteSpace(currencyCode) ? $" {currencyCode}" : string.Empty);
 }
 

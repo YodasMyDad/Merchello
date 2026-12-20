@@ -17,6 +17,11 @@ export interface StockSettingsChangeDetail {
   clearBackorderLimit?: boolean;
 }
 
+export interface StockValidationChangeDetail {
+  isValid: boolean;
+  errors: Record<string, string>;
+}
+
 /**
  * Shared component for displaying and editing variant stock settings.
  * Renders a clean single-location Inventory card in Simple Mode, and a
@@ -74,7 +79,33 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
     }
   }
 
+  public get hasValidationErrors(): boolean {
+    return Object.keys(this._backorderLimitErrors).length > 0;
+  }
+
+  private _emitValidationChange(errors: Record<string, string>): void {
+    this.dispatchEvent(
+      new CustomEvent<StockValidationChangeDetail>("stock-validation-change", {
+        detail: {
+          isValid: Object.keys(errors).length === 0,
+          errors: { ...errors },
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   private _handleTrackStockChange(warehouseId: string, trackStock: boolean): void {
+    if (!trackStock && (this._backorderLimitDrafts[warehouseId] !== undefined || this._backorderLimitErrors[warehouseId])) {
+      const nextDrafts = { ...this._backorderLimitDrafts };
+      const nextErrors = { ...this._backorderLimitErrors };
+      delete nextDrafts[warehouseId];
+      delete nextErrors[warehouseId];
+      this._backorderLimitDrafts = nextDrafts;
+      this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
+    }
     this._emitChange({ warehouseId, trackStock });
   }
 
@@ -86,6 +117,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       delete nextErrors[warehouseId];
       this._backorderLimitDrafts = nextDrafts;
       this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
     }
     this._emitChange({ warehouseId, allowBackorder });
   }
@@ -100,6 +132,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       delete nextErrors[warehouseId];
       this._backorderLimitDrafts = nextDrafts;
       this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
       this._emitChange({ warehouseId, backorderLimit: null, clearBackorderLimit: true });
       return;
     }
@@ -113,6 +146,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       );
       this._backorderLimitDrafts = nextDrafts;
       this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
       return;
     }
 
@@ -126,6 +160,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
       );
       this._backorderLimitDrafts = nextDrafts;
       this._backorderLimitErrors = nextErrors;
+      this._emitValidationChange(nextErrors);
       return;
     }
 
@@ -133,6 +168,7 @@ export class MerchelloVariantStockDisplayElement extends UmbElementMixin(LitElem
     delete nextErrors[warehouseId];
     this._backorderLimitDrafts = nextDrafts;
     this._backorderLimitErrors = nextErrors;
+    this._emitValidationChange(nextErrors);
     this._emitChange({ warehouseId, backorderLimit: parsed, clearBackorderLimit: false });
   }
 

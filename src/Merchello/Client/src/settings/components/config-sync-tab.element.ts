@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing, customElement, state } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, css, html, nothing, customElement, property, query, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_CONFIRM_MODAL, UMB_MODAL_MANAGER_CONTEXT, type UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT, type UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
@@ -7,6 +7,7 @@ import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import {
   formatDiffSummaryText,
   getDiffBadgeColor,
@@ -22,6 +23,12 @@ import { localizeTerm } from "@localization/utils/localize.js";
  */
 @customElement("merchello-config-sync-tab")
 export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
+  @property({ type: Boolean })
+  hasUnsavedSettings = false;
+
+  @query("#config-sync-file-input")
+  private _fileInput?: HTMLInputElement;
+
   @state()
   private _jsonText = "";
 
@@ -114,6 +121,10 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     });
   }
 
+  private _handleTriggerFileSelect(): void {
+    this._fileInput?.click();
+  }
+
   private async _handleFileSelected(e: Event): Promise<void> {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -129,6 +140,8 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
         "merchelloSettings_configSyncReadFileFailed",
         "Could not read selected JSON file.",
       );
+    } finally {
+      input.value = "";
     }
   }
 
@@ -261,6 +274,13 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     }
 
     this._diff = data;
+    this.dispatchEvent(
+      new CustomEvent("config-imported", {
+        detail: data,
+        bubbles: true,
+        composed: true,
+      }),
+    );
     this.#notificationContext?.peek("positive", {
       data: {
         headline: localizeTerm(
@@ -309,6 +329,21 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
           )}</strong>
         </p>
 
+        ${this.hasUnsavedSettings
+          ? html`
+              <div class="warnings-banner" role="status">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>
+                  ${localizeTerm(
+                    this,
+                    "merchelloSettings_configSyncUnsavedWarning",
+                    "You have unsaved Store Settings edits. Applying a configuration import will reload settings and overwrite unsaved changes.",
+                  )}
+                </span>
+              </div>
+            `
+          : nothing}
+
         <div class="actions-bar">
           <uui-button
             look="primary"
@@ -333,10 +368,22 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
             @click=${() => this._handleExport(true)}>
             ${localizeTerm(this, "merchelloSettings_configSyncDownloadJson", "Download .json")}
           </uui-button>
-          <label class="file-upload-btn">
-            <span>${localizeTerm(this, "merchelloSettings_configSyncLoadJsonFile", "Load .json File")}</span>
-            <input type="file" accept=".json,application/json" @change=${this._handleFileSelected} />
-          </label>
+          <uui-button
+            look="secondary"
+            label=${localizeTerm(this, "merchelloSettings_configSyncLoadJsonFile", "Load .json File")}
+            @click=${this._handleTriggerFileSelect}>
+            <uui-icon name="icon-page-up"></uui-icon>
+            ${localizeTerm(this, "merchelloSettings_configSyncLoadJsonFile", "Load .json File")}
+          </uui-button>
+          <input
+            id="config-sync-file-input"
+            class="sr-only-file-input"
+            type="file"
+            tabindex="-1"
+            aria-hidden="true"
+            accept=".json,application/json"
+            @change=${this._handleFileSelected}
+          />
         </div>
 
         ${this._errorMessage
@@ -431,31 +478,33 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
                       </div>
                     `
                   : nothing}
-                <uui-table>
-                  <uui-table-head>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColItem", "Item")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColAction", "Action")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColSummary", "Summary")}</uui-table-head-cell>
-                  </uui-table-head>
-                  ${this._diff.items.map(
-                    (item) => html`
-                      <uui-table-row>
-                        <uui-table-cell>${item.entityType}</uui-table-cell>
-                        <uui-table-cell>
-                          <div><strong>${item.displayName || item.entityKey}</strong></div>
-                          <small class="muted">${item.entityKey}</small>
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <uui-tag color=${getDiffBadgeColor(item.changeType)} look="secondary">
-                            ${this._localizeChangeType(item.changeType)}
-                          </uui-tag>
-                        </uui-table-cell>
-                        <uui-table-cell>${item.summary ?? "—"}</uui-table-cell>
-                      </uui-table-row>
-                    `,
-                  )}
-                </uui-table>
+                <div class="table-container">
+                  <uui-table>
+                    <uui-table-head>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColItem", "Item")}</uui-table-head-cell>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColAction", "Action")}</uui-table-head-cell>
+                      <uui-table-head-cell>${localizeTerm(this, "merchelloSettings_configSyncColSummary", "Summary")}</uui-table-head-cell>
+                    </uui-table-head>
+                    ${this._diff.items.map(
+                      (item) => html`
+                        <uui-table-row>
+                          <uui-table-cell>${item.entityType}</uui-table-cell>
+                          <uui-table-cell>
+                            <div><strong>${item.displayName || item.entityKey}</strong></div>
+                            <small class="muted">${item.entityKey}</small>
+                          </uui-table-cell>
+                          <uui-table-cell>
+                            <uui-tag color=${getDiffBadgeColor(item.changeType)} look="secondary">
+                              ${this._localizeChangeType(item.changeType)}
+                            </uui-tag>
+                          </uui-table-cell>
+                          <uui-table-cell>${item.summary ?? "—"}</uui-table-cell>
+                        </uui-table-row>
+                      `,
+                    )}
+                  </uui-table>
+                </div>
               </div>
             `
           : nothing}
@@ -463,7 +512,9 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
     `;
   }
 
-  static override styles = css`
+  static override styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: block;
     }
@@ -479,19 +530,16 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
       flex-wrap: wrap;
       margin-bottom: var(--uui-size-space-4);
     }
-    .file-upload-btn {
-      display: inline-flex;
-      align-items: center;
-      padding: 6px 12px;
-      border-radius: var(--uui-border-radius);
-      border: 1px solid var(--uui-color-border-emphasis);
-      background: var(--uui-color-surface-alt);
-      cursor: pointer;
-      font-size: var(--uui-type-small-size);
-      font-weight: 600;
-    }
-    .file-upload-btn input {
-      display: none;
+    .sr-only-file-input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
     .editor-section {
       margin-bottom: var(--uui-size-space-4);
@@ -544,7 +592,8 @@ export class MerchelloConfigSyncTabElement extends UmbElementMixin(LitElement) {
       color: var(--uui-color-text-alt);
       font-size: var(--uui-type-small-size);
     }
-  `;
+  `,
+  ];
 }
 
 declare global {

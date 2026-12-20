@@ -445,7 +445,6 @@ export class MerchelloUrlRedirectModalElement extends UmbModalBaseElement<
           label=${this._isSaving
             ? localizeTerm(this, "merchelloCommon_saving", "Saving...")
             : localizeTerm(this, "merchelloCommon_save", "Save")}
-          @click=${this._handleFormSubmit}
           ?disabled=${this._isSaving || isSelfRedirect}>
           ${this._isSaving
             ? localizeTerm(this, "merchelloCommon_saving", "Saving...")

@@ -1,4 +1,4 @@
-import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import {
   UMB_CONFIRM_MODAL,
@@ -40,6 +40,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
   // Reference lookups
   @state() private _taxGroups: TaxGroupDto[] = [];
   @state() private _collections: ProductCollectionDto[] = [];
+  @state() private _automatedCollectionCount = 0;
   @state() private _warehouses: WarehouseListDto[] = [];
   @state() private _knownVendors: string[] = [];
   @state() private _knownTags: ProductTagDto[] = [];
@@ -118,7 +119,9 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
     if (!this.#isConnected) return;
 
     this._taxGroups = taxRes.data ?? [];
-    this._collections = (colRes.data ?? []).filter((c) => c.collectionType !== "Automated");
+    const allCollections = colRes.data ?? [];
+    this._collections = allCollections.filter((c) => c.collectionType !== "Automated");
+    this._automatedCollectionCount = allCollections.length - this._collections.length;
     this._warehouses = whRes.data ?? [];
     this._knownVendors = vendorRes.data ?? [];
     this._knownTags = tagRes.data ?? [];
@@ -1143,61 +1146,86 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
                   </div>
 
                   <!-- Collections -->
-                  ${this._collections.length > 0
+                  ${this._collections.length > 0 || this._automatedCollectionCount > 0
                     ? html`
                         <div class="section-card">
-                          <uui-checkbox
-                            ?checked=${this._editCollections}
-                            label=${localizeTerm(this, "merchelloProducts_bulkEditCollections", "Add or remove collections")}
-                            @change=${(e: Event) => {
-                              this._editCollections = (e.target as HTMLInputElement).checked;
-                            }}>
-                            <strong>
-                              ${localizeTerm(this, "merchelloProducts_bulkEditCollections", "Add or remove collections")}
-                            </strong>
-                          </uui-checkbox>
-                          ${this._editCollections
+                          ${this._collections.length > 0
                             ? html`
-                                <div class="section-fields two-col">
-                                  <div>
-                                    <span class="sub-label">
-                                      ${localizeTerm(this, "merchelloProducts_addToCollections", "Add to collections")}
-                                    </span>
-                                    <div class="checkbox-list">
-                                      ${this._collections.map(
-                                        (col) => html`
-                                          <uui-checkbox
-                                            ?checked=${this._addCollectionIds.includes(col.id)}
-                                            label=${col.name}
-                                            @change=${(e: Event) =>
-                                              this._toggleCollection("add", col.id, (e.target as HTMLInputElement).checked)}>
-                                            ${col.name}
-                                          </uui-checkbox>
-                                        `,
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div>
-                                    <span class="sub-label">
-                                      ${localizeTerm(this, "merchelloProducts_removeFromCollections", "Remove from collections")}
-                                    </span>
-                                    <div class="checkbox-list">
-                                      ${this._collections.map(
-                                        (col) => html`
-                                          <uui-checkbox
-                                            ?checked=${this._removeCollectionIds.includes(col.id)}
-                                            label=${col.name}
-                                            @change=${(e: Event) =>
-                                              this._toggleCollection("remove", col.id, (e.target as HTMLInputElement).checked)}>
-                                            ${col.name}
-                                          </uui-checkbox>
-                                        `,
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
+                                <uui-checkbox
+                                  .checked=${live(this._editCollections)}
+                                  label=${localizeTerm(this, "merchelloProducts_bulkEditCollections", "Add or remove collections")}
+                                  @change=${(e: Event) => {
+                                    this._editCollections = (e.target as HTMLInputElement).checked;
+                                  }}>
+                                  <strong>
+                                    ${localizeTerm(this, "merchelloProducts_bulkEditCollections", "Add or remove collections")}
+                                  </strong>
+                                </uui-checkbox>
+                                ${this._editCollections
+                                  ? html`
+                                      <div class="section-fields two-col">
+                                        <div>
+                                          <span class="sub-label">
+                                            ${localizeTerm(this, "merchelloProducts_addToCollections", "Add to collections")}
+                                          </span>
+                                          <div class="checkbox-list">
+                                            ${this._collections.map(
+                                              (col) => html`
+                                                <uui-checkbox
+                                                  .checked=${live(this._addCollectionIds.includes(col.id))}
+                                                  label=${col.name}
+                                                  @change=${(e: Event) =>
+                                                    this._toggleCollection("add", col.id, (e.target as HTMLInputElement).checked)}>
+                                                  ${col.name}
+                                                </uui-checkbox>
+                                              `,
+                                            )}
+                                          </div>
+                                        </div>
+                                        <div>
+                                          <span class="sub-label">
+                                            ${localizeTerm(this, "merchelloProducts_removeFromCollections", "Remove from collections")}
+                                          </span>
+                                          <div class="checkbox-list">
+                                            ${this._collections.map(
+                                              (col) => html`
+                                                <uui-checkbox
+                                                  .checked=${live(this._removeCollectionIds.includes(col.id))}
+                                                  label=${col.name}
+                                                  @change=${(e: Event) =>
+                                                    this._toggleCollection("remove", col.id, (e.target as HTMLInputElement).checked)}>
+                                                  ${col.name}
+                                                </uui-checkbox>
+                                              `,
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      ${this._automatedCollectionCount > 0
+                                        ? html`
+                                            <p class="helper-hint">
+                                              ${localizeTerm(
+                                                this,
+                                                "merchelloProducts_bulkEditAutomatedCollectionsSkipped",
+                                                "%0% automated collection(s) are managed by rules and cannot be assigned manually.",
+                                                this._automatedCollectionCount,
+                                              )}
+                                            </p>
+                                          `
+                                        : nothing}
+                                    `
+                                  : nothing}
                               `
-                            : nothing}
+                            : html`
+                                <p class="helper-hint">
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloProducts_bulkEditAutomatedCollectionsSkipped",
+                                    "%0% automated collection(s) are managed by rules and cannot be assigned manually.",
+                                    this._automatedCollectionCount,
+                                  )}
+                                </p>
+                              `}
                         </div>
                       `
                     : nothing}
@@ -1207,7 +1235,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
                     ? html`
                         <div class="section-card">
                           <uui-checkbox
-                            ?checked=${this._editWarehouses}
+                            .checked=${live(this._editWarehouses)}
                             label=${localizeTerm(this, "merchelloProducts_bulkEditWarehouses", "Add or remove warehouses")}
                             @change=${(e: Event) => {
                               this._editWarehouses = (e.target as HTMLInputElement).checked;
@@ -1227,7 +1255,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
                                       ${this._warehouses.map(
                                         (w) => html`
                                           <uui-checkbox
-                                            ?checked=${this._addWarehouseIds.includes(w.id)}
+                                            .checked=${live(this._addWarehouseIds.includes(w.id))}
                                             label=${w.name || w.code || w.id}
                                             @change=${(e: Event) =>
                                               this._toggleWarehouse("add", w.id, (e.target as HTMLInputElement).checked)}>
@@ -1245,7 +1273,7 @@ export class MerchelloProductBulkEditModalElement extends UmbModalBaseElement<
                                       ${this._warehouses.map(
                                         (w) => html`
                                           <uui-checkbox
-                                            ?checked=${this._removeWarehouseIds.includes(w.id)}
+                                            .checked=${live(this._removeWarehouseIds.includes(w.id))}
                                             label=${w.name || w.code || w.id}
                                             @change=${(e: Event) =>
                                               this._toggleWarehouse("remove", w.id, (e.target as HTMLInputElement).checked)}>

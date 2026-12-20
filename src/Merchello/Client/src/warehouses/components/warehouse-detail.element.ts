@@ -31,9 +31,17 @@ import type { ProductListItemDto, ProductSelectionChangeEventDetail } from "@pro
 import {
   navigateToWarehousesList,
   getWarehousesListHref,
+  getProvidersViewHref,
   replaceToWarehouseDetail,
 } from "@shared/utils/navigation.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
+import {
+  getEffectivePickupHours,
+  isPickupHoursRangeInvalid,
+  type LocalPickupChangeDetail,
+} from "@warehouses/components/local-pickup-editor.element.js";
+import "@warehouses/components/local-pickup-editor.element.js";
 import { formatCurrency, formatDateTime } from "@shared/utils/formatting.js";
 import { getCurrencySymbol } from "@api/store-settings.js";
 import type { AddressDto, SelectOption } from "@shared/types/index.js";
@@ -1460,23 +1468,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
   }
 
   private _getEffectivePickupHours(): WarehousePickupHoursEntryDto[] {
-    const existing = this._formData.pickupOperatingHours ?? [];
-    const byDay = new Map<number, WarehousePickupHoursEntryDto>();
-    for (const entry of existing) {
-      byDay.set(entry.dayOfWeek, entry);
-    }
-    const dayOrder = [1, 2, 3, 4, 5, 6, 0];
-    return dayOrder.map((day) => {
-      const found = byDay.get(day);
-      if (found) return { ...found };
-      const isWeekday = day >= 1 && day <= 5;
-      return {
-        dayOfWeek: day,
-        isOpen: isWeekday,
-        openTime: isWeekday ? "09:00" : null,
-        closeTime: isWeekday ? "17:00" : null,
-      };
-    });
+    return getEffectivePickupHours(this._formData.pickupOperatingHours);
   }
 
   private _getDayLabel(dayOfWeek: number): string {
@@ -1492,232 +1484,33 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
     }
   }
 
-  private _handlePickupToggle(e: Event): void {
-    const checked = (e.target as HTMLInputElement).checked;
+  private _handleLocalPickupChange(e: CustomEvent<LocalPickupChangeDetail>): void {
     this._formData = {
       ...this._formData,
-      allowLocalPickup: checked,
-      pickupOperatingHours: checked
-        ? this._getEffectivePickupHours()
-        : this._formData.pickupOperatingHours,
+      allowLocalPickup: e.detail.allowLocalPickup,
+      expectedReadyTimeLabel: e.detail.expectedReadyTimeLabel,
+      pickupInstructions: e.detail.pickupInstructions,
+      pickupOperatingHours: e.detail.pickupOperatingHours,
     };
   }
 
-  private _handlePickupHoursChange(
-    dayOfWeek: number,
-    patch: Partial<WarehousePickupHoursEntryDto>,
-  ): void {
-    const current = this._getEffectivePickupHours();
-    const updated = current.map((entry) =>
-      entry.dayOfWeek === dayOfWeek ? { ...entry, ...patch } : entry,
-    );
-    this._formData = { ...this._formData, pickupOperatingHours: updated };
-  }
-
-  private _copyMondayToWeekdays(): void {
-    const current = this._getEffectivePickupHours();
-    const monday = current.find((e) => e.dayOfWeek === 1);
-    if (!monday) return;
-    const updated = current.map((entry) =>
-      entry.dayOfWeek >= 1 && entry.dayOfWeek <= 5
-        ? {
-            ...entry,
-            isOpen: monday.isOpen,
-            openTime: monday.isOpen ? monday.openTime || "09:00" : null,
-            closeTime: monday.isOpen ? monday.closeTime || "17:00" : null,
-          }
-        : entry,
-    );
-    this._formData = { ...this._formData, pickupOperatingHours: updated };
-  }
-
-  private _applyMondayToAllOpenDays(): void {
-    const current = this._getEffectivePickupHours();
-    const monday = current.find((e) => e.dayOfWeek === 1);
-    const openTime = monday?.openTime || "09:00";
-    const closeTime = monday?.closeTime || "17:00";
-    const updated = current.map((entry) =>
-      entry.isOpen ? { ...entry, openTime, closeTime } : entry,
-    );
-    this._formData = { ...this._formData, pickupOperatingHours: updated };
-  }
-
   private _isPickupHoursRangeInvalid(entry: WarehousePickupHoursEntryDto): boolean {
-    if (!entry.isOpen) return false;
-    const open = (entry.openTime ?? "").trim();
-    const close = (entry.closeTime ?? "").trim();
-    if (!open || !close) return true;
-    return open >= close;
+    return isPickupHoursRangeInvalid(entry);
   }
 
   private _renderLocalPickupBox(): unknown {
-    const allowPickup = Boolean(this._formData.allowLocalPickup);
-    const hours = this._getEffectivePickupHours();
     const canWriteSettings = this.#permissions.has(MERCHELLO_PERMISSIONS.settingsWrite);
 
     return html`
-      <uui-box headline=${localizeTerm(this, "merchelloWarehouses_localPickupHeadline", "Click & Collect (Local Pickup)")}>
-        <umb-property-layout
-          label=${localizeTerm(this, "merchelloWarehouses_allowLocalPickup", "Allow local pickup")}
-          description=${localizeTerm(
-            this,
-            "merchelloWarehouses_allowLocalPickupDescription",
-            "Let shoppers select this location at checkout to collect orders in store free of charge.",
-          )}>
-          <uui-toggle
-            slot="editor"
-            label=${localizeTerm(this, "merchelloWarehouses_allowLocalPickup", "Allow local pickup")}
-            ?checked=${allowPickup}
-            ?disabled=${!canWriteSettings}
-            @change=${this._handlePickupToggle}>
-            <uui-visually-hidden>
-              ${localizeTerm(this, "merchelloWarehouses_allowLocalPickup", "Allow local pickup")}
-            </uui-visually-hidden>
-          </uui-toggle>
-        </umb-property-layout>
-
-        ${allowPickup
-          ? html`
-              <umb-property-layout
-                label=${localizeTerm(this, "merchelloWarehouses_expectedReadyTime", "Estimated ready time")}
-                description=${localizeTerm(
-                  this,
-                  "merchelloWarehouses_expectedReadyTimeDescription",
-                  "Shown to shoppers at checkout (e.g., Usually ready in 2 hours).",
-                )}
-                orientation="vertical">
-                <uui-input
-                  slot="editor"
-                  label=${localizeTerm(this, "merchelloWarehouses_expectedReadyTime", "Estimated ready time")}
-                  placeholder=${localizeTerm(this, "merchelloWarehouses_expectedReadyTimePlaceholder", "Usually ready in 2 hours")}
-                  .value=${this._formData.expectedReadyTimeLabel || ""}
-                  ?disabled=${!canWriteSettings}
-                  @input=${(e: Event) => {
-                    this._formData = {
-                      ...this._formData,
-                      expectedReadyTimeLabel: (e.target as HTMLInputElement).value,
-                    };
-                  }}>
-                </uui-input>
-              </umb-property-layout>
-
-              <umb-property-layout
-                label=${localizeTerm(this, "merchelloWarehouses_pickupInstructions", "Pickup instructions")}
-                description=${localizeTerm(
-                  this,
-                  "merchelloWarehouses_pickupInstructionsDescription",
-                  "Shown on checkout, order status pages, and ready-for-pickup emails (e.g., where to park or what ID to bring).",
-                )}
-                orientation="vertical">
-                <uui-textarea
-                  slot="editor"
-                  label=${localizeTerm(this, "merchelloWarehouses_pickupInstructions", "Pickup instructions")}
-                  placeholder=${localizeTerm(
-                    this,
-                    "merchelloWarehouses_pickupInstructionsPlaceholder",
-                    "Bring your order confirmation email and photo ID to the main counter.",
-                  )}
-                  rows="3"
-                  .value=${this._formData.pickupInstructions || ""}
-                  ?disabled=${!canWriteSettings}
-                  @input=${(e: Event) => {
-                    this._formData = {
-                      ...this._formData,
-                      pickupInstructions: (e.target as HTMLTextAreaElement).value,
-                    };
-                  }}>
-                </uui-textarea>
-              </umb-property-layout>
-
-              <umb-property-layout
-                label=${localizeTerm(this, "merchelloWarehouses_pickupHours", "Pickup operating hours")}
-                description=${localizeTerm(
-                  this,
-                  "merchelloWarehouses_pickupHoursDescription",
-                  "Optional opening hours shown to customers selecting this pickup location.",
-                )}
-                orientation="vertical">
-                <div slot="editor" class="pickup-hours-grid">
-                  ${canWriteSettings
-                    ? html`
-                        <div class="pickup-hours-shortcuts">
-                          <uui-button
-                            look="secondary"
-                            compact
-                            label=${localizeTerm(this, "merchelloWarehouses_copyMondayToWeekdays", "Copy Monday to Mon–Fri")}
-                            @click=${this._copyMondayToWeekdays}>
-                            ${localizeTerm(this, "merchelloWarehouses_copyMondayToWeekdays", "Copy Monday to Mon–Fri")}
-                          </uui-button>
-                          <uui-button
-                            look="secondary"
-                            compact
-                            label=${localizeTerm(this, "merchelloWarehouses_applyToAllOpenDays", "Apply Monday hours to all open days")}
-                            @click=${this._applyMondayToAllOpenDays}>
-                            ${localizeTerm(this, "merchelloWarehouses_applyToAllOpenDays", "Apply Monday hours to all open days")}
-                          </uui-button>
-                        </div>
-                      `
-                    : nothing}
-                  ${hours.map(
-                    (entry) => html`
-                      <div class="pickup-hours-row ${this._hasAttemptedSave && this._isPickupHoursRangeInvalid(entry) ? "pickup-hours-row--invalid" : ""}">
-                        <span class="pickup-day-label">${this._getDayLabel(entry.dayOfWeek)}</span>
-                        <uui-toggle
-                          label=${localizeTerm(
-                            this,
-                            "merchelloWarehouses_pickupDayOpen",
-                            "Open on %0%",
-                            this._getDayLabel(entry.dayOfWeek),
-                          )}
-                          ?checked=${entry.isOpen}
-                          ?disabled=${!canWriteSettings}
-                          @change=${(e: Event) => {
-                            const isOpen = (e.target as HTMLInputElement).checked;
-                            this._handlePickupHoursChange(entry.dayOfWeek, {
-                              isOpen,
-                              openTime: isOpen ? entry.openTime || "09:00" : null,
-                              closeTime: isOpen ? entry.closeTime || "17:00" : null,
-                            });
-                          }}>
-                          ${entry.isOpen
-                            ? localizeTerm(this, "merchelloWarehouses_open", "Open")
-                            : localizeTerm(this, "merchelloWarehouses_closed", "Closed")}
-                        </uui-toggle>
-                        ${entry.isOpen
-                          ? html`
-                              <div class="pickup-time-range">
-                                <uui-input
-                                  type="time"
-                                  label=${localizeTerm(this, "merchelloWarehouses_openTime", "Open time")}
-                                  .value=${entry.openTime || "09:00"}
-                                  ?disabled=${!canWriteSettings}
-                                  @input=${(e: Event) =>
-                                    this._handlePickupHoursChange(entry.dayOfWeek, {
-                                      openTime: (e.target as HTMLInputElement).value,
-                                    })}>
-                                </uui-input>
-                                <span class="pickup-time-sep">&ndash;</span>
-                                <uui-input
-                                  type="time"
-                                  label=${localizeTerm(this, "merchelloWarehouses_closeTime", "Close time")}
-                                  .value=${entry.closeTime || "17:00"}
-                                  ?disabled=${!canWriteSettings}
-                                  @input=${(e: Event) =>
-                                    this._handlePickupHoursChange(entry.dayOfWeek, {
-                                      closeTime: (e.target as HTMLInputElement).value,
-                                    })}>
-                                </uui-input>
-                              </div>
-                            `
-                          : nothing}
-                      </div>
-                    `,
-                  )}
-                </div>
-              </umb-property-layout>
-            `
-          : nothing}
-      </uui-box>
+      <merchello-local-pickup-editor
+        .allowLocalPickup=${Boolean(this._formData.allowLocalPickup)}
+        .expectedReadyTimeLabel=${this._formData.expectedReadyTimeLabel ?? ""}
+        .pickupInstructions=${this._formData.pickupInstructions ?? ""}
+        .pickupOperatingHours=${this._formData.pickupOperatingHours ?? []}
+        .disabled=${!canWriteSettings}
+        .showValidation=${this._hasAttemptedSave}
+        @local-pickup-change=${this._handleLocalPickupChange}
+      ></merchello-local-pickup-editor>
     `;
   }
 
@@ -1933,7 +1726,14 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
                     </li>
                     <li>
                       <strong>${localizeTerm(this, "merchelloWarehouses_liveCarriersLabel", "FedEx/UPS")}</strong> -
-                      ${localizeTerm(this, "merchelloWarehouses_liveCarriersHelp", "Get live rates from carrier APIs (requires provider setup in Settings)")}
+                      ${localizeTerm(
+                        this,
+                        "merchelloWarehouses_liveCarriersHelpPrefix",
+                        "Get live rates from carrier APIs (configure providers in",
+                      )}
+                      <a class="inline-link" href=${getProvidersViewHref("shipping")}>
+                        ${localizeTerm(this, "merchelloWarehouses_providersShippingLink", "Providers > Shipping")}
+                      </a>)
                     </li>
                   </ul>
                 </div>
@@ -2614,9 +2414,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
           </umb-router-slot>
 
           <!-- Tab content -->
-          <div class="tab-content">
-            ${this._renderTabContent()}
-          </div>
+          ${this._renderTabContent()}
         </umb-body-layout>
 
         <!-- Footer -->
@@ -2660,6 +2458,7 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
 
   static override readonly styles = [
     badgeStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -2910,11 +2709,10 @@ export class MerchelloWarehouseDetailElement extends UmbElementMixin(LitElement)
         margin-inline-start: 2px;
       }
 
-      .table-container {
-        background: var(--uui-color-surface);
-        border: 1px solid var(--uui-color-border);
-        border-radius: var(--uui-border-radius);
-        overflow-x: auto;
+      .inline-link {
+        color: var(--uui-color-interactive);
+        font-weight: 600;
+        text-decoration: underline;
       }
 
       .data-table {

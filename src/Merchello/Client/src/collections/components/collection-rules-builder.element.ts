@@ -628,8 +628,6 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
       },
     ];
 
-    const hasDateRule = this.rules.some((r) => r.field === "DateCreated");
-
     return html`
       <div class="rules-builder">
         <div class="match-mode-row">
@@ -661,18 +659,6 @@ export class MerchelloCollectionRulesBuilderElement extends UmbElementMixin(LitE
                 ${this.rules.map((rule, index) => this._renderRuleRow(rule, index))}
               </div>
             `}
-
-        ${hasDateRule
-          ? html`
-              <p class="rule-hint">
-                ${localizeTerm(
-                  this,
-                  "merchelloCollections_dateRuleHint",
-                  "Tip: Use YYYY-MM-DD for a fixed date or relative days like 30d (e.g., created within the last 30 days).",
-                )}
-              </p>
-            `
-          : nothing}
 
         <div class="builder-actions">
           ${!this.readonly

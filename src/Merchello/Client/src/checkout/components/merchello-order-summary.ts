@@ -559,7 +559,7 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
     const linePrice =
       item.formattedDisplayLineTotalWithAddons ||
       item.formattedDisplayLineTotal ||
-      formatCurrency(item.displayLineTotalWithAddons || item.displayLineTotal, symbol, decimals);
+      formatCurrency(item.displayLineTotalWithAddons ?? item.displayLineTotal, symbol, decimals, this.engine.state.culture);
 
     return html`
       <div class="flex items-start gap-3.5">
@@ -595,15 +595,27 @@ export class MerchelloOrderSummaryElement extends LightDomElement {
                 </span>`
               : nothing}
           </div>
-          ${item.isZeroUpfrontTrial && (item.subscriptionTrialDays ?? 0) > 0 && item.formattedDisplayRecurringUnitPrice
-            ? html`<p class="text-xs text-gray-600 mt-0.5">
-                ${this.engine.t(
-                  "checkout.zeroUpfrontTrialLineSummary",
-                  "{0}-day free trial, then {1}",
-                  String(item.subscriptionTrialDays),
-                  item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice,
-                )}
-              </p>`
+          ${item.isZeroUpfrontTrial &&
+          (item.subscriptionTrialDays ?? 0) > 0 &&
+          (item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice)
+            ? (() => {
+                const recurringAmount =
+                  item.formattedDisplayRecurringLineTotal || item.formattedDisplayRecurringUnitPrice || "";
+                const cadence = formatCheckoutRecurringCadence(
+                  item.subscriptionBillingInterval,
+                  item.subscriptionBillingIntervalCount,
+                  (k, fb, ...args) => this.engine.t(k, fb, ...args),
+                );
+                const recurringWithCadence = cadence ? `${recurringAmount} (${cadence})` : recurringAmount;
+                return html`<p class="text-xs text-gray-600 mt-0.5">
+                  ${this.engine.t(
+                    "checkout.zeroUpfrontTrialLineSummary",
+                    "{0}-day free trial, then {1}",
+                    String(item.subscriptionTrialDays),
+                    recurringWithCadence,
+                  )}
+                </p>`;
+              })()
             : nothing}
           ${item.selectedOptions && item.selectedOptions.length > 0
             ? item.selectedOptions.map(

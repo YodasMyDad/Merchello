@@ -3,7 +3,7 @@ import { property, state } from "lit/decorators.js";
 import {
   MERCHELLO_EVENTS,
   booleanAttrConverter,
-  buildStorefrontHeaders,
+  buildRequestInit,
   createWidgetInstanceId,
   defineCustomElement,
   dispatchMerchelloEvent,
@@ -118,18 +118,18 @@ export class MerchelloAddToCartElement extends LitElement {
     this._busy = true;
     this._errorMessage = "";
     try {
-      const res = await fetch(`${this.apiBase.replace(/\/+$/, "")}/basket/add`, {
-        method: "POST",
-        credentials: this.credentials,
-        headers: buildStorefrontHeaders(resolveStoreKey(this.storeKey), {
-          "Content-Type": "application/json",
+      const res = await fetch(
+        `${this.apiBase.replace(/\/+$/, "")}/basket/add`,
+        buildRequestInit(resolveStoreKey(this.storeKey), this.credentials, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId: this.productId.trim(),
+            quantity: this._qty,
+            ...(this.sellingPlanId?.trim() ? { sellingPlanId: this.sellingPlanId.trim() } : {}),
+          }),
         }),
-        body: JSON.stringify({
-          productId: this.productId.trim(),
-          quantity: this._qty,
-          ...(this.sellingPlanId?.trim() ? { sellingPlanId: this.sellingPlanId.trim() } : {}),
-        }),
-      });
+      );
 
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
@@ -321,6 +321,12 @@ export class MerchelloAddToCartElement extends LitElement {
     .add-btn:disabled {
       opacity: 0.5;
       cursor: not-allowed;
+    }
+    .qty-btn:focus-visible,
+    .qty-input:focus-visible,
+    .add-btn:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
     }
     .error {
       margin: 6px 0 0;

@@ -56,15 +56,17 @@ export class MerchelloSearchProvider
       const fallbackMessage =
         lookupLocalizedTerm("merchelloShared_searchFailedMessage") ??
         "Unable to search Merchello right now.";
+      const resolvedError =
+        error instanceof Error ? error : new Error(fallbackMessage);
       this.#notificationContext?.peek("danger", {
         data: {
           headline,
-          message: error?.message || fallbackMessage,
+          message: resolvedError.message || fallbackMessage,
         },
       });
       return {
         data: { total: 0, items: [] },
-        error: error as never,
+        error: resolvedError,
       };
     }
 

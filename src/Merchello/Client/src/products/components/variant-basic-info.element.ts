@@ -1,9 +1,10 @@
 import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
-import { customElement, property } from "@umbraco-cms/backoffice/external/lit";
+import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import type { UmbPropertyDatasetElement, UmbPropertyValueData } from "@umbraco-cms/backoffice/property";
 import type { ProductVariantDto } from "@products/types/product.types.js";
 import { parseUtcTimestamp } from "@products/utils/validation.js";
+import { getStoreSettings, subscribeStoreSettings } from "@api/store-settings.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
@@ -18,6 +19,27 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
   @property({ type: Object }) formData: Partial<ProductVariantDto> = {};
   @property({ type: Object }) fieldErrors: Record<string, string> = {};
   @property({ type: Boolean }) showVariantName = false;
+
+  @state() private _pricesIncludeTax = false;
+  #unsubscribeStoreSettings?: () => void;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.#unsubscribeStoreSettings = subscribeStoreSettings((settings) => {
+      this._pricesIncludeTax = Boolean(settings.pricesIncludeTax);
+    });
+    void getStoreSettings().then((settings) => {
+      if (this.isConnected) {
+        this._pricesIncludeTax = Boolean(settings.pricesIncludeTax);
+      }
+    });
+  }
+
+  override disconnectedCallback(): void {
+    this.#unsubscribeStoreSettings?.();
+    this.#unsubscribeStoreSettings = undefined;
+    super.disconnectedCallback();
+  }
 
   private _dispatchVariantChange(updated: Partial<ProductVariantDto>): void {
     this.dispatchEvent(new CustomEvent("variant-change", { detail: updated, bubbles: true, composed: true }));
@@ -346,11 +368,17 @@ export class MerchelloVariantBasicInfoElement extends UmbElementMixin(LitElement
           <umb-property
             alias="price"
             label=${localizeTerm(this, "merchelloCommon_price", "Price")}
-            description=${localizeTerm(
-              this,
-              "merchelloProducts_priceDescription",
-              "Customer-facing price (excluding tax)",
-            )}
+            description=${this._pricesIncludeTax
+              ? localizeTerm(
+                  this,
+                  "merchelloProducts_priceDescriptionIncTax",
+                  "Customer-facing price (including tax)",
+                )
+              : localizeTerm(
+                  this,
+                  "merchelloProducts_priceDescription",
+                  "Customer-facing price (excluding tax)",
+                )}
             property-editor-ui-alias="Umb.PropertyEditorUi.Decimal"
             .config=${[{ alias: "min", value: 0 }, { alias: "step", value: 0.01 }]}
             .validation=${{ mandatory: true }}>

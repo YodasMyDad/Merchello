@@ -6,10 +6,11 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { getStoreSettings } from "@api/store-settings.js";
+import { getCurrencyCode, getStoreSettings } from "@api/store-settings.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getProductsListHref } from "@shared/utils/navigation.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -28,7 +29,7 @@ export class MerchelloSellingPlansListElement extends UmbElementMixin(LitElement
   @state() private _saving = false;
   @state() private _errorMessage: string | null = null;
   @state() private _groups: SellingPlanGroupDto[] = [];
-  @state() private _currencyCode = "USD";
+  @state() private _currencyCode = getCurrencyCode();
 
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
@@ -74,7 +75,7 @@ export class MerchelloSellingPlansListElement extends UmbElementMixin(LitElement
         MerchelloApi.getSellingPlanGroups(true),
       ]);
       if (!this.isConnected || reqId !== this.#loadId) return;
-      this._currencyCode = settings.currencyCode || "USD";
+      this._currencyCode = settings.currencyCode || getCurrencyCode();
       if (res.error) {
         this._errorMessage = res.error.message;
       } else {
@@ -267,6 +268,38 @@ export class MerchelloSellingPlansListElement extends UmbElementMixin(LitElement
             </uui-button>
           </div>
 
+          <div class="onboarding-banner" role="note">
+            <uui-icon name="icon-info" class="onboarding-icon"></uui-icon>
+            <div class="onboarding-text">
+              <strong>
+                ${localizeTerm(
+                  this,
+                  "merchelloSubscriptions_onboardingTitle",
+                  "How Subscribe & Save Selling Plans work",
+                )}
+              </strong>
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloSubscriptions_onboardingDesc",
+                  "Create a reusable group of delivery frequencies, recurring discounts, and optional free trials here, then attach it to products via Products → [Product] → Details → Subscribe & Save.",
+                )}
+              </span>
+            </div>
+            ${this.#permissions.has(MERCHELLO_PERMISSIONS.catalogRead)
+              ? html`
+                  <uui-button
+                    compact
+                    look="secondary"
+                    href=${getProductsListHref()}
+                    label=${localizeTerm(this, "merchelloSubscriptions_attachToProductsAction", "Go to Products")}
+                  >
+                    ${localizeTerm(this, "merchelloSubscriptions_attachToProductsAction", "Go to Products")}
+                  </uui-button>
+                `
+              : nothing}
+          </div>
+
           <p class="intro-note">
             ${localizeTerm(
               this,
@@ -429,6 +462,38 @@ export class MerchelloSellingPlansListElement extends UmbElementMixin(LitElement
         display: flex;
         gap: var(--uui-size-space-2);
         align-items: center;
+      }
+
+      .onboarding-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        flex-wrap: wrap;
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        margin-bottom: var(--uui-size-space-4);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        border: 1px solid var(--uui-color-border);
+        border-inline-start: 4px solid var(--uui-color-interactive);
+      }
+
+      .onboarding-icon {
+        color: var(--uui-color-interactive);
+        flex-shrink: 0;
+      }
+
+      .onboarding-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1;
+        min-width: 240px;
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text);
+      }
+
+      .onboarding-text span {
+        color: var(--uui-color-text-alt);
       }
 
       .intro-note {

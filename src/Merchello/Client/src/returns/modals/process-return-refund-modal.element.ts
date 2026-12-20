@@ -40,6 +40,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
   @state() private _defaultRestockingFeeApplied = false;
   @state() private _overrideAmountInput = "";
   @state() private _includeExchangeDifference = false;
+  @state() private _exchangeDifferenceDestination: "payment" | "storeCredit" = "payment";
   @state() private _isManualRefund = false;
   @state() private _reason = "";
   @state() private _staffNotes = "";
@@ -52,6 +53,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
   @state() private _errorMessage: string | null = null;
 
   #exchangeSearchTimer: number | null = null;
+  #exchangeSearchRequestId = 0;
   #modalManager?: UmbModalManagerContext;
 
   constructor() {
@@ -121,14 +123,38 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
   }
 
+  private _isOverrideActive(): boolean {
+    const raw = this._overrideAmountInput.trim();
+    return raw !== "" && Number.isFinite(Number(raw));
+  }
+
+  private _isExchangeStoreCredit(): boolean {
+    const cards = this.data?.returnData?.customerStoreCreditCards ?? [];
+    return (
+      this._returnType === ReturnType.Exchange &&
+      this._includeExchangeDifference &&
+      this._exchangeDifferenceDestination === "storeCredit" &&
+      cards.length > 0
+    );
+  }
+
+  private _requiresPaymentSettlement(): boolean {
+    return (
+      this._returnType === ReturnType.Refund ||
+      (this._returnType === ReturnType.Exchange &&
+        this._includeExchangeDifference &&
+        !this._isExchangeStoreCredit())
+    );
+  }
+
   private _getCalculatedNetAmount(): number {
     const ret = this.data?.returnData;
     if (this._returnType === ReturnType.Exchange && !this._includeExchangeDifference) {
       return 0;
     }
 
-    if (this._overrideAmountInput.trim() !== "") {
-      const overrideVal = Number(this._overrideAmountInput);
+    if (this._isOverrideActive()) {
+      const overrideVal = Number(this._overrideAmountInput.trim());
       if (Number.isFinite(overrideVal) && overrideVal >= 0) {
         return roundCurrency(overrideVal, ret?.currencyCode);
       }
@@ -158,9 +184,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       );
     }
 
-    const requiresPayment =
-      this._returnType === ReturnType.Refund ||
-      (this._returnType === ReturnType.Exchange && this._includeExchangeDifference && !this._giftCardId);
+    const requiresPayment = this._requiresPaymentSettlement();
     if (requiresPayment) {
       const selectedPayment = ret.refundablePayments.find((p) => p.paymentId === this._paymentId);
       if (selectedPayment && netAmount > selectedPayment.refundableAmount) {
@@ -182,8 +206,11 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
     this._exchangeSearch = val;
     if (this.#exchangeSearchTimer) {
       window.clearTimeout(this.#exchangeSearchTimer);
+      this.#exchangeSearchTimer = null;
     }
     if (!val.trim()) {
+      this.#exchangeSearchRequestId++;
+      this._isSearchingExchange = false;
       this._exchangeResults = [];
       return;
     }
@@ -195,6 +222,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
 
   private async _searchExchangeOrders(query: string): Promise<void> {
     const ret = this.data?.returnData;
+    const requestId = ++this.#exchangeSearchRequestId;
     this._isSearchingExchange = true;
     const { data } = await MerchelloApi.getOrders({
       search: query.trim(),
@@ -203,7 +231,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       sortBy: "date",
       sortDir: "desc",
     });
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#exchangeSearchRequestId) return;
     this._isSearchingExchange = false;
     this._exchangeResults = (data?.items ?? []).filter((o) => o.id !== ret?.invoiceId && !o.isCancelled);
   }
@@ -226,6 +254,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
     if (this._isSaving || !ret) return;
 
     const isEvenExchange = this._returnType === ReturnType.Exchange && !this._includeExchangeDifference;
+    const isOverrideActive = !isEvenExchange && this._isOverrideActive();
     const restockingFee = isEvenExchange ? 0 : this._getRestockingFee();
     const overrideRaw = this._overrideAmountInput.trim();
     const overrideRefundAmount = isEvenExchange
@@ -249,9 +278,8 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       return;
     }
 
-    const requiresPayment =
-      this._returnType === ReturnType.Refund ||
-      (this._returnType === ReturnType.Exchange && this._includeExchangeDifference && !this._giftCardId);
+    const isExchangeStoreCredit = this._isExchangeStoreCredit();
+    const requiresPayment = this._requiresPaymentSettlement();
 
     if (requiresPayment && ret.refundablePayments.length === 0) {
       this._errorMessage = localizeTerm(
@@ -296,21 +324,25 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       } catch {
         return;
       }
+      if (!this.isConnected) return;
     }
 
     this._isSaving = true;
     this._errorMessage = null;
 
+    const exchangeGiftCardId = isExchangeStoreCredit
+      ? this._giftCardId || ret.customerStoreCreditCards?.[0]?.id || null
+      : null;
+
     const { data, error } = await MerchelloApi.processReturnRefund(ret.id, {
       returnTypeOverride: this._returnType,
       paymentId: requiresPayment ? this._paymentId || null : null,
       giftCardId:
-        this._returnType === ReturnType.StoreCredit ||
-        (this._returnType === ReturnType.Exchange && this._includeExchangeDifference && this._giftCardId)
+        this._returnType === ReturnType.StoreCredit
           ? this._giftCardId || null
-          : null,
+          : exchangeGiftCardId,
       exchangeInvoiceId: this._returnType === ReturnType.Exchange ? this._exchangeInvoiceId : null,
-      restockingFee,
+      ...(isOverrideActive ? {} : { restockingFee }),
       overrideRefundAmount,
       isManualRefund: requiresPayment ? this._isManualRefund : false,
       reason: this._reason.trim() || null,
@@ -386,12 +418,38 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
     const selectedPayment = ret.refundablePayments.find((p) => p.paymentId === this._paymentId);
     const itemsTotal = this._getItemsTotal();
     const isEvenExchange = this._returnType === ReturnType.Exchange && !this._includeExchangeDifference;
+    const isOverrideActive = !isEvenExchange && this._isOverrideActive();
     const restockingFee = isEvenExchange ? 0 : this._getRestockingFee();
     const netAmount = this._getCalculatedNetAmount();
-    const showPaymentControls =
-      this._returnType === ReturnType.Refund ||
-      (this._returnType === ReturnType.Exchange && this._includeExchangeDifference);
-    const missingPaymentForRefund = this._returnType === ReturnType.Refund && paymentOptions.length === 0;
+    const customerStoreCreditCards = ret.customerStoreCreditCards ?? [];
+    const isExchangeStoreCredit = this._isExchangeStoreCredit();
+    const showPaymentControls = this._requiresPaymentSettlement();
+    const missingPaymentForRefund = showPaymentControls && paymentOptions.length === 0;
+    const exchangeDestinationOptions = [
+      {
+        name: localizeTerm(
+          this,
+          "merchelloReturns_exchangeDestinationPayment",
+          "Refund to original payment method",
+        ),
+        value: "payment",
+        selected: this._exchangeDifferenceDestination === "payment",
+      },
+      {
+        name: localizeTerm(
+          this,
+          "merchelloReturns_exchangeDestinationStoreCredit",
+          "Issue as Store Credit",
+        ),
+        value: "storeCredit",
+        selected: this._exchangeDifferenceDestination === "storeCredit",
+      },
+    ];
+    const exchangeStoreCreditCardOptions = customerStoreCreditCards.map((card, index) => ({
+      name: `${card.maskedCode} (${card.formattedBalance})`,
+      value: card.id,
+      selected: this._giftCardId ? card.id === this._giftCardId : index === 0,
+    }));
     const ceilingWarning = this._getCeilingValidationMessage();
     const currencyStep = getCurrencyStep(ret.currencyCode);
     const showStoreCurrencyEstimate =
@@ -432,26 +490,38 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
               </span>
             </div>
             ${!isEvenExchange
-              ? html`
-                  <div class="summary-row">
-                    <span>${localizeTerm(this, "merchelloReturns_restockingFeeLabel", "Restocking fee")}</span>
-                    <span class="tabular">-${formatCurrency(restockingFee, ret.currencyCode, ret.currencySymbol)}</span>
-                  </div>
-                  ${this._defaultRestockingFeeApplied && (ret.defaultRestockingFeePercentage ?? 0) > 0
-                    ? html`
-                        <div class="summary-row sub">
-                          <span>
-                            ${localizeTerm(
-                              this,
-                              "merchelloReturns_defaultRestockingFeeApplied",
-                              "Pre-filled from store default (%0%%)",
-                              ret.defaultRestockingFeePercentage!,
-                            )}
-                          </span>
-                        </div>
-                      `
-                    : nothing}
-                `
+              ? isOverrideActive
+                ? html`
+                    <div class="summary-row override-active-row">
+                      <span class="override-badge">
+                        ${localizeTerm(
+                          this,
+                          "merchelloReturns_overrideActiveNote",
+                          "Custom override active — replaces calculated subtotal & restocking fee",
+                        )}
+                      </span>
+                    </div>
+                  `
+                : html`
+                    <div class="summary-row">
+                      <span>${localizeTerm(this, "merchelloReturns_restockingFeeLabel", "Restocking fee")}</span>
+                      <span class="tabular">-${formatCurrency(restockingFee, ret.currencyCode, ret.currencySymbol)}</span>
+                    </div>
+                    ${this._defaultRestockingFeeApplied && (ret.defaultRestockingFeePercentage ?? 0) > 0
+                      ? html`
+                          <div class="summary-row sub">
+                            <span>
+                              ${localizeTerm(
+                                this,
+                                "merchelloReturns_defaultRestockingFeeApplied",
+                                "Pre-filled from store default (%0%%)",
+                                ret.defaultRestockingFeePercentage!,
+                              )}
+                            </span>
+                          </div>
+                        `
+                      : nothing}
+                  `
               : nothing}
             <div class="summary-row total">
               <strong>${localizeTerm(this, "merchelloReturns_netSettlementAmount", "Net settlement amount")}</strong>
@@ -659,6 +729,61 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
                           ${localizeTerm(this, "merchelloReturns_includeExchangeDifference", "Include monetary refund difference")}
                         </uui-checkbox>
                       </uui-form-layout-item>
+
+                      ${this._includeExchangeDifference && customerStoreCreditCards.length > 0
+                        ? html`
+                            <uui-form-layout-item>
+                              <uui-label slot="label" for="exchange-refund-destination">
+                                ${localizeTerm(
+                                  this,
+                                  "merchelloReturns_exchangeDifferenceDestinationLabel",
+                                  "Exchange Refund Destination",
+                                )}
+                              </uui-label>
+                              <uui-select
+                                id="exchange-refund-destination"
+                                label=${localizeTerm(
+                                  this,
+                                  "merchelloReturns_exchangeDifferenceDestinationLabel",
+                                  "Exchange Refund Destination",
+                                )}
+                                .options=${exchangeDestinationOptions}
+                                @change=${(e: Event) => {
+                                  const next = (e.target as HTMLSelectElement).value as "payment" | "storeCredit";
+                                  this._exchangeDifferenceDestination = next;
+                                  if (next === "storeCredit" && !this._giftCardId && customerStoreCreditCards[0]) {
+                                    this._giftCardId = customerStoreCreditCards[0].id;
+                                  }
+                                  this._errorMessage = null;
+                                }}
+                              ></uui-select>
+                            </uui-form-layout-item>
+
+                            ${isExchangeStoreCredit
+                              ? html`
+                                  <uui-form-layout-item>
+                                    <uui-label slot="label" for="exchange-store-credit-target">
+                                      ${localizeTerm(
+                                        this,
+                                        "merchelloReturns_targetStoreCreditLabel",
+                                        "Target Store Credit Account",
+                                      )}
+                                    </uui-label>
+                                    <uui-select
+                                      id="exchange-store-credit-target"
+                                      label=${localizeTerm(
+                                        this,
+                                        "merchelloReturns_targetStoreCreditLabel",
+                                        "Target Store Credit Account",
+                                      )}
+                                      .options=${exchangeStoreCreditCardOptions}
+                                      @change=${(e: Event) => (this._giftCardId = (e.target as HTMLSelectElement).value)}
+                                    ></uui-select>
+                                  </uui-form-layout-item>
+                                `
+                              : nothing}
+                          `
+                        : nothing}
                     `
                   : nothing}
 
@@ -719,6 +844,7 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
                             type="number"
                             step=${currencyStep}
                             min="0"
+                            ?disabled=${isOverrideActive}
                             label=${localizeTerm(this, "merchelloReturns_restockingFeeLabel", "Restocking fee")}
                             .value=${this._restockingFeeInput}
                             @input=${(e: Event) => {
@@ -869,6 +995,20 @@ export class MerchelloProcessReturnRefundModalElement extends UmbModalBaseElemen
       .summary-row.sub {
         font-size: 0.8125rem;
         color: var(--uui-color-text-alt);
+      }
+
+      .override-active-row {
+        margin-top: var(--uui-size-space-1);
+      }
+
+      .override-badge {
+        display: inline-block;
+        padding: 3px 8px;
+        border-radius: var(--uui-border-radius);
+        background: var(--merchello-color-warning-status-background, #8a6500);
+        color: #fff;
+        font-size: 0.78rem;
+        font-weight: 600;
       }
 
       .tabular {

@@ -29,6 +29,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   @state() private _selectedStoreValue = ALL_STORES_VALUE;
   @state() private _stores: StoreSummaryDto[] = [];
   @state() private _canSelectAllStores = true;
+  @state() private _isLoadingStores = false;
   @state() private _selectedPermissions: string[] = [];
   @state() private _rateLimitPerMinute = 120;
   @state() private _expirationPreset: ExpirationPreset = "never";
@@ -70,6 +71,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
         this._expirationPreset = "never";
       }
     } else {
+      this._isLoadingStores = true;
       void this._loadAccessibleStores();
     }
   }
@@ -80,26 +82,36 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   }
 
   private async _loadAccessibleStores(): Promise<void> {
-    const { data } = await MerchelloApi.getAccessibleStores();
-    if (!this.#isConnected || !data) return;
+    this._isLoadingStores = true;
+    try {
+      const { data } = await MerchelloApi.getAccessibleStores();
+      if (!this.#isConnected || !data) return;
 
-    this._stores = data.stores ?? [];
-    this._canSelectAllStores = data.hasAccessToAllActiveStores ?? data.canViewAllStores;
+      this._stores = data.stores ?? [];
+      this._canSelectAllStores = data.hasAccessToAllActiveStores ?? data.canViewAllStores;
 
-    const activeStoreId = getActiveStoreId();
-    const matchedActiveStore =
-      activeStoreId && activeStoreId.toLowerCase() !== ALL_STORES_TOKEN
-        ? this._stores.find((s) => s.id.toLowerCase() === activeStoreId.toLowerCase())
+      const activeStoreId = getActiveStoreId();
+      const matchedActiveStore =
+        activeStoreId && activeStoreId.toLowerCase() !== ALL_STORES_TOKEN
+          ? this._stores.find((s) => s.id.toLowerCase() === activeStoreId.toLowerCase())
+          : undefined;
+      const matchedDefaultStore = data.defaultStoreId
+        ? this._stores.find((s) => s.id.toLowerCase() === data.defaultStoreId?.toLowerCase())
         : undefined;
 
-    if (matchedActiveStore) {
-      this._selectedStoreValue = matchedActiveStore.id;
-    } else if (!this._canSelectAllStores && this._stores.length > 0) {
-      this._selectedStoreValue = data.defaultStoreId ?? this._stores[0].id;
-    } else if (this._stores.length === 1) {
-      this._selectedStoreValue = this._stores[0].id;
-    } else {
-      this._selectedStoreValue = ALL_STORES_VALUE;
+      if (matchedActiveStore) {
+        this._selectedStoreValue = matchedActiveStore.id;
+      } else if (!this._canSelectAllStores && this._stores.length > 0) {
+        this._selectedStoreValue = matchedDefaultStore?.id ?? this._stores[0].id;
+      } else if (this._stores.length === 1) {
+        this._selectedStoreValue = this._stores[0].id;
+      } else {
+        this._selectedStoreValue = ALL_STORES_VALUE;
+      }
+    } finally {
+      if (this.#isConnected) {
+        this._isLoadingStores = false;
+      }
     }
   }
 
@@ -197,12 +209,21 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
 
   private _handleFormSubmit(e: Event): void {
     e.preventDefault();
-    if (this._isReadOnly || this._isSaving) return;
+    if (
+      this._isReadOnly ||
+      this._isSaving ||
+      this._isLoadingStores ||
+      this._getNonAssignablePermissions().length > 0
+    ) {
+      return;
+    }
     void this._handleSave();
   }
 
   private async _handleSave(): Promise<void> {
-    if (this._isReadOnly) return;
+    if (this._isReadOnly || this._isLoadingStores || this._getNonAssignablePermissions().length > 0) {
+      return;
+    }
     this._errorMessage = null;
 
     const trimmedName = this._name.trim();
@@ -304,6 +325,15 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
   }
 
   private _getStoreOptions(): Array<{ name: string; value: string; selected?: boolean }> {
+    if (this._isLoadingStores) {
+      return [
+        {
+          name: localizeTerm(this, "merchelloStores_loadingStores", "Loading stores..."),
+          value: "",
+          selected: true,
+        },
+      ];
+    }
     const options: Array<{ name: string; value: string; selected?: boolean }> = [];
     if (this._canSelectAllStores) {
       options.push({
@@ -597,6 +627,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
                       : html`
                           <uui-select
                             label=${localizeTerm(this, "merchelloApiKeys_storeScopeLabel", "Store Scope")}
+                            ?disabled=${this._isLoadingStores}
                             .options=${this._getStoreOptions()}
                             @change=${(e: Event) => {
                               this._selectedStoreValue = (e.target as HTMLSelectElement).value;
@@ -813,7 +844,7 @@ export class MerchelloApiKeyModalElement extends UmbModalBaseElement<
             form="api-key-form"
             look="primary"
             color="positive"
-            ?disabled=${this._isSaving}
+            ?disabled=${this._isSaving || this._isLoadingStores || nonAssignablePermissions.length > 0}
             .state=${this._isSaving ? "waiting" : undefined}
             label=${saveLabel}>
             ${saveLabel}

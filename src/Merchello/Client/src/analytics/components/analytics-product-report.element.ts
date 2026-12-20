@@ -14,8 +14,13 @@ import {
   getProductDetailHref,
   getVariantDetailHref,
 } from "@shared/utils/navigation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
+import "@shared/components/pagination.element.js";
+import "@shared/components/merchello-empty-state.element.js";
+import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import type {
   ProductPerformanceGroupBy,
   ProductPerformanceReportDto,
@@ -24,6 +29,7 @@ import type {
 
 @customElement("merchello-analytics-product-report")
 export class MerchelloAnalyticsProductReportElement extends UmbElementMixin(LitElement) {
+  #permissions = new MerchelloPermissionsController(this);
   @property({ type: String }) startDate = "";
   @property({ type: String }) endDate = "";
   @property({ type: String }) currencyCode = "";
@@ -135,11 +141,33 @@ export class MerchelloAnalyticsProductReportElement extends UmbElementMixin(LitE
     void this._loadReport();
   }
 
+  private _hasActiveFilters(): boolean {
+    return this._search.trim().length > 0;
+  }
+
+  private _handleClearFilters(): void {
+    if (this.#searchTimer) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = undefined;
+    }
+    this._search = "";
+    this._page = 1;
+    void this._loadReport();
+  }
+
+  private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._page = e.detail.page;
+    void this._loadReport();
+  }
+
   private _fmtCurrency(val: number): string {
     return formatCurrency(val, this.currencyCode || this._report?.currencyCode || undefined, this.currencySymbol || undefined);
   }
 
   private _getRowHref(row: ProductPerformanceRowDto): string | null {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogRead)) {
+      return null;
+    }
     if (this._groupBy === "Sku") {
       if (row.productRootId && row.productId) {
         return getVariantDetailHref(row.productRootId, row.productId);
@@ -181,6 +209,7 @@ export class MerchelloAnalyticsProductReportElement extends UmbElementMixin(LitE
     const totalLabel = r && r.totalPages > 1
       ? localizeTerm(this, "merchelloAnalytics_reportTotal", "Report total")
       : localizeTerm(this, "merchelloAnalytics_total", "Total");
+    const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
 
     return html`
       <div class="report-stack">
@@ -246,7 +275,23 @@ export class MerchelloAnalyticsProductReportElement extends UmbElementMixin(LitE
             : this._isLoading
               ? html`<div class="state-box"><uui-loader></uui-loader></div>`
               : !r || r.items.length === 0
-                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                ? this._hasActiveFilters()
+                  ? html`
+                      <merchello-empty-state
+                        icon="icon-search"
+                        headline=${localizeTerm(this, "merchelloAnalytics_noMatchingResults", "No results match these filters")}
+                        message=${localizeTerm(this, "merchelloAnalytics_noMatchingResultsMessage", "Try adjusting or clearing your filters to view report data.")}>
+                        <uui-button slot="actions" look="secondary" @click=${this._handleClearFilters} label=${clearFiltersLabel}>
+                          ${clearFiltersLabel}
+                        </uui-button>
+                      </merchello-empty-state>
+                    `
+                  : html`
+                      <merchello-empty-state
+                        icon="icon-box"
+                        headline=${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}>
+                      </merchello-empty-state>
+                    `
                 : html`
                     <div class="table-container">
                       <uui-table class="merchello-table">
@@ -324,17 +369,16 @@ export class MerchelloAnalyticsProductReportElement extends UmbElementMixin(LitE
 
                     ${r.totalPages > 1
                       ? html`
-                          <div class="pagination-bar">
-                            <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
-                            <div class="pagination-buttons">
-                              <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
-                                ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
-                              </uui-button>
-                              <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
-                                ${localizeTerm(this, "merchelloCommon_next", "Next")}
-                              </uui-button>
-                            </div>
-                          </div>
+                          <merchello-pagination
+                            .state=${{
+                              page: r.page,
+                              pageSize: r.pageSize,
+                              totalItems: r.totalItems,
+                              totalPages: r.totalPages,
+                            }}
+                            ?disabled=${this._isLoading}
+                            @page-change=${this._handlePageChange}>
+                          </merchello-pagination>
                         `
                       : ""}
                   `}

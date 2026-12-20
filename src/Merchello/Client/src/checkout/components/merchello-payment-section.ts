@@ -459,7 +459,9 @@ export class MerchelloPaymentSectionElement extends LightDomElement {
                   <span class="text-base font-semibold text-gray-900">
                     ${s.appliedGiftCards.length > 0
                       ? this.engine.t("checkout.remainingDue", "Remaining due")
-                      : this.engine.t("checkout.total", "Total")}
+                      : this.engine.hasSubscriptionItems || this.engine.isZeroTotalTrialOrder
+                        ? this.engine.t("checkout.dueToday", "Due today")
+                        : this.engine.t("checkout.total", "Total")}
                   </span>
                   <span class="text-xl font-semibold text-gray-900">${totalLabel}</span>
                 </div>

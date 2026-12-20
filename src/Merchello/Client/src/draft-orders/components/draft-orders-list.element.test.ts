@@ -87,7 +87,16 @@ vi.mock("@api/merchello-api.js", () => ({
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatCurrency: () => "$0.00",
+  formatNumber: (v: number) => String(v),
+  getSafeHttpUrl: (url: string | null | undefined) => url ?? null,
 }));
+
+vi.mock("@stores/services/active-store.store.js", () => ({
+  MERCHELLO_STORE_CHANGED_EVENT: "merchello:store-changed",
+}));
+
+vi.mock("@shared/components/merchello-empty-state.element.js", () => ({}));
+vi.mock("@shared/components/merchello-status-badge.element.js", () => ({}));
 
 vi.mock("@permissions/controllers/permissions.controller.js", () => ({
   MerchelloPermissionsController: class {

@@ -26,7 +26,8 @@ function formatUploadBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes < 0) return "";
     if (bytes >= 1024 * 1024) {
         const mb = bytes / (1024 * 1024);
-        return `${Number(mb.toFixed(1))} MB`;
+        const formattedMb = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(mb);
+        return `${formattedMb} MB`;
     }
     if (bytes >= 1024) {
         return `${Math.round(bytes / 1024)} KB`;
@@ -130,7 +131,16 @@ export function registerProductPage(Alpine) {
             backInStockInvalidEmail: config.localizedStrings?.backInStockInvalidEmail || "Please enter a valid email address.",
             backInStockSuccess: config.localizedStrings?.backInStockSuccess || "You're on the list! We'll email you as soon as this item is back in stock.",
             backInStockAlreadySubscribed: config.localizedStrings?.backInStockAlreadySubscribed || "You're already on the waitlist — we'll email you as soon as this item is back in stock.",
-            backInStockError: config.localizedStrings?.backInStockError || "Unable to subscribe right now. Please try again."
+            backInStockError: config.localizedStrings?.backInStockError || "Unable to subscribe right now. Please try again.",
+            subscribeAndSave: config.localizedStrings?.subscribeAndSave || "Subscribe & Save",
+            startFreeTrial: config.localizedStrings?.startFreeTrial || "Start Free Trial",
+            saveUpToPercent: config.localizedStrings?.saveUpToPercent || "Save up to {0}%",
+            savePercent: config.localizedStrings?.savePercent || "Save {0}%",
+            trialOptionSummary: config.localizedStrings?.trialOptionSummary || "{0} today ({1}-day trial, then {2})",
+            trialHeroSummary: config.localizedStrings?.trialHeroSummary || "{0}-day free trial, then {1}",
+            dueTodayFormat: config.localizedStrings?.dueTodayFormat || "{0} due today",
+            thenRecurring: config.localizedStrings?.thenRecurring || "then {0}",
+            freeTrialDays: config.localizedStrings?.freeTrialDays || "{0}-day free trial"
         },
         backInStockEnabled: config.backInStockEnabled !== false,
         culture: config.culture || "",
@@ -200,10 +210,63 @@ export function registerProductPage(Alpine) {
             return template.replace("{0}", String(this.maxSellingPlanSavingsPct));
         },
 
+        get isZeroUpfrontTrialActive() {
+            return Boolean(this.purchaseMode === "subscribe" && this.activeSellingPlanPrice?.isZeroUpfrontTrial);
+        },
+
+        get hasSellingPlanDiscount() {
+            return Boolean(
+                this.purchaseMode === "subscribe" &&
+                this.activeSellingPlanPrice &&
+                Number(this.activeSellingPlanPrice.savingsPercentage) > 0
+            );
+        },
+
+        get formattedActiveSellingPlanSavings() {
+            const pct = Number(this.activeSellingPlanPrice?.savingsPercentage) || 0;
+            if (pct <= 0) return "";
+            const template = this.localizedStrings.savePercent || "Save {0}%";
+            return template.replace("{0}", String(pct));
+        },
+
+        get formattedSubscriptionComparePrice() {
+            return this.formatCurrencyAmount(this.displayPrice + this.addonsDisplayTotal);
+        },
+
         get formattedDueTodayLabel() {
-            const amount = this.activeSellingPlanPrice?.formattedUpfrontUnitPrice || this.formatCurrencyAmount(0);
+            const amount = this.addonsDisplayTotal !== 0
+                ? this.formatCurrencyAmount(this.displayTotalPrice)
+                : (this.activeSellingPlanPrice?.formattedUpfrontUnitPrice || this.formatCurrencyAmount(0));
             const template = this.localizedStrings.dueTodayFormat || "{0} due today";
             return template.replace("{0}", amount);
+        },
+
+        get formattedDueTodayLineTotalLabel() {
+            const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
+            const amount = this.formatCurrencyAmount(this.displayTotalPrice * qty);
+            const template = this.localizedStrings.dueTodayFormat || "{0} due today";
+            return template.replace("{0}", amount);
+        },
+
+        get formattedZeroUpfrontRecurringLabel() {
+            if (!this.activeSellingPlanPrice) return "";
+            const recurring = this.addonsDisplayTotal !== 0
+                ? this.formatCurrencyAmount((Number(this.activeSellingPlanPrice.recurringUnitPrice) || 0) + this.addonsDisplayTotal)
+                : (this.activeSellingPlanPrice.formattedRecurringUnitPrice || "");
+            if (!recurring) return "";
+            const thenTpl = this.localizedStrings.thenRecurring || "then {0}";
+            const cadence = this.activeSellingPlanCadenceLabel;
+            return `${thenTpl.replace("{0}", recurring)}${cadence ? ` ${cadence}` : ""}`;
+        },
+
+        get formattedZeroUpfrontRecurringLineTotalLabel() {
+            if (!this.activeSellingPlanPrice) return "";
+            const qty = Math.max(1, Number.parseInt(this.quantity, 10) || 1);
+            const recurringUnit = (Number(this.activeSellingPlanPrice.recurringUnitPrice) || 0) + this.addonsDisplayTotal;
+            const recurringTotal = this.formatCurrencyAmount(recurringUnit * qty);
+            const thenTpl = this.localizedStrings.thenRecurring || "then {0}";
+            const cadence = this.activeSellingPlanCadenceLabel;
+            return `${thenTpl.replace("{0}", recurringTotal)}${cadence ? ` ${cadence}` : ""}`;
         },
 
         get formattedTrialHeroSummary() {
@@ -228,7 +291,8 @@ export function registerProductPage(Alpine) {
         get activeSellingPlanTrialBadgeLabel() {
             const plan = this.activeSellingPlan;
             if (!plan || !plan.trialDays) return "";
-            return `${plan.trialDays}-day free trial`;
+            const template = this.localizedStrings.freeTrialDays || "{0}-day free trial";
+            return template.replace("{0}", String(plan.trialDays));
         },
 
         formatSellingPlanOptionLabel(plan) {
@@ -272,7 +336,9 @@ export function registerProductPage(Alpine) {
 
         get formattedTaxNote() {
             if (!this.includesTax || this.effectiveTaxRate <= 0) return "";
-            const rateStr = Number(this.effectiveTaxRate.toFixed(2)).toString();
+            const rateStr = new Intl.NumberFormat(this.culture || undefined, {
+                maximumFractionDigits: 2
+            }).format(this.effectiveTaxRate);
             return this.incTaxRateTemplate.replace("{0}", rateStr);
         },
 
@@ -490,6 +556,7 @@ export function registerProductPage(Alpine) {
 
         get hasVolumeDiscount() {
             return Boolean(
+                this.purchaseMode !== "subscribe" &&
                 this.activePriceTier &&
                 this.activePriceTier.savingsPercentage > 0 &&
                 !this.hasGoogleAutoDiscount
@@ -525,6 +592,7 @@ export function registerProductPage(Alpine) {
         },
 
         selectPriceTier(minQuantity) {
+            if (this.purchaseMode === "subscribe") return;
             const parsed = Number.parseInt(minQuantity, 10);
             if (!Number.isFinite(parsed) || parsed < 1) return;
             const matchingTier = this.priceTiers.find((t) => t.minQuantity === parsed);
@@ -558,6 +626,9 @@ export function registerProductPage(Alpine) {
                     this.selectedVariantId = matched.id;
                     this.syncSelectedOptionsFromVariant(matched);
                     this.clampQuantity();
+                    this.backInStockSuccess = "";
+                    this.backInStockError = "";
+                    this.syncReviewWidgetProductId(matched.id);
                     this.$nextTick(() => this.initGallerySwipers());
                     void this.loadProductUpsells();
                 }
@@ -1016,6 +1087,13 @@ export function registerProductPage(Alpine) {
             });
         },
 
+        syncReviewWidgetProductId(variantId) {
+            if (!variantId || typeof document === "undefined") return;
+            document.querySelectorAll("merchello-product-reviews").forEach((el) => {
+                el.setAttribute("product-id", variantId);
+            });
+        },
+
         updateVariant() {
             const selectedValueIds = this.variantOptions
                 .map((option) => this.selectedOptions[option.alias])
@@ -1030,6 +1108,7 @@ export function registerProductPage(Alpine) {
                 this.selectedVariantId = variant.id;
                 this.syncSelectedOptionsFromVariant(variant);
                 this.clampQuantity();
+                this.syncReviewWidgetProductId(variant.id);
 
                 const newUrl = variant.url || this.productUrl;
                 if (newUrl && window.location.pathname !== newUrl) {
@@ -1039,11 +1118,16 @@ export function registerProductPage(Alpine) {
                 const stockLabel = !this.canShipToLocation
                     ? this.localizedStrings.doesNotShipToCountry
                     : this.inStock
-                        ? (this.isPreOrder || this.isBackorder)
-                            ? (this.availabilityMessage || (this.isPreOrder ? this.localizedStrings.preOrder : this.localizedStrings.availableOnBackorder))
+                        ? (this.isPreOrder || this.isEffectiveBackorder)
+                            ? ((!this.isPreOrder && !this.isBackorder && this.isEffectiveBackorder)
+                                ? this.localizedStrings.availableOnBackorder
+                                : (this.availabilityMessage || (this.isPreOrder ? this.localizedStrings.preOrder : this.localizedStrings.availableOnBackorder)))
                             : this.localizedStrings.inStock
                         : this.localizedStrings.outOfStock;
-                this.statusAnnouncement = `${variant.name || "Variant"} selected, ${this.formattedDisplayTotalPrice}, ${stockLabel}`;
+                const priceAnnouncement = this.isZeroUpfrontTrialActive
+                    ? `${this.formattedDueTodayLabel} ${this.formattedZeroUpfrontRecurringLabel}`.trim()
+                    : this.formattedDisplayTotalPrice;
+                this.statusAnnouncement = `${variant.name || "Variant"} selected, ${priceAnnouncement}, ${stockLabel}`;
 
                 this.$nextTick(() => {
                     setTimeout(() => this.initGallerySwipers(), 50);

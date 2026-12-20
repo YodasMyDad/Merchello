@@ -37,11 +37,30 @@ public class BasketController(
     AppCaches appCaches,
     IProfilingLogger profilingLogger,
     IPublishedUrlProvider publishedUrlProvider,
-    IMerchelloStoreSettingsService? storeSettingsService = null)
+    IMerchelloStoreSettingsService? storeSettingsService = null,
+    IPendingDiscountCodeService? pendingDiscountCodeService = null)
     : BaseController(umbracoContextAccessor, databaseFactory, services, appCaches, profilingLogger,
         publishedUrlProvider)
 {
     private readonly MerchelloSettings _settings = options.Value;
+
+    private string? PeekPendingDiscountCode(IEnumerable<string?>? appliedCodes = null)
+    {
+        var pending = pendingDiscountCodeService?.GetPendingCode();
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            return null;
+        }
+
+        if (appliedCodes != null &&
+            appliedCodes.Any(c => !string.IsNullOrWhiteSpace(c) &&
+                string.Equals(c, pending, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return pending;
+    }
 
     public async Task<IActionResult> Basket(
         Umbraco.Cms.Web.Common.PublishedModels.Basket model,
@@ -57,21 +76,26 @@ public class BasketController(
 
         if (basket == null || basket.LineItems.Count == 0)
         {
-            ViewBag.BasketData = storefrontDtoMapper.MapBasket(
+            var emptyDto = storefrontDtoMapper.MapBasket(
                 null,
                 displayContext,
                 currencySymbol);
+            emptyDto.PendingDiscountCode = PeekPendingDiscountCode();
+            ViewBag.BasketData = emptyDto;
         }
         else
         {
             var availability = await storefrontContext.GetBasketAvailabilityAsync(
                 basket.LineItems,
                 ct: cancellationToken);
-            ViewBag.BasketData = storefrontDtoMapper.MapBasket(
+            var basketDto = storefrontDtoMapper.MapBasket(
                 basket,
                 displayContext,
                 currencySymbol,
                 availability);
+            basketDto.PendingDiscountCode = PeekPendingDiscountCode(
+                basketDto.AppliedDiscounts?.Select(d => d.Code));
+            ViewBag.BasketData = basketDto;
 
             var productIds = basket.LineItems
                 .Where(li => li.ProductId.HasValue)

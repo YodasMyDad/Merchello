@@ -23,7 +23,9 @@ import {
   MERCHELLO_STORE_CHANGED_EVENT,
 } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import "@shared/components/merchello-empty-state.element.js";
+import "@shared/components/pagination.element.js";
 
 export interface PendingUrlCountChangeDetail {
   pendingCount: number;
@@ -51,12 +53,17 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
 
   @state() private _history: ProductUrlHistoryItemDto[] = [];
   @state() private _redirects: UrlRedirectListItemDto[] = [];
+  @state() private _redirectsPage = 1;
+  @state() private _redirectsTotalItems = 0;
+  @state() private _redirectsTotalPages = 0;
   @state() private _isLoading = false;
   @state() private _errorMessage: string | null = null;
   @state() private _busyIds = new Set<string>();
   @state() private _isDismissingAll = false;
   @state() private _isExporting = false;
   @state() private _isAllStores = false;
+
+  private readonly _redirectsPageSize = 25;
 
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -75,6 +82,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
 
   #handleStoreChanged = (): void => {
     this._syncStoreScope();
+    this._redirectsPage = 1;
     if (this.productRootId) {
       void this._loadData();
     }
@@ -102,6 +110,9 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
       (changedProperties.has("productRootId") || changedProperties.has("refreshToken")) &&
       this.productRootId
     ) {
+      if (changedProperties.has("productRootId")) {
+        this._redirectsPage = 1;
+      }
       void this._loadData();
     }
   }
@@ -132,8 +143,8 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
       MerchelloApi.getProductUrlHistory(this.productRootId),
       MerchelloApi.queryUrlRedirects({
         productRootId: this.productRootId,
-        page: 1,
-        pageSize: 100,
+        page: this._redirectsPage,
+        pageSize: this._redirectsPageSize,
       }),
     ]);
 
@@ -150,7 +161,27 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
 
     this._history = historyResult.data ?? [];
     this._redirects = redirectsResult.data?.items ?? [];
+    this._redirectsTotalItems = redirectsResult.data?.totalItems ?? this._redirects.length;
+    this._redirectsTotalPages = redirectsResult.data?.totalPages ?? (this._redirects.length > 0 ? 1 : 0);
     this._emitPendingCount(this._history);
+  }
+
+  private async _loadRedirectsPage(page: number): Promise<void> {
+    if (!this.productRootId) return;
+    this._redirectsPage = page;
+    const { data, error } = await MerchelloApi.queryUrlRedirects({
+      productRootId: this.productRootId,
+      page: this._redirectsPage,
+      pageSize: this._redirectsPageSize,
+    });
+    if (!this.#isConnected) return;
+    if (error || !data) {
+      this._errorMessage = error?.message || localizeTerm(this, "merchelloSeo_failedToLoadSeo", "Failed to load SEO data");
+      return;
+    }
+    this._redirects = data.items;
+    this._redirectsTotalItems = data.totalItems;
+    this._redirectsTotalPages = data.totalPages;
   }
 
   private _setBusy(id: string, busy: boolean): void {
@@ -442,7 +473,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                   ${localizeTerm(
                     this,
                     "merchelloSeo_allStoresReadOnly",
-                    "Select a specific store in the top bar to create, activate, edit, dismiss, or delete redirects.",
+                    "Select a specific store in the sidebar to create, activate, edit, dismiss, or delete redirects.",
                   )}
                 </span>
               </div>
@@ -605,7 +636,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                                               title=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
                                               ?disabled=${isBusy}
                                               @click=${() => void this._activateRedirect(item, 301)}>
-                                              301
+                                              ${localizeTerm(this, "merchelloSeo_permanent301", "Permanent (301)")}
                                             </uui-button>
                                             <uui-button
                                               compact
@@ -614,7 +645,7 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                                               title=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
                                               ?disabled=${isBusy}
                                               @click=${() => void this._activateRedirect(item, 302)}>
-                                              302
+                                              ${localizeTerm(this, "merchelloSeo_temporary302", "Temporary (302)")}
                                             </uui-button>
                                             ${isPending
                                               ? html`
@@ -638,6 +669,21 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                       })}
                     </uui-table>
                   </div>
+                  ${this._redirectsTotalPages > 1
+                    ? html`
+                        <merchello-pagination
+                          .state=${{
+                            page: this._redirectsPage,
+                            pageSize: this._redirectsPageSize,
+                            totalItems: this._redirectsTotalItems,
+                            totalPages: this._redirectsTotalPages,
+                          } satisfies PaginationState}
+                          @page-change=${(e: CustomEvent<PageChangeEventDetail>) => {
+                            void this._loadRedirectsPage(e.detail.page);
+                          }}>
+                        </merchello-pagination>
+                      `
+                    : nothing}
                 `}
         </uui-box>
 
@@ -755,6 +801,21 @@ export class MerchelloProductUrlHistoryPanelElement extends UmbElementMixin(LitE
                       })}
                     </uui-table>
                   </div>
+                  ${this._redirectsTotalPages > 1
+                    ? html`
+                        <merchello-pagination
+                          .state=${{
+                            page: this._redirectsPage,
+                            pageSize: this._redirectsPageSize,
+                            totalItems: this._redirectsTotalItems,
+                            totalPages: this._redirectsTotalPages,
+                          } satisfies PaginationState}
+                          @page-change=${(e: CustomEvent<PageChangeEventDetail>) => {
+                            void this._loadRedirectsPage(e.detail.page);
+                          }}>
+                        </merchello-pagination>
+                      `
+                    : nothing}
                 `}
         </uui-box>
       </div>

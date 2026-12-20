@@ -32,9 +32,11 @@ import {
 import {
   getCustomersListHref,
   getDraftOrdersListHref,
+  getGiftCardsListHref,
   getOrderDetailHref,
   getReturnDetailHref,
   getSegmentDetailHref,
+  getSubscriptionsListHref,
   navigateToCustomersList,
   navigateToOrderDetail,
   navigateToOutstandingList,
@@ -1021,7 +1023,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
   }
 
   private async _handleDeleteCustomer(): Promise<void> {
-    if (!this._customer?.id || !this._canErase || this._isDeleting) return;
+    if (!this._customer?.id || !this._canErase || this._isDeleting || (this._customer.orderCount ?? 0) > 0) return;
     const displayName = this._getDisplayName();
 
     if (this.#modalManager) {
@@ -1149,6 +1151,74 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
       default:
         return relationship || "—";
     }
+  }
+
+  private _formatProviderAlias(alias?: string | null): string {
+    const normalized = alias?.trim().toLowerCase() ?? "";
+    if (!normalized) return "—";
+    const knownProviders: Record<string, string> = {
+      stripe: "Stripe",
+      paypal: "PayPal",
+      braintree: "Braintree",
+      worldpay: "Worldpay",
+      square: "Square",
+      adyen: "Adyen",
+      mollie: "Mollie",
+      klarna: "Klarna",
+      authorizenet: "Authorize.Net",
+      "authorize-net": "Authorize.Net",
+      amazonpay: "Amazon Pay",
+      "amazon-pay": "Amazon Pay",
+      applepay: "Apple Pay",
+      googlepay: "Google Pay",
+      manual: localizeTerm(this, "merchelloCommon_manual", "Manual"),
+      purchaseorder: localizeTerm(this, "merchelloCustomers_providerPurchaseOrder", "Purchase Order"),
+      "purchase-order": localizeTerm(this, "merchelloCustomers_providerPurchaseOrder", "Purchase Order"),
+    };
+    if (knownProviders[normalized]) {
+      return knownProviders[normalized];
+    }
+    return normalized
+      .split(/[-_.]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+
+  private _formatEmailTopic(topic?: string | null): string {
+    const normalized = topic?.trim().toLowerCase() ?? "";
+    if (!normalized) return "—";
+    const knownTopics: Record<string, string> = {
+      "order.created": localizeTerm(this, "merchelloCustomers_topicOrderCreated", "Order confirmation"),
+      "order.paid": localizeTerm(this, "merchelloCustomers_topicOrderPaid", "Payment confirmation"),
+      "order.shipped": localizeTerm(this, "merchelloCustomers_topicOrderShipped", "Shipment notification"),
+      "order.cancelled": localizeTerm(this, "merchelloCustomers_topicOrderCancelled", "Order cancelled"),
+      "order.refunded": localizeTerm(this, "merchelloCustomers_topicOrderRefunded", "Refund confirmation"),
+      "invoice.created": localizeTerm(this, "merchelloCustomers_topicInvoiceCreated", "Invoice created"),
+      "invoice.paid": localizeTerm(this, "merchelloCustomers_topicInvoicePaid", "Invoice paid"),
+      "invoice.reminder": localizeTerm(this, "merchelloCustomers_topicInvoiceReminder", "Invoice reminder"),
+      "customer.account_activation": localizeTerm(this, "merchelloCustomers_topicAccountActivation", "Account activation"),
+      "customer.marketing_confirmation": localizeTerm(this, "merchelloCustomers_topicMarketingConfirmation", "Marketing opt-in confirmation"),
+      "inventory.back_in_stock": localizeTerm(this, "merchelloCustomers_topicBackInStock", "Back in stock alert"),
+      "abandoned_checkout.first": localizeTerm(this, "merchelloCustomers_topicAbandonedCheckout", "Abandoned checkout recovery"),
+      "abandoned_checkout.reminder": localizeTerm(this, "merchelloCustomers_topicAbandonedCheckout", "Abandoned checkout recovery"),
+      "gift_card.issued": localizeTerm(this, "merchelloCustomers_topicGiftCardIssued", "Gift card issued"),
+      "return.requested": localizeTerm(this, "merchelloCustomers_topicReturnRequested", "Return requested"),
+      "return.approved": localizeTerm(this, "merchelloCustomers_topicReturnApproved", "Return approved"),
+      "return.completed": localizeTerm(this, "merchelloCustomers_topicReturnCompleted", "Return completed"),
+      "subscription.created": localizeTerm(this, "merchelloCustomers_topicSubscriptionCreated", "Subscription started"),
+      "subscription.renewed": localizeTerm(this, "merchelloCustomers_topicSubscriptionRenewed", "Subscription renewed"),
+      "subscription.cancelled": localizeTerm(this, "merchelloCustomers_topicSubscriptionCancelled", "Subscription cancelled"),
+      "subscription.payment_failed": localizeTerm(this, "merchelloCustomers_topicSubscriptionPaymentFailed", "Subscription payment failed"),
+    };
+    if (knownTopics[normalized]) {
+      return knownTopics[normalized];
+    }
+    return normalized
+      .split(/[._-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
   }
 
   private _formatEntityType(entityType?: string | null): string {
@@ -1936,11 +2006,29 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                         look="secondary"
                         color="danger"
                         label=${localizeTerm(this, "merchelloCustomers_permanentlyDeleteCustomer", "Permanently delete customer")}
-                        ?disabled=${this._isDeleting}
+                        ?disabled=${this._isDeleting || (c.orderCount ?? 0) > 0}
+                        title=${(c.orderCount ?? 0) > 0
+                          ? localizeTerm(
+                              this,
+                              "merchelloCustomers_cannotHardDeleteWithOrdersHint",
+                              "Customers with order history cannot be permanently deleted. Use Anonymise / Erase PII (GDPR) above instead.",
+                            )
+                          : localizeTerm(this, "merchelloCustomers_permanentlyDeleteCustomer", "Permanently delete customer")}
                         @click=${this._handleDeleteCustomer}>
                         <uui-icon name="icon-trash"></uui-icon>
                         ${localizeTerm(this, "merchelloCustomers_deleteCustomer", "Delete customer")}
                       </uui-button>
+                      ${(c.orderCount ?? 0) > 0
+                        ? html`
+                            <p class="muted privacy-delete-hint">
+                              ${localizeTerm(
+                                this,
+                                "merchelloCustomers_cannotHardDeleteWithOrdersHint",
+                                "Customers with order history cannot be permanently deleted. Use Anonymise / Erase PII (GDPR) above instead.",
+                              )}
+                            </p>
+                          `
+                        : nothing}
                     `
                   : nothing}
               </div>
@@ -1994,7 +2082,7 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                           ${pm.billingName ? html`<span class="muted">${pm.billingName}</span>` : nothing}
                         </div>
                       </uui-table-cell>
-                      <uui-table-cell>${pm.providerAlias}</uui-table-cell>
+                      <uui-table-cell>${this._formatProviderAlias(pm.providerAlias)}</uui-table-cell>
                       <uui-table-cell>
                         ${pm.expiryMonth && pm.expiryYear
                           ? `${String(pm.expiryMonth).padStart(2, "0")}/${pm.expiryYear}`
@@ -2033,6 +2121,14 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
       <!-- Gift Cards & Store Credit -->
       <uui-box headline=${localizeTerm(this, "merchelloCustomers_giftCardsAndStoreCredit", "Gift cards & store credit (%0%)", c.giftCards.length)}>
+        <uui-button
+          slot="header-actions"
+          compact
+          look="secondary"
+          href=${getGiftCardsListHref({ customerId: c.id })}
+          label=${localizeTerm(this, "merchelloCustomers_manageStoreCreditAndGiftCards", "View in Gift Cards")}>
+          ${localizeTerm(this, "merchelloCustomers_manageStoreCreditAndGiftCards", "View in Gift Cards")}
+        </uui-button>
         <div class="balance-pills">
           <div class="balance-pill">
             <span>${localizeTerm(this, "merchelloCustomers_storeCreditBalance", "Store credit")}</span>
@@ -2059,7 +2155,13 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                   </uui-table-head>
                   ${c.giftCards.map((gc) => html`
                     <uui-table-row>
-                      <uui-table-cell><code>${gc.maskedCode}</code></uui-table-cell>
+                      <uui-table-cell>
+                        <a
+                          class="entity-link"
+                          href=${getGiftCardsListHref({ customerId: c.id, giftCardId: gc.id })}>
+                          <code>${gc.maskedCode}</code>
+                        </a>
+                      </uui-table-cell>
                       <uui-table-cell>
                         <uui-tag look="secondary">${this._formatGiftCardType(gc.cardTypeLabel)}</uui-tag>
                       </uui-table-cell>
@@ -2094,14 +2196,20 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                   </uui-table-head>
                   ${c.subscriptions.map((sub) => html`
                     <uui-table-row>
-                      <uui-table-cell><strong>${sub.planName}</strong></uui-table-cell>
+                      <uui-table-cell>
+                        <a
+                          class="entity-link"
+                          href=${getSubscriptionsListHref("subscriptions", sub.id)}>
+                          <strong>${sub.planName}</strong>
+                        </a>
+                      </uui-table-cell>
                       <uui-table-cell>
                         <merchello-status-badge cssClass=${sub.statusCssClass} label=${localizeStatusLabel(this, sub.statusLabel)}></merchello-status-badge>
                       </uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatCurrency(sub.amount, sub.currencyCode)}</uui-table-cell>
                       <uui-table-cell class="numeric-col">${formatNumber(sub.quantity, 0)}</uui-table-cell>
                       <uui-table-cell>${sub.nextBillingDate ? formatShortDate(sub.nextBillingDate) : "—"}</uui-table-cell>
-                      <uui-table-cell>${sub.paymentProviderAlias}</uui-table-cell>
+                      <uui-table-cell>${this._formatProviderAlias(sub.paymentProviderAlias)}</uui-table-cell>
                     </uui-table-row>
                   `)}
                 </uui-table>
@@ -2199,11 +2307,11 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
                     <uui-table-row>
                       <uui-table-cell>${formatDateTime(d.dateSent || d.dateCreated)}</uui-table-cell>
                       <uui-table-cell class="wrap-cell">
-                        <div><strong>${d.emailSubject || d.topic}</strong></div>
+                        <div><strong>${d.emailSubject || this._formatEmailTopic(d.topic)}</strong></div>
                         ${d.emailRecipients ? html`<div class="muted">${d.emailRecipients}</div>` : nothing}
                         ${d.errorMessage ? html`<div class="text-danger">${d.errorMessage}</div>` : nothing}
                       </uui-table-cell>
-                      <uui-table-cell><code>${d.topic}</code></uui-table-cell>
+                      <uui-table-cell>${this._formatEmailTopic(d.topic)}</uui-table-cell>
                       <uui-table-cell>
                         <merchello-status-badge cssClass=${d.statusCssClass} label=${localizeStatusLabel(this, d.statusLabel)}></merchello-status-badge>
                       </uui-table-cell>
@@ -2888,6 +2996,12 @@ export class MerchelloCustomerDetailElement extends UmbElementMixin(LitElement) 
 
       .privacy-actions uui-button {
         width: 100%;
+      }
+
+      .privacy-delete-hint {
+        margin: 0;
+        font-size: var(--uui-type-small-size);
+        line-height: 1.4;
       }
 
       .balance-pills {

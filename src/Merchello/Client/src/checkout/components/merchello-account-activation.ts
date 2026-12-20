@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkoutApi } from "../api/checkout-api.js";
+import { checkoutApi, resolveActiveStoreKey } from "../api/checkout-api.js";
+import { isValidRedirectUrl } from "../utils/security.js";
 import { noticeIcons, renderTextField, spinnerIcon } from "./form-fields.js";
 import { LightDomElement } from "./light-dom-element.js";
 
@@ -75,6 +76,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
 
   private _debounceTimer: number | null = null;
   private _validateAbort: AbortController | null = null;
+  private _inFlightValidationPromise: Promise<void> | null = null;
 
   public override connectedCallback(): void {
     super.connectedCallback();
@@ -112,6 +114,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
     }
     this._validateAbort?.abort();
     this._validateAbort = null;
+    this._inFlightValidationPromise = null;
   }
 
   private _t(key: string, fallback: string): string {
@@ -164,6 +167,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
     }
     this._validateAbort?.abort();
     this._validateAbort = null;
+    this._inFlightValidationPromise = null;
     if (!value) {
       this._passwordErrors = [];
       this._isPasswordValid = false;
@@ -177,41 +181,66 @@ export class MerchelloAccountActivationElement extends LightDomElement {
     }, 350);
   }
 
-  private async _validatePassword(password: string): Promise<void> {
+  private _validatePassword(password: string): Promise<void> {
     this._validateAbort?.abort();
     const controller = new AbortController();
     this._validateAbort = controller;
     this._isValidating = true;
-    try {
-      const result = await checkoutApi.validatePassword(password, controller.signal);
-      if (controller.signal.aborted || password !== this._newPassword) {
-        return;
-      }
-      if (result.success === false || typeof result.isValid !== "boolean") {
+    let run: Promise<void> | null = null;
+    run = (async () => {
+      try {
+        const result = await checkoutApi.validatePassword(password, controller.signal);
+        if (controller.signal.aborted || password !== this._newPassword) {
+          return;
+        }
+        if (result.success === false || typeof result.isValid !== "boolean") {
+          this._passwordErrors = [
+            result.errorMessage ||
+              result.message ||
+              this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
+          ];
+          this._isPasswordValid = false;
+          return;
+        }
+        this._passwordErrors = result.errors ?? [];
+        this._isPasswordValid = result.isValid;
+      } catch {
+        if (controller.signal.aborted || password !== this._newPassword) {
+          return;
+        }
         this._passwordErrors = [
-          result.errorMessage ||
-            result.message ||
-            this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
+          this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
         ];
         this._isPasswordValid = false;
-        return;
+      } finally {
+        if (this._validateAbort === controller) {
+          this._validateAbort = null;
+          this._isValidating = false;
+        }
+        if (this._inFlightValidationPromise === run) {
+          this._inFlightValidationPromise = null;
+        }
       }
-      this._passwordErrors = result.errors ?? [];
-      this._isPasswordValid = result.isValid;
-    } catch {
-      if (controller.signal.aborted || password !== this._newPassword) {
-        return;
-      }
-      this._passwordErrors = [
-        this._t("checkout.passwordValidationError", "Unable to validate password requirements."),
-      ];
-      this._isPasswordValid = false;
-    } finally {
-      if (this._validateAbort === controller) {
-        this._validateAbort = null;
-        this._isValidating = false;
-      }
+    })();
+    this._inFlightValidationPromise = run;
+    return run;
+  }
+
+  private _resolveSafeAccountUrl(candidate: string | null | undefined): string {
+    const trimmed = candidate?.trim();
+    if (trimmed && isValidRedirectUrl(trimmed, { allowExternal: false })) {
+      return trimmed;
     }
+    const fallback = this.accountUrl?.trim();
+    if (fallback && isValidRedirectUrl(fallback, { allowExternal: false })) {
+      return fallback;
+    }
+    return "/account";
+  }
+
+  private _resolveSafeStoreHomeUrl(): string {
+    const candidate = this.storeHomeUrl?.trim();
+    return candidate && isValidRedirectUrl(candidate, { allowExternal: false }) ? candidate : "/";
   }
 
   private async _onSubmit(event: Event): Promise<void> {
@@ -219,12 +248,16 @@ export class MerchelloAccountActivationElement extends LightDomElement {
     if (this._isSubmitting || !this.token) return;
     if (!this._newPassword || this._confirmPassword !== this._newPassword) return;
 
-    // If user pasted a valid password and submitted before the 350ms debounce elapsed, flush validation now.
+    // If user pasted a valid password and submitted before the 350ms debounce elapsed
+    // or while password validation is already in flight, await validation before gating.
     if (this._debounceTimer !== null) {
       window.clearTimeout(this._debounceTimer);
       this._debounceTimer = null;
       await this._validatePassword(this._newPassword);
-    } else if (!this._isPasswordValid && !this._isValidating && this._passwordErrors.length === 0) {
+    } else if (this._inFlightValidationPromise) {
+      await this._inFlightValidationPromise;
+    }
+    if (!this._isPasswordValid && !this._isValidating && this._passwordErrors.length === 0) {
       await this._validatePassword(this._newPassword);
     }
 
@@ -237,6 +270,10 @@ export class MerchelloAccountActivationElement extends LightDomElement {
         "Content-Type": "application/json",
         "X-Requested-With": "XMLHttpRequest",
       };
+      const storeKey = resolveActiveStoreKey();
+      if (storeKey) {
+        headers["X-Merchello-Store"] = storeKey;
+      }
       if (this.antiforgeryToken) {
         headers[this.antiforgeryHeaderName || "RequestVerificationToken"] = this.antiforgeryToken;
       }
@@ -259,7 +296,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
       }
 
       if (response.ok && result?.success) {
-        this._resolvedAccountUrl = result.accountUrl || this.accountUrl || "/account";
+        this._resolvedAccountUrl = this._resolveSafeAccountUrl(result.accountUrl);
         this._isSuccess = true;
         return;
       }
@@ -284,7 +321,8 @@ export class MerchelloAccountActivationElement extends LightDomElement {
 
   protected override render(): TemplateResult {
     if (this._isSuccess) {
-      const targetAccountUrl = this._resolvedAccountUrl || this.accountUrl || "/account";
+      const targetAccountUrl = this._resolveSafeAccountUrl(this._resolvedAccountUrl);
+      const safeStoreHomeUrl = this._resolveSafeStoreHomeUrl();
       return html`
         <div class="space-y-5">
           <div role="status" class="checkout-notice checkout-notice--success">
@@ -305,7 +343,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
             ${this._t("checkout.goToAccount", "Go to your account")}
           </a>
           <p class="text-center">
-            <a href="${this.storeHomeUrl || "/"}" class="checkout-link text-sm">
+            <a href="${safeStoreHomeUrl}" class="checkout-link text-sm">
               ${this._t("checkout.returnToStore", "Return to store")}
             </a>
           </p>
@@ -376,7 +414,7 @@ export class MerchelloAccountActivationElement extends LightDomElement {
         </div>
 
         <p class="text-center pt-1">
-          <a href="${this.storeHomeUrl || "/"}" class="checkout-link text-sm">
+          <a href="${this._resolveSafeStoreHomeUrl()}" class="checkout-link text-sm">
             ${this._t("checkout.returnToStore", "Return to store")}
           </a>
         </p>

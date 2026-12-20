@@ -1,20 +1,67 @@
 @model Merchello.Models.ReviewUnsubscribeViewModel
+@using System.Globalization
+@using Merchello.Core.Checkout.Models
+@using Merchello.Core.Localization.Services.Interfaces
+@using Merchello.Core.Settings.Services.Interfaces
+@using Merchello.Extensions
 @{
     Layout = null;
-    var storeName = string.IsNullOrWhiteSpace(Model.StoreName) ? "Store" : Model.StoreName.Trim();
+    var ct = Context?.RequestAborted ?? CancellationToken.None;
+    var culture = CultureInfo.CurrentUICulture.Name;
+    var htmlLang = string.IsNullOrWhiteSpace(culture) ? "en" : culture;
+    var htmlDir = CultureInfo.CurrentUICulture.TextInfo.IsRightToLeft ? "rtl" : "ltr";
+
+    var locService = Context?.RequestServices?.GetService(typeof(ICheckoutLocalizationService)) as ICheckoutLocalizationService;
+    var localizedStrings = locService != null
+        ? await locService.GetLocalizedStringsAsync(htmlLang, ct)
+        : new Dictionary<string, string>();
+    string T(string key, string fallback, params object[] args)
+    {
+        var template = localizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
+        return args.Length > 0 ? string.Format(CultureInfo.CurrentCulture, template, args) : template;
+    }
+
+    var settingsService = Context?.RequestServices?.GetService(typeof(IMerchelloStoreSettingsService)) as IMerchelloStoreSettingsService;
+    var checkoutSettings = settingsService != null
+        ? (await settingsService.GetRuntimeSettingsAsync(ct)).Checkout
+        : new CheckoutSettings();
+
+    var primaryColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.PrimaryColor, "#111827");
+    var primaryContrast = CheckoutCssHelper.GetContrastingTextColor(primaryColor, "#FFFFFF");
+    var accentColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.AccentColor, primaryColor);
+    var bgColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.BackgroundColor, "#f6f7f9");
+    var textColor = CheckoutCssHelper.SanitizeColor(checkoutSettings.TextColor, "#111827");
+    var bodyFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.BodyFontFamily);
+    var headingFont = CheckoutCssHelper.SanitizeFontFamily(checkoutSettings.HeadingFontFamily);
+
+    var storeName = string.IsNullOrWhiteSpace(Model.StoreName) ? T("checkout.store", "Store") : Model.StoreName.Trim();
 }
 <!DOCTYPE html>
-<html lang="en">
+<html lang="@htmlLang" dir="@htmlDir">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Unsubscribe — @storeName</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <title>@T("reviews.unsubscribeTitle", "Unsubscribe — {0}", storeName)</title>
     <style>
+        :root {
+            --mr-bg: color-mix(in srgb, @bgColor 94%, @textColor 6%);
+            --mr-surface: @bgColor;
+            --mr-border: color-mix(in srgb, @textColor 14%, transparent);
+            --mr-text: @textColor;
+            --mr-muted: color-mix(in srgb, @textColor 62%, transparent);
+            --mr-primary: @primaryColor;
+            --mr-primary-contrast: @primaryContrast;
+            --mr-focus: @accentColor;
+            --mr-font-body: @Html.Raw(!string.IsNullOrWhiteSpace(bodyFont) ? $"{bodyFont}, " : "")-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --mr-font-heading: @Html.Raw(!string.IsNullOrWhiteSpace(headingFont) ? $"{headingFont}, " : "")var(--mr-font-body);
+        }
+        * { box-sizing: border-box; }
         body {
             margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #f6f7f9;
-            color: #111827;
+            font-family: var(--mr-font-body);
+            background: var(--mr-bg);
+            color: var(--mr-text);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -22,8 +69,8 @@
             padding: 24px;
         }
         .card {
-            background: #fff;
-            border: 1px solid #e2e8f0;
+            background: var(--mr-surface);
+            border: 1px solid var(--mr-border);
             border-radius: 12px;
             max-width: 480px;
             width: 100%;
@@ -31,37 +78,64 @@
             text-align: center;
             box-shadow: 0 1px 3px rgba(0,0,0,0.05);
         }
-        h1 { margin: 0 0 12px; font-size: 1.4rem; }
-        p { color: #4b5563; margin: 0 0 24px; line-height: 1.5; }
+        .store-label {
+            margin: 0 0 8px;
+            font-size: 0.8rem;
+            color: var(--mr-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        h1 { font-family: var(--mr-font-heading); margin: 0 0 12px; font-size: 1.4rem; }
+        p { color: var(--mr-muted); margin: 0 0 24px; line-height: 1.5; }
         button {
-            background: #111827;
-            color: #fff;
+            background: var(--mr-primary);
+            color: var(--mr-primary-contrast);
             border: none;
             border-radius: 8px;
             padding: 12px 24px;
+            font: inherit;
             font-size: 0.95rem;
             font-weight: 600;
             cursor: pointer;
         }
-        a { color: #111827; font-weight: 600; text-decoration: none; }
+        a { color: var(--mr-text); font-weight: 600; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        button:focus-visible, a:focus-visible {
+            outline: 2px solid var(--mr-focus);
+            outline-offset: 2px;
+        }
     </style>
 </head>
 <body>
-    <div class="card">
-        <h1>Review Email Preferences</h1>
+    <main class="card">
+        <p class="store-label">@storeName</p>
+        <h1>@T("reviews.unsubscribeHeading", "Review Email Preferences")</h1>
         <p>@Model.Message</p>
 
         @if (!Model.IsProcessed && !string.IsNullOrWhiteSpace(Model.Token))
         {
             <form method="post">
                 <input type="hidden" name="token" value="@Model.Token" />
-                <button type="submit">Unsubscribe from Review Reminders</button>
+                <button type="submit">@T("reviews.unsubscribeCta", "Unsubscribe from Review Reminders")</button>
             </form>
         }
         else
         {
-            <a href="@Model.StoreHomeUrl">Return to @storeName</a>
+            <a href="@Model.StoreHomeUrl">@T("reviews.returnToNamedStore", "Return to {0}", storeName)</a>
         }
-    </div>
+    </main>
+    <script>
+        try {
+            if (window.location.search && window.history && typeof window.history.replaceState === "function") {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has("token")) {
+                    url.searchParams.delete("token");
+                    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+                }
+            }
+        } catch {
+            // Ignore history restrictions
+        }
+    </script>
 </body>
 </html>

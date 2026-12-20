@@ -15,6 +15,7 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+import "@shared/components/merchello-empty-state.element.js";
 
 @customElement("merchello-address-lookup-providers-list")
 export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(LitElement) {
@@ -27,6 +28,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
   #notificationContext?: UmbNotificationContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadRequestId = 0;
   #onStoreChanged = (): void => {
     if (this.#isConnected) void this._loadData();
   };
@@ -55,13 +57,14 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
   }
 
   private async _loadData(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
     try {
       const { data, error } = await MerchelloApi.getAddressLookupProviders();
 
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
       if (error) {
         this._errorMessage = error.message;
@@ -71,7 +74,7 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
       this._providers = data ?? [];
     } catch (err) {
-      if (!this.#isConnected) return;
+      if (!this.#isConnected || requestId !== this.#loadRequestId) return;
       this._errorMessage =
         err instanceof Error
           ? err.message
@@ -83,6 +86,26 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
 
   private async _activateProvider(provider: AddressLookupProviderDto): Promise<void> {
     if (provider.isActive) return;
+
+    if (provider.requiresApiCredentials && !provider.isConfigured) {
+      this.#notificationContext?.peek("warning", {
+        data: {
+          headline: localizeTerm(
+            this,
+            "merchelloAddressLookup_configureBeforeActivatingHeadline",
+            "Configuration required",
+          ),
+          message: localizeTerm(
+            this,
+            "merchelloAddressLookup_configureBeforeActivatingMessage",
+            "Configure credentials for %0% before activating it for checkout.",
+            provider.displayName,
+          ),
+        },
+      });
+      this._openConfigModal(provider);
+      return;
+    }
 
     const { error } = await MerchelloApi.activateAddressLookupProvider(provider.alias);
 
@@ -291,7 +314,20 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
               ${this._renderProviderIcon(provider)}
             </div>
             <div class="provider-details">
-              <span class="provider-name">${provider.displayName}</span>
+              <div class="provider-title-row">
+                <span class="provider-name">${provider.displayName}</span>
+                ${provider.requiresApiCredentials && !provider.isConfigured
+                  ? html`
+                      <span class="setup-required-badge">
+                        ${localizeTerm(
+                          this,
+                          "merchelloAddressLookup_setupRequired",
+                          "Setup required",
+                        )}
+                      </span>
+                    `
+                  : nothing}
+              </div>
               <span class="provider-alias">${provider.alias}</span>
               ${provider.description
                 ? html`<p class="provider-description">${provider.description}</p>`
@@ -447,23 +483,19 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
             </p>
             ${this._providers.length === 0
               ? html`
-                  <div class="empty-state">
-                    <uui-icon name="icon-map-location"></uui-icon>
-                    <p>
-                      ${localizeTerm(
-                        this,
-                        "merchelloAddressLookup_noProvidersDiscovered",
-                        "No address lookup providers discovered.",
-                      )}
-                    </p>
-                    <p class="empty-hint">
-                      ${localizeTerm(
-                        this,
-                        "merchelloProviders_providersDiscoveredHint",
-                        "Providers are discovered automatically from installed packages.",
-                      )}
-                    </p>
-                  </div>
+                  <merchello-empty-state
+                    icon="icon-map-location"
+                    headline=${localizeTerm(
+                      this,
+                      "merchelloAddressLookup_noProvidersDiscovered",
+                      "No address lookup providers discovered.",
+                    )}
+                    message=${localizeTerm(
+                      this,
+                      "merchelloProviders_providersDiscoveredHint",
+                      "Providers are discovered automatically from installed packages.",
+                    )}
+                  ></merchello-empty-state>
                 `
               : html`
                   <div class="providers-list">
@@ -681,6 +713,24 @@ export class MerchelloAddressLookupProvidersListElement extends UmbElementMixin(
       flex-direction: column;
       gap: var(--uui-size-space-1);
       min-width: 0;
+    }
+
+    .provider-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-2);
+    }
+
+    .setup-required-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: var(--uui-border-radius);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+      font-size: 0.72rem;
+      font-weight: 600;
     }
 
     .provider-name {

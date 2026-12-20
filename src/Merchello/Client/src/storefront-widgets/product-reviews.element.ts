@@ -134,6 +134,7 @@ export class MerchelloProductReviewsElement extends LitElement {
   @state() private _votedReviews: Record<string, boolean> = {};
 
   private _loadSeq = 0;
+  private _lightboxPreviousFocus: HTMLElement | null = null;
 
   static override readonly styles = css`
     :host {
@@ -637,6 +638,26 @@ export class MerchelloProductReviewsElement extends LitElement {
       top: 16px;
       inset-inline-end: 16px;
     }
+
+    .hist-row:focus-visible,
+    .btn-primary:focus-visible,
+    .btn-secondary:focus-visible,
+    .gallery-thumb:focus-visible,
+    .chip:focus-visible,
+    .sort-select:focus-visible,
+    .star-pick-btn:focus-visible,
+    .vote-btn:focus-visible,
+    .upload-thumb button:focus-visible,
+    .field input:focus-visible,
+    .field textarea:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+    }
+
+    .lightbox-btn:focus-visible {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
+    }
   `;
 
   override connectedCallback(): void {
@@ -690,11 +711,38 @@ export class MerchelloProductReviewsElement extends LitElement {
   private readonly _handleKeyDown = (e: KeyboardEvent): void => {
     if (this._lightboxIndex < 0) return;
     if (e.key === "Escape") {
+      e.preventDefault();
       this._closeLightbox();
     } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
       this._stepLightbox(-1);
     } else if (e.key === "ArrowRight") {
+      e.preventDefault();
       this._stepLightbox(1);
+    } else if (e.key === "Tab") {
+      const dialog = this.shadowRoot?.querySelector<HTMLElement>(".lightbox-backdrop");
+      if (!dialog) return;
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = this.shadowRoot?.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || active === first || !dialog.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !dialog.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
 
@@ -736,10 +784,24 @@ export class MerchelloProductReviewsElement extends LitElement {
       if (seq !== this._loadSeq) return;
 
       if (sumRes.ok) {
-        this._summary = (await sumRes.json()) as ReviewSummaryDto;
+        const summaryData = (await sumRes.json().catch(() => null)) as ReviewSummaryDto | null;
+        if (summaryData) {
+          this._summary = summaryData;
+        } else {
+          this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
+        }
+      } else {
+        this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
       }
       if (listRes.ok) {
-        this._applyPageResponse((await listRes.json()) as ProductReviewPageDto);
+        const pageData = (await listRes.json().catch(() => null)) as ProductReviewPageDto | null;
+        if (pageData) {
+          this._applyPageResponse(pageData);
+        } else {
+          this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
+        }
+      } else {
+        this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
       }
     } catch {
       if (seq === this._loadSeq) {
@@ -758,6 +820,7 @@ export class MerchelloProductReviewsElement extends LitElement {
 
     const seq = ++this._loadSeq;
     this._isLoading = true;
+    this._errorMessage = null;
     try {
       const base = this.apiBase.replace(/\/+$/, "");
       const res = await fetch(
@@ -766,7 +829,14 @@ export class MerchelloProductReviewsElement extends LitElement {
       );
       if (seq !== this._loadSeq) return;
       if (res.ok) {
-        this._applyPageResponse((await res.json()) as ProductReviewPageDto);
+        const pageData = (await res.json().catch(() => null)) as ProductReviewPageDto | null;
+        if (pageData) {
+          this._applyPageResponse(pageData);
+        } else {
+          this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
+        }
+      } else {
+        this._errorMessage = this._t("reviews.loadError", "Unable to load customer reviews right now.");
       }
     } catch {
       if (seq === this._loadSeq) {
@@ -831,12 +901,48 @@ export class MerchelloProductReviewsElement extends LitElement {
   }
 
   private _openLightbox(photos: ReviewPhotoDto[], index: number): void {
+    this._lightboxPreviousFocus =
+      (this.shadowRoot?.activeElement as HTMLElement | null) ??
+      (document.activeElement as HTMLElement | null);
     this._lightboxPhotos = photos;
     this._lightboxIndex = index;
+    void this.updateComplete.then(() => {
+      if (this._lightboxIndex < 0) return;
+      this.shadowRoot?.querySelector<HTMLElement>(".lightbox-close")?.focus();
+    });
   }
 
   private _closeLightbox(): void {
+    if (this._lightboxIndex < 0) return;
     this._lightboxIndex = -1;
+    const restoreTarget = this._lightboxPreviousFocus;
+    this._lightboxPreviousFocus = null;
+    if (restoreTarget && restoreTarget.isConnected) {
+      void this.updateComplete.then(() => {
+        restoreTarget.focus();
+      });
+    }
+  }
+
+  private _handleStarKeyDown(e: KeyboardEvent, currentStar: number): void {
+    let nextStar: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      nextStar = currentStar >= 5 ? 1 : currentStar + 1;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+      nextStar = currentStar <= 1 ? 5 : currentStar - 1;
+    } else if (e.key === "Home") {
+      nextStar = 1;
+    } else if (e.key === "End") {
+      nextStar = 5;
+    }
+    if (nextStar === null) return;
+    e.preventDefault();
+    this._formRating = nextStar;
+    const targetIndex = nextStar - 1;
+    void this.updateComplete.then(() => {
+      const buttons = this.shadowRoot?.querySelectorAll<HTMLButtonElement>(".star-picker .star-pick-btn");
+      buttons?.[targetIndex]?.focus();
+    });
   }
 
   private _stepLightbox(delta: number): void {
@@ -867,9 +973,9 @@ export class MerchelloProductReviewsElement extends LitElement {
             body: fd,
           }),
         );
-        const data = (await res.json()) as ReviewPhotoUploadResultDto & { message?: string };
-        if (!res.ok) {
-          throw new Error(data.message || this._t("reviews.photoUploadFailed", "Photo upload failed."));
+        const data = (await res.json().catch(() => null)) as (ReviewPhotoUploadResultDto & { message?: string }) | null;
+        if (!res.ok || !data) {
+          throw new Error(data?.message || this._t("reviews.photoUploadFailed", "Photo upload failed."));
         }
         this._uploadedPhotos = [...this._uploadedPhotos, data];
       }
@@ -916,9 +1022,9 @@ export class MerchelloProductReviewsElement extends LitElement {
         }),
       );
 
-      const data = (await res.json()) as { message?: string };
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
       if (!res.ok) {
-        throw new Error(data.message || this._t("reviews.submitError", "Unable to submit your review."));
+        throw new Error(data?.message || this._t("reviews.submitError", "Unable to submit your review."));
       }
 
       this._formSuccess = this._t(
@@ -955,7 +1061,8 @@ export class MerchelloProductReviewsElement extends LitElement {
         }),
       );
       if (!res.ok) return;
-      const updated = (await res.json()) as ReviewVoteResultDto;
+      const updated = (await res.json().catch(() => null)) as ReviewVoteResultDto | null;
+      if (!updated) return;
       this._votedReviews = { ...this._votedReviews, [review.id]: updated.userVoteIsHelpful };
       if (this._page) {
         this._page = {
@@ -1117,6 +1224,7 @@ export class MerchelloProductReviewsElement extends LitElement {
             <button
               type="button"
               class="chip ${this._selectedRating === null && !this._verifiedOnly && !this._withPhotosOnly ? "active" : ""}"
+              aria-pressed=${this._selectedRating === null && !this._verifiedOnly && !this._withPhotosOnly ? "true" : "false"}
               @click=${() => {
                 this._selectedRating = null;
                 this._verifiedOnly = false;
@@ -1129,12 +1237,14 @@ export class MerchelloProductReviewsElement extends LitElement {
             <button
               type="button"
               class="chip ${this._withPhotosOnly ? "active" : ""}"
+              aria-pressed=${this._withPhotosOnly ? "true" : "false"}
               @click=${this._togglePhotos}>
               ${this._t("reviews.filterWithPhotos", "With Photos")}
             </button>
             <button
               type="button"
               class="chip ${this._verifiedOnly ? "active" : ""}"
+              aria-pressed=${this._verifiedOnly ? "true" : "false"}
               @click=${this._toggleVerified}>
               ${this._t("reviews.filterVerified", "Verified Buyers")}
             </button>
@@ -1206,18 +1316,25 @@ export class MerchelloProductReviewsElement extends LitElement {
                     `
                   : nothing}
               `
-            : html`
-                <div class="empty">
-                  ${total === 0
-                    ? this._t("reviews.beFirst", "Be the first to review this product.")
-                    : this._t("reviews.noMatchingReviews", "No reviews match your selected filters.")}
-                </div>
-              `}
+            : this._errorMessage
+              ? nothing
+              : html`
+                  <div class="empty">
+                    ${total === 0
+                      ? this._t("reviews.beFirst", "Be the first to review this product.")
+                      : this._t("reviews.noMatchingReviews", "No reviews match your selected filters.")}
+                  </div>
+                `}
       </section>
 
       ${this._lightboxIndex >= 0 && this._lightboxPhotos[this._lightboxIndex]
         ? html`
-            <div class="lightbox-backdrop" role="dialog" aria-modal="true" @click=${this._closeLightbox}>
+            <div
+              class="lightbox-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label=${this._t("reviews.photoLightboxAria", "Customer review photo viewer")}
+              @click=${this._closeLightbox}>
               <button
                 type="button"
                 class="lightbox-btn lightbox-close"
@@ -1268,9 +1385,12 @@ export class MerchelloProductReviewsElement extends LitElement {
               (star) => html`
                 <button
                   type="button"
+                  role="radio"
                   class="star-pick-btn ${star <= this._formRating ? "active" : ""}"
+                  tabindex=${this._formRating === star ? "0" : "-1"}
                   aria-label=${this._t("reviews.starOption", "{0} stars", star)}
                   aria-checked=${this._formRating === star ? "true" : "false"}
+                  @keydown=${(e: KeyboardEvent) => this._handleStarKeyDown(e, star)}
                   @click=${() => {
                     this._formRating = star;
                   }}>
@@ -1477,12 +1597,14 @@ export class MerchelloProductReviewsElement extends LitElement {
                 <button
                   type="button"
                   class="vote-btn ${voted === true ? "voted" : ""}"
+                  aria-pressed=${voted === true ? "true" : "false"}
                   @click=${() => this._handleVote(review, true)}>
                   ${this._t("reviews.helpfulYes", "Yes")} (${review.helpfulYesCount})
                 </button>
                 <button
                   type="button"
                   class="vote-btn ${voted === false ? "voted" : ""}"
+                  aria-pressed=${voted === false ? "true" : "false"}
                   @click=${() => this._handleVote(review, false)}>
                   ${this._t("reviews.helpfulNo", "No")} (${review.helpfulNoCount})
                 </button>

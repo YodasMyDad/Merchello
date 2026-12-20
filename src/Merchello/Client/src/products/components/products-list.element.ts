@@ -87,6 +87,10 @@ export class MerchelloProductsListElement extends UmbElementMixin(LitElement) {
 
   #handleStoreChanged = (): void => {
     this._clearSelection();
+    this._productTypeId = "";
+    this._collectionId = "";
+    this._vendorFilter = "";
+    this._tagFilter = "";
     this._page = 1;
     void this._initializeAndLoad();
   };

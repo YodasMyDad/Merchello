@@ -66,6 +66,31 @@ export const analyticsReportStyles = css`
     flex-wrap: wrap;
   }
 
+  .dimension-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--uui-size-space-3);
+    width: 100%;
+  }
+
+  .dimension-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--uui-size-space-2);
+  }
+
+  .dimension-group-label {
+    font-size: var(--uui-type-small-size);
+    font-weight: 600;
+    color: var(--uui-color-text-alt);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  merchello-pagination {
+    margin-top: var(--uui-size-space-2);
+  }
+
   .toolbar-search {
     min-width: 220px;
     flex: 1 1 220px;

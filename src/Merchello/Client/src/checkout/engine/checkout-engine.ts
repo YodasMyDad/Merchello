@@ -4,6 +4,7 @@ import {
   CheckoutApiClient,
   checkoutApi,
   resolveCheckoutBaseUrl,
+  resolveCheckoutRedirectUrl,
 } from "../api/checkout-api.js";
 import type {
   CheckoutPaymentOptionsDto,
@@ -65,23 +66,6 @@ function getCancelUrl(): string {
 
 function getConfirmationUrl(invoiceId: string): string {
   return `${resolveCheckoutBaseUrl()}/confirmation/${invoiceId}`;
-}
-
-function resolveCheckoutRedirectUrl(url: string | null | undefined, fallbackUrl: string): string {
-  const candidate = url?.trim();
-  if (!candidate) {
-    return fallbackUrl;
-  }
-
-  const checkoutBase = resolveCheckoutBaseUrl();
-  if (checkoutBase !== "/checkout") {
-    const lower = candidate.toLowerCase();
-    if (lower === "/checkout" || lower.startsWith("/checkout/") || lower.startsWith("/checkout?")) {
-      return `${checkoutBase}${candidate.slice("/checkout".length)}`;
-    }
-  }
-
-  return candidate;
 }
 
 function splitFullName(fullName: string): { firstName: string; lastName: string } {
@@ -231,6 +215,7 @@ export class CheckoutEngine extends EventTarget {
   private _emailCaptureTimer: number | null = null;
   private _orderNotesDebounceTimer: number | null = null;
   private _orderNotesDirty = false;
+  private _savedDeliveryInstructions: string | null = null;
   private _lookupDebounceTimers: Record<"shipping" | "billing", number | null> = {
     shipping: null,
     billing: null,
@@ -431,6 +416,8 @@ export class CheckoutEngine extends EventTarget {
       discountError: "",
       discountSuccess: "",
       discountWarnings: [],
+      pendingDiscountCode: dto.pendingDiscountCode ?? dto.basket.pendingDiscountCode ?? null,
+      dismissedPendingDiscountCode: null,
 
       giftCardCodeInput: "",
       giftCardPinInput: "",
@@ -617,6 +604,32 @@ export class CheckoutEngine extends EventTarget {
 
   public get isCompanyRequired(): boolean {
     return this._state.companyFieldMode === "Required";
+  }
+
+  public get visiblePendingDiscountCode(): string | null {
+    const code = (this._state.basket?.pendingDiscountCode ?? this._state.pendingDiscountCode ?? "").trim();
+    if (!code) {
+      return null;
+    }
+    const alreadyApplied = (this._state.basket?.appliedDiscounts ?? []).some(
+      (d) => d.code && d.code.trim().toLowerCase() === code.toLowerCase(),
+    );
+    if (alreadyApplied) {
+      return null;
+    }
+    if (
+      this._state.dismissedPendingDiscountCode &&
+      this._state.dismissedPendingDiscountCode.toLowerCase() === code.toLowerCase()
+    ) {
+      return null;
+    }
+    return code;
+  }
+
+  public dismissPendingDiscountNotice(): void {
+    const code = this.visiblePendingDiscountCode;
+    if (!code) return;
+    this._patch({ dismissedPendingDiscountCode: code });
   }
 
   public get isAccountRequired(): boolean {
@@ -1788,6 +1801,17 @@ export class CheckoutEngine extends EventTarget {
             ? response.shippingSameAsBilling
             : this._state.billingSameAsShipping;
 
+      let deliveryInstructionsPatch: { deliveryInstructions: string } | Record<string, never> = {};
+      if (nextMode === "pickup") {
+        if (this._state.deliveryInstructions) {
+          this._savedDeliveryInstructions = this._state.deliveryInstructions;
+        }
+        deliveryInstructionsPatch = { deliveryInstructions: "" };
+      } else if (nextMode === "ship" && !this._state.deliveryInstructions && this._savedDeliveryInstructions) {
+        deliveryInstructionsPatch = { deliveryInstructions: this._savedDeliveryInstructions };
+        this._savedDeliveryInstructions = null;
+      }
+
       this._patch({
         phase: "idle",
         isUpdatingFulfillmentMode: false,
@@ -1800,11 +1824,16 @@ export class CheckoutEngine extends EventTarget {
         pickupLocations: nextPickupLocations,
         billingSameAsShipping: nextBillingSameAsShipping,
         ...(restoredShippingAddress ? { shippingAddress: restoredShippingAddress } : {}),
-        ...(nextMode === "pickup" ? { deliveryInstructions: "" } : {}),
+        ...deliveryInstructionsPatch,
         shippingGroups: groups,
         shippingSelections: selections,
         deliveryDates,
         ...(response.basket ? { basket: response.basket } : {}),
+        ...(response.pendingDiscountCode !== undefined
+          ? { pendingDiscountCode: response.pendingDiscountCode }
+          : response.basket?.pendingDiscountCode !== undefined
+            ? { pendingDiscountCode: response.basket.pendingDiscountCode }
+            : {}),
         ...(typeof response.currencyDecimalPlaces === "number"
           ? { currencyDecimalPlaces: response.currencyDecimalPlaces }
           : {}),
@@ -2071,8 +2100,12 @@ export class CheckoutEngine extends EventTarget {
     const option = group?.shippingOptions.find((o) => o.selectionKey === selectedKey);
 
     if (option && isoDate) {
-      const dateError = validateDeliveryDateSelection(isoDate, option, new Date(), (k, fb, ...a) =>
-        this.t(k, fb, ...a),
+      const dateError = validateDeliveryDateSelection(
+        isoDate,
+        option,
+        new Date(),
+        (k, fb, ...a) => this.t(k, fb, ...a),
+        this._state.culture,
       );
       if (dateError) {
         this._setError(`deliveryDate.${groupId}`, dateError);
@@ -2294,7 +2327,13 @@ export class CheckoutEngine extends EventTarget {
       return;
     }
 
-    this._patch({ removingGiftCardId: giftCardId, giftCardError: "", giftCardSuccess: "" });
+    this._patch({
+      removingGiftCardId: giftCardId,
+      giftCardError: "",
+      giftCardSuccess: "",
+      discountSuccess: "",
+      storeCreditSuccess: "",
+    });
     try {
       const response = await this._enqueueBasketWrite(() => this._api.removeGiftCard(giftCardId));
       if (!response.success) {
@@ -3432,7 +3471,13 @@ export class CheckoutEngine extends EventTarget {
         const option = group.shippingOptions.find((o) => o.selectionKey === selectedKey);
         const chosenDate = s.deliveryDates[group.groupId];
         if (option?.allowsDeliveryDateSelection && chosenDate) {
-          const dateError = validateDeliveryDateSelection(chosenDate, option, new Date(), translate);
+          const dateError = validateDeliveryDateSelection(
+            chosenDate,
+            option,
+            new Date(),
+            translate,
+            this._state.culture,
+          );
           if (dateError) {
             errors[`deliveryDate.${group.groupId}`] = dateError;
           }

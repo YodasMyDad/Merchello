@@ -7,20 +7,19 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { formatDateTime } from "@shared/utils/formatting.js";
 import {
-  getMerchelloWorkspaceHref,
+  getCustomerDetailHref,
+  getGiftCardsListHref,
   getOrderDetailHref,
   getReturnDetailHref,
   getReturnsListHref,
   navigateToReturnsList,
 } from "@shared/utils/navigation.js";
-import { MERCHELLO_CUSTOMERS_ENTITY_TYPE, MERCHELLO_GIFT_CARDS_ENTITY_TYPE } from "@tree/types/tree.types.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import type { MerchelloReturnsWorkspaceContext } from "@returns/contexts/returns-workspace.context.js";
 import { ReturnType, type ReturnDetailDto } from "@returns/types/return.types.js";
@@ -135,6 +134,10 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
     return this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead);
   }
 
+  private get _canReadDiscounts(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.discountsRead);
+  }
+
   private _hasUnsavedChanges(): boolean {
     if (!this._returnData) return false;
     if (this._isEditingNotes) {
@@ -158,38 +161,6 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
           message: warning,
         },
       });
-    }
-  }
-
-  private async _openCustomerEditModal(): Promise<void> {
-    if (!this._returnData?.customerId || !this.#modalManager || !this._canReadCustomers) return;
-
-    const { data: customer, error } = await MerchelloApi.getCustomer(this._returnData.customerId);
-    if (!this.#isConnected) return;
-    if (error || !customer) {
-      this.#notificationContext?.peek("danger", {
-        data: {
-          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
-          message: localizeTerm(this, "merchelloOrders_couldNotLoadCustomer", "Could not load customer details"),
-        },
-      });
-      return;
-    }
-
-    const modal = this.#modalManager.open(this, MERCHELLO_CUSTOMER_EDIT_MODAL, {
-      data: { customer },
-    });
-
-    const result = await modal?.onSubmit().catch(() => undefined);
-    if (!this.#isConnected) return;
-    if (result?.isUpdated) {
-      this.#notificationContext?.peek("positive", {
-        data: {
-          headline: localizeTerm(this, "merchelloOrders_customerUpdated", "Customer updated"),
-          message: localizeTerm(this, "merchelloOrders_customerSavedMessage", "Customer details have been saved"),
-        },
-      });
-      await this.#workspaceContext?.reload();
     }
   }
 
@@ -331,6 +302,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
       carrier: this._transitCarrier.trim() || null,
       trackingNumber: this._transitTracking.trim() || null,
     });
+    if (!this.#isConnected) return;
     this._isSavingTransit = false;
 
     if (error) {
@@ -427,6 +399,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
       this._returnData.id,
       this._staffNotesDraft.trim() || null,
     );
+    if (!this.#isConnected) return;
     this._isSavingNotes = false;
 
     if (error) {
@@ -502,8 +475,7 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
 
     const ret = this._returnData;
     const backLabel = localizeTerm(this, "merchelloReturns_backToReturns", "Back to Returns");
-    const customersHref = getMerchelloWorkspaceHref(MERCHELLO_CUSTOMERS_ENTITY_TYPE, "edit/customers");
-    const giftCardsBaseHref = getMerchelloWorkspaceHref(MERCHELLO_GIFT_CARDS_ENTITY_TYPE, "edit/gift-cards");
+    const giftCardsBaseHref = getGiftCardsListHref();
     const giftCardsHref = ret.giftCardId
       ? `${giftCardsBaseHref}?id=${encodeURIComponent(ret.giftCardId)}`
       : giftCardsBaseHref;
@@ -785,9 +757,13 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                         <div class="kv-row">
                           <dt>${localizeTerm(this, "merchelloReturns_storeCreditCardLabel", "Store Credit Card")}</dt>
                           <dd>
-                            <a class="order-link" href=${giftCardsHref}>
-                              <code>${ret.giftCardMaskedCode}</code>
-                            </a>
+                            ${this._canReadDiscounts
+                              ? html`
+                                  <a class="order-link" href=${giftCardsHref}>
+                                    <code>${ret.giftCardMaskedCode}</code>
+                                  </a>
+                                `
+                              : html`<code>${ret.giftCardMaskedCode}</code>`}
                           </dd>
                         </div>
                       `
@@ -814,18 +790,14 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
                     <dd>
                       ${this._canReadCustomers && ret.customerId
                         ? html`
-                            <button
-                              type="button"
-                              class="order-link link-button"
-                              @click=${() => void this._openCustomerEditModal()}
-                            >
-                              ${ret.customerName || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}
-                            </button>
-                          `
-                        : html`
-                            <a class="order-link" href=${customersHref}>
+                            <a class="order-link" href=${getCustomerDetailHref(ret.customerId)}>
                               ${ret.customerName || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}
                             </a>
+                          `
+                        : html`
+                            <span>
+                              ${ret.customerName || localizeTerm(this, "merchelloCommon_unknown", "Unknown")}
+                            </span>
                           `}
                     </dd>
                   </div>
@@ -995,14 +967,6 @@ export class MerchelloReturnDetailElement extends UmbElementMixin(LitElement) {
         border: 1px solid var(--uui-color-border);
         color: var(--uui-color-text-alt);
         font-size: 0.78rem;
-      }
-
-      .link-button {
-        background: none;
-        border: none;
-        padding: 0;
-        font: inherit;
-        cursor: pointer;
       }
 
       .detail-header {

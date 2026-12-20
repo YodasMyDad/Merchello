@@ -1,6 +1,5 @@
 import { html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
-import { umbFocus } from "@umbraco-cms/backoffice/lit-element";
 import { UmbModalBaseElement, UMB_MODAL_MANAGER_CONTEXT, UMB_CONFIRM_MODAL } from "@umbraco-cms/backoffice/modal";
 import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -138,6 +137,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
   // Preview state - Single source of truth from backend
   @state() private _previewResult: PreviewEditResultDto | null = null;
   @state() private _previewLoading: boolean = false; // Used for UI loading indicator
+  @state() private _previewPending: boolean = false; // True while debounced preview hasn't fired yet
   @state() private _previewError: string | null = null;
   private _previewDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   private _previewRequestId = 0;
@@ -167,6 +167,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       clearTimeout(this._previewDebounceTimer);
       this._previewDebounceTimer = undefined;
     }
+    this._previewPending = false;
   }
 
   private async _loadInvoice(): Promise<void> {
@@ -869,9 +870,11 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
       clearTimeout(this._previewDebounceTimer);
       this._previewDebounceTimer = undefined;
     }
+    this._previewPending = false;
 
     const executePreview = async () => {
       if (!this.isConnected || requestId !== this._previewRequestId) return;
+      this._previewPending = false;
       this._previewLoading = true;
       this._previewError = null;
 
@@ -909,10 +912,13 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     };
 
     if (immediate) {
+      this._previewPending = false;
       void executePreview();
     } else {
       // Debounce API calls (300ms delay)
+      this._previewPending = true;
       this._previewDebounceTimer = setTimeout(() => {
+        this._previewDebounceTimer = undefined;
         void executePreview();
       }, 300);
     }
@@ -960,13 +966,36 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
     return this._previewResult?.total ?? this._invoice?.total ?? 0;
   }
 
+  private _hasLineBelowMinQty(): boolean {
+    return this._lineItems.some((li) => {
+      if (li.isRemoved || li.canEdit === false) return false;
+      const shippedQty = li.shippedQuantity ?? 0;
+      if (shippedQty <= 0) return false;
+      const minQty = Math.max(1, li.minQuantity ?? 1);
+      const raw = li.quantityInput.trim();
+      if (!raw) return true;
+      const parsed = parseInt(raw, 10);
+      return !Number.isFinite(parsed) || parsed < minQty;
+    });
+  }
+
   private async _handleSave(): Promise<void> {
-    if (this._isSaving || !this._invoice || !this._hasChanges()) return;
+    if (
+      this._isSaving ||
+      !this._invoice ||
+      !this._hasChanges() ||
+      this._previewLoading ||
+      this._previewPending ||
+      this._hasLineBelowMinQty()
+    ) {
+      return;
+    }
 
     if (this._previewDebounceTimer) {
       clearTimeout(this._previewDebounceTimer);
       this._previewDebounceTimer = undefined;
     }
+    this._previewPending = false;
     this._previewRequestId++;
     this._previewLoading = false;
 
@@ -2082,7 +2111,6 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
           <div class="reason-section">
             <h3>${reasonForEditLabel}</h3>
             <uui-textarea
-              ${umbFocus()}
               label=${reasonForEditLabel}
               .value=${this._editReason}
               @input=${(e: Event) => (this._editReason = (e.target as HTMLTextAreaElement).value)}
@@ -2113,7 +2141,7 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
             look="primary"
             color="positive"
             @click=${this._handleSave}
-            ?disabled=${this._isSaving || !hasChanges || this._previewLoading || Boolean(this._previewError) || hasInsufficientStock}
+            ?disabled=${this._isSaving || !hasChanges || this._previewLoading || this._previewPending || Boolean(this._previewError) || hasInsufficientStock || this._hasLineBelowMinQty()}
           >
             ${this._isSaving ? html`<uui-loader-circle></uui-loader-circle>` : updateOrderLabel}
           </uui-button>
@@ -2416,13 +2444,21 @@ export class MerchelloEditOrderModalElement extends UmbModalBaseElement<
 
     .line-item-product {
       display: flex;
-      gap: var(--uui-size-space-3);
-      align-items: center;
+      flex-direction: column;
+      gap: var(--uui-size-space-1);
+      align-items: flex-start;
       min-width: 0;
     }
 
+    .line-item.custom-item .line-item-product,
+    .line-item.addon-item .line-item-product {
+      flex-direction: row;
+      gap: var(--uui-size-space-3);
+      align-items: center;
+    }
+
     .line-item-product merchello-line-item-identity {
-      flex: 1;
+      width: 100%;
       min-width: 0;
     }
 

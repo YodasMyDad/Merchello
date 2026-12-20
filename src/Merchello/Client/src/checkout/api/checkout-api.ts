@@ -70,6 +70,7 @@ export interface InitializeCheckoutResponse extends ApiResultBase {
   pickupLocations?: CheckoutShippingOptionDto[];
   shippingAddress?: Partial<AddressDto> | null;
   shippingSameAsBilling?: boolean | null;
+  pendingDiscountCode?: string | null;
 }
 
 export interface SetFulfillmentModePayload {
@@ -279,6 +280,23 @@ export function resolveStoreHomeUrl(): string {
     window.merchelloStore?.homeUrl?.trim() ||
     "/";
   return raw.startsWith("/") ? raw : "/";
+}
+
+export function resolveCheckoutRedirectUrl(url: string | null | undefined, fallbackUrl: string): string {
+  const candidate = url?.trim();
+  if (!candidate) {
+    return fallbackUrl;
+  }
+
+  const checkoutBase = resolveCheckoutBaseUrl();
+  if (checkoutBase !== "/checkout") {
+    const lower = candidate.toLowerCase();
+    if (lower === "/checkout" || lower.startsWith("/checkout/") || lower.startsWith("/checkout?")) {
+      return `${checkoutBase}${candidate.slice("/checkout".length)}`;
+    }
+  }
+
+  return candidate;
 }
 
 function mergeStoreHeader(existing?: HeadersInit): HeadersInit | undefined {

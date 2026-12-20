@@ -58,6 +58,12 @@
             // Keep default LTR
         }
     }
+
+    var storeContext = Context.RequestServices?.GetService(typeof(Merchello.Core.Settings.Services.Interfaces.IStoreContext))
+        as Merchello.Core.Settings.Services.Interfaces.IStoreContext;
+    var activeStoreKey = storeContext != null && !storeContext.IsDefaultStore && !string.IsNullOrWhiteSpace(storeContext.CurrentStoreKey)
+        ? storeContext.CurrentStoreKey
+        : null;
 }
 <!DOCTYPE html>
 <html lang="@(string.IsNullOrWhiteSpace(Model.Culture) ? "en" : Model.Culture)" dir="@htmlDir">
@@ -65,10 +71,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
+    @if (!string.IsNullOrWhiteSpace(activeStoreKey))
+    {
+        <meta name="merchello-store" content="@activeStoreKey" />
+    }
     <title>@T("checkout.activateAccountTitle", "Activate Your Account") - @(!string.IsNullOrWhiteSpace(store.Name) ? store.Name : T("checkout.store", "Store"))</title>
 
     <script>
         window.MerchelloPayment = Object.assign(window.MerchelloPayment || {}, {
+            storeKey: @Html.Raw(JsonSerializer.Serialize(activeStoreKey, jsonOptions)),
             checkoutBaseUrl: @Html.Raw(JsonSerializer.Serialize(Model.CheckoutBaseUrl, jsonOptions)),
             storeHomeUrl: @Html.Raw(JsonSerializer.Serialize(Model.StoreHomeUrl, jsonOptions))
         });

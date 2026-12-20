@@ -35,15 +35,14 @@ export type {
 export type SettingsTabKey =
   | "store"
   | "policies"
+  | "order-statuses"
+  | "document-templates"
   | "checkout"
-  | "email"
+  | "returns"
   | "reviews"
+  | "email"
   | "ucp"
   | "mcp"
-  | "order-statuses"
-  | "return-reasons"
-  | "document-templates"
-  | "search"
   | "config-sync";
 
 export interface RichTextEditorValue {

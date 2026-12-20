@@ -1,7 +1,14 @@
 @model Merchello.Models.OrderStatusPageViewModel
 @using System.Globalization
+@using Merchello.Core
+@using Merchello.Core.Accounting.Extensions
+@using Merchello.Core.Accounting.Models
+@using Merchello.Core.Checkout.Dtos
 @using Merchello.Core.Checkout.Models
+@using Merchello.Core.Payments.Models
+@using Merchello.Core.Payments.Services.Interfaces
 @using Merchello.Core.Shared.Models
+@using Merchello.Core.Shared.Services.Interfaces
 @using Merchello.Core.Shipping.Models
 @using Merchello.Extensions
 @using Merchello.Models
@@ -62,6 +69,84 @@
         "warning" or "partial" or "awaiting" or "preparing" => "order-status-pill--warning",
         _ => "order-status-pill--neutral"
     };
+
+    string FormatCustomPropKey(string? rawKey)
+    {
+        if (string.IsNullOrWhiteSpace(rawKey)) return string.Empty;
+        var trimmed = rawKey.Trim();
+        if (trimmed.Contains(' ') && !trimmed.Contains('_') && !trimmed.Contains('-'))
+        {
+            return trimmed;
+        }
+        var spaced = System.Text.RegularExpressions.Regex.Replace(trimmed, @"[_-]+", " ");
+        spaced = System.Text.RegularExpressions.Regex.Replace(spaced, @"([a-z])([A-Z])", "$1 $2");
+        spaced = System.Text.RegularExpressions.Regex.Replace(spaced, @"([A-Za-z])(\d)", "$1 $2");
+        spaced = System.Text.RegularExpressions.Regex.Replace(spaced, @"(\d)([A-Za-z])", "$1 $2");
+        var words = spaced.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(' ', words.Select(w => char.ToUpper(w[0], formatCulture) + w[1..]));
+    }
+
+    string FormatCustomPropValue(string? rawValue)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue)) return string.Empty;
+        if (rawValue.StartsWith("merchello-upload:", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastColon = rawValue.LastIndexOf(':');
+            if (lastColon >= 0 && lastColon + 1 < rawValue.Length)
+            {
+                return rawValue[(lastColon + 1)..];
+            }
+            return T("checkout.uploadedFile", "Uploaded file");
+        }
+        return rawValue;
+    }
+
+    string FormatBackorderBadge(CheckoutLineItemDto lineItem)
+    {
+        if (!lineItem.IsPreOrder && !lineItem.IsBackorder) return string.Empty;
+        var formattedDate = lineItem.ExpectedReleaseDateUtc.HasValue
+            ? LineItemDisplayExtensions.FormatUtcReleaseDate(lineItem.ExpectedReleaseDateUtc.Value, formatCulture)
+            : null;
+        if (lineItem.IsPreOrder)
+        {
+            return formattedDate != null
+                ? Tf("checkout.preOrderExpected", "Pre-Order — Expected {0}", formattedDate)
+                : T("checkout.preOrder", "Pre-Order");
+        }
+        return formattedDate != null
+            ? Tf("checkout.backorderExpected", "Backorder — Expected {0}", formattedDate)
+            : T("checkout.availableOnBackorder", "Available on Backorder");
+    }
+
+    var statusGiftCardPayments = new List<Payment>();
+    var statusCurrencyService = Context.RequestServices?.GetService(typeof(ICurrencyService)) as ICurrencyService;
+    if (order != null && order.InvoiceId != Guid.Empty)
+    {
+        var paymentService = Context.RequestServices?.GetService(typeof(IPaymentService)) as IPaymentService;
+        if (paymentService != null)
+        {
+            var invoicePayments = await paymentService.GetPaymentsForInvoiceAsync(order.InvoiceId, Context.RequestAborted);
+            statusGiftCardPayments = invoicePayments
+                .Where(p => p.PaymentType == PaymentType.Payment &&
+                            p.PaymentSuccess &&
+                            p.CaptureStatus != PaymentCaptureStatus.Voided &&
+                            string.Equals(p.PaymentProviderAlias, Constants.PaymentProviders.Aliases.GiftCard, StringComparison.OrdinalIgnoreCase) &&
+                            p.Amount > 0m)
+                .ToList();
+        }
+    }
+    string FormatStatusMoney(decimal amount)
+    {
+        if (order == null) return amount.ToString("N2", formatCulture);
+        if (statusCurrencyService != null)
+        {
+            var decimals = !string.IsNullOrWhiteSpace(order.CurrencyCode)
+                ? statusCurrencyService.GetDecimalPlaces(order.CurrencyCode)
+                : 2;
+            return statusCurrencyService.FormatWithSymbol(amount, order.CurrencySymbol, decimals);
+        }
+        return $"{order.CurrencySymbol}{amount.ToString("N2", formatCulture)}";
+    }
 
     string LocalizeStatus(string? label, string? css)
     {
@@ -666,15 +751,47 @@
                                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>
                                                     </svg>
                                                 }
-                                                <span class="absolute -top-1.5 -end-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-gray-800 px-1 text-[11px] font-semibold text-white">
+                                                <span class="absolute -top-1.5 -end-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-gray-800 px-1 text-[11px] font-semibold text-white" aria-hidden="true">
                                                     @item.Quantity.ToString(CultureInfo.InvariantCulture)
                                                 </span>
+                                                <span class="sr-only">@T("checkout.quantity", "Quantity"): @item.Quantity.ToString(CultureInfo.InvariantCulture)</span>
                                             </div>
                                             <div class="min-w-0">
-                                                <p class="font-medium text-gray-900 truncate">@item.Name</p>
+                                                <div class="flex flex-wrap items-center gap-1.5">
+                                                    <p class="font-medium text-gray-900 truncate">@item.Name</p>
+                                                    @if (!string.IsNullOrWhiteSpace(item.SellingPlanName))
+                                                    {
+                                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium border border-gray-200 text-gray-700" style="background-color: var(--checkout-surface-subtle);">
+                                                            @item.SellingPlanName
+                                                        </span>
+                                                    }
+                                                    @{
+                                                        var backorderBadge = FormatBackorderBadge(item);
+                                                    }
+                                                    @if (!string.IsNullOrEmpty(backorderBadge))
+                                                    {
+                                                        <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold" style="background-color: #8a6500; color: #ffffff;">
+                                                            @backorderBadge
+                                                        </span>
+                                                    }
+                                                </div>
                                                 @if (!string.IsNullOrWhiteSpace(item.Sku))
                                                 {
                                                     <p class="text-xs text-gray-500">@item.Sku</p>
+                                                }
+                                                @if (item.SelectedOptions is { Count: > 0 })
+                                                {
+                                                    @foreach (var opt in item.SelectedOptions)
+                                                    {
+                                                        <p class="text-xs text-gray-500 mt-0.5">@opt.OptionName: @opt.ValueName</p>
+                                                    }
+                                                }
+                                                @if (item.CustomProperties is { Count: > 0 })
+                                                {
+                                                    @foreach (var prop in item.CustomProperties)
+                                                    {
+                                                        <p class="text-xs text-gray-500 mt-0.5">@FormatCustomPropKey(prop.Key): @FormatCustomPropValue(prop.Value)</p>
+                                                    }
                                                 }
                                             </div>
                                         </div>
@@ -717,6 +834,30 @@
                                     <dt>@T("checkout.total", "Total")</dt>
                                     <dd>@order.FormattedTotal</dd>
                                 </div>
+                                @if (statusGiftCardPayments.Count > 0)
+                                {
+                                    var gcSum = statusGiftCardPayments.Sum(p => p.Amount);
+                                    var remainingBalance = Math.Max(0m, order.Total - gcSum);
+                                    <div class="border-t border-gray-200 pt-2.5 space-y-1.5">
+                                        @foreach (var gcPayment in statusGiftCardPayments)
+                                        {
+                                            var gcLabel = !string.IsNullOrWhiteSpace(gcPayment.PaymentMethod)
+                                                ? gcPayment.PaymentMethod
+                                                : T("checkout.giftCards", "Gift cards");
+                                            <div class="flex justify-between text-emerald-700">
+                                                <dt>@gcLabel</dt>
+                                                <dd class="font-medium">-@FormatStatusMoney(gcPayment.Amount)</dd>
+                                            </div>
+                                        }
+                                        @if (remainingBalance > 0m)
+                                        {
+                                            <div class="flex justify-between text-gray-900 font-medium pt-1">
+                                                <dt>@T("checkout.remainingDue", "Remaining due")</dt>
+                                                <dd>@FormatStatusMoney(remainingBalance)</dd>
+                                            </div>
+                                        }
+                                    </div>
+                                }
                                 @if (order.PricesIncludeTax && order.Tax > 0m)
                                 {
                                     <p class="text-xs text-gray-500 text-end">

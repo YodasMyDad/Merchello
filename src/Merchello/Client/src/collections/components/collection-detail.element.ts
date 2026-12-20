@@ -179,6 +179,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
   }
 
   #handleStoreChanged = (): void => {
+    void this._loadLookups();
     if (this._collection?.id) {
       void this.#workspaceContext?.reload();
     }
@@ -1311,7 +1312,7 @@ export class MerchelloCollectionDetailElement extends UmbElementMixin(LitElement
                       ${localizeTerm(
                         this,
                         "merchelloCollections_slugHint",
-                        "Used in headless catalog URLs (/collections/%0%). Leave blank to generate automatically from the name.",
+                        "Web address for this collection (/collections/%0%). Leave blank to generate automatically from the name.",
                         this._form.slug || "slug",
                       )}
                     </span>

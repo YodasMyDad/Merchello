@@ -191,6 +191,7 @@ export interface CheckoutBasketDto {
   billingAddress?: Partial<AddressDto> | null;
   shippingAddress?: Partial<AddressDto> | null;
   appliedDiscounts: AppliedDiscountDto[];
+  pendingDiscountCode?: string | null;
   errors: BasketErrorDto[];
   warnings?: string[];
   isEmpty: boolean;
@@ -612,6 +613,7 @@ export interface CheckoutStateDto {
   hasPickupLocations?: boolean;
   selectedPickupWarehouseId?: string | null;
   pickupLocations?: CheckoutShippingOptionDto[];
+  pendingDiscountCode?: string | null;
 }
 
 export interface CheckoutInitialPayload {
@@ -734,6 +736,8 @@ export interface CheckoutEngineState {
   discountError: string;
   discountSuccess: string;
   discountWarnings: string[];
+  pendingDiscountCode: string | null;
+  dismissedPendingDiscountCode: string | null;
 
   // Gift Cards (Split-Tender)
   giftCardCodeInput: string;

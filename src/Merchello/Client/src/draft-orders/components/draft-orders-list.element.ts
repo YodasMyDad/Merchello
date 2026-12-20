@@ -6,12 +6,14 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { getCurrencyCode, getCurrencySymbol, getStoreSettings } from "@api/store-settings.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
-import { getOrderDetailHref } from "@shared/utils/navigation.js";
+import { formatCurrency, formatNumber, getSafeHttpUrl } from "@shared/utils/formatting.js";
+import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import {
   getActiveBackofficeLocale,
   localizeStatusLabel,
@@ -32,6 +34,8 @@ import { MerchelloPermissionsController } from "@permissions/controllers/permiss
 import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import type { SelectOption } from "@shared/types/index.js";
 import "@shared/components/pagination.element.js";
+import "@shared/components/merchello-empty-state.element.js";
+import "@shared/components/merchello-status-badge.element.js";
 
 interface DraftAddressFormState {
   name: string;
@@ -120,6 +124,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   @state() private _items: DraftOrderListItemDto[] = [];
   @state() private _selected: DraftOrderDetailDto | null = null;
   @state() private _isLoading = true;
+  @state() private _errorMessage: string | null = null;
   @state() private _isBusy = false;
   @state() private _search = "";
   @state() private _statusFilter = "";
@@ -164,6 +169,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   #permissions = new MerchelloPermissionsController(this);
   #loadRequestId = 0;
   #selectRequestId = 0;
+  #storeDefaultsRequestId = 0;
   #billingRegionsRequestId = 0;
   #shippingRegionsRequestId = 0;
   #customerAddressesRequestId = 0;
@@ -175,14 +181,53 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   private readonly _onStoreChanged = () => {
     this.#selectRequestId++;
+    this.#billingRegionsRequestId++;
+    this.#shippingRegionsRequestId++;
+    this.#customerAddressesRequestId++;
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+    }
     this._selected = null;
     this._items = [];
+    this._errorMessage = null;
+    this._search = "";
+    this._statusFilter = "";
     this._page = 1;
     this._totalItems = 0;
     this._totalPages = 1;
+    this._resetFormFields();
     void this._loadStoreDefaults();
     void this._loadDrafts();
   };
+
+  private _resetFormFields(): void {
+    this._showCreateForm = false;
+    this._editingDraftId = null;
+    this._editingDraftSnapshot = null;
+    this._selectedCustomerId = null;
+    this._selectedCustomerLabel = "";
+    this._customerSavedAddresses = [];
+    this._pendingCustomerAddressApply = false;
+    this._customerEmail = "";
+    this._customerName = "";
+    this._billingAddress = createEmptyAddressForm();
+    this._shippingSameAsBilling = true;
+    this._shippingAddress = createEmptyAddressForm();
+    this._billingRegions = [];
+    this._shippingRegions = [];
+    this._shippingAmount = "0";
+    this._discountAmount = "0";
+    this._purchaseOrder = "";
+    this._notes = "";
+    this._taxExempt = false;
+    this._reserveInventory = false;
+    this._reserveInventoryMinutes = "60";
+    this._lineItems = [createEmptyLineItemRow()];
+    this.#addressSourceCustomerId = null;
+    this.#billingNameTouched = false;
+    this.#initialFormSnapshot = "";
+  }
 
   constructor() {
     super();
@@ -205,7 +250,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   override connectedCallback(): void {
     super.connectedCallback();
-    window.addEventListener("merchello:store-changed", this._onStoreChanged);
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
     window.addEventListener("popstate", this._onLocationChanged);
     window.addEventListener("changestate", this._onLocationChanged);
     void this._loadStoreDefaults();
@@ -215,7 +260,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    window.removeEventListener("merchello:store-changed", this._onStoreChanged);
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
     window.removeEventListener("popstate", this._onLocationChanged);
     window.removeEventListener("changestate", this._onLocationChanged);
     if (this.#searchTimer !== null) {
@@ -242,11 +287,30 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
   }
 
+  private get _canReadCustomers(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead);
+  }
+
   private get _canExport(): boolean {
     return (
       this.#permissions.has(MERCHELLO_PERMISSIONS.ordersRead) &&
       this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)
     );
+  }
+
+  private get _hasActiveFilters(): boolean {
+    return Boolean(this._search.trim() || this._statusFilter);
+  }
+
+  private _clearFilters(): void {
+    if (this.#searchTimer !== null) {
+      window.clearTimeout(this.#searchTimer);
+      this.#searchTimer = null;
+    }
+    this._search = "";
+    this._statusFilter = "";
+    this._page = 1;
+    void this._loadDrafts();
   }
 
   private _scheduleSearch(): void {
@@ -273,6 +337,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
     const requestId = ++this.#loadRequestId;
     this._isLoading = true;
+    this._errorMessage = null;
     try {
       const { data, error } = await MerchelloApi.getDraftOrders({
         search: this._search.trim() || undefined,
@@ -282,6 +347,12 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
       });
       if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (error) {
+        this._errorMessage =
+          error.message ||
+          localizeTerm(this, "merchelloDraftOrders_failedToLoad", "Failed to load draft orders.");
+        this._items = [];
+        this._totalItems = 0;
+        this._totalPages = 1;
         this.#notificationContext?.peek("danger", {
           data: { headline: localizeTerm(this, "merchelloStatus_error", "Error"), message: error.message },
         });
@@ -373,13 +444,24 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     }
   }
 
+  private async _handleSelectDraftRow(id: string): Promise<void> {
+    if (this._showCreateForm && this._isFormDirty()) {
+      if (!(await this._confirmDiscardFormIfDirty())) return;
+      this._closeCreateForm();
+    } else if (this._showCreateForm) {
+      this._closeCreateForm();
+    }
+    await this._selectDraft(id);
+  }
+
   private async _loadStoreDefaults(): Promise<void> {
     if (typeof MerchelloApi.getSettings !== "function") {
       return;
     }
+    const requestId = ++this.#storeDefaultsRequestId;
     try {
       const storeSettings = await getStoreSettings();
-      if (!this.isConnected) return;
+      if (!this.isConnected || requestId !== this.#storeDefaultsRequestId) return;
       this._defaultCountryCode = (storeSettings.defaultShippingCountry ?? "").trim().toUpperCase();
       this._storeCurrencyCode = storeSettings.currencyCode || getCurrencyCode();
       this._storeCurrencySymbol = storeSettings.currencySymbol || getCurrencySymbol();
@@ -657,6 +739,11 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     if (this._selectedCustomerId) {
       void this._loadCustomerAddresses(this._selectedCustomerId, false, false);
     }
+
+    await this.updateComplete;
+    if (!this.isConnected) return;
+    const formBox = this.shadowRoot?.querySelector<HTMLElement>(".form-box");
+    formBox?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   }
 
   private async _openCustomerPicker(): Promise<void> {
@@ -1094,6 +1181,44 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   private async _handleConvert(markAsPaid: boolean): Promise<void> {
     if (this._isBusy || !this._selected) return;
     const draftId = this._selected.id;
+    const draftNumber = this._selected.draftNumber;
+    const formattedTotal = this._selected.formattedTotal;
+
+    if (this.#modalManager) {
+      const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+        data: {
+          headline: markAsPaid
+            ? localizeTerm(this, "merchelloDraftOrders_convertPaidConfirmHeadline", "Convert Draft & Mark Paid?")
+            : localizeTerm(this, "merchelloDraftOrders_convertUnpaidConfirmHeadline", "Convert Draft to Unpaid Invoice?"),
+          content: markAsPaid
+            ? localizeTerm(
+                this,
+                "merchelloDraftOrders_convertPaidConfirmMessage",
+                "Convert draft %0% into a live invoice and immediately record a manual payment of %1%?",
+                draftNumber,
+                formattedTotal,
+              )
+            : localizeTerm(
+                this,
+                "merchelloDraftOrders_convertUnpaidConfirmMessage",
+                "Convert draft %0% into an unpaid live invoice for %1%? This locks the draft order.",
+                draftNumber,
+                formattedTotal,
+              ),
+          confirmLabel: markAsPaid
+            ? localizeTerm(this, "merchelloDraftOrders_convertAndMarkPaid", "Convert & Mark Paid")
+            : localizeTerm(this, "merchelloDraftOrders_convertToUnpaidInvoice", "Convert to Unpaid Invoice"),
+          color: "positive",
+        },
+      });
+      try {
+        await modal.onSubmit();
+      } catch {
+        return;
+      }
+    }
+
+    if (this._isBusy || !this.isConnected) return;
     this._isBusy = true;
     let shouldReload = false;
     try {
@@ -1503,99 +1628,211 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     ];
   }
 
+  private _getDraftStatusCssClass(status: string | undefined, statusCssClass?: string | null): string {
+    const normalized = (status || "").trim().toLowerCase();
+    switch (normalized) {
+      case "completed":
+        return "positive";
+      case "linksent":
+      case "link sent":
+        return "info";
+      case "expired":
+        return "warning";
+      case "cancelled":
+        return "danger";
+      case "open":
+        return "default";
+      default:
+        return statusCssClass || "default";
+    }
+  }
+
   private _handleDraftRowKeydown(e: KeyboardEvent, draftId: string): void {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
-    void this._selectDraft(draftId);
+    void this._handleSelectDraftRow(draftId);
   }
 
   override render() {
+    const createToggleLabel = this._showCreateForm
+      ? localizeTerm(this, "merchelloDraftOrders_closeForm", "Close Form")
+      : localizeTerm(this, "merchelloDraftOrders_createDraftOrder", "Create Draft Order");
+    const clearFiltersLabel = localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters");
+
     return html`
-      <umb-body-layout header-transparent>
-        <div class="toolbar">
+      <umb-body-layout header-transparent main-no-padding>
+        <div class="layout-container">
           <div class="filters">
-            <uui-input
-              label=${localizeTerm(this, "merchelloDraftOrders_searchLabel", "Search draft orders")}
-              placeholder=${localizeTerm(this, "merchelloDraftOrders_searchPlaceholder", "Search draft #, customer, or PO...")}
-              .value=${this._search}
-              @input=${(e: Event) => {
-                this._search = (e.target as HTMLInputElement).value;
-                this._scheduleSearch();
-              }}
-            ></uui-input>
-            <uui-select
-              class="status-select"
-              label=${localizeTerm(this, "merchelloDraftOrders_filterByStatus", "Filter by status")}
-              .options=${this._getStatusFilterOptions()}
-              @change=${(e: Event) => {
-                this._statusFilter = (e.target as HTMLSelectElement).value;
-                this._page = 1;
-                void this._loadDrafts();
-              }}
-            ></uui-select>
-          </div>
-          ${this._canWrite
-            ? html`
-                <uui-button
-                  look="primary"
-                  color="positive"
-                  label=${localizeTerm(this, "merchelloDraftOrders_createDraftOrder", "Create Draft Order")}
-                  @click=${() => void this._handleToggleCreateForm()}
-                ></uui-button>
-              `
-            : nothing}
-        </div>
-
-        ${this._showCreateForm ? this._renderCreateForm() : nothing}
-
-        <div class="layout ${this._selected ? "has-detail" : ""}">
-          <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_headline", "Draft Orders & Quotes")}>
-            ${this._isLoading
-              ? html`<uui-loader-bar></uui-loader-bar>`
-              : this._items.length === 0
-                ? html`<p class="empty">${localizeTerm(this, "merchelloDraftOrders_emptyMessage", "No draft orders found. Create a draft quote above.")}</p>`
-                : html`
-                    <div class="table-container">
-                      <uui-table>
-                        <uui-table-head>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colDraftNumber", "Draft #")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                          <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}</uui-table-head-cell>
-                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloDraftOrders_colItems", "Items")}</uui-table-head-cell>
-                          <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
-                        </uui-table-head>
-                        ${this._items.map(
-                          (item) => html`
-                            <uui-table-row
-                              class="clickable ${this._selected?.id === item.id ? "selected-row" : ""}"
-                              tabindex="0"
-                              @click=${() => void this._selectDraft(item.id)}
-                              @keydown=${(e: KeyboardEvent) => this._handleDraftRowKeydown(e, item.id)}
-                            >
-                              <uui-table-cell class="nowrap-col"><strong>${item.draftNumber}</strong></uui-table-cell>
-                              <uui-table-cell class="nowrap-col"><uui-tag>${this._localizeDraftStatus(item.status, item.statusLabel)}</uui-tag></uui-table-cell>
-                              <uui-table-cell>${item.customerName || item.customerEmail || "—"}</uui-table-cell>
-                              <uui-table-cell class="numeric-col">${item.itemCount}</uui-table-cell>
-                              <uui-table-cell class="numeric-col">${item.formattedTotal}</uui-table-cell>
-                            </uui-table-row>
-                          `,
-                        )}
-                      </uui-table>
+            <div class="filters-top">
+              <div class="search-box">
+                <uui-input
+                  type="search"
+                  label=${localizeTerm(this, "merchelloDraftOrders_searchLabel", "Search draft orders")}
+                  placeholder=${localizeTerm(this, "merchelloDraftOrders_searchPlaceholder", "Search draft #, customer, or PO...")}
+                  .value=${this._search}
+                  @input=${(e: Event) => {
+                    this._search = (e.target as HTMLInputElement).value;
+                    this._scheduleSearch();
+                  }}
+                >
+                  <uui-icon name="icon-search" slot="prepend"></uui-icon>
+                </uui-input>
+              </div>
+              <uui-select
+                class="status-select"
+                label=${localizeTerm(this, "merchelloDraftOrders_filterByStatus", "Filter by status")}
+                .options=${this._getStatusFilterOptions()}
+                @change=${(e: Event) => {
+                  this._statusFilter = (e.target as HTMLSelectElement).value;
+                  this._page = 1;
+                  void this._loadDrafts();
+                }}
+              ></uui-select>
+              ${this._canWrite
+                ? html`
+                    <div class="header-actions">
+                      <uui-button
+                        look=${this._showCreateForm ? "secondary" : "primary"}
+                        color=${this._showCreateForm ? "default" : "positive"}
+                        label=${createToggleLabel}
+                        @click=${() => void this._handleToggleCreateForm()}
+                      >
+                        ${createToggleLabel}
+                      </uui-button>
                     </div>
-                    <merchello-pagination
-                      .state=${{
-                        page: this._page,
-                        pageSize: this._pageSize,
-                        totalItems: this._totalItems,
-                        totalPages: this._totalPages,
-                      }}
-                      ?disabled=${this._isLoading || this._isBusy}
-                      @page-change=${this._handlePageChange}
-                    ></merchello-pagination>
-                  `}
-          </uui-box>
+                  `
+                : nothing}
+            </div>
+          </div>
 
-          ${this._selected ? this._renderDetail(this._selected) : nothing}
+          ${this._showCreateForm ? this._renderCreateForm() : nothing}
+
+          <div class="layout ${this._selected ? "has-detail" : ""}">
+            <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_headline", "Draft Orders & Quotes")}>
+              ${this._errorMessage
+                ? html`
+                    <div class="error-banner" role="alert">
+                      <div class="error-content">
+                        <uui-icon name="icon-alert"></uui-icon>
+                        <span>${this._errorMessage}</span>
+                      </div>
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                        @click=${() => void this._loadDrafts()}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                      </uui-button>
+                    </div>
+                  `
+                : nothing}
+
+              ${this._isLoading
+                ? html`<uui-loader-bar></uui-loader-bar>`
+                : this._errorMessage
+                  ? nothing
+                  : this._items.length === 0
+                    ? this._hasActiveFilters
+                      ? html`
+                          <merchello-empty-state
+                            class="empty"
+                            icon="icon-search"
+                            headline=${localizeTerm(
+                              this,
+                              "merchelloDraftOrders_emptyFilteredHeadline",
+                              "No draft orders match your filters",
+                            )}
+                            message=${localizeTerm(
+                              this,
+                              "merchelloDraftOrders_emptyFilteredMessage",
+                              "Try a different search term or status filter.",
+                            )}
+                          >
+                            <uui-button
+                              slot="actions"
+                              look="secondary"
+                              label=${clearFiltersLabel}
+                              @click=${this._clearFilters}
+                            >
+                              ${clearFiltersLabel}
+                            </uui-button>
+                          </merchello-empty-state>
+                        `
+                      : html`
+                          <merchello-empty-state
+                            class="empty"
+                            icon="icon-document"
+                            headline=${localizeTerm(this, "merchelloDraftOrders_emptyHeadline", "No draft orders yet")}
+                            message=${localizeTerm(
+                              this,
+                              "merchelloDraftOrders_emptyMessage",
+                              "No draft orders found. Create a draft quote above.",
+                            )}
+                          >
+                            ${this._canWrite && !this._showCreateForm
+                              ? html`
+                                  <uui-button
+                                    slot="actions"
+                                    look="primary"
+                                    color="positive"
+                                    label=${localizeTerm(this, "merchelloDraftOrders_createDraftOrder", "Create Draft Order")}
+                                    @click=${() => void this._handleToggleCreateForm()}
+                                  >
+                                    ${localizeTerm(this, "merchelloDraftOrders_createDraftOrder", "Create Draft Order")}
+                                  </uui-button>
+                                `
+                              : nothing}
+                          </merchello-empty-state>
+                        `
+                    : html`
+                        <div class="table-container">
+                          <uui-table>
+                            <uui-table-head>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_colDraftNumber", "Draft #")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}</uui-table-head-cell>
+                              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloDraftOrders_colItems", "Items")}</uui-table-head-cell>
+                              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_total", "Total")}</uui-table-head-cell>
+                            </uui-table-head>
+                            ${this._items.map(
+                              (item) => html`
+                                <uui-table-row
+                                  class="clickable ${this._selected?.id === item.id ? "selected-row" : ""}"
+                                  tabindex="0"
+                                  @click=${() => void this._handleSelectDraftRow(item.id)}
+                                  @keydown=${(e: KeyboardEvent) => this._handleDraftRowKeydown(e, item.id)}
+                                >
+                                  <uui-table-cell class="nowrap-col"><strong>${item.draftNumber}</strong></uui-table-cell>
+                                  <uui-table-cell class="nowrap-col">
+                                    <merchello-status-badge
+                                      .cssClass=${this._getDraftStatusCssClass(item.status, item.statusCssClass)}
+                                      .label=${this._localizeDraftStatus(item.status, item.statusLabel)}
+                                    ></merchello-status-badge>
+                                  </uui-table-cell>
+                                  <uui-table-cell>${item.customerName || item.customerEmail || "—"}</uui-table-cell>
+                                  <uui-table-cell class="numeric-col">${formatNumber(item.itemCount)}</uui-table-cell>
+                                  <uui-table-cell class="numeric-col">${item.formattedTotal}</uui-table-cell>
+                                </uui-table-row>
+                              `,
+                            )}
+                          </uui-table>
+                        </div>
+                        <merchello-pagination
+                          .state=${{
+                            page: this._page,
+                            pageSize: this._pageSize,
+                            totalItems: this._totalItems,
+                            totalPages: this._totalPages,
+                          }}
+                          ?disabled=${this._isLoading || this._isBusy}
+                          @page-change=${this._handlePageChange}
+                        ></merchello-pagination>
+                      `}
+            </uui-box>
+
+            ${this._selected ? this._renderDetail(this._selected) : nothing}
+          </div>
         </div>
       </umb-body-layout>
     `;
@@ -1633,16 +1870,20 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
               : html`<span class="hint">${localizeTerm(this, "merchelloDraftOrders_customerPickerHint", "Pick an existing customer or enter guest details below.")}</span>`}
           </div>
           <div class="customer-picker-actions">
-            <uui-button
-              look="secondary"
-              label=${localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer")}
-              @click=${() => void this._openCustomerPicker()}
-            >
-              <uui-icon name="icon-search"></uui-icon>
-              ${this._selectedCustomerId
-                ? localizeTerm(this, "merchelloDraftOrders_changeCustomer", "Change Customer")
-                : localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer")}
-            </uui-button>
+            ${this._canReadCustomers
+              ? html`
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer")}
+                    @click=${() => void this._openCustomerPicker()}
+                  >
+                    <uui-icon name="icon-search"></uui-icon>
+                    ${this._selectedCustomerId
+                      ? localizeTerm(this, "merchelloDraftOrders_changeCustomer", "Change Customer")
+                      : localizeTerm(this, "merchelloCustomers_selectCustomer", "Select customer")}
+                  </uui-button>
+                `
+              : nothing}
             ${this._selectedCustomerId
               ? html`
                   <uui-button
@@ -1970,6 +2211,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
     const shippingLines = draft.shippingSameAsBilling
       ? billingLines
       : this._formatAddressLines(draft.shippingAddress);
+    const safePaymentLinkUrl = getSafeHttpUrl(draft.paymentLinkUrl);
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloDraftOrders_detailHeadline", "Draft %0%", draft.draftNumber)}>
@@ -1988,14 +2230,23 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
         <div class="detail-meta">
           <div class="detail-badges">
             <strong>${localizeTerm(this, "merchelloCommon_status", "Status")}:</strong>
-            <uui-tag>${this._localizeDraftStatus(draft.status, draft.statusLabel)}</uui-tag>
+            <merchello-status-badge
+              .cssClass=${this._getDraftStatusCssClass(draft.status, draft.statusCssClass)}
+              .label=${this._localizeDraftStatus(draft.status, draft.statusLabel)}
+            ></merchello-status-badge>
             ${draft.taxExempt
               ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloDraftOrders_taxExempt", "Tax exempt (B2B)")}</uui-tag>`
               : nothing}
           </div>
           <div>
             <strong>${localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}:</strong>
-            ${draft.customerName || draft.customerEmail || localizeTerm(this, "merchelloDraftOrders_guest", "Guest")}
+            ${this._canReadCustomers && draft.customerId
+              ? html`
+                  <a class="customer-link" href=${getCustomerDetailHref(draft.customerId)}>
+                    ${draft.customerName || draft.customerEmail || localizeTerm(this, "merchelloDraftOrders_customer", "Customer")}
+                  </a>
+                `
+              : html`${draft.customerName || draft.customerEmail || localizeTerm(this, "merchelloDraftOrders_guest", "Guest")}`}
             ${draft.customerName && draft.customerEmail ? html` <span class="hint">(${draft.customerEmail})</span>` : nothing}
           </div>
           ${draft.purchaseOrder ? html`<div><strong>${localizeTerm(this, "merchelloDraftOrders_poShort", "PO #")}:</strong> ${draft.purchaseOrder}</div>` : nothing}
@@ -2065,7 +2316,9 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                       ${localizeTerm(this, "merchelloOrders_copyPaymentLinkLabel", "Copy payment link")}
                     </uui-button>
                   </div>
-                  <a href=${draft.paymentLinkUrl} target="_blank" rel="noopener">${draft.paymentLinkUrl}</a>
+                  ${safePaymentLinkUrl
+                    ? html`<a href=${safePaymentLinkUrl} target="_blank" rel="noopener noreferrer">${safePaymentLinkUrl}</a>`
+                    : html`<span>${draft.paymentLinkUrl}</span>`}
                   ${draft.paymentLinkExpiresAtUtc
                     ? html`<small>${localizeTerm(this, "merchelloDraftOrders_expiresAt", "Expires %0%", new Date(draft.paymentLinkExpiresAtUtc).toLocaleString(locale))}</small>`
                     : nothing}
@@ -2089,7 +2342,7 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
                 <uui-table-row>
                   <uui-table-cell>${li.name}</uui-table-cell>
                   <uui-table-cell class="nowrap-col">${li.sku || "—"}</uui-table-cell>
-                  <uui-table-cell class="numeric-col">${li.quantity}</uui-table-cell>
+                  <uui-table-cell class="numeric-col">${formatNumber(li.quantity)}</uui-table-cell>
                   <uui-table-cell class="numeric-col">${formatCurrency(li.unitPrice, draft.currencyCode, draft.currencySymbol)}</uui-table-cell>
                   <uui-table-cell class="numeric-col">
                     <strong>${formatCurrency(li.lineTotal ?? li.unitPrice * li.quantity, draft.currencyCode, draft.currencySymbol)}</strong>
@@ -2107,12 +2360,21 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
           ${this._canWrite && isActionable
             ? html`
                 <uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_editDraft", "Edit Draft")} ?disabled=${this._isBusy} @click=${() => void this._openEditForm(draft)}></uui-button>
-                <div class="row">
-                  <uui-input type="number" min="1" label=${localizeTerm(this, "merchelloDraftOrders_expiryHoursLabel", "Expiry (hours)")} .value=${this._linkExpiryHours} @input=${(e: Event) => (this._linkExpiryHours = (e.target as HTMLInputElement).value)}></uui-input>
+                <div class="row expiry-row">
+                  <label class="expiry-field">
+                    <span>${localizeTerm(this, "merchelloDraftOrders_expiresInHours", "Expires in (hours)")}</span>
+                    <uui-input
+                      type="number"
+                      min="1"
+                      label=${localizeTerm(this, "merchelloDraftOrders_expiresInHours", "Expires in (hours)")}
+                      .value=${this._linkExpiryHours}
+                      @input=${(e: Event) => (this._linkExpiryHours = (e.target as HTMLInputElement).value)}
+                    ></uui-input>
+                  </label>
                   <uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_generatePaymentLink", "Generate Payment Link")} ?disabled=${this._isBusy} @click=${() => void this._handleGeneratePaymentLink()}></uui-button>
                 </div>
-                <uui-button look="primary" label=${localizeTerm(this, "merchelloDraftOrders_convertToUnpaidInvoice", "Convert to Unpaid Invoice")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(false)}></uui-button>
-                <uui-button look="primary" color="positive" label=${localizeTerm(this, "merchelloDraftOrders_convertAndMarkPaid", "Convert & Mark Paid")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(true)}></uui-button>
+                <uui-button look="primary" color="positive" label=${localizeTerm(this, "merchelloDraftOrders_convertToUnpaidInvoice", "Convert to Unpaid Invoice")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(false)}></uui-button>
+                <uui-button look="secondary" label=${localizeTerm(this, "merchelloDraftOrders_convertAndMarkPaid", "Convert & Mark Paid")} ?disabled=${this._isBusy} @click=${() => void this._handleConvert(true)}></uui-button>
                 <uui-button look="secondary" color="danger" label=${localizeTerm(this, "merchelloDraftOrders_cancelDraft", "Cancel Draft")} ?disabled=${this._isBusy} @click=${() => void this._handleCancel()}></uui-button>
               `
             : nothing}
@@ -2125,13 +2387,19 @@ export class MerchelloDraftOrdersListElement extends UmbElementMixin(LitElement)
   }
 
   static override readonly styles = [
+    collectionLayoutStyles,
     merchelloTableStyles,
     css`
       :host { display: block; height: 100%; }
-      .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
-      .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .status-select { min-width: 160px; }
       .form-box { margin-bottom: 16px; }
+      .error-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--uui-border-radius); background: var(--uui-color-danger-standalone); color: var(--uui-color-danger-contrast); }
+      .error-content { display: flex; align-items: center; gap: 8px; }
+      .customer-link { color: var(--uui-color-interactive); text-decoration: none; font-weight: 600; }
+      .customer-link:hover { text-decoration: underline; }
+      .expiry-row { align-items: flex-end; }
+      .expiry-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--uui-type-small-size); font-weight: 600; color: var(--uui-color-text-alt); }
+      .expiry-field uui-input { width: 120px; }
       .customer-picker-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--uui-color-border); border-radius: var(--uui-border-radius); background: var(--uui-color-surface-alt); }
       .customer-picker-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
       .customer-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: color-mix(in srgb, var(--uui-color-interactive) 14%, var(--uui-color-surface)); color: var(--uui-color-interactive); font-size: var(--uui-type-small-size); font-weight: 600; }

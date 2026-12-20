@@ -280,7 +280,7 @@ describe("Drop-in storefront web components", () => {
     expect(el.shadowRoot?.textContent).toContain("Engraved Tumbler");
     expect(el.shadowRoot?.textContent).toContain("Engraving: L.M.");
 
-    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label="Increase quantity"]');
+    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Increase quantity"]');
     incBtn?.click();
     await new Promise((r) => setTimeout(r, 0));
 

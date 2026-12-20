@@ -278,7 +278,9 @@ const MerchelloApi = {
      */
     async request(endpoint, options = {}) {
         try {
-            const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
+            const url = endpoint.startsWith('http') || endpoint.startsWith('/api/')
+                ? endpoint
+                : `${this.baseUrl}${endpoint}`;
             const storeKey = this.resolveActiveStoreKey();
             const method = (options.method || 'GET').toUpperCase();
             const isMutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
@@ -492,6 +494,29 @@ const MerchelloApi = {
             if (regionCode) params.append('regionCode', regionCode);
             const query = params.toString();
             return MerchelloApi.request(`/basket/estimated-shipping${query ? '?' + query : ''}`);
+        },
+
+        /**
+         * Apply a promotional discount code to the current basket
+         * @param {string} code - Discount code
+         * @returns {Promise<ApiResult<{success: boolean, message?: string, warnings?: string[], basket?: any}>>}
+         */
+        async applyDiscount(code) {
+            return MerchelloApi.request('/api/merchello/checkout/discount/apply', {
+                method: 'POST',
+                body: JSON.stringify({ code })
+            });
+        },
+
+        /**
+         * Remove a promotional discount from the current basket
+         * @param {string} discountId - Discount ID
+         * @returns {Promise<ApiResult<{success: boolean, message?: string, warnings?: string[], basket?: any}>>}
+         */
+        async removeDiscount(discountId) {
+            return MerchelloApi.request(`/api/merchello/checkout/discount/${encodeURIComponent(discountId)}`, {
+                method: 'DELETE'
+            });
         }
     },
 

@@ -235,11 +235,18 @@ export class MerchelloCustomOrderStatusModalElement extends UmbModalBaseElement<
                   <uui-label slot="label" for="status-email-topic">
                     ${localizeTerm(this, "merchelloSettings_optionalEmailTopicLabel", "Optional Email Topic")}
                   </uui-label>
+                  <div slot="description">
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_optionalEmailTopicDesc",
+                      "Optional topic key matched against Merchello > Emails when an order enters this sub-status. Leave blank to send no extra email.",
+                    )}
+                  </div>
                   <uui-input
                     id="status-email-topic"
                     label=${localizeTerm(this, "merchelloSettings_triggerEmailTopicAria", "Trigger email topic")}
                     .value=${this._triggerEmailTopic}
-                    placeholder="order.custom_status_changed"
+                    placeholder="email.order.awaiting_engraving"
                     @input=${(e: Event) => (this._triggerEmailTopic = (e.target as HTMLInputElement).value)}
                   ></uui-input>
                 </uui-form-layout-item>
@@ -248,11 +255,18 @@ export class MerchelloCustomOrderStatusModalElement extends UmbModalBaseElement<
                   <uui-label slot="label" for="status-webhook-topic">
                     ${localizeTerm(this, "merchelloSettings_optionalWebhookTopicLabel", "Optional Webhook Topic")}
                   </uui-label>
+                  <div slot="description">
+                    ${localizeTerm(
+                      this,
+                      "merchelloSettings_optionalWebhookTopicDesc",
+                      "Optional custom webhook event topic dispatched to matching subscribers in Merchello > Webhooks when an order enters this sub-status.",
+                    )}
+                  </div>
                   <uui-input
                     id="status-webhook-topic"
                     label=${localizeTerm(this, "merchelloSettings_triggerWebhookTopicAria", "Trigger webhook topic")}
                     .value=${this._triggerWebhookTopic}
-                    placeholder="order.custom_status_changed"
+                    placeholder="webhook.order.awaiting_engraving"
                     @input=${(e: Event) => (this._triggerWebhookTopic = (e.target as HTMLInputElement).value)}
                   ></uui-input>
                 </uui-form-layout-item>

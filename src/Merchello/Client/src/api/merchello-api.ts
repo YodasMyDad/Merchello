@@ -4093,8 +4093,8 @@ export const MerchelloApi = {
     apiPost<RegenerateRecoveryLinkResultDto>(`abandoned-checkouts/${id}/regenerate-link`),
 
   /** Get recovery email delivery history for an abandoned checkout */
-  getAbandonedCheckoutDeliveries: (id: string, page = 1, pageSize = 20) =>
-    apiGet<EmailDeliveryPageDto>(`abandoned-checkouts/${id}/deliveries?page=${page}&pageSize=${pageSize}`),
+  getAbandonedCheckoutDeliveries: (id: string) =>
+    apiGet<EmailDeliveryDto[]>(`abandoned-checkouts/${encodeURIComponent(id)}/deliveries`),
 
   /** Manually expire/dismiss an abandoned checkout */
   expireAbandonedCheckout: (id: string) =>
@@ -4392,7 +4392,15 @@ export const MerchelloApi = {
   // Gift Cards API
   // ============================================
 
-  getGiftCards: (params?: { status?: number | string; search?: string; page?: number; pageSize?: number }) => {
+  getGiftCards: (params?: {
+    status?: number | string;
+    cardType?: number | string;
+    search?: string;
+    batchNumber?: string;
+    customerId?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
     const queryString = buildQueryString(params as Record<string, unknown>);
     return apiGet<GiftCardPageDto>(`gift-cards${queryString ? `?${queryString}` : ''}`);
   },

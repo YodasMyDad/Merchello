@@ -50,6 +50,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -77,8 +78,13 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     super.disconnectedCallback();
     this.#isConnected = false;
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    this._clearSearchDebounceTimer();
+  }
+
+  private _clearSearchDebounceTimer(): void {
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
   }
 
@@ -109,6 +115,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadSubscriptions(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -129,7 +136,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
 
     const { data, error } = await MerchelloApi.getWebhookSubscriptions(params);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._errorMessage = error.message;
@@ -150,21 +157,21 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     const input = e.target as HTMLInputElement;
     const value = input.value;
 
-    if (this._searchDebounceTimer) {
-      clearTimeout(this._searchDebounceTimer);
-    }
+    this._clearSearchDebounceTimer();
 
     this._searchDebounceTimer = setTimeout(() => {
+      this._searchDebounceTimer = null;
       this._searchTerm = value;
       this._page = 1;
-      this._loadSubscriptions();
+      void this._loadSubscriptions();
     }, 300);
   }
 
   private _handleSearchClear(): void {
+    this._clearSearchDebounceTimer();
     this._searchTerm = "";
     this._page = 1;
-    this._loadSubscriptions();
+    void this._loadSubscriptions();
   }
 
   private _handleTabChange(tab: FilterTab): void {
@@ -253,7 +260,6 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleToggleActive(e: Event, subscription: WebhookSubscriptionDto): Promise<void> {
-    e.preventDefault();
     e.stopPropagation();
 
     // Optimistically update UI
@@ -261,7 +267,11 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     if (initialIdx === -1) return;
 
     const previousState = this._subscriptions[initialIdx];
-    const nextIsActive = !previousState.isActive;
+    const target = e.target as (EventTarget & { checked?: boolean }) | null;
+    const nextIsActive =
+      typeof target?.checked === "boolean" ? target.checked : !previousState.isActive;
+    if (nextIsActive === previousState.isActive) return;
+
     this._subscriptions = [
       ...this._subscriptions.slice(0, initialIdx),
       { ...previousState, isActive: nextIsActive },
@@ -404,6 +414,61 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     }
     e.preventDefault();
     this._handleViewDeliveries(subscription);
+  }
+
+  private _renderCircuitBreakerAlert(): unknown {
+    const autoDisabled = this._subscriptions.filter((sub) => sub.isAutoDisabled);
+    if (autoDisabled.length === 0) return nothing;
+
+    const message =
+      autoDisabled.length === 1
+        ? localizeTerm(
+            this,
+            "merchelloWebhooks_circuitBreakerBannerSingular",
+            '1 webhook subscription ("%0%") was automatically paused after repeated delivery failures. Inspect its delivery log, resolve the endpoint error, and toggle it back to Active to resume delivery.',
+            autoDisabled[0].name,
+          )
+        : localizeTerm(
+            this,
+            "merchelloWebhooks_circuitBreakerBannerPlural",
+            "%0% webhook subscriptions were automatically paused after repeated delivery failures. Inspect their delivery logs, resolve endpoint errors, and re-enable each toggle to resume delivery.",
+            autoDisabled.length,
+          );
+
+    return html`
+      <div class="circuit-breaker-banner" role="alert">
+        <uui-icon name="icon-alert"></uui-icon>
+        <div class="circuit-breaker-body">
+          <strong>
+            ${localizeTerm(
+              this,
+              "merchelloWebhooks_circuitBreakerBannerHeadline",
+              "Webhook circuit breaker triggered",
+            )}
+          </strong>
+          <span>${message}</span>
+        </div>
+        ${this._activeTab !== "inactive"
+          ? html`
+              <uui-button
+                look="secondary"
+                compact
+                label=${localizeTerm(
+                  this,
+                  "merchelloWebhooks_viewInactiveSubscriptions",
+                  "View Inactive",
+                )}
+                @click=${() => this._handleTabChange("inactive")}>
+                ${localizeTerm(
+                  this,
+                  "merchelloWebhooks_viewInactiveSubscriptions",
+                  "View Inactive",
+                )}
+              </uui-button>
+            `
+          : nothing}
+      </div>
+    `;
   }
 
   private _renderStats(): unknown {
@@ -619,12 +684,10 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
             <uui-toggle
               .checked=${subscription.isActive}
               ?disabled=${!canWriteSettings}
-              @click=${(e: Event) => {
-                if (!canWriteSettings) {
-                  e.stopPropagation();
-                  return;
-                }
-                this._handleToggleActive(e, subscription);
+              @click=${(e: Event) => e.stopPropagation()}
+              @change=${(e: Event) => {
+                if (!canWriteSettings) return;
+                void this._handleToggleActive(e, subscription);
               }}
               label=${localizeTerm(
                 this,
@@ -768,6 +831,7 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
     return html`
       <umb-body-layout header-fit-height main-no-padding>
         <div class="webhooks-container layout-container">
+          ${this._renderCircuitBreakerAlert()}
           ${this._renderStats()}
           ${this._renderSearchAndFilters()}
           ${this._renderContent()}
@@ -802,6 +866,31 @@ export class MerchelloWebhooksListElement extends UmbElementMixin(LitElement) {
         grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
         gap: var(--uui-size-space-4);
         margin: 0;
+      }
+
+      .circuit-breaker-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-danger-standalone);
+        border-inline-start-width: 4px;
+        border-radius: var(--uui-border-radius);
+        background: color-mix(in srgb, var(--uui-color-danger) 10%, var(--uui-color-surface));
+        color: var(--uui-color-text);
+        font-size: var(--uui-type-small-size);
+      }
+
+      .circuit-breaker-banner uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-danger);
+      }
+
+      .circuit-breaker-body {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1 1 auto;
       }
 
       .stat-card {

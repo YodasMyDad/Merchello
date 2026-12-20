@@ -3,7 +3,7 @@ import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import type { MarkAsPaidModalData, MarkAsPaidModalValue } from "@outstanding/modals/mark-as-paid-modal.token.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getCurrencyCode } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
@@ -154,16 +154,34 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     }
 
     const totalRequested = this.data.invoices.length;
-    const warnings = (data?.messages ?? []).filter(
-      (msg) => !msg.startsWith("Successfully marked")
-    );
-    if (warnings.length === 0 && successCount < totalRequested) {
-      const skippedCount = totalRequested - successCount;
-      warnings.push(
-        skippedCount === 1
-          ? localizeTerm(this, "merchelloOutstanding_invoiceSkippedSingular", "%0% invoice was skipped.", skippedCount)
-          : localizeTerm(this, "merchelloOutstanding_invoiceSkippedPlural", "%0% invoices were skipped.", skippedCount),
-      );
+    const warnings: string[] = [];
+    if (successCount < totalRequested) {
+      const rawMessages = (data?.messages ?? [])
+        .map((msg) => msg.trim())
+        .filter((msg) => msg.length > 0);
+      // Backend appends one trailing success summary message whenever successCount > 0;
+      // preceding entries are per-invoice warning messages for skipped invoices.
+      if (rawMessages.length > 1) {
+        warnings.push(...rawMessages.slice(0, -1));
+      }
+      if (warnings.length === 0) {
+        const skippedCount = totalRequested - successCount;
+        warnings.push(
+          skippedCount === 1
+            ? localizeTerm(
+                this,
+                "merchelloOutstanding_invoiceSkippedSingular",
+                "%0% invoice was skipped.",
+                formatNumber(skippedCount),
+              )
+            : localizeTerm(
+                this,
+                "merchelloOutstanding_invoiceSkippedPlural",
+                "%0% invoices were skipped.",
+                formatNumber(skippedCount),
+              ),
+        );
+      }
     }
 
     this.value = {
@@ -190,7 +208,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
 
   override render() {
     const invoices = this.data?.invoices ?? [];
-    const storeCurrencyCode = this.data?.currencyCode ?? getCurrencyCode();
+    const storeCurrencyCode = this.data?.storeCurrencyCode ?? getCurrencyCode();
     const totalsByCurrency = new Map<string, { amount: number; symbol?: string }>();
     for (const invoice of invoices) {
       const code = (invoice.currencyCode || storeCurrencyCode).toUpperCase();
@@ -202,8 +220,20 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
         totalsByCurrency.set(code, { amount, symbol: invoice.currencySymbol });
       }
     }
-    const isMixedCurrencies = totalsByCurrency.size > 1 || invoices.some((i) => i.isMultiCurrency);
+    const isMixedCurrencies = totalsByCurrency.size > 1;
     const singleCurrencyEntry = totalsByCurrency.size === 1 ? Array.from(totalsByCurrency.entries())[0] : null;
+    const hasUnconvertedMultiCurrency =
+      isMixedCurrencies &&
+      (this.data?.hasUnconvertedMultiCurrency ??
+        invoices.some((invoice) => {
+          const invCode = (invoice.currencyCode || storeCurrencyCode).toUpperCase();
+          if (invCode === storeCurrencyCode.toUpperCase()) return false;
+          return (
+            invoice.balanceDueInStoreCurrency == null &&
+            !(invoice.totalInStoreCurrency != null && invoice.balanceDue == null)
+          );
+        }));
+    const isApproximate = isMixedCurrencies && !hasUnconvertedMultiCurrency && (this.data?.isApproximate ?? true);
 
     const markAsPaidLabel = localizeTerm(this, "merchelloOutstanding_markAsPaid", "Mark as paid");
     const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
@@ -228,13 +258,13 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                       this,
                       "merchelloOutstanding_markingCountSingular",
                       "You are marking %0% invoice as paid.",
-                      invoices.length,
+                      formatNumber(invoices.length),
                     )
                   : localizeTerm(
                       this,
                       "merchelloOutstanding_markingCountPlural",
                       "You are marking %0% invoices as paid.",
-                      invoices.length,
+                      formatNumber(invoices.length),
                     )}
               </p>
             </div>
@@ -270,16 +300,14 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
               })}
             </div>
 
-            ${totalsByCurrency.size > 1 || (singleCurrencyEntry && singleCurrencyEntry[0] !== storeCurrencyCode.toUpperCase())
+            ${isMixedCurrencies
               ? html`
                   <div class="currency-totals">
                     ${Array.from(totalsByCurrency.entries()).map(
                       ([code, entry]) => html`
                         <div class="currency-total-row">
                           <span>
-                            ${totalsByCurrency.size > 1
-                              ? localizeTerm(this, "merchelloOutstanding_subtotalCurrency", "Subtotal (%0%)", code)
-                              : localizeTerm(this, "merchelloOutstanding_totalCurrency", "Total (%0%)", code)}
+                            ${localizeTerm(this, "merchelloOutstanding_subtotalCurrency", "Subtotal (%0%)", code)}
                           </span>
                           <span>${formatCurrency(entry.amount, code, entry.symbol)}</span>
                         </div>
@@ -289,23 +317,46 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
                 `
               : nothing}
 
-            <div class="total-row">
-              <span>
-                ${isMixedCurrencies
-                  ? localizeTerm(
-                      this,
-                      "merchelloOutstanding_totalEquivalent",
-                      "Total (%0% equivalent)",
-                      storeCurrencyCode,
-                    )
-                  : localizeTerm(this, "merchelloCommon_total", "Total")}
-              </span>
-              <strong>
-                ${singleCurrencyEntry && !isMixedCurrencies
-                  ? formatCurrency(singleCurrencyEntry[1].amount, singleCurrencyEntry[0], singleCurrencyEntry[1].symbol)
-                  : `${isMixedCurrencies ? "≈ " : ""}${formatCurrency(this._totalAmount, storeCurrencyCode)}`}
-              </strong>
-            </div>
+            ${hasUnconvertedMultiCurrency
+              ? html`
+                  <div class="warning-note" role="status">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>
+                      ${localizeTerm(
+                        this,
+                        "merchelloOutstanding_unconvertedTotalHiddenWarning",
+                        "A combined %0% total is unavailable because some selected invoices do not have store-currency conversion amounts. Each invoice will still be recorded in its own currency.",
+                        storeCurrencyCode,
+                      )}
+                    </span>
+                  </div>
+                `
+              : html`
+                  <div class="total-row">
+                    <span>
+                      ${isMixedCurrencies
+                        ? localizeTerm(
+                            this,
+                            "merchelloOutstanding_totalEquivalent",
+                            "Total (%0% equivalent)",
+                            storeCurrencyCode,
+                          )
+                        : singleCurrencyEntry && singleCurrencyEntry[0] !== storeCurrencyCode.toUpperCase()
+                          ? localizeTerm(
+                              this,
+                              "merchelloOutstanding_totalCurrency",
+                              "Total (%0%)",
+                              singleCurrencyEntry[0],
+                            )
+                          : localizeTerm(this, "merchelloCommon_total", "Total")}
+                    </span>
+                    <strong>
+                      ${singleCurrencyEntry && !isMixedCurrencies
+                        ? formatCurrency(singleCurrencyEntry[1].amount, singleCurrencyEntry[0], singleCurrencyEntry[1].symbol)
+                        : `${isApproximate ? "≈ " : ""}${formatCurrency(this._totalAmount, storeCurrencyCode)}`}
+                    </strong>
+                  </div>
+                `}
           </uui-box>
 
           <uui-box>
@@ -497,6 +548,23 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
     .currency-total-row {
       display: flex;
       justify-content: space-between;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .warning-note {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--uui-size-space-2);
+      margin-top: var(--uui-size-space-3);
+      padding: var(--uui-size-space-3);
+      border-radius: var(--uui-border-radius);
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #fff;
+      font-size: 0.8125rem;
+    }
+
+    .warning-note uui-icon {
+      flex-shrink: 0;
     }
 
     .invoice-row.overdue {
@@ -531,6 +599,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       align-items: center;
       gap: var(--uui-size-space-2);
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       flex-shrink: 0;
     }
 
@@ -553,6 +622,7 @@ export class MerchelloMarkAsPaidModalElement extends UmbModalBaseElement<
       background: var(--uui-color-surface-alt);
       border-radius: var(--uui-border-radius);
       font-size: 1rem;
+      font-variant-numeric: tabular-nums;
     }
 
     uui-input,

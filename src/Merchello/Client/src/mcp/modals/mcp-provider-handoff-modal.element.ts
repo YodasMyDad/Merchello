@@ -12,6 +12,7 @@ import type {
   McpProviderHandoffModalValue,
 } from "@mcp/modals/mcp-provider-handoff-modal.token.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm, lookupLocalizedTerm } from "@localization/utils/localize.js";
 
 interface ParsedHandoffMetadata {
@@ -465,20 +466,22 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
                   ${nonSensitiveEntries.length > 0
                     ? html`
-                        <uui-table>
-                          <uui-table-head>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
-                            <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
-                          </uui-table-head>
-                          ${nonSensitiveEntries.map(
-                            ([key, value]) => html`
-                              <uui-table-row>
-                                <uui-table-cell><code>${key}</code></uui-table-cell>
-                                <uui-table-cell>${value}</uui-table-cell>
-                              </uui-table-row>
-                            `,
-                          )}
-                        </uui-table>
+                        <div class="table-container">
+                          <uui-table>
+                            <uui-table-head>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloMcp_colSetting", "Setting")}</uui-table-head-cell>
+                              <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_value", "Value")}</uui-table-head-cell>
+                            </uui-table-head>
+                            ${nonSensitiveEntries.map(
+                              ([key, value]) => html`
+                                <uui-table-row>
+                                  <uui-table-cell><code>${key}</code></uui-table-cell>
+                                  <uui-table-cell>${value}</uui-table-cell>
+                                </uui-table-row>
+                              `,
+                            )}
+                          </uui-table>
+                        </div>
                       `
                     : html`<p class="hint">${localizeTerm(
                         this,
@@ -653,6 +656,7 @@ export class MerchelloMcpProviderHandoffModalElement extends UmbModalBaseElement
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
       .loading-center {
         display: flex;

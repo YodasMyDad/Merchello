@@ -273,6 +273,8 @@ export class MerchelloBackInStockElement extends LitElement {
                   autocomplete="email"
                   part="input"
                   class="input"
+                  aria-invalid=${this._errorMessage ? "true" : "false"}
+                  aria-describedby=${this._errorMessage ? "bis-error" : nothing}
                   placeholder=${this._t("widget.backInStockEmailPlaceholder", "you@example.com")}
                   .value=${this._emailInput}
                   ?disabled=${this._isSubmitting}
@@ -295,7 +297,7 @@ export class MerchelloBackInStockElement extends LitElement {
             `}
 
         ${this._errorMessage
-          ? html`<div class="notice error" part="error" role="alert">${this._errorMessage}</div>`
+          ? html`<div id="bis-error" class="notice error" part="error" role="alert">${this._errorMessage}</div>`
           : nothing}
       </div>
     `;
@@ -304,28 +306,29 @@ export class MerchelloBackInStockElement extends LitElement {
   static override readonly styles = css`
     :host {
       display: block;
-      font-family: var(--merchello-font-family, system-ui, -apple-system, sans-serif);
+      font-family: var(--merchello-font, var(--merchello-font-family, system-ui, -apple-system, sans-serif));
+      color: var(--merchello-ink, var(--merchello-text, #111827));
     }
 
     .card {
       padding: 1rem;
       border: 1px solid var(--merchello-border, #e5e7eb);
       border-radius: var(--merchello-radius, 0.75rem);
-      background: var(--merchello-surface-alt, #f9fafb);
+      background: var(--merchello-surface-subtle, var(--merchello-surface-alt, #f9fafb));
     }
 
     .title {
       display: block;
       font-size: 0.95rem;
       font-weight: 600;
-      color: var(--merchello-text, #111827);
+      color: var(--merchello-ink, var(--merchello-text, #111827));
       margin-bottom: 0.25rem;
     }
 
     .subtitle {
       margin: 0 0 0.75rem;
       font-size: 0.85rem;
-      color: var(--merchello-text-muted, #4b5563);
+      color: var(--merchello-muted, var(--merchello-text-muted, #4b5563));
       line-height: 1.4;
     }
 
@@ -340,24 +343,24 @@ export class MerchelloBackInStockElement extends LitElement {
       min-width: 0;
       padding: 0.6rem 0.75rem;
       border: 1px solid var(--merchello-border, #d1d5db);
-      border-radius: var(--merchello-radius-sm, 0.5rem);
-      background: var(--merchello-surface, #ffffff);
-      color: var(--merchello-text, #111827);
+      border-radius: var(--merchello-radius-sm, var(--merchello-radius, 0.5rem));
+      background: var(--merchello-bg, var(--merchello-surface, #ffffff));
+      color: var(--merchello-ink, var(--merchello-text, #111827));
       font: inherit;
-      font-size: 0.9rem;
+      font-size: 1rem;
     }
 
     .input:focus-visible {
-      outline: 2px solid var(--merchello-focus, var(--merchello-primary, #111827));
+      outline: 2px solid var(--merchello-focus, var(--merchello-accent, var(--merchello-primary, #111827)));
       outline-offset: 2px;
     }
 
     .button {
       padding: 0.6rem 1.1rem;
       border: 0;
-      border-radius: var(--merchello-radius-sm, 0.5rem);
-      background: var(--merchello-primary, #111827);
-      color: var(--merchello-primary-contrast, #ffffff);
+      border-radius: var(--merchello-radius-sm, var(--merchello-radius, 0.5rem));
+      background: var(--merchello-accent, var(--merchello-primary, #111827));
+      color: var(--merchello-accent-contrast, var(--merchello-primary-contrast, #ffffff));
       font: inherit;
       font-size: 0.9rem;
       font-weight: 600;
@@ -370,7 +373,7 @@ export class MerchelloBackInStockElement extends LitElement {
     }
 
     .button:focus-visible {
-      outline: 2px solid var(--merchello-focus, var(--merchello-primary, #111827));
+      outline: 2px solid var(--merchello-focus, var(--merchello-accent, var(--merchello-primary, #111827)));
       outline-offset: 2px;
     }
 
@@ -382,20 +385,20 @@ export class MerchelloBackInStockElement extends LitElement {
     .notice {
       margin-top: 0.65rem;
       padding: 0.6rem 0.75rem;
-      border-radius: var(--merchello-radius-sm, 0.5rem);
+      border-radius: var(--merchello-radius-sm, var(--merchello-radius, 0.5rem));
       font-size: 0.85rem;
     }
 
     .notice.success {
-      background: var(--merchello-success-bg, color-mix(in srgb, #10b981 12%, var(--merchello-surface, #ffffff)));
-      border: 1px solid var(--merchello-success-border, color-mix(in srgb, #10b981 40%, var(--merchello-border, #a7f3d0)));
-      color: var(--merchello-success-text, var(--merchello-text, #065f46));
+      background: var(--merchello-success-bg, color-mix(in srgb, var(--merchello-success, #0f6d43) 12%, var(--merchello-bg, var(--merchello-surface, #ffffff))));
+      border: 1px solid var(--merchello-success-border, color-mix(in srgb, var(--merchello-success, #0f6d43) 40%, var(--merchello-border, #a7f3d0)));
+      color: var(--merchello-success-text, var(--merchello-success, var(--merchello-ink, #065f46)));
     }
 
     .notice.error {
-      background: var(--merchello-error-bg, color-mix(in srgb, #ef4444 12%, var(--merchello-surface, #ffffff)));
-      border: 1px solid var(--merchello-error-border, color-mix(in srgb, #ef4444 40%, var(--merchello-border, #fecaca)));
-      color: var(--merchello-error-text, var(--merchello-text, #991b1b));
+      background: var(--merchello-error-bg, color-mix(in srgb, var(--merchello-danger, #b91c1c) 12%, var(--merchello-bg, var(--merchello-surface, #ffffff))));
+      border: 1px solid var(--merchello-error-border, color-mix(in srgb, var(--merchello-danger, #b91c1c) 40%, var(--merchello-border, #fecaca)));
+      color: var(--merchello-error-text, var(--merchello-danger, var(--merchello-ink, #991b1b)));
     }
 
     .hp,

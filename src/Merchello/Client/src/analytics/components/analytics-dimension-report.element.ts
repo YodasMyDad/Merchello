@@ -11,6 +11,9 @@ import { MerchelloApi } from "@api/merchello-api.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
+import "@shared/components/pagination.element.js";
+import "@shared/components/merchello-empty-state.element.js";
+import type { PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import type {
   DimensionalSalesReportDto,
   SalesDimension,
@@ -115,6 +118,11 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
     void this._loadReport();
   }
 
+  private _handlePageChange(e: CustomEvent<PageChangeEventDetail>): void {
+    this._page = e.detail.page;
+    void this._loadReport();
+  }
+
   private _fmtCurrency(val: number, overrideCurrency?: string): string {
     return formatCurrency(
       val,
@@ -139,12 +147,8 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
   override render() {
     const r = this._report;
     const showValues = !this._isLoading && !this._errorMessage && !!r;
-    const dimensions: Array<[SalesDimension, string, string]> = [
+    const commerceDimensions: Array<[SalesDimension, string, string]> = [
       ["Channel", "merchelloAnalytics_dimChannel", "Channel"],
-      ["UtmSourceMedium", "merchelloAnalytics_dimSourceMedium", "Source / Medium"],
-      ["UtmCampaign", "merchelloAnalytics_dimUtmCampaign", "Campaign"],
-      ["UtmSource", "merchelloAnalytics_dimUtmSource", "UTM Source"],
-      ["Referrer", "merchelloAnalytics_dimReferrer", "Referrer"],
       ["Store", "merchelloAnalytics_dimStore", "Store"],
       ["Market", "merchelloAnalytics_dimMarket", "Market"],
       ["Country", "merchelloAnalytics_dimCountry", "Country"],
@@ -153,6 +157,15 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
       ["DiscountCode", "merchelloAnalytics_dimDiscountCode", "Discount code"],
       ["Vendor", "merchelloAnalytics_dimVendor", "Vendor"],
     ];
+    const attributionDimensions: Array<[SalesDimension, string, string]> = [
+      ["UtmSource", "merchelloAnalytics_dimUtmSource", "UTM Source"],
+      ["UtmSourceMedium", "merchelloAnalytics_dimSourceMedium", "Source / Medium"],
+      ["UtmCampaign", "merchelloAnalytics_dimUtmCampaign", "Campaign"],
+      ["Referrer", "merchelloAnalytics_dimReferrer", "Referrer"],
+    ];
+    const dimensions = [...commerceDimensions, ...attributionDimensions];
+    const commerceGroupLabel = localizeTerm(this, "merchelloAnalytics_dimGroupCommerce", "Commerce");
+    const attributionGroupLabel = localizeTerm(this, "merchelloAnalytics_dimGroupAttribution", "Marketing Attribution");
 
     const isCurrencyDim = this._dimension === "Currency";
     const isVendorDim = this._dimension === "Vendor";
@@ -191,20 +204,43 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
 
         <uui-box>
           <div class="toolbar">
-            <div class="segmented-buttons">
-              ${dimensions.map(([dim, key, fallback]) => {
-                const label = localizeTerm(this, key, fallback);
-                return html`
-                  <uui-button
-                    look=${this._dimension === dim ? "primary" : "secondary"}
-                    compact
-                    aria-pressed=${this._dimension === dim ? "true" : "false"}
-                    @click=${() => this._handleDimensionSelect(dim)}
-                    label=${label}>
-                    ${label}
-                  </uui-button>
-                `;
-              })}
+            <div class="dimension-groups">
+              <div class="dimension-group" role="group" aria-label=${commerceGroupLabel}>
+                <span class="dimension-group-label">${commerceGroupLabel}</span>
+                <div class="segmented-buttons">
+                  ${commerceDimensions.map(([dim, key, fallback]) => {
+                    const label = localizeTerm(this, key, fallback);
+                    return html`
+                      <uui-button
+                        look=${this._dimension === dim ? "primary" : "secondary"}
+                        compact
+                        aria-pressed=${this._dimension === dim ? "true" : "false"}
+                        @click=${() => this._handleDimensionSelect(dim)}
+                        label=${label}>
+                        ${label}
+                      </uui-button>
+                    `;
+                  })}
+                </div>
+              </div>
+              <div class="dimension-group" role="group" aria-label=${attributionGroupLabel}>
+                <span class="dimension-group-label">${attributionGroupLabel}</span>
+                <div class="segmented-buttons">
+                  ${attributionDimensions.map(([dim, key, fallback]) => {
+                    const label = localizeTerm(this, key, fallback);
+                    return html`
+                      <uui-button
+                        look=${this._dimension === dim ? "primary" : "secondary"}
+                        compact
+                        aria-pressed=${this._dimension === dim ? "true" : "false"}
+                        @click=${() => this._handleDimensionSelect(dim)}
+                        label=${label}>
+                        ${label}
+                      </uui-button>
+                    `;
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -229,7 +265,12 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
             : this._isLoading
               ? html`<div class="state-box"><uui-loader></uui-loader></div>`
               : !r || r.items.length === 0
-                ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+                ? html`
+                    <merchello-empty-state
+                      icon="icon-chart"
+                      headline=${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}>
+                    </merchello-empty-state>
+                  `
                 : html`
                     <div class="table-container">
                       <uui-table class="merchello-table">
@@ -300,17 +341,16 @@ export class MerchelloAnalyticsDimensionReportElement extends UmbElementMixin(Li
 
                     ${r.totalPages > 1
                       ? html`
-                          <div class="pagination-bar">
-                            <span>${localizeTerm(this, "merchelloAnalytics_pageSummary", "Page %0% of %1% (%2% rows)", String(r.page), String(r.totalPages), formatNumber(r.totalItems))}</span>
-                            <div class="pagination-buttons">
-                              <uui-button look="secondary" compact ?disabled=${r.page <= 1} @click=${() => { this._page = r.page - 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_previous", "Previous")}>
-                                ${localizeTerm(this, "merchelloCommon_previous", "Previous")}
-                              </uui-button>
-                              <uui-button look="secondary" compact ?disabled=${r.page >= r.totalPages} @click=${() => { this._page = r.page + 1; void this._loadReport(); }} label=${localizeTerm(this, "merchelloCommon_next", "Next")}>
-                                ${localizeTerm(this, "merchelloCommon_next", "Next")}
-                              </uui-button>
-                            </div>
-                          </div>
+                          <merchello-pagination
+                            .state=${{
+                              page: r.page,
+                              pageSize: r.pageSize,
+                              totalItems: r.totalItems,
+                              totalPages: r.totalPages,
+                            }}
+                            ?disabled=${this._isLoading}
+                            @page-change=${this._handlePageChange}>
+                          </merchello-pagination>
                         `
                       : ""}
                   `}

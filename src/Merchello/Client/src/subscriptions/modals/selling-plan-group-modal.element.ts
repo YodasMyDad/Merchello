@@ -5,8 +5,9 @@ import { UmbModalBaseElement } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi } from "@api/merchello-api.js";
+import { getCurrencyCode } from "@api/store-settings.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
+import { formatCurrency, formatNumber, getCurrencyStep } from "@shared/utils/formatting.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 import {
   normalizeBillingInterval,
@@ -26,9 +27,12 @@ interface EditableSellingPlanRow {
   description: string;
   billingInterval: 1 | 7 | 30 | 365;
   billingIntervalCount: number;
+  billingIntervalCountInput: string;
   pricingAdjustmentType: 0 | 10 | 20 | 30;
   pricingAdjustmentValue: number;
+  pricingAdjustmentValueInput: string;
   trialDays: number;
+  trialDaysInput: string;
   isZeroUpfrontTrial: boolean;
   stripePriceId: string;
   payPalPlanId: string;
@@ -98,21 +102,29 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       this._sortOrder = existing.sortOrder;
       this._plans =
         existing.sellingPlans.length > 0
-          ? existing.sellingPlans.map((p) => ({
-              id: p.id,
-              name: p.name,
-              description: p.description ?? "",
-              billingInterval: toIntervalNumber(p.billingInterval),
-              billingIntervalCount: Math.max(1, p.billingIntervalCount),
-              pricingAdjustmentType: toDiscountTypeNumber(p.pricingAdjustmentType),
-              pricingAdjustmentValue: p.pricingAdjustmentValue ?? 0,
-              trialDays: p.trialDays ?? 0,
-              isZeroUpfrontTrial: Boolean(p.isZeroUpfrontTrial),
-              stripePriceId: p.stripePriceId ?? "",
-              payPalPlanId: p.payPalPlanId ?? "",
-              braintreePlanId: p.braintreePlanId ?? "",
-              isActive: p.isActive,
-            }))
+          ? existing.sellingPlans.map((p) => {
+              const count = Math.max(1, p.billingIntervalCount);
+              const adjVal = p.pricingAdjustmentValue ?? 0;
+              const trialDays = p.trialDays ?? 0;
+              return {
+                id: p.id,
+                name: p.name,
+                description: p.description ?? "",
+                billingInterval: toIntervalNumber(p.billingInterval),
+                billingIntervalCount: count,
+                billingIntervalCountInput: String(count),
+                pricingAdjustmentType: toDiscountTypeNumber(p.pricingAdjustmentType),
+                pricingAdjustmentValue: adjVal,
+                pricingAdjustmentValueInput: String(adjVal),
+                trialDays,
+                trialDaysInput: String(trialDays),
+                isZeroUpfrontTrial: Boolean(p.isZeroUpfrontTrial),
+                stripePriceId: p.stripePriceId ?? "",
+                payPalPlanId: p.payPalPlanId ?? "",
+                braintreePlanId: p.braintreePlanId ?? "",
+                isActive: p.isActive,
+              };
+            })
           : [this._createEmptyPlanRow()];
     } else {
       this._sortOrder = this.data?.defaultSortOrder ?? 0;
@@ -130,9 +142,12 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       description: "",
       billingInterval: 30,
       billingIntervalCount: 1,
+      billingIntervalCountInput: "1",
       pricingAdjustmentType: 10,
       pricingAdjustmentValue: 10,
+      pricingAdjustmentValueInput: "10",
       trialDays: 0,
+      trialDaysInput: "0",
       isZeroUpfrontTrial: false,
       stripePriceId: "",
       payPalPlanId: "",
@@ -142,7 +157,115 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
   }
 
   private get _currencyCode(): string {
-    return this.data?.currencyCode || "USD";
+    return this.data?.currencyCode || getCurrencyCode();
+  }
+
+  private _formatPlanSummary(plan: EditableSellingPlanRow): string {
+    const count = Math.max(1, Math.floor(plan.billingIntervalCount || 1));
+    let cadenceText: string;
+    if (count === 1) {
+      switch (plan.billingInterval) {
+        case 1:
+          cadenceText = localizeTerm(this, "merchelloSubscriptions_summaryBillsEveryDay", "Bills daily");
+          break;
+        case 7:
+          cadenceText = localizeTerm(this, "merchelloSubscriptions_summaryBillsEveryWeek", "Bills weekly");
+          break;
+        case 365:
+          cadenceText = localizeTerm(this, "merchelloSubscriptions_summaryBillsEveryYear", "Bills yearly");
+          break;
+        default:
+          cadenceText = localizeTerm(this, "merchelloSubscriptions_summaryBillsEveryMonth", "Bills every month");
+          break;
+      }
+    } else {
+      switch (plan.billingInterval) {
+        case 1:
+          cadenceText = localizeTerm(
+            this,
+            "merchelloSubscriptions_summaryBillsEveryDays",
+            "Bills every %0% days",
+            formatNumber(count),
+          );
+          break;
+        case 7:
+          cadenceText = localizeTerm(
+            this,
+            "merchelloSubscriptions_summaryBillsEveryWeeks",
+            "Bills every %0% weeks",
+            formatNumber(count),
+          );
+          break;
+        case 365:
+          cadenceText = localizeTerm(
+            this,
+            "merchelloSubscriptions_summaryBillsEveryYears",
+            "Bills every %0% years",
+            formatNumber(count),
+          );
+          break;
+        default:
+          cadenceText = localizeTerm(
+            this,
+            "merchelloSubscriptions_summaryBillsEveryMonths",
+            "Bills every %0% months",
+            formatNumber(count),
+          );
+          break;
+      }
+    }
+
+    const baseLine =
+      plan.trialDays > 0
+        ? plan.isZeroUpfrontTrial
+          ? localizeTerm(
+              this,
+              "merchelloSubscriptions_summaryZeroTrialThen",
+              "%0%-day %1% free trial, then %2%",
+              formatNumber(plan.trialDays),
+              formatCurrency(0, this._currencyCode),
+              cadenceText.toLowerCase(),
+            )
+          : localizeTerm(
+              this,
+              "merchelloSubscriptions_summaryTrialThen",
+              "%0%-day trial, then %1%",
+              formatNumber(plan.trialDays),
+              cadenceText.toLowerCase(),
+            )
+        : cadenceText;
+
+    const parts = [baseLine];
+    if (plan.pricingAdjustmentType === 10 && plan.pricingAdjustmentValue > 0) {
+      parts.push(
+        localizeTerm(
+          this,
+          "merchelloSubscriptions_summarySavePercent",
+          "Save %0%%",
+          formatNumber(plan.pricingAdjustmentValue),
+        ),
+      );
+    } else if (plan.pricingAdjustmentType === 20 && plan.pricingAdjustmentValue > 0) {
+      parts.push(
+        localizeTerm(
+          this,
+          "merchelloSubscriptions_summarySaveAmount",
+          "Save %0%",
+          formatCurrency(plan.pricingAdjustmentValue, this._currencyCode),
+        ),
+      );
+    } else if (plan.pricingAdjustmentType === 30) {
+      parts.push(
+        localizeTerm(
+          this,
+          "merchelloSubscriptions_summaryFixedPrice",
+          "Fixed %0%",
+          formatCurrency(plan.pricingAdjustmentValue, this._currencyCode),
+        ),
+      );
+    }
+
+    return parts.join(" · ");
   }
 
   private _updatePlan(index: number, patch: Partial<EditableSellingPlanRow>): void {
@@ -177,6 +300,13 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       return;
     }
 
+    const parsedPlans: Array<{
+      plan: EditableSellingPlanRow;
+      intervalCount: number;
+      adjustmentValue: number;
+      trialDays: number;
+    }> = [];
+
     for (let i = 0; i < this._plans.length; i++) {
       const p = this._plans[i];
       if (!p.name.trim()) {
@@ -188,16 +318,10 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
         );
         return;
       }
-      if (p.pricingAdjustmentType === 10 && (p.pricingAdjustmentValue < 0 || p.pricingAdjustmentValue > 100)) {
-        this._errorMessage = localizeTerm(
-          this,
-          "merchelloSubscriptions_planPercentageRangeError",
-          "Plan #%0% percentage discount must be between 0 and 100.",
-          i + 1,
-        );
-        return;
-      }
-      if (p.billingIntervalCount < 1 || p.billingIntervalCount > 365) {
+
+      const rawCount = p.billingIntervalCountInput.trim();
+      const parsedCount = rawCount === "" ? NaN : Number.parseInt(rawCount, 10);
+      if (!Number.isFinite(parsedCount) || parsedCount < 1 || parsedCount > 365) {
         this._errorMessage = localizeTerm(
           this,
           "merchelloSubscriptions_planIntervalCountRangeError",
@@ -206,7 +330,30 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
         );
         return;
       }
-      if (p.trialDays < 0 || p.trialDays > 365) {
+
+      const rawAdjustment = p.pricingAdjustmentValueInput.trim();
+      const parsedAdjustment =
+        p.pricingAdjustmentType === 0
+          ? 0
+          : rawAdjustment === ""
+            ? 0
+            : Number(rawAdjustment);
+      if (
+        p.pricingAdjustmentType === 10 &&
+        (!Number.isFinite(parsedAdjustment) || parsedAdjustment < 0 || parsedAdjustment > 100)
+      ) {
+        this._errorMessage = localizeTerm(
+          this,
+          "merchelloSubscriptions_planPercentageRangeError",
+          "Plan #%0% percentage discount must be between 0 and 100.",
+          i + 1,
+        );
+        return;
+      }
+
+      const rawTrial = p.trialDaysInput.trim();
+      const parsedTrial = rawTrial === "" ? 0 : Number.parseInt(rawTrial, 10);
+      if (!Number.isFinite(parsedTrial) || parsedTrial < 0 || parsedTrial > 365) {
         this._errorMessage = localizeTerm(
           this,
           "merchelloSubscriptions_planTrialDaysRangeError",
@@ -215,18 +362,25 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
         );
         return;
       }
+
+      parsedPlans.push({
+        plan: p,
+        intervalCount: parsedCount,
+        adjustmentValue: Math.max(0, Number.isFinite(parsedAdjustment) ? parsedAdjustment : 0),
+        trialDays: parsedTrial,
+      });
     }
 
-    const mappedPlans: UpdateSellingPlanDto[] = this._plans.map((p, idx) => ({
+    const mappedPlans: UpdateSellingPlanDto[] = parsedPlans.map(({ plan: p, intervalCount, adjustmentValue, trialDays }, idx) => ({
       id: p.id ?? null,
       name: p.name.trim(),
       description: p.description.trim() || null,
       billingInterval: p.billingInterval,
-      billingIntervalCount: Math.max(1, Math.min(365, Math.floor(Number(p.billingIntervalCount) || 1))),
+      billingIntervalCount: Math.max(1, Math.min(365, Math.floor(intervalCount))),
       pricingAdjustmentType: p.pricingAdjustmentType,
-      pricingAdjustmentValue: Math.max(0, Number(p.pricingAdjustmentValue) || 0),
-      trialDays: p.trialDays > 0 ? Math.min(365, Math.floor(p.trialDays)) : null,
-      isZeroUpfrontTrial: p.trialDays > 0 && p.isZeroUpfrontTrial,
+      pricingAdjustmentValue: adjustmentValue,
+      trialDays: trialDays > 0 ? Math.min(365, Math.floor(trialDays)) : null,
+      isZeroUpfrontTrial: trialDays > 0 && p.isZeroUpfrontTrial,
       stripePriceId: p.stripePriceId.trim() || null,
       payPalPlanId: p.payPalPlanId.trim() || null,
       braintreePlanId: p.braintreePlanId.trim() || null,
@@ -280,6 +434,7 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       ? localizeTerm(this, "merchelloSubscriptions_editSellingPlanGroup", "Edit Selling Plan Group")
       : localizeTerm(this, "merchelloSubscriptions_createSellingPlanGroup", "Create Selling Plan Group");
     const zeroFormatted = formatCurrency(0, this._currencyCode);
+    const currencyStep = getCurrencyStep(this._currencyCode);
 
     return html`
       <umb-body-layout headline=${headline}>
@@ -377,11 +532,33 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                 </div>
 
                 <div class="plan-cards">
-                  ${this._plans.map(
-                    (plan, idx) => html`
+                  ${this._plans.map((plan, idx) => {
+                    const discountValueLabel =
+                      plan.pricingAdjustmentType === 10
+                        ? localizeTerm(this, "merchelloSubscriptions_discountPercentLabel", "Discount (%)")
+                        : plan.pricingAdjustmentType === 20
+                          ? localizeTerm(
+                              this,
+                              "merchelloSubscriptions_discountAmountLabel",
+                              "Discount Amount (%0%)",
+                              this._currencyCode,
+                            )
+                          : localizeTerm(
+                              this,
+                              "merchelloSubscriptions_fixedRecurringPriceLabel",
+                              "Fixed Recurring Price (%0%)",
+                              this._currencyCode,
+                            );
+                    const hasGatewayOverride = Boolean(
+                      plan.stripePriceId.trim() || plan.payPalPlanId.trim() || plan.braintreePlanId.trim(),
+                    );
+                    return html`
                       <div class="plan-card">
                         <div class="plan-card-header">
-                          <strong>${localizeTerm(this, "merchelloSubscriptions_planNumber", "Plan #%0%", idx + 1)}</strong>
+                          <div class="plan-card-title">
+                            <strong>${localizeTerm(this, "merchelloSubscriptions_planNumber", "Plan #%0%", idx + 1)}</strong>
+                            <span class="plan-summary-pill">${this._formatPlanSummary(plan)}</span>
+                          </div>
                           <div class="row-actions">
                             <uui-toggle
                               label=${localizeTerm(this, "merchelloCommon_active", "Active")}
@@ -468,12 +645,34 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                               min="1"
                               max="365"
                               label=${localizeTerm(this, "merchelloProducts_intervalCount", "Interval Count")}
-                              .value=${String(plan.billingIntervalCount)}
-                              @input=${(e: Event) =>
+                              .value=${plan.billingIntervalCountInput}
+                              @input=${(e: Event) => {
+                                const raw = (e.target as HTMLInputElement).value;
+                                const parsed = Number.parseInt(raw.trim(), 10);
                                 this._updatePlan(idx, {
-                                  billingIntervalCount: Math.max(1, Number((e.target as HTMLInputElement).value) || 1),
-                                })}
+                                  billingIntervalCountInput: raw,
+                                  billingIntervalCount:
+                                    Number.isFinite(parsed) && parsed >= 1
+                                      ? Math.min(365, parsed)
+                                      : plan.billingIntervalCount,
+                                });
+                              }}
+                              @blur=${() => {
+                                const parsed = Number.parseInt(plan.billingIntervalCountInput.trim(), 10);
+                                const clamped = Number.isFinite(parsed) ? Math.max(1, Math.min(365, parsed)) : 1;
+                                this._updatePlan(idx, {
+                                  billingIntervalCount: clamped,
+                                  billingIntervalCountInput: String(clamped),
+                                });
+                              }}
                             ></uui-input>
+                            <div slot="description" class="field-hint">
+                              ${localizeTerm(
+                                this,
+                                "merchelloSubscriptions_intervalCountHint",
+                                "How often the interval repeats (e.g., Monthly + 2 bills every 2 months).",
+                              )}
+                            </div>
                           </uui-form-layout-item>
 
                           <uui-form-layout-item>
@@ -500,21 +699,46 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                             ? html`
                                 <uui-form-layout-item>
                                   <uui-label slot="label" for="sp-discount-val-${idx}">
-                                    ${localizeTerm(this, "merchelloSubscriptions_discountValueLabel", "Discount Value")}
+                                    ${discountValueLabel}
                                   </uui-label>
                                   <uui-input
                                     id="sp-discount-val-${idx}"
                                     type="number"
                                     min="0"
                                     max=${plan.pricingAdjustmentType === 10 ? "100" : nothing}
-                                    step="0.01"
-                                    label=${localizeTerm(this, "merchelloSubscriptions_discountValueLabel", "Discount Value")}
-                                    .value=${String(plan.pricingAdjustmentValue)}
-                                    @input=${(e: Event) =>
+                                    step=${plan.pricingAdjustmentType === 10 ? "0.01" : currencyStep}
+                                    label=${discountValueLabel}
+                                    .value=${plan.pricingAdjustmentValueInput}
+                                    @input=${(e: Event) => {
+                                      const raw = (e.target as HTMLInputElement).value;
+                                      const parsed = Number(raw.trim());
                                       this._updatePlan(idx, {
-                                        pricingAdjustmentValue: Math.max(0, Number((e.target as HTMLInputElement).value) || 0),
-                                      })}
-                                  ></uui-input>
+                                        pricingAdjustmentValueInput: raw,
+                                        pricingAdjustmentValue:
+                                          raw.trim() === ""
+                                            ? 0
+                                            : Number.isFinite(parsed) && parsed >= 0
+                                              ? parsed
+                                              : plan.pricingAdjustmentValue,
+                                      });
+                                    }}
+                                    @blur=${() => {
+                                      const raw = plan.pricingAdjustmentValueInput.trim();
+                                      const parsed = raw === "" ? 0 : Number(raw);
+                                      let clamped = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+                                      if (plan.pricingAdjustmentType === 10) {
+                                        clamped = Math.min(100, clamped);
+                                      }
+                                      this._updatePlan(idx, {
+                                        pricingAdjustmentValue: clamped,
+                                        pricingAdjustmentValueInput: String(clamped),
+                                      });
+                                    }}
+                                  >
+                                    ${plan.pricingAdjustmentType === 10
+                                      ? html`<span slot="append" class="input-unit">%</span>`
+                                      : html`<span slot="prepend" class="input-unit">${this._currencyCode}</span>`}
+                                  </uui-input>
                                 </uui-form-layout-item>
                               `
                             : nothing}
@@ -529,12 +753,25 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                               min="0"
                               max="365"
                               label=${localizeTerm(this, "merchelloProducts_freeTrialDays", "Free Trial Days")}
-                              .value=${String(plan.trialDays)}
+                              .value=${plan.trialDaysInput}
                               @input=${(e: Event) => {
-                                const days = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+                                const raw = (e.target as HTMLInputElement).value;
+                                const parsed = raw.trim() === "" ? 0 : Number.parseInt(raw.trim(), 10);
+                                const days = Number.isFinite(parsed) ? Math.max(0, Math.min(365, parsed)) : 0;
                                 this._updatePlan(idx, {
+                                  trialDaysInput: raw,
                                   trialDays: days,
                                   isZeroUpfrontTrial: days > 0 ? plan.isZeroUpfrontTrial : false,
+                                });
+                              }}
+                              @blur=${() => {
+                                const raw = plan.trialDaysInput.trim();
+                                const parsed = raw === "" ? 0 : Number.parseInt(raw, 10);
+                                const clamped = Number.isFinite(parsed) ? Math.max(0, Math.min(365, parsed)) : 0;
+                                this._updatePlan(idx, {
+                                  trialDays: clamped,
+                                  trialDaysInput: String(clamped),
+                                  isZeroUpfrontTrial: clamped > 0 ? plan.isZeroUpfrontTrial : false,
                                 });
                               }}
                             ></uui-input>
@@ -555,56 +792,85 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
                                   @change=${(e: Event) =>
                                     this._updatePlan(idx, { isZeroUpfrontTrial: (e.target as HTMLInputElement).checked })}
                                 ></uui-toggle>
+                                <p class="trial-hint">
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloSubscriptions_zeroUpfrontTrialHint",
+                                    "Vaults the shopper's payment method at checkout for %0% today and automatically charges the recurring price after the trial ends.",
+                                    zeroFormatted,
+                                  )}
+                                </p>
                               </div>
                             `
                           : nothing}
 
-                        <div class="gateway-grid">
-                          <uui-form-layout-item>
-                            <uui-label slot="label" for="sp-stripe-${idx}">
-                              ${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
-                            </uui-label>
-                            <uui-input
-                              id="sp-stripe-${idx}"
-                              label=${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
-                              placeholder="price_..."
-                              .value=${plan.stripePriceId}
-                              @input=${(e: Event) =>
-                                this._updatePlan(idx, { stripePriceId: (e.target as HTMLInputElement).value })}
-                            ></uui-input>
-                          </uui-form-layout-item>
+                        <details class="advanced-disclosure">
+                          <summary class="advanced-summary">
+                            <span>
+                              ${localizeTerm(
+                                this,
+                                "merchelloSubscriptions_advancedGatewayOverrides",
+                                "Advanced: Payment Gateway Plan Overrides",
+                              )}
+                            </span>
+                            ${hasGatewayOverride
+                              ? html`<uui-tag look="secondary">${localizeTerm(this, "merchelloCommon_active", "Active")}</uui-tag>`
+                              : nothing}
+                          </summary>
+                          <p class="advanced-hint">
+                            ${localizeTerm(
+                              this,
+                              "merchelloSubscriptions_advancedGatewayOverridesHint",
+                              "Leave these blank to let Merchello create and manage recurring gateway prices automatically. Only enter external IDs if you pre-created plans in your payment provider dashboard.",
+                            )}
+                          </p>
+                          <div class="gateway-grid">
+                            <uui-form-layout-item>
+                              <uui-label slot="label" for="sp-stripe-${idx}">
+                                ${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                              </uui-label>
+                              <uui-input
+                                id="sp-stripe-${idx}"
+                                label=${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                                placeholder="price_..."
+                                .value=${plan.stripePriceId}
+                                @input=${(e: Event) =>
+                                  this._updatePlan(idx, { stripePriceId: (e.target as HTMLInputElement).value })}
+                              ></uui-input>
+                            </uui-form-layout-item>
 
-                          <uui-form-layout-item>
-                            <uui-label slot="label" for="sp-paypal-${idx}">
-                              ${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
-                            </uui-label>
-                            <uui-input
-                              id="sp-paypal-${idx}"
-                              label=${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
-                              placeholder="P-..."
-                              .value=${plan.payPalPlanId}
-                              @input=${(e: Event) =>
-                                this._updatePlan(idx, { payPalPlanId: (e.target as HTMLInputElement).value })}
-                            ></uui-input>
-                          </uui-form-layout-item>
+                            <uui-form-layout-item>
+                              <uui-label slot="label" for="sp-paypal-${idx}">
+                                ${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                              </uui-label>
+                              <uui-input
+                                id="sp-paypal-${idx}"
+                                label=${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                                placeholder="P-..."
+                                .value=${plan.payPalPlanId}
+                                @input=${(e: Event) =>
+                                  this._updatePlan(idx, { payPalPlanId: (e.target as HTMLInputElement).value })}
+                              ></uui-input>
+                            </uui-form-layout-item>
 
-                          <uui-form-layout-item>
-                            <uui-label slot="label" for="sp-braintree-${idx}">
-                              ${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
-                            </uui-label>
-                            <uui-input
-                              id="sp-braintree-${idx}"
-                              label=${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
-                              placeholder="monthly_plan"
-                              .value=${plan.braintreePlanId}
-                              @input=${(e: Event) =>
-                                this._updatePlan(idx, { braintreePlanId: (e.target as HTMLInputElement).value })}
-                            ></uui-input>
-                          </uui-form-layout-item>
-                        </div>
+                            <uui-form-layout-item>
+                              <uui-label slot="label" for="sp-braintree-${idx}">
+                                ${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                              </uui-label>
+                              <uui-input
+                                id="sp-braintree-${idx}"
+                                label=${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                                placeholder="monthly_plan"
+                                .value=${plan.braintreePlanId}
+                                @input=${(e: Event) =>
+                                  this._updatePlan(idx, { braintreePlanId: (e.target as HTMLInputElement).value })}
+                              ></uui-input>
+                            </uui-form-layout-item>
+                          </div>
+                        </details>
                       </div>
-                    `,
-                  )}
+                    `;
+                  })}
                 </div>
               </uui-box>
             </form>
@@ -690,7 +956,42 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: var(--uui-size-space-3);
+      }
+
+      .plan-card-title {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--uui-size-space-2);
+      }
+
+      .plan-summary-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 10px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--uui-color-interactive) 12%, var(--uui-color-surface));
+        border: 1px solid color-mix(in srgb, var(--uui-color-interactive) 30%, var(--uui-color-border));
+        color: var(--uui-color-text);
+        font-size: 0.78rem;
+        font-weight: 600;
+      }
+
+      .field-hint {
+        font-size: 0.78rem;
+        color: var(--uui-color-text-alt);
+        margin-top: 2px;
+      }
+
+      .input-unit {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 var(--uui-size-space-2);
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--uui-color-text-alt);
       }
 
       .row-actions {
@@ -700,10 +1001,43 @@ export class MerchelloSellingPlanGroupModalElement extends UmbModalBaseElement<
       }
 
       .trial-toggle-row {
-        padding: var(--uui-size-space-2) var(--uui-size-space-3);
+        display: flex;
+        flex-direction: column;
+        gap: var(--uui-size-space-1);
+        padding: var(--uui-size-space-3);
         border-radius: var(--uui-border-radius);
         background: var(--uui-color-surface);
         border: 1px solid var(--uui-color-border);
+      }
+
+      .trial-hint {
+        margin: 0;
+        font-size: 0.8rem;
+        color: var(--uui-color-text-alt);
+      }
+
+      .advanced-disclosure {
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface);
+        padding: var(--uui-size-space-3);
+      }
+
+      .advanced-summary {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        cursor: pointer;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: var(--uui-color-text);
+        user-select: none;
+      }
+
+      .advanced-hint {
+        margin: var(--uui-size-space-2) 0 var(--uui-size-space-3);
+        font-size: 0.8rem;
+        color: var(--uui-color-text-alt);
       }
     `,
   ];

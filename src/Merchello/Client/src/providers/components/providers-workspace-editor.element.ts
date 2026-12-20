@@ -150,8 +150,8 @@ export class MerchelloProvidersWorkspaceEditorElement extends UmbLitElement {
           <p class="restricted-notice-text">
             ${localizeTerm(
               this,
-              "merchelloProviders_manageStoreProviderOverrides",
-              "Manage Store Provider Overrides",
+              "merchelloProviders_restrictedAllStoresBody",
+              "Your account does not have access to Global provider defaults. Select one of your assigned stores below to view or configure store-specific provider overrides.",
             )}
           </p>
           <div class="store-picker-grid">

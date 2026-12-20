@@ -19,9 +19,31 @@ export const manifests: Array<UmbExtensionManifest> = [
     js: () => import("@inventory/components/inventory-list.element.js"),
     weight: 100,
     meta: {
-      label: "#merchello_inventory",
+      label: "#merchelloWarehouses_stockLevelsTab",
       pathname: "inventory",
       icon: "icon-layers",
+    },
+    conditions: [
+      {
+        alias: "Umb.Condition.WorkspaceAlias",
+        match: "Merchello.Inventory.Workspace",
+      },
+      {
+        alias: "Merchello.Condition.Permission",
+        match: MERCHELLO_PERMISSIONS.catalogRead,
+      },
+    ],
+  },
+  {
+    type: "workspaceView",
+    alias: "Merchello.Inventory.Movements.View",
+    name: "Merchello Inventory Movement History View",
+    js: () => import("@inventory/components/inventory-movements-list.element.js"),
+    weight: 95,
+    meta: {
+      label: "#merchelloWarehouses_movementHistoryTab",
+      pathname: "movements",
+      icon: "icon-history",
     },
     conditions: [
       {

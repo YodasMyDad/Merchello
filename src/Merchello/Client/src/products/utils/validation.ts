@@ -63,6 +63,17 @@ export function validateProductRoot(
       "At least one warehouse is required for physical products";
   }
 
+  // Scheduled unpublish must be after scheduled publish when both are set
+  if (data.publishAtUtc && data.unpublishAtUtc) {
+    const publishMs = parseUtcTimestamp(data.publishAtUtc);
+    const unpublishMs = parseUtcTimestamp(data.unpublishAtUtc);
+    if (Number.isFinite(publishMs) && Number.isFinite(unpublishMs) && unpublishMs <= publishMs) {
+      errors.unpublishAtUtc =
+        lookupLocalizedTerm("merchelloProducts_unpublishAfterPublish") ??
+        "Scheduled unpublish date must be after scheduled publish date";
+    }
+  }
+
   return {
     isValid: Object.keys(errors).length === 0,
     errors,

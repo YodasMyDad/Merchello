@@ -217,7 +217,6 @@ import { MerchelloProcessReturnRefundModalElement } from "@returns/modals/proces
 import { MerchelloReceiveReturnModalElement } from "@returns/modals/receive-return-modal.element.js";
 import { MerchelloRestockReturnModalElement } from "@returns/modals/restock-return-modal.element.js";
 import { MerchelloReturnReasonsTabElement } from "@settings/components/return-reasons-tab.element.js";
-import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
 
 function makeReturnDetail(overrides: Partial<ReturnDetailDto> = {}): ReturnDetailDto {
   return {
@@ -335,6 +334,7 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
       "Merchello.Orders.Write",
       "Merchello.Payments.Refund",
       "Merchello.Customers.Read",
+      "Merchello.Discounts.Read",
       "Merchello.Settings.Write",
     ].forEach((p) => activePermissions.add(p));
     workspaceState.returnData = null;
@@ -411,7 +411,7 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
     expect(el.shadowRoot?.querySelector(".stats-degraded")).toBeNull();
   });
 
-  it("P1-02 + P2-06: return-detail shows Retry on load error, permission hint without Payments.Refund, UMB_CONFIRM_MODAL on cancel, warnings toasts, customer modal, and ?id= gift card link", async () => {
+  it("P1-02 + P2-06: return-detail shows Retry on load error, permission hint without Payments.Refund, UMB_CONFIRM_MODAL on cancel, warnings toasts, RBAC customer link, and RBAC ?id= gift card link", async () => {
     // 1. Load error renders Retry button calling workspaceContext.reload()
     workspaceState.loadError = "Unable to fetch RMA";
     const errEl = new MerchelloReturnDetailElement();
@@ -442,19 +442,26 @@ describe("Phase 5 Returns & Settings Backoffice UI/UX Components", () => {
 
     expect(el.shadowRoot?.querySelector(".permission-hint")?.textContent).toContain("Payments.Refund permission");
 
-    // 3. Store Credit deep-link uses ?id=gc-999
+    // 3. Store Credit deep-link uses ?id=gc-999 when Discounts.Read is granted
     const giftCardLink = el.shadowRoot?.querySelector<HTMLAnchorElement>('a[href*="id=gc-999"]');
     expect(giftCardLink).not.toBeNull();
 
-    // 4. Customer click loads customer and opens MERCHELLO_CUSTOMER_EDIT_MODAL
-    apiMocks.getCustomer.mockResolvedValue({ data: { id: "cust-1", email: "alice@example.com" } });
-    modalOpenMock.mockReturnValue({ onSubmit: () => Promise.resolve({ isUpdated: false }) });
-    const custBtn = el.shadowRoot?.querySelector<HTMLButtonElement>("button.link-button");
-    expect(custBtn).not.toBeNull();
-    custBtn!.click();
-    await flush();
-    expect(apiMocks.getCustomer).toHaveBeenCalledWith("cust-1");
-    expect(modalOpenMock).toHaveBeenCalledWith(el, MERCHELLO_CUSTOMER_EDIT_MODAL, expect.anything());
+    // 4. Customer links directly to Customer Detail workspace when Customers.Read is granted
+    const custLink = el.shadowRoot?.querySelector<HTMLAnchorElement>('a[href*="edit/customers/customer/cust-1"]');
+    expect(custLink).not.toBeNull();
+    expect(el.shadowRoot?.querySelector("button.link-button")).toBeNull();
+
+    // Without Customers.Read or Discounts.Read, neither customer nor gift card renders as a clickable link
+    activePermissions.delete("Merchello.Customers.Read");
+    activePermissions.delete("Merchello.Discounts.Read");
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(el.shadowRoot?.querySelector('a[href*="edit/customers"]')).toBeNull();
+    expect(el.shadowRoot?.querySelector('a[href*="id=gc-999"]')).toBeNull();
+    activePermissions.add("Merchello.Customers.Read");
+    activePermissions.add("Merchello.Discounts.Read");
+    el.requestUpdate();
+    await el.updateComplete;
 
     // 5. Cancel Return requires UMB_CONFIRM_MODAL before invoking MerchelloApi.cancelReturn
     modalOpenMock.mockReset();

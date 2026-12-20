@@ -242,6 +242,22 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
           <code>~/Views/Merchello/Export/</code>.
         </p>
 
+        <div class="precedence-callout" role="note">
+          <uui-icon name="icon-info"></uui-icon>
+          <span>
+            <strong>${localizeTerm(
+              this,
+              "merchelloSettings_docTemplatesPrecedenceTitle",
+              "Rendering precedence:",
+            )}</strong>
+            ${localizeTerm(
+              this,
+              "merchelloSettings_docTemplatesPrecedenceBody",
+              "1. Custom Razor View path (highest) → 2. Custom HTML Content with {{tokens}} → 3. Built-in Native PDF Settings & Layout (paper size, logo, columns, bank details).",
+            )}
+          </span>
+        </div>
+
         ${this._canWrite
           ? html`
               <div class="toolbar">
@@ -368,7 +384,12 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                   <uui-button
                                     compact
                                     look="secondary"
-                                    label=${localizeTerm(this, "merchelloCommon_preview", "Preview")}
+                                    label=${localizeTerm(
+                                      this,
+                                      "merchelloSettings_previewNamedTemplate",
+                                      "Preview %0%",
+                                      tpl.name,
+                                    )}
                                     @click=${() => void this._openCustomizerModal(tpl, "preview")}>
                                     <uui-icon name="icon-eye"></uui-icon>
                                   </uui-button>
@@ -380,8 +401,18 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                     compact
                                     look="secondary"
                                     label=${tpl.isBuiltIn
-                                      ? localizeTerm(this, "merchelloSettings_customizeButton", "Customize")
-                                      : localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                                      ? localizeTerm(
+                                          this,
+                                          "merchelloSettings_customizeBuiltInTitle",
+                                          "Customise %0%",
+                                          tpl.name,
+                                        )
+                                      : localizeTerm(
+                                          this,
+                                          "merchelloSettings_editReasonAria",
+                                          "Edit %0%",
+                                          tpl.name,
+                                        )}
                                     @click=${() => void this._openCustomizerModal(tpl, "settings")}>
                                     <uui-icon name="icon-edit"></uui-icon>
                                   </uui-button>
@@ -391,7 +422,12 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                           compact
                                           look="secondary"
                                           color="danger"
-                                          label=${localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default")}
+                                          label=${localizeTerm(
+                                            this,
+                                            "merchelloSettings_resetNamedTemplate",
+                                            "Reset %0% to Default",
+                                            tpl.name,
+                                          )}
                                           @click=${() => void this._resetBuiltInTemplate(tpl)}>
                                           <uui-icon name="icon-undo"></uui-icon>
                                           ${localizeTerm(this, "merchelloSettings_resetToDefault", "Reset to Default")}
@@ -403,7 +439,12 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
                                             compact
                                             look="secondary"
                                             color="danger"
-                                            label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                                            label=${localizeTerm(
+                                              this,
+                                              "merchelloSettings_deleteReasonAria",
+                                              "Delete %0%",
+                                              tpl.name,
+                                            )}
                                             @click=${() => void this._deleteTemplate(tpl)}>
                                             <uui-icon name="icon-trash"></uui-icon>
                                             ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
@@ -434,9 +475,26 @@ export class MerchelloDocumentTemplatesTabElement extends UmbElementMixin(LitEle
         max-width: 100%;
       }
       .intro {
-        margin: 0 0 var(--uui-size-space-4) 0;
+        margin: 0 0 var(--uui-size-space-3) 0;
         color: var(--uui-color-text-alt);
         font-size: 0.875rem;
+      }
+      .precedence-callout {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        margin-bottom: var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-text);
+        font-size: var(--uui-type-small-size);
+        line-height: 1.45;
+      }
+      .precedence-callout uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-interactive);
       }
       .loading {
         display: flex;

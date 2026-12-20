@@ -12,8 +12,17 @@ import {
 } from "@api/merchello-api.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
-import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
-import { getStoreSettingsTabHref, getVariantDetailHref } from "@shared/utils/navigation.js";
+import {
+  ALL_STORES_TOKEN,
+  getActiveStoreId,
+  MERCHELLO_STORE_CHANGED_EVENT,
+} from "@stores/services/active-store.store.js";
+import {
+  getEmailsListHref,
+  getProductDetailHref,
+  getStoreSettingsTabHref,
+  getVariantDetailHref,
+} from "@shared/utils/navigation.js";
 import { formatDateTime, formatNumber } from "@shared/utils/formatting.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -40,6 +49,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
   @state() private _totalPages = 1;
   @state() private _isProcessing = false;
   @state() private _deletingId: string | null = null;
+  @state() private _isAllStores = false;
 
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
@@ -48,10 +58,15 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
   #searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _onStoreChanged = (): void => {
+    this._syncStoreScope();
     this._productFilterId = "";
     this._page = 1;
     void this._loadAll();
   };
+
+  private _syncStoreScope(): void {
+    this._isAllStores = (getActiveStoreId() ?? "").toLowerCase() === ALL_STORES_TOKEN;
+  }
 
   constructor() {
     super();
@@ -65,6 +80,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this._syncStoreScope();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
     void this._loadAll();
   }
@@ -187,7 +203,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleProcessNow(): Promise<void> {
-    if (this._isProcessing) return;
+    if (this._isProcessing || this._isAllStores) return;
     this._isProcessing = true;
     const { data, error } = await MerchelloApi.processBackInStockNow();
     if (!this.isConnected) return;
@@ -226,7 +242,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
   }
 
   private async _handleDelete(item: BackInStockSubscriptionDto): Promise<void> {
-    if (this._deletingId) return;
+    if (this._deletingId || this._isAllStores) return;
     if (!this.#modalManager) {
       this.#notificationContext?.peek("warning", {
         data: {
@@ -286,10 +302,9 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
   }
 
   private _renderConfigurationWarnings(): unknown {
-    if (!this._summary) return nothing;
     const warnings: unknown[] = [];
 
-    if (!this._summary.isEnabled) {
+    if (this._summary && !this._summary.isEnabled) {
       warnings.push(html`
         <div class="warning-banner" role="status">
           <uui-icon name="icon-alert"></uui-icon>
@@ -319,7 +334,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
           </uui-button>
         </div>
       `);
-    } else if (this._summary.hasEnabledEmailTemplate === false) {
+    } else if (this._summary && this._summary.hasEnabledEmailTemplate === false) {
       warnings.push(html`
         <div class="warning-banner" role="status">
           <uui-icon name="icon-alert"></uui-icon>
@@ -335,7 +350,32 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
               ${localizeTerm(
                 this,
                 "merchelloWarehouses_waitlistNoEmailTemplateMessage",
-                "Waiting subscribers will remain active until an enabled email template exists for the Back-in-Stock topic (inventory.back_in_stock).",
+                "Waiting subscribers will remain active until an enabled Back-in-Stock email template is configured in Emails.",
+              )}
+            </span>
+          </div>
+          <uui-button
+            compact
+            look="secondary"
+            href=${getEmailsListHref()}
+            label=${localizeTerm(this, "merchelloWarehouses_configureEmail", "Configure Email")}
+          >
+            ${localizeTerm(this, "merchelloWarehouses_configureEmail", "Configure Email")}
+          </uui-button>
+        </div>
+      `);
+    }
+
+    if (this._isAllStores) {
+      warnings.push(html`
+        <div class="info-banner" role="status">
+          <uui-icon name="icon-info"></uui-icon>
+          <div class="warning-body">
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloWarehouses_waitlistAllStoresGuard",
+                "Select a specific store in the sidebar to run a manual restock sweep or remove waitlist subscriptions.",
               )}
             </span>
           </div>
@@ -418,6 +458,18 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
       <umb-body-layout header-fit-height main-no-padding>
         <div class="layout-container">
           ${this._renderConfigurationWarnings()}
+          <div class="info-banner" role="note">
+            <uui-icon name="icon-info"></uui-icon>
+            <div class="warning-body">
+              <span>
+                ${localizeTerm(
+                  this,
+                  "merchelloWarehouses_waitlistAutomaticInfo",
+                  'Back-in-stock emails send automatically whenever restocked inventory meets your store threshold. Use "Process Restock Alerts" to run an immediate manual sweep.',
+                )}
+              </span>
+            </div>
+          </div>
           ${this._renderSummaryCards()}
           ${this._renderTopWaitingProducts()}
 
@@ -480,7 +532,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
                         color="positive"
                         .state=${this._isProcessing ? "waiting" : undefined}
                         label=${localizeTerm(this, "merchelloWarehouses_waitlistProcessNow", "Process Restock Alerts")}
-                        ?disabled=${this._isProcessing || this._summary?.isEnabled === false}
+                        ?disabled=${this._isProcessing || this._summary?.isEnabled === false || this._isAllStores}
                         @click=${() => void this._handleProcessNow()}>
                         ${this._isProcessing
                           ? localizeTerm(this, "merchelloWarehouses_waitlistProcessing", "Processing...")
@@ -559,7 +611,11 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
                           (item) => html`
                             <uui-table-row>
                               <uui-table-cell>
-                                <a class="product-link" href=${getVariantDetailHref(item.productRootId, item.productId)}>
+                                <a
+                                  class="product-link"
+                                  href=${item.variantName
+                                    ? getVariantDetailHref(item.productRootId, item.productId)
+                                    : getProductDetailHref(item.productRootId)}>
                                   <strong>${item.productName}</strong>
                                 </a>
                                 ${item.variantName ? html`<div class="muted">${item.variantName}</div>` : nothing}
@@ -597,7 +653,7 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
                                           color="danger"
                                           compact
                                           label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                                          ?disabled=${this._deletingId === item.id}
+                                          ?disabled=${this._deletingId === item.id || this._isAllStores}
                                           @click=${() => void this._handleDelete(item)}>
                                           ${localizeTerm(this, "merchelloCommon_delete", "Delete")}
                                         </uui-button>
@@ -649,6 +705,23 @@ export class MerchelloBackInStockListElement extends UmbElementMixin(LitElement)
 
       .warning-banner uui-icon {
         color: var(--merchello-color-warning-status-background, #8a6500);
+        flex-shrink: 0;
+      }
+
+      .info-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-inline-start: 4px solid var(--uui-color-interactive);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface);
+        color: var(--uui-color-text);
+      }
+
+      .info-banner uui-icon {
+        color: var(--uui-color-interactive);
         flex-shrink: 0;
       }
 

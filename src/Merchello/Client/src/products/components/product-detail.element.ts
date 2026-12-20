@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UmbSorterController } from "@umbraco-cms/backoffice/sorter";
@@ -31,7 +31,10 @@ import type { ElementTypeDto, ElementTypeContainerDto } from "@products/types/el
 import { MerchelloApi } from "@api/merchello-api.js";
 import "@products/components/product-element-properties.element.js";
 import "@products/components/product-selling-plans-panel.element.js";
-import type { MerchelloProductSellingPlansPanelElement } from "@products/components/product-selling-plans-panel.element.js";
+import type {
+  SellingPlansChangeDetail,
+  SellingPlansLoadedDetail,
+} from "@products/components/product-selling-plans-panel.element.js";
 import type { ElementPropertiesChangeDetail } from "@products/components/product-element-properties.element.js";
 import { MERCHELLO_OPTION_EDITOR_MODAL } from "@products/modals/option-editor-modal.token.js";
 import { MERCHELLO_VARIANT_BATCH_UPDATE_MODAL } from "@products/modals/variant-batch-update-modal.token.js";
@@ -63,7 +66,10 @@ import "@products/components/product-stores-panel.element.js";
 import "@products/components/product-translations-panel.element.js";
 import "@products/components/product-url-history-panel.element.js";
 import type { PendingUrlCountChangeDetail } from "@products/components/product-url-history-panel.element.js";
-import type { StockSettingsChangeDetail } from "@products/components/variant-stock-display.element.js";
+import type {
+  StockSettingsChangeDetail,
+  StockValidationChangeDetail,
+} from "@products/components/variant-stock-display.element.js";
 import type { PackagesChangeDetail } from "@products/components/product-packages.element.js";
 import type {
   BatchFiltersChangeDetail,
@@ -176,6 +182,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   @state() private _pendingUrlChangeCount: number | null = null;
   @state() private _seoHistoryRefreshToken = 0;
   @state() private _sellingPlansDirty = false;
+  @state() private _selectedSellingPlanGroupIds: string[] | null = null;
+  @state() private _originalSellingPlanGroupIds: string[] | null = null;
+  @state() private _stockValidationErrors: Record<string, string> = {};
 
   // ============================================
   // State: Reference Data (dropdowns)
@@ -307,6 +316,10 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             this._inlineVariantRawInputs = {};
             this._inlineVariantFieldErrors = {};
             this._inlineVariantErrors = {};
+            this._stockValidationErrors = {};
+            this._sellingPlansDirty = false;
+            this._selectedSellingPlanGroupIds = null;
+            this._originalSellingPlanGroupIds = null;
             const firstVariantWarehouseId =
               product.variants.flatMap((v) => v.warehouseStock ?? [])[0]?.warehouseId ?? "";
             if (
@@ -792,7 +805,48 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
    * Checks if there are validation errors on the details tab
    */
   private _hasDetailsErrors(): boolean {
-    return !!(this._fieldErrors.rootName || this._fieldErrors.taxGroupId || this._fieldErrors.productTypeId || this._fieldErrors.warehouseIds);
+    return !!(
+      this._fieldErrors.rootName ||
+      this._fieldErrors.taxGroupId ||
+      this._fieldErrors.productTypeId ||
+      this._fieldErrors.warehouseIds ||
+      this._fieldErrors.unpublishAtUtc
+    );
+  }
+
+  private _hasStockValidationErrors(): boolean {
+    return Object.keys(this._stockValidationErrors).length > 0;
+  }
+
+  private _formatDateTimeLocal(isoString: string | null | undefined): string {
+    if (!isoString) return "";
+    const trimmed = isoString.trim();
+    if (!trimmed) return "";
+    const normalized = /Z$|[+-]\d{2}:\d{2}$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+    const date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) return "";
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  }
+
+  private _handleScheduleDateChange(field: "publishAtUtc" | "unpublishAtUtc", rawValue: string): void {
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+      this._formData = { ...this._formData, [field]: null };
+    } else {
+      const parsed = new Date(trimmed);
+      if (!Number.isNaN(parsed.getTime())) {
+        this._formData = { ...this._formData, [field]: parsed.toISOString() };
+      }
+    }
+    if (this._fieldErrors.unpublishAtUtc) {
+      const { unpublishAtUtc: _removed, ...rest } = this._fieldErrors;
+      this._fieldErrors = rest;
+    }
   }
 
   /**
@@ -1312,7 +1366,17 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       (f.googleShoppingFeedCategory ?? "") !== (p.googleShoppingFeedCategory ?? "") ||
       (f.publishAtUtc ?? "") !== (p.publishAtUtc ?? "") ||
       (f.unpublishAtUtc ?? "") !== (p.unpublishAtUtc ?? "") ||
-      Boolean(f.isSubscriptionProduct) !== Boolean(p.isSubscriptionProduct);
+      Boolean(f.isSubscriptionProduct) !== Boolean(p.isSubscriptionProduct) ||
+      (f.subscriptionBillingInterval ?? null) !== (p.subscriptionBillingInterval ?? null) ||
+      (f.subscriptionBillingIntervalCount ?? null) !== (p.subscriptionBillingIntervalCount ?? null) ||
+      (f.subscriptionTrialDays ?? null) !== (p.subscriptionTrialDays ?? null) ||
+      (f.stripePriceId ?? "") !== (p.stripePriceId ?? "") ||
+      (f.payPalPlanId ?? "") !== (p.payPalPlanId ?? "") ||
+      (f.braintreePlanId ?? "") !== (p.braintreePlanId ?? "") ||
+      (f.digitalDeliveryMethod ?? "") !== (p.digitalDeliveryMethod ?? "") ||
+      (f.downloadLinkExpiryDays ?? null) !== (p.downloadLinkExpiryDays ?? null) ||
+      (f.maxDownloadsPerLink ?? null) !== (p.maxDownloadsPerLink ?? null) ||
+      (f.openGraphImage ?? "") !== (p.openGraphImage ?? "");
 
     if (scalarChanged) return true;
 
@@ -1321,6 +1385,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
       JSON.stringify(f.collectionIds ?? []) !== JSON.stringify(p.collectionIds ?? []) ||
       JSON.stringify(f.warehouseIds ?? []) !== JSON.stringify(p.warehouseIds ?? []) ||
       JSON.stringify(f.rootImages ?? []) !== JSON.stringify(p.rootImages ?? []) ||
+      JSON.stringify(f.defaultPackageConfigurations ?? []) !== JSON.stringify(p.defaultPackageConfigurations ?? []) ||
+      JSON.stringify(f.digitalFileIds ?? []) !== JSON.stringify(p.digitalFileIds ?? []) ||
       JSON.stringify(f.productOptions ?? []) !== JSON.stringify(p.productOptions ?? []) ||
       JSON.stringify(this._elementPropertyValues ?? {}) !== JSON.stringify(p.elementProperties ?? {})
     ) {
@@ -1338,6 +1404,14 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
     if (this._sellingPlansDirty) {
       return true;
+    }
+    if (this._selectedSellingPlanGroupIds !== null && this._originalSellingPlanGroupIds !== null) {
+      if (
+        this._selectedSellingPlanGroupIds.length !== this._originalSellingPlanGroupIds.length ||
+        this._selectedSellingPlanGroupIds.some((id) => !this._originalSellingPlanGroupIds!.includes(id))
+      ) {
+        return true;
+      }
     }
 
     return false;
@@ -1635,22 +1709,31 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     // Save option sort order if changed (sort-only, no variant regeneration)
     await this._saveOptionSortOrderIfChanged();
 
-    // Flush any unsaved Subscribe & Save selling plan group assignments
-    const sellingPlansPanel = this.shadowRoot?.querySelector<MerchelloProductSellingPlansPanelElement>(
-      "merchello-product-selling-plans-panel",
-    );
-    if (sellingPlansPanel?.hasUnsavedChanges) {
-      const spRes = await sellingPlansPanel.saveIfDirty(false);
-      if (!spRes.saved && spRes.error) {
-        this._errorMessage = spRes.error;
+    // Flush any unsaved Subscribe & Save selling plan group assignments (from any active tab)
+    if (
+      this._sellingPlansDirty &&
+      this._selectedSellingPlanGroupIds !== null &&
+      this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)
+    ) {
+      const { data: spData, error: spError } = await MerchelloApi.saveProductSellingPlans(
+        this._product.id,
+        this._selectedSellingPlanGroupIds,
+      );
+      if (spError || !spData) {
+        const message =
+          spError?.message ??
+          localizeTerm(this, "merchelloSubscriptions_unableToSaveProductPlans", "Unable to save selling plans.");
+        this._errorMessage = message;
         this.#notificationContext?.peek("danger", {
           data: {
             headline: localizeTerm(this, "merchelloProducts_failedToSaveProduct", "Failed to save product"),
-            message: spRes.error,
+            message,
           },
         });
         return;
       }
+      this._originalSellingPlanGroupIds = [...spData.assignedGroupIds];
+      this._selectedSellingPlanGroupIds = [...spData.assignedGroupIds];
       this._sellingPlansDirty = false;
     }
 
@@ -1814,6 +1897,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     }
     this._variantFieldErrors = variantResult.errors;
 
+    const hasStockErrors = this._isSingleVariant() && !this._formData.isDigitalProduct && this._hasStockValidationErrors();
+
     // Generate error message if validation failed
     const errorMessage = formatValidationErrorMessage(
       !productResult.isValid,
@@ -1821,9 +1906,18 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     );
     if (errorMessage) {
       this._errorMessage = errorMessage;
+    } else if (hasStockErrors) {
+      const firstStockError = Object.values(this._stockValidationErrors)[0];
+      this._errorMessage =
+        firstStockError ||
+        localizeTerm(
+          this,
+          "merchelloProducts_fixStockValidationErrors",
+          "Fix invalid stock settings on the Stock tab before saving.",
+        );
     }
 
-    return productResult.isValid && variantResult.isValid;
+    return productResult.isValid && variantResult.isValid && !hasStockErrors;
   }
 
   /**
@@ -1938,6 +2032,9 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 href="${this._routerPath}/tab/stock"
                 ?active=${activeTab === "stock"}>
                 ${stockLabel}
+                ${this._validationAttempted && this._hasStockValidationErrors()
+                  ? html`<uui-badge slot="extra" color="danger" attention>!</uui-badge>`
+                  : nothing}
               </uui-tab>
             `
           : nothing}
@@ -2041,6 +2138,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
   private _renderDetailsTab(): unknown {
     const isNew = this.#workspaceContext?.isNew ?? true;
+    const canWriteCatalog = this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
     const productViewLabel = localizeTerm(this, "merchelloProducts_productView", "Product View");
 
     return html`
@@ -2106,6 +2204,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                 <uui-select
                   label=${productViewLabel}
                   .options=${this._getViewOptions()}
+                  ?disabled=${!canWriteCatalog}
                   @change=${this._handleViewAliasChange}>
                 </uui-select>
                 ${this._productViews.length === 0
@@ -2396,6 +2495,8 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
               </uui-label>
               <select
                 class="native-select"
+                aria-label=${localizeTerm(this, "merchelloProducts_publishingStatus", "Publishing Status")}
+                ?disabled=${!canWriteCatalog}
                 .value=${String(this._formData.status ?? 10)}
                 @change=${(e: Event) => {
                   const nextStatus = Number((e.target as HTMLSelectElement).value) as 0 | 10 | 20;
@@ -2419,42 +2520,98 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             </uui-form-layout-item>
             <uui-form-layout-item>
               <uui-label slot="label">
-                ${localizeTerm(this, "merchelloProducts_scheduledPublishUtc", "Scheduled Publish (UTC)")}
+                ${localizeTerm(this, "merchelloProducts_scheduledPublish", "Scheduled Publish")}
               </uui-label>
-              <uui-input
-                type="datetime-local"
-                label=${localizeTerm(this, "merchelloProducts_scheduledPublishUtc", "Scheduled Publish (UTC)")}
-                .value=${this._formData.publishAtUtc ? this._formData.publishAtUtc.slice(0, 16) : ""}
-                @input=${(e: Event) => {
-                  const val = (e.target as HTMLInputElement).value;
-                  this._formData = { ...this._formData, publishAtUtc: val ? `${val}:00Z` : null };
-                }}
-              ></uui-input>
+              <span slot="description">
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_scheduledPublishLocalDescription",
+                  "Local browser time (saved in UTC). Leave blank to publish immediately when Active.",
+                )}
+              </span>
+              <div class="schedule-date-row">
+                <uui-input
+                  type="datetime-local"
+                  label=${localizeTerm(this, "merchelloProducts_scheduledPublish", "Scheduled Publish")}
+                  ?disabled=${!canWriteCatalog}
+                  .value=${this._formatDateTimeLocal(this._formData.publishAtUtc)}
+                  @change=${(e: Event) =>
+                    this._handleScheduleDateChange("publishAtUtc", (e.target as HTMLInputElement).value)}
+                ></uui-input>
+                ${this._formData.publishAtUtc && canWriteCatalog
+                  ? html`
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                        @click=${() => this._handleScheduleDateChange("publishAtUtc", "")}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
             </uui-form-layout-item>
             <uui-form-layout-item>
               <uui-label slot="label">
-                ${localizeTerm(this, "merchelloProducts_scheduledUnpublishUtc", "Scheduled Unpublish (UTC)")}
+                ${localizeTerm(this, "merchelloProducts_scheduledUnpublish", "Scheduled Unpublish")}
               </uui-label>
-              <uui-input
-                type="datetime-local"
-                label=${localizeTerm(this, "merchelloProducts_scheduledUnpublishUtc", "Scheduled Unpublish (UTC)")}
-                .value=${this._formData.unpublishAtUtc ? this._formData.unpublishAtUtc.slice(0, 16) : ""}
-                @input=${(e: Event) => {
-                  const val = (e.target as HTMLInputElement).value;
-                  this._formData = { ...this._formData, unpublishAtUtc: val ? `${val}:00Z` : null };
-                }}
-              ></uui-input>
+              <span slot="description">
+                ${localizeTerm(
+                  this,
+                  "merchelloProducts_scheduledUnpublishLocalDescription",
+                  "Local browser time (saved in UTC). Must be after Scheduled Publish when both are set.",
+                )}
+              </span>
+              <div class="schedule-date-row">
+                <uui-input
+                  type="datetime-local"
+                  label=${localizeTerm(this, "merchelloProducts_scheduledUnpublish", "Scheduled Unpublish")}
+                  ?disabled=${!canWriteCatalog}
+                  ?error=${Boolean(this._fieldErrors.unpublishAtUtc)}
+                  error-message=${this._fieldErrors.unpublishAtUtc ?? ""}
+                  .value=${this._formatDateTimeLocal(this._formData.unpublishAtUtc)}
+                  @change=${(e: Event) =>
+                    this._handleScheduleDateChange("unpublishAtUtc", (e.target as HTMLInputElement).value)}
+                ></uui-input>
+                ${this._formData.unpublishAtUtc && canWriteCatalog
+                  ? html`
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                        @click=${() => this._handleScheduleDateChange("unpublishAtUtc", "")}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_clear", "Clear")}
+                      </uui-button>
+                    `
+                  : nothing}
+              </div>
+              ${this._fieldErrors.unpublishAtUtc
+                ? html`<span class="field-error-message" role="alert">${this._fieldErrors.unpublishAtUtc}</span>`
+                : nothing}
             </uui-form-layout-item>
           </div>
         </uui-box>
 
         <uui-box headline=${localizeTerm(this, "merchelloProducts_recurringSubscriptionBilling", "Recurring Subscription Billing")}>
+          <div class="subscription-callout">
+            <uui-icon name="icon-info"></uui-icon>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloProducts_recurringVsSellingPlansHelp",
+                "Use Recurring Subscription Billing for subscription-only memberships billed on a single fixed cycle. To offer optional Subscribe & Save frequencies and discounts alongside one-time purchases, use Subscribe & Save Selling Plans below.",
+              )}
+            </span>
+          </div>
           <uui-toggle
             label=${localizeTerm(
               this,
               "merchelloProducts_sellAsSubscriptionToggle",
               "Sell as a recurring subscription product",
             )}
+            ?disabled=${!canWriteCatalog}
             .checked=${Boolean(this._formData.isSubscriptionProduct)}
             @change=${(e: Event) => {
               this._formData = {
@@ -2472,6 +2629,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                     </uui-label>
                     <uui-select
                       label=${localizeTerm(this, "merchelloProducts_billingInterval", "Billing Interval")}
+                      ?disabled=${!canWriteCatalog}
                       .options=${[
                         {
                           name: localizeTerm(this, "merchelloProducts_intervalDaily", "Daily"),
@@ -2508,6 +2666,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       type="number"
                       min="1"
                       label=${localizeTerm(this, "merchelloProducts_intervalCount", "Interval Count")}
+                      ?disabled=${!canWriteCatalog}
                       .value=${String(this._formData.subscriptionBillingIntervalCount ?? 1)}
                       @input=${(e: Event) => {
                         this._formData = {
@@ -2525,6 +2684,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                       type="number"
                       min="0"
                       label=${localizeTerm(this, "merchelloProducts_freeTrialDays", "Free Trial Days")}
+                      ?disabled=${!canWriteCatalog}
                       .value=${String(this._formData.subscriptionTrialDays ?? 0)}
                       @input=${(e: Event) => {
                         this._formData = {
@@ -2535,65 +2695,77 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                     ></uui-input>
                   </uui-form-layout-item>
                 </div>
-                <div class="lifecycle-grid" style="margin-top: var(--uui-size-space-4);">
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
-                    </uui-label>
-                    <span slot="description">
-                      ${localizeTerm(this, "merchelloProducts_stripePriceIdDesc", "Leave blank to auto-create Stripe recurring pricing.")}
-                    </span>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
-                      placeholder="price_..."
-                      .value=${this._formData.stripePriceId ?? ""}
-                      @input=${(e: Event) => {
-                        this._formData = {
-                          ...this._formData,
-                          stripePriceId: (e.target as HTMLInputElement).value,
-                        };
-                      }}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
-                    </uui-label>
-                    <span slot="description">
-                      ${localizeTerm(this, "merchelloProducts_payPalPlanIdDesc", "Leave blank to auto-create a PayPal Billing Plan.")}
-                    </span>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
-                      placeholder="P-..."
-                      .value=${this._formData.payPalPlanId ?? ""}
-                      @input=${(e: Event) => {
-                        this._formData = {
-                          ...this._formData,
-                          payPalPlanId: (e.target as HTMLInputElement).value,
-                        };
-                      }}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                  <uui-form-layout-item>
-                    <uui-label slot="label">
-                      ${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
-                    </uui-label>
-                    <span slot="description">
-                      ${localizeTerm(this, "merchelloProducts_braintreePlanIdDesc", "Required when accepting recurring subscriptions via Braintree.")}
-                    </span>
-                    <uui-input
-                      label=${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
-                      placeholder="monthly_plan"
-                      .value=${this._formData.braintreePlanId ?? ""}
-                      @input=${(e: Event) => {
-                        this._formData = {
-                          ...this._formData,
-                          braintreePlanId: (e.target as HTMLInputElement).value,
-                        };
-                      }}
-                    ></uui-input>
-                  </uui-form-layout-item>
-                </div>
+                <details class="advanced-disclosure">
+                  <summary>
+                    ${localizeTerm(
+                      this,
+                      "merchelloProducts_advancedPaymentGatewayOverrides",
+                      "Advanced: Payment Gateway Overrides",
+                    )}
+                  </summary>
+                  <div class="lifecycle-grid advanced-disclosure-body">
+                    <uui-form-layout-item>
+                      <uui-label slot="label">
+                        ${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                      </uui-label>
+                      <span slot="description">
+                        ${localizeTerm(this, "merchelloProducts_stripePriceIdDesc", "Leave blank to auto-create Stripe recurring pricing.")}
+                      </span>
+                      <uui-input
+                        label=${localizeTerm(this, "merchelloProducts_stripePriceId", "Stripe Price ID (optional)")}
+                        placeholder="price_..."
+                        ?disabled=${!canWriteCatalog}
+                        .value=${this._formData.stripePriceId ?? ""}
+                        @input=${(e: Event) => {
+                          this._formData = {
+                            ...this._formData,
+                            stripePriceId: (e.target as HTMLInputElement).value,
+                          };
+                        }}
+                      ></uui-input>
+                    </uui-form-layout-item>
+                    <uui-form-layout-item>
+                      <uui-label slot="label">
+                        ${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                      </uui-label>
+                      <span slot="description">
+                        ${localizeTerm(this, "merchelloProducts_payPalPlanIdDesc", "Leave blank to auto-create a PayPal Billing Plan.")}
+                      </span>
+                      <uui-input
+                        label=${localizeTerm(this, "merchelloProducts_payPalPlanId", "PayPal Plan ID (optional)")}
+                        placeholder="P-..."
+                        ?disabled=${!canWriteCatalog}
+                        .value=${this._formData.payPalPlanId ?? ""}
+                        @input=${(e: Event) => {
+                          this._formData = {
+                            ...this._formData,
+                            payPalPlanId: (e.target as HTMLInputElement).value,
+                          };
+                        }}
+                      ></uui-input>
+                    </uui-form-layout-item>
+                    <uui-form-layout-item>
+                      <uui-label slot="label">
+                        ${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                      </uui-label>
+                      <span slot="description">
+                        ${localizeTerm(this, "merchelloProducts_braintreePlanIdDesc", "Required when accepting recurring subscriptions via Braintree.")}
+                      </span>
+                      <uui-input
+                        label=${localizeTerm(this, "merchelloProducts_braintreePlanId", "Braintree Plan ID")}
+                        placeholder="monthly_plan"
+                        ?disabled=${!canWriteCatalog}
+                        .value=${this._formData.braintreePlanId ?? ""}
+                        @input=${(e: Event) => {
+                          this._formData = {
+                            ...this._formData,
+                            braintreePlanId: (e.target as HTMLInputElement).value,
+                          };
+                        }}
+                      ></uui-input>
+                    </uui-form-layout-item>
+                  </div>
+                </details>
               `
             : nothing}
         </uui-box>
@@ -2601,7 +2773,20 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         ${this._product?.id
           ? html`<merchello-product-selling-plans-panel
               .productRootId=${this._product.id}
-              @selling-plans-dirty-change=${(e: CustomEvent<{ isDirty: boolean }>) => {
+              .selectedGroupIds=${this._selectedSellingPlanGroupIds ?? undefined}
+              @selling-plans-loaded=${(e: CustomEvent<SellingPlansLoadedDetail>) => {
+                this._originalSellingPlanGroupIds = [...e.detail.assignedGroupIds];
+                if (this._selectedSellingPlanGroupIds === null) {
+                  this._selectedSellingPlanGroupIds = [...e.detail.assignedGroupIds];
+                }
+              }}
+              @selling-plans-saved=${(e: CustomEvent<SellingPlansLoadedDetail>) => {
+                this._originalSellingPlanGroupIds = [...e.detail.assignedGroupIds];
+                this._selectedSellingPlanGroupIds = [...e.detail.assignedGroupIds];
+                this._sellingPlansDirty = false;
+              }}
+              @selling-plans-change=${(e: CustomEvent<SellingPlansChangeDetail>) => {
+                this._selectedSellingPlanGroupIds = [...e.detail.selectedGroupIds];
                 this._sellingPlansDirty = e.detail.isDirty;
               }}
             ></merchello-product-selling-plans-panel>`
@@ -3432,14 +3617,18 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
                   </uui-input>
                 `
               : nothing}
-            <uui-button
-              look="primary"
-              color="positive"
-              label=${localizeTerm(this, "merchelloProducts_batchUpdate", "Batch Update")}
-              @click=${this._openBatchUpdateModal}
-              ?disabled=${selectedCount === 0}>
-              ${localizeTerm(this, "merchelloProducts_batchUpdateCount", "Batch Update (%0%)", selectedCount)}
-            </uui-button>
+            ${canWriteCatalog
+              ? html`
+                  <uui-button
+                    look="primary"
+                    color="positive"
+                    label=${localizeTerm(this, "merchelloProducts_batchUpdate", "Batch Update")}
+                    @click=${this._openBatchUpdateModal}
+                    ?disabled=${selectedCount === 0}>
+                    ${localizeTerm(this, "merchelloProducts_batchUpdateCount", "Batch Update (%0%)", selectedCount)}
+                  </uui-button>
+                `
+              : nothing}
           </div>
         </div>
 
@@ -3482,14 +3671,19 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         <div class="table-container">
           <uui-table class="merchello-table">
             <uui-table-head>
-              <uui-table-head-cell style="width: 56px;">
-                <uui-checkbox
-                  aria-label=${localizeTerm(this, "merchelloProducts_selectAllVariants", "Select all variants")}
-                  ?checked=${allSelected}
-                  .indeterminate=${partiallySelected}
-                  @change=${(e: Event) => this._handleSelectAllVariants((e.target as HTMLInputElement).checked)}>
-                </uui-checkbox>
-              </uui-table-head-cell>
+              ${canWriteCatalog
+                ? html`
+                    <uui-table-head-cell style="width: 56px;">
+                      <uui-checkbox
+                        aria-label=${localizeTerm(this, "merchelloProducts_selectAllVariants", "Select all variants")}
+                        .checked=${live(allSelected)}
+                        .indeterminate=${live(partiallySelected)}
+                        @change=${(e: Event) =>
+                          this._handleSelectAllVariants((e.target as HTMLInputElement).checked, variants)}>
+                      </uui-checkbox>
+                    </uui-table-head-cell>
+                  `
+                : nothing}
               <uui-table-head-cell style="width: 60px;">
                 ${localizeTerm(this, "merchelloCommon_default", "Default")}
               </uui-table-head-cell>
@@ -3509,6 +3703,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private _handleVariantSelection(variantId: string, checked: boolean): void {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)) return;
     if (checked) {
       if (!this._selectedVariantIds.includes(variantId)) {
         this._selectedVariantIds = [...this._selectedVariantIds, variantId];
@@ -3519,13 +3714,16 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
     this._selectedVariantIds = this._selectedVariantIds.filter((id) => id !== variantId);
   }
 
-  private _handleSelectAllVariants(checked: boolean): void {
+  private _handleSelectAllVariants(checked: boolean, filteredVariants: ProductVariantDto[]): void {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)) return;
+    const visibleIds = filteredVariants.map((variant) => variant.id);
+    const visibleSet = new Set(visibleIds);
     if (!checked) {
-      this._selectedVariantIds = [];
+      this._selectedVariantIds = this._selectedVariantIds.filter((id) => !visibleSet.has(id));
       return;
     }
 
-    this._selectedVariantIds = (this._product?.variants ?? []).map((variant) => variant.id);
+    this._selectedVariantIds = Array.from(new Set([...this._selectedVariantIds, ...visibleIds]));
   }
 
   private _getSelectedVariants(): ProductVariantDto[] {
@@ -3535,7 +3733,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _openBatchUpdateModal(): Promise<void> {
-    if (!this._product || !this.#modalManager) return;
+    if (!this._product || !this.#modalManager || !this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)) return;
 
     const selectedVariants = this._getSelectedVariants();
     if (selectedVariants.length === 0) return;
@@ -3646,14 +3844,18 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
         tabindex="0"
         @click=${(e: Event) => this._handleVariantRowClick(e, variant)}
         @keydown=${(e: KeyboardEvent) => this._handleVariantRowKeydown(e, variant)}>
-        <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
-          <uui-checkbox
-            aria-label=${localizeTerm(this, "merchelloProducts_selectVariantAria", "Select %0% variant", variantDisplayName)}
-            ?checked=${isSelected}
-            @change=${(e: Event) => this._handleVariantSelection(variant.id, (e.target as HTMLInputElement).checked)}
-            @click=${(e: Event) => e.stopPropagation()}>
-          </uui-checkbox>
-        </uui-table-cell>
+        ${canWriteCatalog
+          ? html`
+              <uui-table-cell @click=${(e: Event) => e.stopPropagation()}>
+                <uui-checkbox
+                  aria-label=${localizeTerm(this, "merchelloProducts_selectVariantAria", "Select %0% variant", variantDisplayName)}
+                  .checked=${live(isSelected)}
+                  @change=${(e: Event) => this._handleVariantSelection(variant.id, (e.target as HTMLInputElement).checked)}
+                  @click=${(e: Event) => e.stopPropagation()}>
+                </uui-checkbox>
+              </uui-table-cell>
+            `
+          : nothing}
         <uui-table-cell>
           <uui-radio
             aria-label=${localizeTerm(
@@ -3664,11 +3866,11 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
             )}
             name="default-variant-${variant.productRootId}"
             ?checked=${variant.default}
-            ?disabled=${!canBeDefault}
+            ?disabled=${!canBeDefault || !canWriteCatalog}
             title=${disabledTitle}
             @click=${(e: Event) => {
               e.preventDefault();
-              if (canBeDefault) {
+              if (canWriteCatalog && canBeDefault) {
                 this._handleSetDefaultVariant(variant.id);
               }
             }}>
@@ -3773,7 +3975,7 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleSetDefaultVariant(variantId: string): Promise<void> {
-    if (!this._product) return;
+    if (!this._product || !this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite)) return;
 
     // Skip if this variant is already the default
     const clickedVariant = this._product.variants.find(v => v.id === variantId);
@@ -3934,10 +4136,15 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
           .warehouseStock=${this._variantFormData.warehouseStock ?? []}
           .totalAvailableStock=${this._variantFormData.totalStock ?? 0}
           .totalReservedStock=${this._variantFormData.totalReservedStock ?? 0}
-          @stock-settings-change=${this._handleStockSettingsChange}>
+          @stock-settings-change=${this._handleStockSettingsChange}
+          @stock-validation-change=${this._handleStockValidationChange}>
         </merchello-variant-stock-display>
       </div>
     `;
+  }
+
+  private _handleStockValidationChange(e: CustomEvent<StockValidationChangeDetail>): void {
+    this._stockValidationErrors = e.detail.errors;
   }
 
   private _handleStockSettingsChange(e: CustomEvent<StockSettingsChangeDetail>): void {
@@ -5587,6 +5794,56 @@ export class MerchelloProductDetailElement extends UmbElementMixin(LitElement) {
 
       .readonly-empty {
         color: var(--uui-color-text-alt);
+      }
+
+      .schedule-date-row {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+      }
+
+      .schedule-date-row uui-input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .subscription-callout {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-3);
+        margin-bottom: var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-inline-start: 4px solid var(--uui-color-interactive);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+      }
+
+      .subscription-callout uui-icon {
+        color: var(--uui-color-interactive);
+        flex-shrink: 0;
+        margin-top: 2px;
+      }
+
+      .advanced-disclosure {
+        margin-top: var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        background: var(--uui-color-surface-alt);
+      }
+
+      .advanced-disclosure summary {
+        cursor: pointer;
+        font-weight: 600;
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text);
+      }
+
+      .advanced-disclosure-body {
+        margin-top: var(--uui-size-space-4);
       }
 
     `,

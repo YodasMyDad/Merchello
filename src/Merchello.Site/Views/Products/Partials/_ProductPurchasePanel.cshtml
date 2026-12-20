@@ -6,11 +6,13 @@
 @using Merchello.Site.Shared.Helpers
 @using Merchello.Widgets
 @inject Umbraco.Cms.Core.PublishedCache.IPublishedMediaCache MediaCache
+@inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 @{
     var settings = (Merchello.Core.Shared.Models.MerchelloSettings)ViewData["Settings"]!;
     var displayContext = (Merchello.Core.Storefront.Models.StorefrontDisplayContext)ViewData["DisplayContext"]!;
     var selectedDisplayPrice = ViewData["SelectedDisplayPrice"] as ProductDisplayPrice;
     var currencySymbol = selectedDisplayPrice?.CurrencySymbol ?? displayContext.CurrencySymbol;
+    var decimalPlaces = selectedDisplayPrice?.DecimalPlaces ?? displayContext.DecimalPlaces;
     var includesTax = (bool)(ViewData["IncludesTax"] ?? false);
     var taxRate = (decimal)(ViewData["TaxRate"] ?? 0m);
     var incTaxRateTemplate = (ViewData["IncTaxRateTemplate"] as string) is { Length: > 0 } tmpl ? tmpl : "inc. {0}% tax";
@@ -97,7 +99,7 @@
         </p>
 
         <div class="product-pricing">
-            <span class="product-price-current" x-text="formattedDisplayTotalPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+            <span class="product-price-current" x-text="isZeroUpfrontTrialActive ? formattedDueTodayLabel : formattedDisplayTotalPrice">@CurrencyService.FormatWithSymbol(ssrEffectivePrice, currencySymbol, decimalPlaces)</span>
             @if (Model.ProductRoot.IsSubscriptionProduct && !hasSellingPlans)
             {
                 var intervalCount = Math.Max(1, Model.ProductRoot.SubscriptionBillingIntervalCount ?? 1);
@@ -117,18 +119,30 @@
             @if (hasSellingPlans)
             {
                 <span class="product-subscription-cadence"
-                      x-show="purchaseMode === 'subscribe' && activeSellingPlan"
+                      x-show="purchaseMode === 'subscribe' && activeSellingPlan && !isZeroUpfrontTrialActive"
                       x-text="activeSellingPlanCadenceLabel"
+                      x-cloak></span>
+                <span class="product-subscription-cadence"
+                      x-show="isZeroUpfrontTrialActive && activeSellingPlanPrice"
+                      x-text="formattedZeroUpfrontRecurringLabel"
                       x-cloak></span>
                 <span class="product-badge product-badge-trial"
                       x-show="purchaseMode === 'subscribe' && activeSellingPlan && activeSellingPlan.trialDays > 0"
                       x-text="activeSellingPlanTrialBadgeLabel"
                       x-cloak></span>
+                <span class="product-price-compare"
+                      x-show="purchaseMode === 'subscribe' && hasSellingPlanDiscount && !isZeroUpfrontTrialActive"
+                      x-text="formattedSubscriptionComparePrice"
+                      x-cloak></span>
+                <span class="volume-tier-savings"
+                      x-show="purchaseMode === 'subscribe' && hasSellingPlanDiscount"
+                      x-text="formattedActiveSellingPlanSavings"
+                      x-cloak></span>
             }
             <span class="product-price-compare"
                   x-show="purchaseMode !== 'subscribe' && ((onSale && displayPreviousPrice) || hasGoogleAutoDiscount || hasVolumeDiscount)"
                   x-text="hasGoogleAutoDiscount ? formattedOriginalPrice : (hasVolumeDiscount ? formattedBaseUnitPrice : formattedDisplayPreviousPrice)"
-                  @((ssrIsOnSale && ssrDisplayPreviousPrice.HasValue) || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? $"{currencySymbol}{ssrDisplayPrice.ToString(priceFormat)}" : ssrIsOnSale && ssrDisplayPreviousPrice.HasValue ? $"{currencySymbol}{ssrDisplayPreviousPrice.Value.ToString(priceFormat)}" : "")</span>
+                  @((ssrIsOnSale && ssrDisplayPreviousPrice.HasValue) || hasGoogleAutoDiscount ? "" : "x-cloak")>@(hasGoogleAutoDiscount ? CurrencyService.FormatWithSymbol(ssrDisplayPrice, currencySymbol, decimalPlaces) : ssrIsOnSale && ssrDisplayPreviousPrice.HasValue ? CurrencyService.FormatWithSymbol(ssrDisplayPreviousPrice.Value, currencySymbol, decimalPlaces) : "")</span>
             <span class="product-badge product-badge-sale"
                   x-show="purchaseMode !== 'subscribe' && onSale && !hasGoogleAutoDiscount && !hasVolumeDiscount"
                   @(ssrIsOnSale && !hasGoogleAutoDiscount ? "" : "x-cloak")>Sale</span>
@@ -148,14 +162,25 @@
         </div>
 
         <p class="product-line-total-summary"
-           x-show="quantity > 1"
+           x-show="quantity > 1 && !isZeroUpfrontTrialActive"
            x-cloak>
             <span x-text="formattedDisplayTotalPrice + ' each'"></span>
             <span aria-hidden="true"> &middot; </span>
             <strong>Total <span x-text="formattedLineTotal"></span></strong>
         </p>
 
-        @if (Model.ProductRoot.IsSubscriptionProduct)
+        @if (hasSellingPlans)
+        {
+            <p class="product-line-total-summary"
+               x-show="quantity > 1 && isZeroUpfrontTrialActive"
+               x-cloak>
+                <strong x-text="formattedDueTodayLineTotalLabel"></strong>
+                <span aria-hidden="true"> &middot; </span>
+                <span x-text="formattedZeroUpfrontRecurringLineTotalLabel"></span>
+            </p>
+        }
+
+        @if (Model.ProductRoot.IsSubscriptionProduct && !hasSellingPlans)
         {
             <p class="product-subscription-note text-muted small mb-3">
                 Auto-renews until cancelled. Sign in or create an account at checkout to manage your subscription anytime.
@@ -164,7 +189,7 @@
 
         <section class="product-volume-pricing"
                  aria-label="Volume pricing tiers"
-                 x-show="priceTiers.length > 0"
+                 x-show="priceTiers.length > 0 && purchaseMode !== 'subscribe'"
                  @(selectedPriceTiers.Count > 0 ? "" : "x-cloak")>
             <h2 class="product-subpanel-heading">Volume Pricing</h2>
             @if (selectedPriceTiers.Count > 0)
@@ -224,7 +249,7 @@
                                         @@click="selectPriceTier(tier.minQuantity)"
                                         x-text="formatTierRange(tier)"></button>
                                 <span class="volume-tier-stock-note"
-                                      x-show="trackStock && !isBackorder && tier.minQuantity > stockCount"
+                                      x-show="trackStock && !allowBackorder && tier.minQuantity > stockCount"
                                       x-cloak>Exceeds available stock</span>
                             </td>
                             <td class="fw-semibold" x-text="tier.formattedUnitPrice"></td>
@@ -356,17 +381,17 @@
             </noscript>
 
             <span class="stock-pill stock-pill-warning"
-                  x-show="inStock && (isPreOrder || isBackorder)"
+                  x-show="inStock && (isPreOrder || isEffectiveBackorder)"
                   @(ssrInStock && (ssrIsPreOrder || ssrIsBackorder) ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="12" cy="12" r="9" />
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
                 </svg>
-                <span x-text="availabilityMessage || (isPreOrder ? localizedStrings.preOrder : localizedStrings.availableOnBackorder)">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
+                <span x-text="(!isPreOrder && !isBackorder && isEffectiveBackorder) ? localizedStrings.availableOnBackorder : (availabilityMessage || (isPreOrder ? localizedStrings.preOrder : localizedStrings.availableOnBackorder))">@(!string.IsNullOrWhiteSpace(ssrAvailabilityMessage) ? ssrAvailabilityMessage : (ssrIsPreOrder ? preOrderFallback : availableOnBackorderFallback))</span>
             </span>
 
             <span class="stock-pill stock-pill-warning"
-                  x-show="inStock && !isPreOrder && !isBackorder && trackStock && showStockLevels && stockCount <= lowStockThreshold"
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && trackStock && showStockLevels && stockCount <= lowStockThreshold"
                   @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrIsLowStock && settings.ShowStockLevels ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.8 2.4 17.6A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-2.9L13.7 3.8a2 2 0 0 0-3.4 0Z" />
@@ -375,7 +400,7 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && !isPreOrder && !isBackorder && trackStock && showStockLevels && stockCount > lowStockThreshold"
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && trackStock && showStockLevels && stockCount > lowStockThreshold"
                   @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && ssrTrackStock && settings.ShowStockLevels && !ssrIsLowStock ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
@@ -384,7 +409,7 @@
             </span>
 
             <span class="stock-pill stock-pill-success"
-                  x-show="inStock && !isPreOrder && !isBackorder && (!trackStock || !showStockLevels)"
+                  x-show="inStock && !isPreOrder && !isEffectiveBackorder && (!trackStock || !showStockLevels)"
                   @(ssrInStock && !ssrIsPreOrder && !ssrIsBackorder && (!ssrTrackStock || !settings.ShowStockLevels) ? "" : "x-cloak")>
                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m5 13 4 4L19 7" />
@@ -451,7 +476,7 @@
                                    x-model="purchaseMode" />
                             <span class="fw-medium">@T("widget.oneTimePurchase", "One-time purchase")</span>
                         </span>
-                        <span class="fw-semibold" x-text="formattedDisplayPrice">@currencySymbol@ssrEffectivePrice.ToString(priceFormat)</span>
+                        <span class="fw-semibold" x-text="formattedDisplayPrice">@CurrencyService.FormatWithSymbol(ssrEffectivePrice, currencySymbol, decimalPlaces)</span>
                     </label>
                 }
 

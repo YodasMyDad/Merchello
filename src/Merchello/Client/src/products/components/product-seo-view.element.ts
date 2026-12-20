@@ -22,7 +22,7 @@ import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatNumber, formatRelativeDate, getSafeHttpOrRelativeUrl } from "@shared/utils/formatting.js";
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
-import { getProductDetailHref, getProductSeoTabHref } from "@shared/utils/navigation.js";
+import { getProductSeoTabHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import {
@@ -80,6 +80,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
   @state() private _redirectPage = 1;
   @state() private _redirectTotalItems = 0;
   @state() private _redirectTotalPages = 0;
+  @state() private _unfilteredRedirectTotalCount = 0;
   @state() private _isLoadingRedirects = false;
   @state() private _redirectsError: string | null = null;
 
@@ -254,6 +255,24 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     this._redirects = data.items;
     this._redirectTotalItems = data.totalItems;
     this._redirectTotalPages = data.totalPages;
+    const isUnfiltered =
+      !this._redirectSearch.trim() &&
+      this._redirectStatusFilter === "all" &&
+      this._redirectOriginFilter === "all";
+    if (isUnfiltered) {
+      this._unfilteredRedirectTotalCount = data.totalItems;
+    } else {
+      void this._refreshUnfilteredRedirectCount();
+    }
+  }
+
+  private async _refreshUnfilteredRedirectCount(): Promise<void> {
+    const { data } = await MerchelloApi.queryUrlRedirects({
+      page: 1,
+      pageSize: 1,
+    });
+    if (!this.#isConnected || !data) return;
+    this._unfilteredRedirectTotalCount = data.totalItems;
   }
 
   private _scheduleSearch(target: SeoSubTab): void {
@@ -284,7 +303,20 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
 
   private async _copySitemapUrl(): Promise<void> {
     const url = this._sitemapSummary?.sitemapUrl;
-    if (!url || typeof navigator === "undefined" || !navigator.clipboard) return;
+    if (!url) return;
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(
+            this,
+            "merchelloSeo_sitemapCopyFailed",
+            "Unable to copy sitemap URL. Copy it manually from the box below.",
+          ),
+        },
+      });
+      return;
+    }
     try {
       await navigator.clipboard.writeText(url);
       this.#notificationContext?.peek("positive", {
@@ -294,7 +326,16 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
         },
       });
     } catch {
-      // Ignore restricted clipboard environments
+      this.#notificationContext?.peek("danger", {
+        data: {
+          headline: localizeTerm(this, "merchelloStatus_error", "Error"),
+          message: localizeTerm(
+            this,
+            "merchelloSeo_sitemapCopyFailed",
+            "Unable to copy sitemap URL. Copy it manually from the box below.",
+          ),
+        },
+      });
     }
   }
 
@@ -746,6 +787,17 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     ];
 
     return html`
+      <div class="info-banner" role="note">
+        <uui-icon name="icon-info"></uui-icon>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloSeo_historyWorkflowBanner",
+            "When a product URL changes, Merchello queues it here for your review rather than creating automatic redirects. Choose Permanent (301) or Temporary (302) to activate a redirect, export CSV for your CDN/server, or dismiss to clear the flag.",
+          )}
+        </span>
+      </div>
+
       <div class="filters">
         <div class="filters-top">
           <div class="search-box">
@@ -909,7 +961,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                                           title=${localizeTerm(this, "merchelloSeo_activate301", "Activate 301")}
                                           ?disabled=${isBusy}
                                           @click=${() => void this._activateRedirect(item, 301)}>
-                                          301
+                                          ${localizeTerm(this, "merchelloSeo_permanent301", "Permanent (301)")}
                                         </uui-button>
                                         <uui-button
                                           compact
@@ -918,7 +970,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                                           title=${localizeTerm(this, "merchelloSeo_activate302", "Activate 302")}
                                           ?disabled=${isBusy}
                                           @click=${() => void this._activateRedirect(item, 302)}>
-                                          302
+                                          ${localizeTerm(this, "merchelloSeo_temporary302", "Temporary (302)")}
                                         </uui-button>
                                         ${isPending
                                           ? html`
@@ -969,8 +1021,16 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
         value: "all",
         selected: this._redirectStatusFilter === "all",
       },
-      { name: "301", value: "301", selected: this._redirectStatusFilter === "301" },
-      { name: "302", value: "302", selected: this._redirectStatusFilter === "302" },
+      {
+        name: localizeTerm(this, "merchelloSeo_permanent301", "Permanent (301)"),
+        value: "301",
+        selected: this._redirectStatusFilter === "301",
+      },
+      {
+        name: localizeTerm(this, "merchelloSeo_temporary302", "Temporary (302)"),
+        value: "302",
+        selected: this._redirectStatusFilter === "302",
+      },
     ];
 
     const originOptions = [
@@ -992,6 +1052,17 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     ];
 
     return html`
+      <div class="info-banner" role="note">
+        <uui-icon name="icon-info"></uui-icon>
+        <span>
+          ${localizeTerm(
+            this,
+            "merchelloSeo_historyWorkflowBanner",
+            "When a product URL changes, Merchello queues it here for your review rather than creating automatic redirects. Choose Permanent (301) or Temporary (302) to activate a redirect, export CSV for your CDN/server, or dismiss to clear the flag.",
+          )}
+        </span>
+      </div>
+
       <div class="filters">
         <div class="filters-top">
           <div class="search-box">
@@ -1223,7 +1294,7 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
                         <uui-table-cell>
                           ${r.productRootId
                             ? html`
-                                <a class="product-link" href=${getProductDetailHref(r.productRootId)}>
+                                <a class="product-link" href=${getProductSeoTabHref(r.productRootId)}>
                                   ${r.productName || localizeTerm(this, "merchelloProducts_columnProduct", "Product")}
                                 </a>
                               `
@@ -1285,51 +1356,53 @@ export class MerchelloProductSeoViewElement extends UmbElementMixin(LitElement) 
     const redirectsTabLabel = localizeTerm(this, "merchelloSeo_subTabRedirects", "Active Redirects");
 
     return html`
-      <div class="layout-container">
-        ${this._renderSitemapCard()}
+      <umb-body-layout header-fit-height main-no-padding>
+        <div class="layout-container">
+          ${this._renderSitemapCard()}
 
-        ${this._isAllStores
-          ? html`
-              <div class="info-banner" role="status">
-                <uui-icon name="icon-info"></uui-icon>
-                <span>
-                  ${localizeTerm(
-                    this,
-                    "merchelloSeo_allStoresReadOnly",
-                    "Select a specific store in the top bar to create, activate, edit, dismiss, or delete redirects.",
-                  )}
-                </span>
-              </div>
-            `
-          : nothing}
+          ${this._isAllStores
+            ? html`
+                <div class="info-banner" role="status">
+                  <uui-icon name="icon-info"></uui-icon>
+                  <span>
+                    ${localizeTerm(
+                      this,
+                      "merchelloSeo_allStoresReadOnly",
+                      "Select a specific store in the sidebar to create, activate, edit, dismiss, or delete redirects.",
+                    )}
+                  </span>
+                </div>
+              `
+            : nothing}
 
-        <uui-tab-group class="seo-tabs">
-          <uui-tab
-            label=${historyTabLabel}
-            ?active=${this._activeTab === "history"}
-            @click=${() => {
-              this._activeTab = "history";
-            }}>
-            ${historyTabLabel}
-            ${this._pendingTotalCount > 0
-              ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">${this._pendingTotalCount}</uui-badge>`
-              : nothing}
-          </uui-tab>
-          <uui-tab
-            label=${redirectsTabLabel}
-            ?active=${this._activeTab === "redirects"}
-            @click=${() => {
-              this._activeTab = "redirects";
-            }}>
-            ${redirectsTabLabel}
-            ${this._redirectTotalItems > 0
-              ? html`<uui-badge slot="extra" color="default">${this._redirectTotalItems}</uui-badge>`
-              : nothing}
-          </uui-tab>
-        </uui-tab-group>
+          <uui-tab-group class="seo-tabs">
+            <uui-tab
+              label=${historyTabLabel}
+              ?active=${this._activeTab === "history"}
+              @click=${() => {
+                this._activeTab = "history";
+              }}>
+              ${historyTabLabel}
+              ${this._pendingTotalCount > 0
+                ? html`<uui-badge slot="extra" class="tab-warning-badge" color="warning">${this._pendingTotalCount}</uui-badge>`
+                : nothing}
+            </uui-tab>
+            <uui-tab
+              label=${redirectsTabLabel}
+              ?active=${this._activeTab === "redirects"}
+              @click=${() => {
+                this._activeTab = "redirects";
+              }}>
+              ${redirectsTabLabel}
+              ${this._unfilteredRedirectTotalCount > 0
+                ? html`<uui-badge slot="extra" color="default">${this._unfilteredRedirectTotalCount}</uui-badge>`
+                : nothing}
+            </uui-tab>
+          </uui-tab-group>
 
-        ${this._activeTab === "history" ? this._renderHistoryTab() : this._renderRedirectsTab()}
-      </div>
+          ${this._activeTab === "history" ? this._renderHistoryTab() : this._renderRedirectsTab()}
+        </div>
+      </umb-body-layout>
     `;
   }
 

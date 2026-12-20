@@ -611,8 +611,11 @@ export class MerchelloAccountPortalElement extends LitElement {
   @state() private _selectedOrder: PortalOrderDetail | null = null;
   @state() private _addresses: PortalAddress[] = [];
   @state() private _countries: PortalCountry[] = [];
+  @state() private _loadingCountries = false;
   @state() private _regions: PortalRegion[] = [];
   @state() private _loadingRegions = false;
+  @state() private _subRegions: PortalRegion[] = [];
+  @state() private _loadingSubRegions = false;
   @state() private _giftCards: PortalGiftCard[] = [];
   @state() private _downloads: PortalDownload[] = [];
   @state() private _paymentMethods: PortalSavedMethod[] = [];
@@ -648,6 +651,7 @@ export class MerchelloAccountPortalElement extends LitElement {
   private _defaultStoreCountry: string | null = null;
   private _defaultStoreCountryFetched = false;
   private _regionsCache = new Map<string, PortalRegion[]>();
+  private _subRegionsRequestId = 0;
   private _regionsRequestId = 0;
 
   // Profile edit fields
@@ -1322,6 +1326,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     if (this._countriesLoaded && this._countries.length > 0) {
       return;
     }
+    this._loadingCountries = true;
     try {
       const res = await fetch(this._checkoutApiUrl("/billing/countries"), this._buildRequestInit());
       if (res.ok) {
@@ -1354,6 +1359,8 @@ export class MerchelloAccountPortalElement extends LitElement {
       }
     } catch {
       // Gracefully fall back to current country option when country catalog is unreachable
+    } finally {
+      this._loadingCountries = false;
     }
   }
 
@@ -1454,6 +1461,108 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._addrRegionCode = normalized;
     const matched = this._regions.find((r) => r.regionCode === normalized);
     this._addrCountyState = matched?.name ?? "";
+  }
+
+  private async _loadSubRegionsForCountry(countryCode: string): Promise<void> {
+    const normalized = countryCode.trim().toUpperCase();
+    const reqId = ++this._subRegionsRequestId;
+    if (!normalized) {
+      this._subRegions = [];
+      this._loadingSubRegions = false;
+      return;
+    }
+
+    const cached = this._regionsCache.get(normalized);
+    if (cached) {
+      this._subRegions = cached;
+      this._loadingSubRegions = false;
+      this._reconcileSubSelectedRegion(cached);
+      return;
+    }
+
+    this._subRegions = [];
+    this._loadingSubRegions = true;
+    try {
+      let regions: PortalRegion[] = [];
+      const res = await fetch(
+        this._checkoutApiUrl(`/billing/regions/${encodeURIComponent(normalized)}`),
+        this._buildRequestInit(),
+      );
+      if (reqId !== this._subRegionsRequestId) return;
+      if (res.ok) {
+        const raw = (await res.json().catch(() => null)) as PortalRegion[] | { regions?: PortalRegion[] } | null;
+        const parsed = Array.isArray(raw) ? raw : Array.isArray(raw?.regions) ? raw.regions : [];
+        regions = parsed
+          .filter((r) => Boolean(r?.regionCode && r?.name))
+          .map((r) => ({
+            countryCode: normalized,
+            regionCode: r.regionCode.trim().toUpperCase(),
+            name: r.name.trim(),
+          }));
+      }
+
+      this._regionsCache.set(normalized, regions);
+      this._subRegions = regions;
+      this._reconcileSubSelectedRegion(regions);
+    } catch {
+      if (reqId === this._subRegionsRequestId) {
+        this._subRegions = [];
+      }
+    } finally {
+      if (reqId === this._subRegionsRequestId) {
+        this._loadingSubRegions = false;
+      }
+    }
+  }
+
+  private _reconcileSubSelectedRegion(regions: PortalRegion[]): void {
+    if (regions.length === 0) return;
+    const code = (this._editingSubAddress.regionCode ?? "").trim().toUpperCase();
+    if (code) {
+      const byCode = regions.find((r) => r.regionCode === code);
+      if (byCode) {
+        this._editingSubAddress = {
+          ...this._editingSubAddress,
+          regionCode: byCode.regionCode,
+          countyState: byCode.name,
+        };
+        return;
+      }
+    }
+    const name = (this._editingSubAddress.countyState ?? "").trim().toLowerCase();
+    if (name) {
+      const byName = regions.find((r) => r.name.toLowerCase() === name || r.regionCode.toLowerCase() === name);
+      if (byName) {
+        this._editingSubAddress = {
+          ...this._editingSubAddress,
+          regionCode: byName.regionCode,
+          countyState: byName.name,
+        };
+      }
+    }
+  }
+
+  private _handleSubCountrySelectChange(code: string): void {
+    const normalized = code.trim().toUpperCase();
+    const match = this._countries.find((c) => c.code === normalized);
+    this._editingSubAddress = {
+      ...this._editingSubAddress,
+      countryCode: normalized,
+      country: match?.name ?? (normalized || ""),
+      regionCode: "",
+      countyState: "",
+    };
+    void this._loadSubRegionsForCountry(normalized);
+  }
+
+  private _handleSubRegionSelectChange(regionCode: string): void {
+    const normalized = regionCode.trim().toUpperCase();
+    const matched = this._subRegions.find((r) => r.regionCode === normalized);
+    this._editingSubAddress = {
+      ...this._editingSubAddress,
+      regionCode: normalized,
+      countyState: matched?.name ?? "",
+    };
   }
 
   private async _loadGiftCards(signal?: AbortSignal, requestId?: number): Promise<void> {
@@ -2416,6 +2525,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._busyAction = `subscription:skip:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
+    this._subInlineError = "";
     try {
       const res = await fetch(
         this._url(`/subscriptions/${encodeURIComponent(id)}/skip`),
@@ -2428,15 +2538,16 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage =
+        this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionSkipError", "Unable to skip next delivery.");
         return;
       }
       this._confirmSkipSubscriptionId = null;
+      this._subInlineError = "";
       this._statusMessage = this._t("account.subscriptionSkipped", "Your next delivery has been skipped.");
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
-      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+      this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
@@ -2448,6 +2559,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._busyAction = `subscription:qty:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
+    this._subInlineError = "";
     try {
       const res = await fetch(
         this._url(`/subscriptions/${encodeURIComponent(id)}/quantity`),
@@ -2460,15 +2572,16 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage =
+        this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionQtyError", "Unable to update quantity.");
         return;
       }
       this._editingSubQtyId = null;
+      this._subInlineError = "";
       this._statusMessage = this._t("account.subscriptionQtyUpdated", "Subscription quantity updated.");
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
-      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+      this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
@@ -2481,39 +2594,29 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._confirmSkipSubscriptionId = null;
     this._confirmCancelSubscriptionId = null;
     this._subInlineError = "";
-  }
-
-  private _isPostalCodeOptionalCountry(code?: string | null): boolean {
-    if (!code) return false;
-    const upper = code.trim().toUpperCase();
-    return new Set([
-      "AE", "AG", "AW", "BH", "BO", "BS", "BZ", "DM", "FJ", "GD", "GH", "GY",
-      "HK", "IE", "JM", "KE", "KN", "KW", "LC", "MO", "NG", "OM", "PA", "QA",
-      "SC", "SR", "TZ", "UG", "VC", "ZW",
-    ]).has(upper);
+    this._subRegions = [];
+    this._loadingSubRegions = false;
   }
 
   private async _saveSubscriptionShippingAddress(id: string): Promise<void> {
     if (this._busyAction) return;
     const addr = this._editingSubAddress;
-    const postalOptional = this._isPostalCodeOptionalCountry(addr.countryCode);
+    const postalOptional = isPostalCodeOptional(addr.countryCode);
     if (
       !addr.addressOne?.trim() ||
       !addr.townCity?.trim() ||
       (!postalOptional && !addr.postalCode?.trim()) ||
       !addr.countryCode?.trim()
     ) {
-      const msg = postalOptional
+      this._subInlineError = postalOptional
         ? this._t(
             "account.subscriptionAddressRequiredNoPostal",
             "Street address, city, and country are required.",
           )
         : this._t(
             "account.subscriptionAddressRequired",
-            "Street address, city, postal code, and country are required.",
+            "Street address, city, postcode, and country are required.",
           );
-      this._subInlineError = msg;
-      this._errorMessage = msg;
       return;
     }
     this._busyAction = `subscription:addr:${id}`;
@@ -2532,10 +2635,8 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        const errMsg =
+        this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionAddressError", "Unable to update shipping address.");
-        this._subInlineError = errMsg;
-        this._errorMessage = errMsg;
         return;
       }
       this._editingSubAddressId = null;
@@ -2546,9 +2647,7 @@ export class MerchelloAccountPortalElement extends LitElement {
       );
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
-      const netErr = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
-      this._subInlineError = netErr;
-      this._errorMessage = netErr;
+      this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
@@ -2559,6 +2658,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     this._busyAction = `subscription:pm:${id}`;
     this._statusMessage = "";
     this._errorMessage = "";
+    this._subInlineError = "";
     try {
       const res = await fetch(
         this._url(`/subscriptions/${encodeURIComponent(id)}/payment-method`),
@@ -2571,15 +2671,16 @@ export class MerchelloAccountPortalElement extends LitElement {
       if (this._handleUnauthorized(res)) return;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        this._errorMessage =
+        this._subInlineError =
           errData.error ?? errData.message ?? this._t("account.subscriptionPaymentMethodError", "Unable to update payment method.");
         return;
       }
       this._editingSubPaymentId = null;
+      this._subInlineError = "";
       this._statusMessage = this._t("account.subscriptionPaymentMethodUpdated", "Subscription payment method updated.");
       await this._refreshSubscriptionAfterMutation(id);
     } catch {
-      this._errorMessage = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
+      this._subInlineError = this._t("account.subscriptionActionNetworkError", "Network error updating subscription.");
     } finally {
       this._busyAction = null;
     }
@@ -3436,6 +3537,54 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
   }
 
+  private _formatShipmentStatus(status: string | null | undefined): string {
+    const raw = (status ?? "").trim();
+    if (!raw) return "";
+    switch (raw.toLowerCase()) {
+      case "preparing":
+        return this._t("checkout.statusPreparing", "Preparing");
+      case "shipped":
+        return this._t("checkout.statusShipped", "Shipped");
+      case "delivered":
+        return this._t("checkout.statusDelivered", "Delivered");
+      case "readyforpickup":
+      case "ready for pickup":
+        return this._t("checkout.statusReadyForPickup", "Ready for pickup");
+      case "pickedup":
+      case "picked up":
+        return this._t("checkout.statusPickedUp", "Picked up");
+      case "cancelled":
+      case "canceled":
+        return this._t("checkout.statusCancelled", "Cancelled");
+      case "pending":
+        return this._t("account.statusPending", "Pending");
+      default:
+        return this._formatOrderStatus(raw);
+    }
+  }
+
+  private _formatGiftCardStatus(status: string | null | undefined): string {
+    const raw = (status ?? "").trim();
+    if (!raw) return "";
+    switch (raw.toLowerCase()) {
+      case "active":
+        return this._t("account.statusActive", "Active");
+      case "depleted":
+        return this._t("account.giftCardStatusDepleted", "Depleted");
+      case "expired":
+        return this._t("checkout.expired", "Expired");
+      case "disabled":
+        return this._t("account.giftCardStatusDisabled", "Disabled");
+      case "cancelled":
+      case "canceled":
+        return this._t("account.statusCancelled", "Cancelled");
+      case "pending":
+        return this._t("account.statusPending", "Pending");
+      default:
+        return raw;
+    }
+  }
+
   private _getOrderStatusBadgeClass(status: string | null | undefined): string {
     switch ((status ?? "").trim().toLowerCase()) {
       case "paid":
@@ -3821,7 +3970,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                       const safeTrackingUrl = getSafeTrackingUrl(s.trackingUrl);
                       return html`
                         <li>
-                          <span>${s.carrier || this._t("account.carrier", "Carrier")} — ${s.status}${shipped ? ` (${this._formatDate(shipped)})` : ""}</span>
+                          <span>${s.carrier || this._t("account.carrier", "Carrier")} — ${this._formatShipmentStatus(s.status)}${shipped ? ` (${this._formatDate(shipped)})` : ""}</span>
                           ${safeTrackingUrl
                             ? html`<a href=${safeTrackingUrl} target="_blank" rel="noopener noreferrer">${s.trackingNumber || this._t("account.track", "Track")}</a>`
                             : html`<span>${s.trackingNumber || ""}</span>`}
@@ -5196,7 +5345,7 @@ export class MerchelloAccountPortalElement extends LitElement {
     );
     const hasPinProtectedCredits = activeStoreCredits.some((gc) => gc.hasPin || gc.eligibleForOneClickCheckout === false);
     const creditTotalsByCurrency = new Map<string, number>();
-    for (const sc of oneClickEligibleCredits) {
+    for (const sc of activeStoreCredits) {
       const code = (sc.currencyCode || "USD").toUpperCase();
       creditTotalsByCurrency.set(code, (creditTotalsByCurrency.get(code) ?? 0) + sc.currentBalance);
     }
@@ -5211,9 +5360,10 @@ export class MerchelloAccountPortalElement extends LitElement {
                   <div>
                     <strong>${this._t("account.storeCreditBalanceHeading", "Available Store Credit")}</strong>
                     <p class="muted store-credit-hint">
-                      ${this._t("account.storeCreditCheckoutHint", "Apply your store credit with 1 click at checkout.")}
-                      ${hasPinProtectedCredits
-                        ? html` ${this._t("account.storeCreditPinNote", "PIN-protected cards can be redeemed with their code and PIN at checkout.")}`
+                      ${oneClickEligibleCredits.length > 0
+                        ? this._t("account.storeCreditCheckoutHint", "Apply your store credit with 1 click at checkout.")
+                        : nothing}${oneClickEligibleCredits.length > 0 && hasPinProtectedCredits ? " " : ""}${hasPinProtectedCredits
+                        ? this._t("account.storeCreditPinNote", "PIN-protected cards can be redeemed with their code and PIN at checkout.")
                         : nothing}
                     </p>
                   </div>
@@ -5250,7 +5400,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                     <strong class="numeric">${gc.formattedBalance ?? gc.formattedCurrentBalance ?? formatMoney(gc.currentBalance, gc.currencyCode, locale)}</strong>
                   </div>
                   <p class="muted">
-                    ${this._t("account.statusLabel", "Status: {0}", gc.status)}
+                    ${this._t("account.statusLabel", "Status: {0}", this._formatGiftCardStatus(gc.status))}
                     ${gc.expirationDate ? ` • ${this._t("account.expiresOn", "Expires {0}", this._formatDate(gc.expirationDate))}` : ""}
                   </p>
                 </article>
@@ -5671,41 +5821,22 @@ export class MerchelloAccountPortalElement extends LitElement {
                       `
                     : nothing}
                   ${canSkip
-                    ? isConfirmingSkip
-                      ? html`
-                          <span class="confirm-prompt" role="alert">
-                            ${this._t("account.skipNextConfirmPrompt", "Skip your next scheduled delivery?")}
-                          </span>
-                          <button
-                            type="button"
-                            class="btn primary"
-                            ?disabled=${isBusy}
-                            @click=${() => void this._skipSubscriptionNextDelivery(sub.id)}
-                          >
-                            ${this._t("account.confirmSkip", "Confirm skip")}
-                          </button>
-                          <button
-                            type="button"
-                            class="btn"
-                            ?disabled=${isBusy}
-                            @click=${() => (this._confirmSkipSubscriptionId = null)}
-                          >
-                            ${this._t("account.cancel", "Cancel")}
-                          </button>
-                        `
-                      : html`
-                          <button
-                            type="button"
-                            class="btn"
-                            ?disabled=${isBusy}
-                            @click=${() => {
-                              this._closeSubscriptionInlinePanels();
+                    ? html`
+                        <button
+                          type="button"
+                          class="btn"
+                          ?disabled=${isBusy}
+                          @click=${() => {
+                            const willOpen = !isConfirmingSkip;
+                            this._closeSubscriptionInlinePanels();
+                            if (willOpen) {
                               this._confirmSkipSubscriptionId = sub.id;
-                            }}
-                          >
-                            ${this._t("account.skipNextDelivery", "Skip Next Delivery")}
-                          </button>
-                        `
+                            }
+                          }}
+                        >
+                          ${this._t("account.skipNextDelivery", "Skip Next Delivery")}
+                        </button>
+                      `
                     : nothing}
                   ${isActionable && supportsQuantityChange
                     ? html`
@@ -5739,6 +5870,7 @@ export class MerchelloAccountPortalElement extends LitElement {
                               this._editingSubAddressId = sub.id;
                               this._editingSubAddress = { ...(sub.shippingAddress ?? {}) };
                               void this._ensureCountriesLoaded();
+                              void this._loadSubRegionsForCountry(this._editingSubAddress.countryCode ?? "");
                             }
                           }}
                         >
@@ -5829,53 +5961,102 @@ export class MerchelloAccountPortalElement extends LitElement {
                       : this._t("account.billingHistory", "Billing history")}
                   </button>
                 </div>
+                ${isConfirmingSkip
+                  ? html`
+                      <form
+                        class="form sub-inline-panel"
+                        data-testid="sub-confirm-skip"
+                        @submit=${(e: Event) => {
+                          e.preventDefault();
+                          void this._skipSubscriptionNextDelivery(sub.id);
+                        }}
+                      >
+                        ${this._subInlineError
+                          ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
+                          : nothing}
+                        <p class="confirm-prompt" role="alert" style="margin: 0;">
+                          ${this._t("account.skipNextConfirmPrompt", "Skip your next scheduled delivery?")}
+                        </p>
+                        <div class="actions">
+                          <button type="submit" class="btn primary" ?disabled=${isBusy}>
+                            ${this._t("account.confirmSkip", "Confirm skip")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn"
+                            ?disabled=${isBusy}
+                            @click=${() => this._closeSubscriptionInlinePanels()}
+                          >
+                            ${this._t("account.cancel", "Cancel")}
+                          </button>
+                        </div>
+                      </form>
+                    `
+                  : nothing}
                 ${isEditingQty
                   ? html`
-                      <div class="sub-inline-panel" data-testid="sub-edit-quantity">
-                        <label class="small" for=${`sub-qty-${sub.id}`}>
+                      <form
+                        class="form sub-inline-panel"
+                        data-testid="sub-edit-quantity"
+                        @submit=${(e: Event) => {
+                          e.preventDefault();
+                          void this._saveSubscriptionQuantity(sub.id);
+                        }}
+                      >
+                        ${this._subInlineError
+                          ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
+                          : nothing}
+                        <label class="small sub-field-label" for=${`sub-qty-${sub.id}`}>
                           ${this._t("account.quantityLabel", "Quantity")}
                         </label>
-                        <div class="actions" style="margin-top: 6px;">
+                        <div class="actions">
                           <input
                             id=${`sub-qty-${sub.id}`}
                             type="number"
                             min="1"
                             max="999"
+                            required
                             class="input"
                             style="max-width: 110px;"
                             .value=${String(this._editingSubQtyValue)}
                             @input=${(e: Event) =>
                               (this._editingSubQtyValue = Math.max(1, Number((e.target as HTMLInputElement).value) || 1))}
                           />
-                          <button
-                            type="button"
-                            class="btn primary"
-                            ?disabled=${isBusy}
-                            @click=${() => void this._saveSubscriptionQuantity(sub.id)}
-                          >
+                          <button type="submit" class="btn primary" ?disabled=${isBusy}>
                             ${this._t("account.save", "Save")}
                           </button>
                           <button
                             type="button"
                             class="btn"
-                            @click=${() => (this._editingSubQtyId = null)}
+                            @click=${() => this._closeSubscriptionInlinePanels()}
                           >
                             ${this._t("account.cancel", "Cancel")}
                           </button>
                         </div>
-                      </div>
+                      </form>
                     `
                   : nothing}
                 ${isEditingPm
                   ? html`
-                      <div class="sub-inline-panel" data-testid="sub-edit-payment-method">
-                        <label class="small" for=${`sub-pm-${sub.id}`}>
+                      <form
+                        class="form sub-inline-panel"
+                        data-testid="sub-edit-payment-method"
+                        @submit=${(e: Event) => {
+                          e.preventDefault();
+                          void this._saveSubscriptionPaymentMethod(sub.id);
+                        }}
+                      >
+                        ${this._subInlineError
+                          ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
+                          : nothing}
+                        <label class="small sub-field-label" for=${`sub-pm-${sub.id}`}>
                           ${this._t("account.selectPaymentMethodLabel", "Select saved payment method")}
                         </label>
-                        <div class="actions" style="margin-top: 6px;">
+                        <div class="actions">
                           <select
                             id=${`sub-pm-${sub.id}`}
                             class="input"
+                            required
                             .value=${this._editingSubPaymentMethodId}
                             @change=${(e: Event) =>
                               (this._editingSubPaymentMethodId = (e.target as HTMLSelectElement).value)}
@@ -5889,216 +6070,12 @@ export class MerchelloAccountPortalElement extends LitElement {
                             )}
                           </select>
                           <button
-                            type="button"
+                            type="submit"
                             class="btn primary"
                             ?disabled=${isBusy || !this._editingSubPaymentMethodId}
-                            @click=${() => void this._saveSubscriptionPaymentMethod(sub.id)}
                           >
                             ${this._t("account.save", "Save")}
                           </button>
-                          <button
-                            type="button"
-                            class="btn"
-                            @click=${() => (this._editingSubPaymentId = null)}
-                          >
-                            ${this._t("account.cancel", "Cancel")}
-                          </button>
-                        </div>
-                      </div>
-                    `
-                  : nothing}
-                ${isEditingAddr
-                  ? html`
-                      <div class="sub-inline-panel" data-testid="sub-edit-shipping-address">
-                        ${this._subInlineError
-                          ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
-                          : nothing}
-                        ${this._addresses.length > 0
-                          ? html`
-                              <div class="sub-field-group">
-                                <label class="small sub-field-label" for=${`sub-copy-addr-${sub.id}`}>
-                                  ${this._t("account.copyFromSavedAddress", "Copy from saved address")}
-                                </label>
-                                <select
-                                  id=${`sub-copy-addr-${sub.id}`}
-                                  class="input"
-                                  @change=${(e: Event) => {
-                                    const chosenId = (e.target as HTMLSelectElement).value;
-                                    const found = this._addresses.find((a) => a.id === chosenId);
-                                    if (found) {
-                                      this._editingSubAddress = {
-                                        name: found.name,
-                                        company: found.company,
-                                        addressOne: found.addressOne,
-                                        addressTwo: found.addressTwo,
-                                        townCity: found.townCity,
-                                        countyState: found.countyState,
-                                        regionCode: found.regionCode,
-                                        postalCode: found.postalCode,
-                                        country: found.country,
-                                        countryCode: found.countryCode,
-                                        phone: found.phone,
-                                      };
-                                    }
-                                  }}
-                                >
-                                  <option value="">— ${this._t("account.chooseSavedAddress", "Choose an address...")} —</option>
-                                  ${this._addresses.map(
-                                    (a) => html`
-                                      <option value=${a.id}>
-                                        ${a.label || a.addressOne || a.name} (${a.townCity ?? ""}, ${a.countryCode ?? ""})
-                                      </option>
-                                    `,
-                                  )}
-                                </select>
-                              </div>
-                            `
-                          : nothing}
-                        <div class="sub-address-grid">
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-name-${sub.id}`}>
-                              ${this._t("account.fullNameLabel", "Full Name")}
-                            </label>
-                            <input
-                              id=${`sub-addr-name-${sub.id}`}
-                              class="input"
-                              autocomplete="name"
-                              placeholder=${this._t("account.fullNamePlaceholder", "Full Name")}
-                              .value=${this._editingSubAddress.name ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, name: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-line1-${sub.id}`}>
-                              ${this._t("account.addressLine1Label", "Street address")} *
-                            </label>
-                            <input
-                              id=${`sub-addr-line1-${sub.id}`}
-                              class="input"
-                              required
-                              autocomplete="address-line1"
-                              placeholder=${this._t("account.addressLine1Placeholder", "Street address *")}
-                              .value=${this._editingSubAddress.addressOne ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressOne: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-line2-${sub.id}`}>
-                              ${this._t("account.addressLine2Label", "Apt / Suite")}
-                            </label>
-                            <input
-                              id=${`sub-addr-line2-${sub.id}`}
-                              class="input"
-                              autocomplete="address-line2"
-                              placeholder=${this._t("account.addressLine2Placeholder", "Apt / Suite")}
-                              .value=${this._editingSubAddress.addressTwo ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressTwo: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-city-${sub.id}`}>
-                              ${this._t("account.cityLabel", "City")} *
-                            </label>
-                            <input
-                              id=${`sub-addr-city-${sub.id}`}
-                              class="input"
-                              required
-                              autocomplete="address-level2"
-                              placeholder=${this._t("account.cityPlaceholder", "City *")}
-                              .value=${this._editingSubAddress.townCity ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, townCity: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-region-${sub.id}`}>
-                              ${this._t("account.regionCodeLabel", "State / Region")}
-                            </label>
-                            <input
-                              id=${`sub-addr-region-${sub.id}`}
-                              class="input"
-                              autocomplete="address-level1"
-                              placeholder=${this._t("account.regionCodePlaceholder", "State / Region")}
-                              .value=${this._editingSubAddress.regionCode ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, regionCode: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-postal-${sub.id}`}>
-                              ${this._t("account.postalCodeLabel", "Postal code")}${this._isPostalCodeOptionalCountry(this._editingSubAddress.countryCode) ? "" : " *"}
-                            </label>
-                            <input
-                              id=${`sub-addr-postal-${sub.id}`}
-                              class="input"
-                              ?required=${!this._isPostalCodeOptionalCountry(this._editingSubAddress.countryCode)}
-                              autocomplete="postal-code"
-                              placeholder=${this._t("account.postalCodePlaceholder", "Postal code")}
-                              .value=${this._editingSubAddress.postalCode ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, postalCode: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-country-${sub.id}`}>
-                              ${this._t("account.countryLabel", "Country")} *
-                            </label>
-                            ${this._countries.length > 0
-                              ? html`
-                                  <select
-                                    id=${`sub-addr-country-${sub.id}`}
-                                    class="input"
-                                    required
-                                    autocomplete="country"
-                                    .value=${(this._editingSubAddress.countryCode ?? "").toUpperCase()}
-                                    @change=${(e: Event) => {
-                                      const code = (e.target as HTMLSelectElement).value;
-                                      const match = this._countries.find((c) => c.code === code);
-                                      this._editingSubAddress = {
-                                        ...this._editingSubAddress,
-                                        countryCode: code,
-                                        country: match?.name ?? this._editingSubAddress.country,
-                                      };
-                                    }}
-                                  >
-                                    <option value="">${this._t("account.selectCountry", "Select country...")}</option>
-                                    ${this._countries.map(
-                                      (c) => html`
-                                        <option
-                                          value=${c.code}
-                                          ?selected=${(this._editingSubAddress.countryCode ?? "").toUpperCase() === c.code}
-                                        >
-                                          ${c.name}
-                                        </option>
-                                      `,
-                                    )}
-                                  </select>
-                                `
-                              : html`
-                                  <input
-                                    id=${`sub-addr-country-${sub.id}`}
-                                    class="input"
-                                    required
-                                    autocomplete="country"
-                                    placeholder=${this._t("account.countryCodePlaceholder", "Country code (e.g. US) *")}
-                                    .value=${this._editingSubAddress.countryCode ?? ""}
-                                    @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, countryCode: (e.target as HTMLInputElement).value })}
-                                  />
-                                `}
-                          </div>
-                          <div class="sub-field">
-                            <label class="small sub-field-label" for=${`sub-addr-phone-${sub.id}`}>
-                              ${this._t("account.phoneLabel", "Phone")}
-                            </label>
-                            <input
-                              id=${`sub-addr-phone-${sub.id}`}
-                              class="input"
-                              type="tel"
-                              autocomplete="tel"
-                              placeholder=${this._t("account.phonePlaceholder", "Phone")}
-                              .value=${this._editingSubAddress.phone ?? ""}
-                              @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, phone: (e.target as HTMLInputElement).value })}
-                            />
-                          </div>
-                        </div>
-                        <div class="actions sub-panel-actions">
                           <button
                             type="button"
                             class="btn"
@@ -6106,17 +6083,274 @@ export class MerchelloAccountPortalElement extends LitElement {
                           >
                             ${this._t("account.cancel", "Cancel")}
                           </button>
-                          <button
-                            type="button"
-                            class="btn primary"
-                            ?disabled=${isBusy}
-                            @click=${() => void this._saveSubscriptionShippingAddress(sub.id)}
-                          >
-                            ${this._t("account.saveAddress", "Save Address")}
-                          </button>
                         </div>
-                      </div>
+                      </form>
                     `
+                  : nothing}
+                ${isEditingAddr
+                  ? (() => {
+                      const subCountryCode = (this._editingSubAddress.countryCode ?? "").trim().toUpperCase();
+                      const subCountryOptions: PortalCountry[] =
+                        subCountryCode && !this._countries.some((c) => c.code === subCountryCode)
+                          ? [{ code: subCountryCode, name: this._editingSubAddress.country?.trim() || subCountryCode }, ...this._countries]
+                          : this._countries;
+                      const subRegionCode = (this._editingSubAddress.regionCode ?? "").trim().toUpperCase();
+                      const subRegionOptions: PortalRegion[] =
+                        subRegionCode && this._subRegions.length > 0 && !this._subRegions.some((r) => r.regionCode === subRegionCode)
+                          ? [
+                              {
+                                countryCode: subCountryCode,
+                                regionCode: subRegionCode,
+                                name: this._editingSubAddress.countyState?.trim() || subRegionCode,
+                              },
+                              ...this._subRegions,
+                            ]
+                          : this._subRegions;
+                      const subPostalOptional = isPostalCodeOptional(subCountryCode);
+                      return html`
+                        <form
+                          class="form sub-inline-panel"
+                          data-testid="sub-edit-shipping-address"
+                          @submit=${(e: Event) => {
+                            e.preventDefault();
+                            void this._saveSubscriptionShippingAddress(sub.id);
+                          }}
+                        >
+                          ${this._subInlineError
+                            ? html`<p class="small alert-text sub-inline-error" role="alert">${this._subInlineError}</p>`
+                            : nothing}
+                          ${this._addresses.length > 0
+                            ? html`
+                                <div class="sub-field-group">
+                                  <label class="small sub-field-label" for=${`sub-copy-addr-${sub.id}`}>
+                                    ${this._t("account.copyFromSavedAddress", "Copy from saved address")}
+                                  </label>
+                                  <select
+                                    id=${`sub-copy-addr-${sub.id}`}
+                                    class="input"
+                                    @change=${(e: Event) => {
+                                      const chosenId = (e.target as HTMLSelectElement).value;
+                                      const found = this._addresses.find((a) => a.id === chosenId);
+                                      if (found) {
+                                        this._editingSubAddress = {
+                                          name: found.name,
+                                          company: found.company,
+                                          addressOne: found.addressOne,
+                                          addressTwo: found.addressTwo,
+                                          townCity: found.townCity,
+                                          countyState: found.countyState,
+                                          regionCode: found.regionCode,
+                                          postalCode: found.postalCode,
+                                          country: found.country,
+                                          countryCode: found.countryCode,
+                                          phone: found.phone,
+                                        };
+                                        void this._loadSubRegionsForCountry(found.countryCode ?? "");
+                                      }
+                                    }}
+                                  >
+                                    <option value="">— ${this._t("account.chooseSavedAddress", "Choose an address...")} —</option>
+                                    ${this._addresses.map(
+                                      (a) => html`
+                                        <option value=${a.id}>
+                                          ${a.label || a.addressOne || a.name} (${a.townCity ?? ""}, ${a.countryCode ?? ""})
+                                        </option>
+                                      `,
+                                    )}
+                                  </select>
+                                </div>
+                              `
+                            : nothing}
+                          <div class="sub-address-grid">
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-name-${sub.id}`}>
+                                ${this._t("account.fullNameLabel", "Full Name")}
+                              </label>
+                              <input
+                                id=${`sub-addr-name-${sub.id}`}
+                                class="input"
+                                autocomplete="name"
+                                placeholder=${this._t("account.fullNamePlaceholder", "Full Name")}
+                                .value=${this._editingSubAddress.name ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, name: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-line1-${sub.id}`}>
+                                ${this._t("account.addressLine1Label", "Street address")} *
+                              </label>
+                              <input
+                                id=${`sub-addr-line1-${sub.id}`}
+                                class="input"
+                                required
+                                autocomplete="address-line1"
+                                placeholder=${this._t("account.addressLine1Placeholder", "Street address *")}
+                                .value=${this._editingSubAddress.addressOne ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressOne: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-line2-${sub.id}`}>
+                                ${this._t("account.addressLine2Label", "Apt / Suite")}
+                              </label>
+                              <input
+                                id=${`sub-addr-line2-${sub.id}`}
+                                class="input"
+                                autocomplete="address-line2"
+                                placeholder=${this._t("account.addressLine2Placeholder", "Apt / Suite")}
+                                .value=${this._editingSubAddress.addressTwo ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, addressTwo: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-city-${sub.id}`}>
+                                ${this._t("account.cityLabel", "City")} *
+                              </label>
+                              <input
+                                id=${`sub-addr-city-${sub.id}`}
+                                class="input"
+                                required
+                                autocomplete="address-level2"
+                                placeholder=${this._t("account.cityPlaceholder", "City *")}
+                                .value=${this._editingSubAddress.townCity ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, townCity: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-country-${sub.id}`}>
+                                ${this._t("account.countryLabel", "Country")} *
+                              </label>
+                              ${this._loadingCountries && this._countries.length === 0
+                                ? html`
+                                    <select id=${`sub-addr-country-${sub.id}`} class="input" disabled>
+                                      <option value="">${this._t("account.loadingCountries", "Loading countries...")}</option>
+                                    </select>
+                                  `
+                                : subCountryOptions.length > 0
+                                  ? html`
+                                      <select
+                                        id=${`sub-addr-country-${sub.id}`}
+                                        class="input"
+                                        required
+                                        autocomplete="country"
+                                        .value=${live(subCountryCode)}
+                                        @change=${(e: Event) => this._handleSubCountrySelectChange((e.target as HTMLSelectElement).value)}
+                                      >
+                                        <option value="">${this._t("account.selectCountry", "Select country")}</option>
+                                        ${subCountryOptions.map(
+                                          (c) => html`
+                                            <option value=${c.code} ?selected=${subCountryCode === c.code}>
+                                              ${c.name}
+                                            </option>
+                                          `,
+                                        )}
+                                      </select>
+                                    `
+                                  : html`
+                                      <input
+                                        id=${`sub-addr-country-${sub.id}`}
+                                        class="input"
+                                        required
+                                        autocomplete="country"
+                                        placeholder=${this._t("account.countryCodePlaceholder", "Country Code (GB, US)")}
+                                        .value=${this._editingSubAddress.countryCode ?? ""}
+                                        @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, countryCode: (e.target as HTMLInputElement).value })}
+                                      />
+                                    `}
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-region-${sub.id}`}>
+                                ${this._t("account.regionCodeLabel", "County / Region")}
+                              </label>
+                              ${this._loadingSubRegions
+                                ? html`
+                                    <select id=${`sub-addr-region-${sub.id}`} class="input" disabled>
+                                      <option value="">${this._t("account.loadingRegions", "Loading regions...")}</option>
+                                    </select>
+                                  `
+                                : subRegionOptions.length > 0
+                                  ? html`
+                                      <select
+                                        id=${`sub-addr-region-${sub.id}`}
+                                        class="input"
+                                        autocomplete="address-level1"
+                                        .value=${live(subRegionCode)}
+                                        @change=${(e: Event) => this._handleSubRegionSelectChange((e.target as HTMLSelectElement).value)}
+                                      >
+                                        <option value="">${this._t("account.selectRegion", "Select region (optional)")}</option>
+                                        ${subRegionOptions.map(
+                                          (r) => html`
+                                            <option value=${r.regionCode} ?selected=${subRegionCode === r.regionCode}>
+                                              ${r.name}
+                                            </option>
+                                          `,
+                                        )}
+                                      </select>
+                                    `
+                                  : html`
+                                      <input
+                                        id=${`sub-addr-region-${sub.id}`}
+                                        class="input"
+                                        autocomplete="address-level1"
+                                        placeholder=${this._t("account.regionCodePlaceholder", "County / State")}
+                                        .value=${this._editingSubAddress.countyState || this._editingSubAddress.regionCode || ""}
+                                        @input=${(e: Event) => {
+                                          const value = (e.target as HTMLInputElement).value;
+                                          this._editingSubAddress = {
+                                            ...this._editingSubAddress,
+                                            countyState: value,
+                                            regionCode: value,
+                                          };
+                                        }}
+                                      />
+                                    `}
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-postal-${sub.id}`}>
+                                ${subPostalOptional
+                                  ? this._t("account.postalCodeOptionalField", "Postcode (optional)")
+                                  : `${this._t("account.postalCodeLabel", "Postcode")} *`}
+                              </label>
+                              <input
+                                id=${`sub-addr-postal-${sub.id}`}
+                                class="input"
+                                ?required=${!subPostalOptional}
+                                autocomplete="postal-code"
+                                placeholder=${this._t("account.postalCodePlaceholder", "Postcode")}
+                                .value=${this._editingSubAddress.postalCode ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, postalCode: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                            <div class="sub-field">
+                              <label class="small sub-field-label" for=${`sub-addr-phone-${sub.id}`}>
+                                ${this._t("account.phoneLabel", "Phone")}
+                              </label>
+                              <input
+                                id=${`sub-addr-phone-${sub.id}`}
+                                class="input"
+                                type="tel"
+                                autocomplete="tel"
+                                placeholder=${this._t("account.phonePlaceholder", "Phone")}
+                                .value=${this._editingSubAddress.phone ?? ""}
+                                @input=${(e: Event) => (this._editingSubAddress = { ...this._editingSubAddress, phone: (e.target as HTMLInputElement).value })}
+                              />
+                            </div>
+                          </div>
+                          <div class="actions sub-panel-actions">
+                            <button
+                              type="button"
+                              class="btn"
+                              @click=${() => this._closeSubscriptionInlinePanels()}
+                            >
+                              ${this._t("account.cancel", "Cancel")}
+                            </button>
+                            <button type="submit" class="btn primary" ?disabled=${isBusy}>
+                              ${this._t("account.saveAddress", "Save Address")}
+                            </button>
+                          </div>
+                        </form>
+                      `;
+                    })()
                   : nothing}
                 ${isExpanded
                   ? html`
@@ -6185,10 +6419,33 @@ export class MerchelloAccountPortalElement extends LitElement {
     }
     .sub-inline-panel {
       margin-top: 12px;
+      margin-bottom: 0;
+      max-width: none;
       padding: 12px;
       border-radius: 8px;
       border: 1px solid var(--merchello-border, #e5e7eb);
-      background: var(--merchello-surface-alt, #f9fafb);
+      background: var(--merchello-surface-subtle, #f8fafc);
+    }
+    .input {
+      padding: 9px 11px;
+      border: 1px solid var(--merchello-border, #d1d5db);
+      border-radius: 8px;
+      width: 100%;
+      font: inherit;
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .input:hover:not(:disabled) {
+      border-color: color-mix(in srgb, var(--merchello-ink, #111827) 35%, var(--merchello-border, #d1d5db));
+    }
+    .input:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
+    }
+    .input:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
     }
     .sub-inline-error {
       margin: 0 0 8px;

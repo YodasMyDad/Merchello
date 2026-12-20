@@ -53,6 +53,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
   @state() private _bulkFilterBatch = "";
   @state() private _bulkFilterStatus: "all" | "available" | "redeemed" = "all";
   @state() private _isLoadingBulk = false;
+  @state() private _bulkErrorMessage: string | null = null;
   @state() private _isGeneratingBulk = false;
   @state() private _isExportingBulk = false;
   @state() private _bulkCount = "25";
@@ -67,6 +68,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
   #notificationContext?: UmbNotificationContext;
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
+  #loadedBulkDiscountId?: string;
+  #bulkLoadRequestId = 0;
 
   constructor() {
     super();
@@ -82,7 +85,29 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     super.connectedCallback();
     void this._loadProviders();
     if (!this.isNew && this.discount?.id && this.discount.method === DiscountMethod.Code) {
-      void this._loadBulkCodes();
+      this.#loadedBulkDiscountId = this.discount.id;
+      void this._loadBulkCodes(1);
+    }
+  }
+
+  override updated(changedProperties: Map<string, unknown>): void {
+    super.updated(changedProperties);
+    if (changedProperties.has("discount") || changedProperties.has("isNew")) {
+      const canLoadBulk = !this.isNew && Boolean(this.discount?.id) && this.discount?.method === DiscountMethod.Code;
+      if (canLoadBulk && this.discount.id !== this.#loadedBulkDiscountId) {
+        this.#loadedBulkDiscountId = this.discount.id;
+        this._bulkFilterBatch = "";
+        this._bulkFilterStatus = "all";
+        this._bulkPage = 1;
+        this._bulkErrorMessage = null;
+        void this._loadBulkCodes(1);
+      } else if (!canLoadBulk && this.#loadedBulkDiscountId !== undefined) {
+        this.#loadedBulkDiscountId = undefined;
+        this._bulkCodes = [];
+        this._bulkTotalItems = 0;
+        this._bulkTotalPages = 1;
+        this._bulkErrorMessage = null;
+      }
     }
   }
 
@@ -110,15 +135,23 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
 
   private async _loadBulkCodes(page = this._bulkPage): Promise<void> {
     if (!this.discount?.id) return;
+    const requestId = ++this.#bulkLoadRequestId;
     this._isLoadingBulk = true;
+    this._bulkErrorMessage = null;
     const filter = this._getBulkFilterParams();
-    const { data } = await MerchelloApi.getDiscountBulkCodes(this.discount.id, {
+    const { data, error } = await MerchelloApi.getDiscountBulkCodes(this.discount.id, {
       page,
       pageSize: 50,
       ...filter,
     });
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#bulkLoadRequestId) return;
     this._isLoadingBulk = false;
+    if (error) {
+      this._bulkErrorMessage =
+        error.message ||
+        localizeTerm(this, "merchelloDiscounts_failedToLoadBulkCodes", "Unable to load bulk coupon codes.");
+      return;
+    }
     this._bulkCodes = data?.items ?? [];
     this._bulkPage = data?.pageIndex ?? page;
     this._bulkTotalPages = Math.max(1, data?.totalPages ?? 1);
@@ -429,6 +462,40 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
     };
   }
 
+  private _formatSettingKeyLabel(key: string): string {
+    const normalized = key.trim();
+    if (!normalized) return localizeTerm(this, "merchelloCommon_value", "Value");
+    const knownKeys: Record<string, string> = {
+      value: localizeTerm(this, "merchelloCommon_value", "Value"),
+      values: localizeTerm(this, "merchelloDiscounts_settingValues", "Values"),
+      country: localizeTerm(this, "merchelloDiscounts_settingCountry", "Country"),
+      countrycode: localizeTerm(this, "merchelloDiscounts_settingCountryCode", "Country code"),
+      countrycodes: localizeTerm(this, "merchelloDiscounts_settingCountryCodes", "Country codes"),
+      currency: localizeTerm(this, "merchelloCommon_currency", "Currency"),
+      currencycode: localizeTerm(this, "merchelloCommon_currency", "Currency"),
+      minsubtotal: localizeTerm(this, "merchelloDiscounts_settingMinSubtotal", "Minimum subtotal"),
+      maxsubtotal: localizeTerm(this, "merchelloDiscounts_settingMaxSubtotal", "Maximum subtotal"),
+      minquantity: localizeTerm(this, "merchelloDiscounts_minimumQuantity", "Minimum quantity"),
+      maxquantity: localizeTerm(this, "merchelloDiscounts_settingMaxQuantity", "Maximum quantity"),
+      sku: localizeTerm(this, "merchelloCommon_sku", "SKU"),
+      skus: localizeTerm(this, "merchelloDiscounts_settingSkus", "SKUs"),
+      tag: localizeTerm(this, "merchelloDiscounts_settingTag", "Tag"),
+      tags: localizeTerm(this, "merchelloDiscounts_settingTags", "Tags"),
+      channel: localizeTerm(this, "merchelloDiscounts_settingChannel", "Sales channel"),
+      paymentprovider: localizeTerm(this, "merchelloDiscounts_settingPaymentProvider", "Payment provider"),
+      shippingmethod: localizeTerm(this, "merchelloDiscounts_settingShippingMethod", "Shipping method"),
+    };
+    const lookupKey = normalized.toLowerCase().replace(/[_-]+/g, "");
+    if (knownKeys[lookupKey]) {
+      return knownKeys[lookupKey];
+    }
+    const spaced = normalized
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .trim();
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+  }
+
   private _renderRuleChildren(children: DiscountRuleNode[], parentPath: number[]): unknown {
     const canWrite = this._canWrite;
     return children.map((child, idx) => {
@@ -449,7 +516,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                   .options=${[
                     { name: localizeTerm(this, "merchelloDiscounts_matchAllRules", "Match ALL rules"), value: DiscountRuleGroupOperator.All, selected: currentOp === DiscountRuleGroupOperator.All },
                     { name: localizeTerm(this, "merchelloDiscounts_matchAnyRule", "Match ANY rule"), value: DiscountRuleGroupOperator.Any, selected: currentOp === DiscountRuleGroupOperator.Any },
-                    { name: localizeTerm(this, "merchelloDiscounts_sequentialFunnel", "Sequential FUNNEL"), value: DiscountRuleGroupOperator.Funnel, selected: currentOp === DiscountRuleGroupOperator.Funnel },
+                    { name: localizeTerm(this, "merchelloDiscounts_stepByStepFilter", "Step-by-step filter"), value: DiscountRuleGroupOperator.Funnel, selected: currentOp === DiscountRuleGroupOperator.Funnel },
                   ]}
                   @change=${(e: Event) =>
                     this._updateRuleNode(childPath, {
@@ -487,18 +554,19 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
             label=${providerLabel}
             ?disabled=${!canWrite}
             .options=${this._providers.map((p) => ({
-              name: `${p.displayName} (${p.alias})`,
+              name: p.displayName || p.alias,
               value: p.alias,
               selected: p.alias === (child.ruleAlias ?? ""),
             }))}
             @change=${(e: Event) =>
               this._updateRuleNode(childPath, { ruleAlias: (e.target as HTMLSelectElement).value, settings: {} })}
           ></uui-select>
-          ${settingKeys.map(
-            (key) => html`
+          ${settingKeys.map((key) => {
+            const friendlyLabel = this._formatSettingKeyLabel(key);
+            return html`
               <uui-input
-                label=${key}
-                placeholder=${key}
+                label=${friendlyLabel}
+                placeholder=${friendlyLabel}
                 ?disabled=${!canWrite}
                 .value=${child.settings?.[key] ?? ""}
                 @input=${(e: Event) =>
@@ -506,8 +574,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                     settings: { ...(child.settings ?? {}), [key]: (e.target as HTMLInputElement).value },
                   })}
               ></uui-input>
-            `,
-          )}
+            `;
+          })}
           <uui-checkbox
             label=${localizeTerm(this, "merchelloDiscounts_negate", "Negate")}
             .checked=${Boolean(child.negate)}
@@ -581,8 +649,8 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
           </div>
         </uui-box>
 
-        <!-- Composable Rule Builder (ALL / ANY / FUNNEL) -->
-        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_composableRuleBuilder", "Composable Rule Builder (ALL / ANY / FUNNEL)")}>
+        <!-- Advanced Conditions -->
+        <uui-box headline=${localizeTerm(this, "merchelloDiscounts_advancedConditionsHeadline", "Advanced Conditions")}>
           <div class="row">
             <div class="field-item">
               <uui-label for="discount-root-group-logic">
@@ -595,7 +663,7 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
                 .options=${[
                   { name: localizeTerm(this, "merchelloDiscounts_matchAllRules", "Match ALL rules"), value: DiscountRuleGroupOperator.All, selected: rootOperator === DiscountRuleGroupOperator.All },
                   { name: localizeTerm(this, "merchelloDiscounts_matchAnyRule", "Match ANY rule"), value: DiscountRuleGroupOperator.Any, selected: rootOperator === DiscountRuleGroupOperator.Any },
-                  { name: localizeTerm(this, "merchelloDiscounts_sequentialFunnelDetailed", "Sequential FUNNEL (filter items step-by-step)"), value: DiscountRuleGroupOperator.Funnel, selected: rootOperator === DiscountRuleGroupOperator.Funnel },
+                  { name: localizeTerm(this, "merchelloDiscounts_stepByStepFilterDetailed", "Step-by-step filter (narrow items sequentially)"), value: DiscountRuleGroupOperator.Funnel, selected: rootOperator === DiscountRuleGroupOperator.Funnel },
                 ]}
                 @change=${(e: Event) => {
                   const base = this._ensureRuleTree();
@@ -858,7 +926,21 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
 
                 ${this._isLoadingBulk
                   ? html`<div class="loading-row"><uui-loader></uui-loader></div>`
-                  : this._bulkCodes.length > 0
+                  : this._bulkErrorMessage
+                    ? html`
+                        <div class="error-banner" role="alert">
+                          <uui-icon name="icon-alert"></uui-icon>
+                          <span>${this._bulkErrorMessage}</span>
+                          <uui-button
+                            compact
+                            look="secondary"
+                            label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                            @click=${() => void this._loadBulkCodes(this._bulkPage)}>
+                            ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                          </uui-button>
+                        </div>
+                      `
+                    : this._bulkCodes.length > 0
                     ? html`
                         <div class="table-container">
                           <uui-table class="merchello-table">
@@ -1058,6 +1140,21 @@ export class MerchelloDiscountAdvancedRulesElement extends UmbElementMixin(LitEl
       .empty {
         color: var(--uui-color-text-alt);
         margin: var(--uui-size-space-3) 0 0;
+      }
+
+      .error-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        padding: var(--uui-size-space-3);
+        margin-top: var(--uui-size-space-3);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-danger-standalone);
+        color: var(--uui-color-danger-contrast);
+      }
+
+      .error-banner span {
+        flex: 1;
       }
     `,
   ];

@@ -1434,7 +1434,7 @@ describe("Storefront widgets utilities and extended components", () => {
     expect(text).not.toContain("4f9c2a8b1d0e4f6a9c3b2a1e0d8c7b6a");
 
     // Increment quantity sends X-Requested-With: fetch
-    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label="Increase quantity"]');
+    const incBtn = el.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Increase quantity"]');
     expect(incBtn).not.toBeNull();
     incBtn!.click();
     await new Promise((r) => setTimeout(r, 0));

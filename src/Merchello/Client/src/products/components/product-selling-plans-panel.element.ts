@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, property, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
@@ -18,9 +18,20 @@ import {
   type SellingPlanGroupDto,
 } from "@subscriptions/types/subscription.types.js";
 
+export interface SellingPlansChangeDetail {
+  selectedGroupIds: string[];
+  isDirty: boolean;
+}
+
+export interface SellingPlansLoadedDetail {
+  assignedGroupIds: string[];
+}
+
 @customElement("merchello-product-selling-plans-panel")
 export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(LitElement) {
   @property({ type: String }) productRootId = "";
+  /** Controlled selection from parent product-detail so tab switches never drop edits. */
+  @property({ type: Array }) selectedGroupIds?: string[];
 
   @state() private _loading = false;
   @state() private _saving = false;
@@ -61,6 +72,8 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
     if (changedProps.has("productRootId") && this.productRootId && this.productRootId !== this.#lastLoadedId) {
       this.#lastLoadedId = this.productRootId;
       void this._load();
+    } else if (changedProps.has("selectedGroupIds") && this.selectedGroupIds === undefined && this._data) {
+      this._selectedIds = [...this._data.assignedGroupIds];
     }
   }
 
@@ -68,18 +81,45 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
     return this.#permissions.has(MERCHELLO_PERMISSIONS.catalogWrite);
   }
 
+  private get _effectiveSelectedIds(): string[] {
+    return this.selectedGroupIds ?? this._selectedIds;
+  }
+
   public get hasUnsavedChanges(): boolean {
     if (!this._data) return false;
+    const current = this._effectiveSelectedIds;
     return (
-      this._selectedIds.length !== this._data.assignedGroupIds.length ||
-      this._selectedIds.some((id) => !this._data!.assignedGroupIds.includes(id))
+      current.length !== this._data.assignedGroupIds.length ||
+      current.some((id) => !this._data!.assignedGroupIds.includes(id))
     );
   }
 
-  private _emitDirtyChange(): void {
+  private _emitDirtyChange(selectedGroupIds?: string[]): void {
+    const ids = selectedGroupIds ?? this._effectiveSelectedIds;
+    const isDirty = this._data
+      ? ids.length !== this._data.assignedGroupIds.length ||
+        ids.some((id) => !this._data!.assignedGroupIds.includes(id))
+      : false;
     this.dispatchEvent(
       new CustomEvent<{ isDirty: boolean }>("selling-plans-dirty-change", {
-        detail: { isDirty: this.hasUnsavedChanges },
+        detail: { isDirty },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    this.dispatchEvent(
+      new CustomEvent<SellingPlansChangeDetail>("selling-plans-change", {
+        detail: { selectedGroupIds: [...ids], isDirty },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  private _emitLoaded(assignedGroupIds: string[], eventName: "selling-plans-loaded" | "selling-plans-saved"): void {
+    this.dispatchEvent(
+      new CustomEvent<SellingPlansLoadedDetail>(eventName, {
+        detail: { assignedGroupIds: [...assignedGroupIds] },
         bubbles: true,
         composed: true,
       }),
@@ -105,8 +145,11 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
         return;
       }
       this._data = res.data;
-      this._selectedIds = [...res.data.assignedGroupIds];
-      this._emitDirtyChange();
+      this._selectedIds = this.selectedGroupIds !== undefined
+        ? [...this.selectedGroupIds]
+        : [...res.data.assignedGroupIds];
+      this._emitLoaded(res.data.assignedGroupIds, "selling-plans-loaded");
+      this._emitDirtyChange(this._selectedIds);
     } catch (err) {
       if (this.isConnected && seq === this.#loadSeq) {
         this._errorMessage =
@@ -123,14 +166,15 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
 
   private _toggleGroup(groupId: string, checked: boolean): void {
     if (!this._canWrite) return;
+    const base = this._effectiveSelectedIds;
+    let nextIds: string[];
     if (checked) {
-      if (!this._selectedIds.includes(groupId)) {
-        this._selectedIds = [...this._selectedIds, groupId];
-      }
+      nextIds = base.includes(groupId) ? [...base] : [...base, groupId];
     } else {
-      this._selectedIds = this._selectedIds.filter((id) => id !== groupId);
+      nextIds = base.filter((id) => id !== groupId);
     }
-    this._emitDirtyChange();
+    this._selectedIds = nextIds;
+    this._emitDirtyChange(nextIds);
   }
 
   public async saveIfDirty(showToast = false): Promise<{ saved: boolean; error?: string }> {
@@ -143,7 +187,8 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
 
     this._saving = true;
     try {
-      const { data, error } = await MerchelloApi.saveProductSellingPlans(this.productRootId, this._selectedIds);
+      const idsToSave = this._effectiveSelectedIds;
+      const { data, error } = await MerchelloApi.saveProductSellingPlans(this.productRootId, idsToSave);
       if (!this.isConnected) return { saved: false };
       if (error || !data) {
         const message =
@@ -162,7 +207,8 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
 
       this._data = data;
       this._selectedIds = [...data.assignedGroupIds];
-      this._emitDirtyChange();
+      this._emitLoaded(data.assignedGroupIds, "selling-plans-saved");
+      this._emitDirtyChange(this._selectedIds);
       if (showToast) {
         this.#notificationContext?.peek("positive", {
           data: {
@@ -289,12 +335,12 @@ export class MerchelloProductSellingPlansPanelElement extends UmbElementMixin(Li
               : html`
                   <div class="group-list">
                     ${available.map((group) => {
-                      const checked = this._selectedIds.includes(group.id);
+                      const checked = this._effectiveSelectedIds.includes(group.id);
                       return html`
                         <label class="group-option ${!this._canWrite ? "readonly" : ""}">
                           <uui-checkbox
                             label=${group.name}
-                            .checked=${checked}
+                            .checked=${live(checked)}
                             ?disabled=${!this._canWrite || this._saving}
                             @change=${(e: Event) =>
                               this._toggleGroup(group.id, (e.target as HTMLInputElement).checked)}

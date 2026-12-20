@@ -14,6 +14,7 @@ import { MERCHELLO_API_KEY_MODAL } from "@api-keys/modals/api-key-modal.token.js
 import { MerchelloApi } from "@api/merchello-api.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { formatRelativeDate, formatShortDate, formatNumber } from "@shared/utils/formatting.js";
+import { getStoreSettingsTabHref } from "@shared/utils/navigation.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
@@ -39,6 +40,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
+  #loadRequestId = 0;
 
   constructor() {
     super();
@@ -51,6 +53,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
   }
 
   #handleStoreChanged = (): void => {
+    this._revealedResult = null;
     void this._loadData();
   };
 
@@ -68,6 +71,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadData(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._errorMessage = null;
 
@@ -76,7 +80,7 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
       MerchelloApi.getCommerceApiKeyPermissions(),
     ]);
 
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (keysResponse.error) {
       this._errorMessage = keysResponse.error.message;
@@ -596,8 +600,8 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
               look="secondary"
               compact
               ?disabled=${isBusy}
-              label=${localizeTerm(this, "merchelloCommon_view", "View")}
-              title=${localizeTerm(this, "merchelloCommon_view", "View")}
+              label=${localizeTerm(this, "merchelloApiKeys_viewNamed", "View %0%", key.name)}
+              title=${localizeTerm(this, "merchelloApiKeys_viewNamed", "View %0%", key.name)}
               @click=${() => this._handleInspect(key)}>
               <uui-icon name="icon-eye"></uui-icon>
             </uui-button>
@@ -608,8 +612,8 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
                       look="secondary"
                       compact
                       ?disabled=${isBusy}
-                      label=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
-                      title=${localizeTerm(this, "merchelloCommon_edit", "Edit")}
+                      label=${localizeTerm(this, "merchelloApiKeys_editNamed", "Edit %0%", key.name)}
+                      title=${localizeTerm(this, "merchelloApiKeys_editNamed", "Edit %0%", key.name)}
                       @click=${() => this._handleEdit(key)}>
                       <uui-icon name="icon-edit"></uui-icon>
                     </uui-button>
@@ -617,8 +621,8 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
                       look="secondary"
                       compact
                       ?disabled=${isBusy}
-                      label=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
-                      title=${localizeTerm(this, "merchelloApiKeys_rotate", "Rotate")}
+                      label=${localizeTerm(this, "merchelloApiKeys_rotateNamed", "Rotate %0%", key.name)}
+                      title=${localizeTerm(this, "merchelloApiKeys_rotateNamed", "Rotate %0%", key.name)}
                       @click=${() => this._handleRotate(key)}>
                       <uui-icon name="icon-refresh"></uui-icon>
                     </uui-button>
@@ -627,8 +631,8 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
                       compact
                       color="danger"
                       ?disabled=${isBusy}
-                      label=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
-                      title=${localizeTerm(this, "merchelloApiKeys_revoke", "Revoke")}
+                      label=${localizeTerm(this, "merchelloApiKeys_revokeNamed", "Revoke %0%", key.name)}
+                      title=${localizeTerm(this, "merchelloApiKeys_revokeNamed", "Revoke %0%", key.name)}
                       @click=${() => this._handleRevoke(key)}>
                       <uui-icon name="icon-block"></uui-icon>
                     </uui-button>
@@ -639,8 +643,8 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
                       compact
                       color="danger"
                       ?disabled=${isBusy}
-                      label=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
-                      title=${localizeTerm(this, "merchelloCommon_delete", "Delete")}
+                      label=${localizeTerm(this, "merchelloApiKeys_deleteNamed", "Delete %0%", key.name)}
+                      title=${localizeTerm(this, "merchelloApiKeys_deleteNamed", "Delete %0%", key.name)}
                       @click=${() => this._handleDelete(key)}>
                       <uui-icon name="icon-trash"></uui-icon>
                     </uui-button>
@@ -745,6 +749,19 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
               "Manage scoped machine-to-machine (M2M) Admin API keys for ERP sync, headless integrations, and automated backoffice workflows.",
             )}
           </p>
+          <div class="mcp-distinction-banner" role="note">
+            <uui-icon name="icon-info"></uui-icon>
+            <span>
+              ${localizeTerm(
+                this,
+                "merchelloApiKeys_mcpDistinctionText",
+                "These M2M Admin API keys authenticate backend services against Merchello's REST API. For AI assistants (Claude, ChatGPT, IDE agents), manage read/stage MCP keys in",
+              )}
+              <a class="inline-link" href=${getStoreSettingsTabHref("mcp")}>
+                ${localizeTerm(this, "merchelloApiKeys_mcpSettingsLink", "Store Settings > AI & MCP")}
+              </a>.
+            </span>
+          </div>
           ${this._renderSecretBanner()}
           ${this._renderFilters(canWriteSettings)}
           ${this._renderContent(canWriteSettings)}
@@ -768,6 +785,30 @@ export class MerchelloApiKeysListElement extends UmbElementMixin(LitElement) {
         margin: 0;
         color: var(--uui-color-text-alt);
         font-size: var(--uui-type-small-size);
+      }
+
+      .mcp-distinction-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-3);
+        padding: var(--uui-size-space-3) var(--uui-size-space-4);
+        border: 1px solid var(--uui-color-border);
+        border-radius: var(--uui-border-radius);
+        background: var(--uui-color-surface-alt);
+        color: var(--uui-color-text);
+        font-size: var(--uui-type-small-size);
+        line-height: 1.45;
+      }
+
+      .mcp-distinction-banner uui-icon {
+        flex-shrink: 0;
+        color: var(--uui-color-interactive);
+      }
+
+      .inline-link {
+        color: var(--uui-color-interactive);
+        font-weight: 600;
+        text-decoration: underline;
       }
 
       .loading {

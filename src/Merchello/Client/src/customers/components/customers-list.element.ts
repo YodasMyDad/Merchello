@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "@umbraco-cms/backoffice/external/lit";
+import { LitElement, html, css, nothing, live } from "@umbraco-cms/backoffice/external/lit";
 import { customElement, state } from "@umbraco-cms/backoffice/external/lit";
 import { UmbElementMixin } from "@umbraco-cms/backoffice/element-api";
 import { UMB_MODAL_MANAGER_CONTEXT } from "@umbraco-cms/backoffice/modal";
@@ -20,7 +20,7 @@ import { formatCurrency, formatNumber, formatShortDate } from "@shared/utils/for
 import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { getCustomerDetailHref, navigateToCustomerDetail } from "@shared/utils/navigation.js";
 import { MERCHELLO_ACCOUNT_ACTIVATION_MODAL } from "@customers/modals/account-activation-modal.token.js";
-import { MERCHELLO_CUSTOMER_EDIT_MODAL } from "@customers/modals/customer-edit-modal.token.js";
+import { MERCHELLO_CUSTOMER_CREATE_MODAL } from "@customers/modals/customer-create-modal.token.js";
 import { MERCHELLO_CUSTOMER_MERGE_MODAL } from "@customers/modals/customer-merge-modal.token.js";
 import { MERCHELLO_CUSTOMER_ORDERS_MODAL } from "@orders/modals/customer-orders-modal.token.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
@@ -388,7 +388,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleCreateCustomer(): Promise<void> {
-    const modal = this.#modalManager?.open(this, MERCHELLO_CUSTOMER_EDIT_MODAL, {
+    const modal = this.#modalManager?.open(this, MERCHELLO_CUSTOMER_CREATE_MODAL, {
       data: {},
     });
 
@@ -1332,7 +1332,7 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
         <uui-table-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
           <uui-checkbox
             aria-label=${localizeTerm(this, "merchelloCustomers_selectNamedItem", "Select %0%", customerName)}
-            .checked=${isSelected}
+            .checked=${live(isSelected)}
             @change=${(e: Event) =>
               this._toggleCustomerSelection(customer.id, (e.target as HTMLInputElement).checked)}
           ></uui-checkbox>
@@ -1466,8 +1466,8 @@ export class MerchelloCustomersListElement extends UmbElementMixin(LitElement) {
             <uui-table-head-cell class="select-cell" @click=${(e: Event) => e.stopPropagation()}>
               <uui-checkbox
                 aria-label=${localizeTerm(this, "merchelloCustomers_selectAllCustomers", "Select all customers")}
-                .checked=${allSelected}
-                .indeterminate=${partiallySelected}
+                .checked=${live(allSelected)}
+                .indeterminate=${live(partiallySelected)}
                 @change=${(e: Event) => this._toggleAllCustomers((e.target as HTMLInputElement).checked)}
               ></uui-checkbox>
             </uui-table-head-cell>

@@ -108,7 +108,26 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
     }
 
     this._feeds = data ?? [];
+    this._clampPage();
     this._isLoading = false;
+  }
+
+  private _clampPage(): void {
+    const totalPages = Math.max(1, Math.ceil(this._getFilteredFeeds().length / this._pageSize));
+    if (this._page > totalPages) {
+      this._page = totalPages;
+    }
+  }
+
+  private _clearAllFilters(): void {
+    if (this._searchDebounceTimer) {
+      clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    this._search = "";
+    this._filterTab = "all";
+    this._channelFilter = "all";
+    this._page = 1;
   }
 
   private _onSearchInput(event: Event): void {
@@ -170,20 +189,19 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
 
   private _getPagedFeeds(): ProductFeedListItemDto[] {
     const filtered = this._getFilteredFeeds();
-    const start = (this._page - 1) * this._pageSize;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / this._pageSize));
+    const currentPage = Math.min(this._page, totalPages);
+    const start = (currentPage - 1) * this._pageSize;
     return filtered.slice(start, start + this._pageSize);
   }
 
   private _getPaginationState(): PaginationState {
     const totalItems = this._getFilteredFeeds().length;
     const totalPages = Math.max(1, Math.ceil(totalItems / this._pageSize));
-
-    if (this._page > totalPages) {
-      this._page = totalPages;
-    }
+    const currentPage = Math.min(this._page, totalPages);
 
     return {
-      page: this._page,
+      page: currentPage,
       pageSize: this._pageSize,
       totalItems,
       totalPages,
@@ -353,7 +371,10 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
   }
 
   private _renderEmpty(): unknown {
-    const hasFilters = this._search.trim().length > 0 || this._filterTab !== "all";
+    const hasFilters =
+      this._search.trim().length > 0 ||
+      this._filterTab !== "all" ||
+      this._channelFilter !== "all";
 
     if (hasFilters) {
       return html`
@@ -361,6 +382,13 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
           icon="icon-search"
           headline=${localizeTerm(this, "merchelloFeeds_noMatchingHeadline", "No matching feeds")}
           message=${localizeTerm(this, "merchelloFeeds_noMatchingMessage", "Try adjusting your search or filters.")}>
+          <uui-button
+            slot="actions"
+            look="secondary"
+            label=${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+            @click=${this._clearAllFilters}>
+            ${localizeTerm(this, "merchelloCommon_clearFilters", "Clear filters")}
+          </uui-button>
         </merchello-empty-state>
       `;
     }
@@ -435,10 +463,10 @@ export class MerchelloProductFeedsListElement extends UmbElementMixin(LitElement
         </uui-table-cell>
         <uui-table-cell>
           <div class="channel-tags">
-            <uui-tag color=${feed.channel === "openai" ? "default" : "positive"}>
+            <uui-tag look="secondary">
               ${feed.channelLabel || feed.channel}
             </uui-tag>
-            <uui-tag color="default">
+            <uui-tag look="secondary">
               ${(feed.format || "xml").toUpperCase()}
             </uui-tag>
           </div>

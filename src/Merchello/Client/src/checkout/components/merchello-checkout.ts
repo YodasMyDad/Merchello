@@ -224,6 +224,7 @@ export class MerchelloCheckoutElement extends LightDomElement {
     // next to the control that fixes them. Only unscoped errors use the banner at the top.
     const bannerError = showInterstitial || !this.engine.generalErrorScope ? s.generalError : "";
     const hasRecoveryWarnings = s.recoveryWarnings.length > 0;
+    const pendingDiscountCode = this.engine.visiblePendingDiscountCode;
 
     return html`
       <!-- Accessible screen reader announcements -->
@@ -271,6 +272,34 @@ export class MerchelloCheckoutElement extends LightDomElement {
                     type="button"
                     @click=${() => this.engine!.dismissRecoveryNotice()}
                     aria-label=${this.engine.t("checkout.dismissRecoveryNotice", "Dismiss recovery notice")}
+                    class="flex-shrink-0 -m-2 p-2 rounded-md opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                  </button>
+                </div>
+              `
+            : nothing}
+
+          <!-- Pending Shareable Discount Code Banner -->
+          ${pendingDiscountCode
+            ? html`
+                <div role="status" class="mb-7 checkout-notice checkout-notice--info" data-testid="pending-discount-banner">
+                  ${noticeIcons.info}
+                  <div class="flex-1 min-w-0">
+                    <p class="font-medium">
+                      ${this.engine.t(
+                        "checkout.pendingDiscountCodeNotice",
+                        'Discount code "{0}" will apply automatically once eligibility requirements are met.',
+                        pendingDiscountCode,
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    @click=${() => this.engine!.dismissPendingDiscountNotice()}
+                    aria-label=${this.engine.t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
                     class="flex-shrink-0 -m-2 p-2 rounded-md opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">

@@ -20,6 +20,7 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
   #isConnected = false;
+  #loadRequestId = 0;
   #isReorderInFlight = false;
   #pendingReorderIds: string[] | null = null;
   #reorderDebounceHandle?: number;
@@ -52,7 +53,17 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
     });
   }
 
+  #cancelPendingReorder(): void {
+    if (this.#reorderDebounceHandle !== undefined) {
+      window.clearTimeout(this.#reorderDebounceHandle);
+      this.#reorderDebounceHandle = undefined;
+    }
+    this.#pendingReorderIds = null;
+  }
+
   #handleStoreChanged = (): void => {
+    this.#cancelPendingReorder();
+    this.#loadRequestId++;
     void this._loadReasons();
   };
 
@@ -66,11 +77,9 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
   override disconnectedCallback(): void {
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this.#isConnected = false;
+    this.#loadRequestId++;
     this.#reasonSorter.disable();
-    if (this.#reorderDebounceHandle !== undefined) {
-      window.clearTimeout(this.#reorderDebounceHandle);
-      this.#reorderDebounceHandle = undefined;
-    }
+    this.#cancelPendingReorder();
     super.disconnectedCallback();
   }
 
@@ -88,10 +97,11 @@ export class MerchelloReturnReasonsTabElement extends UmbElementMixin(LitElement
   }
 
   private async _loadReasons(): Promise<void> {
+    const requestId = ++this.#loadRequestId;
     this._isLoading = true;
     this._loadError = null;
     const { data, error } = await MerchelloApi.getReturnReasons(false);
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#loadRequestId) return;
 
     if (error) {
       this._loadError =

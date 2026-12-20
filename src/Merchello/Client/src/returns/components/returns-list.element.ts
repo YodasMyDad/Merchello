@@ -13,7 +13,7 @@ import "@shared/components/merchello-empty-state.element.js";
 import { collectionLayoutStyles } from "@shared/styles/collection-layout.styles.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { badgeStyles } from "@shared/styles/badge.styles.js";
-import { formatShortDate } from "@shared/utils/formatting.js";
+import { formatNumber, formatShortDate } from "@shared/utils/formatting.js";
 import {
   getOrderDetailHref,
   getReturnDetailHref,
@@ -82,6 +82,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
 
   #searchTimer: number | null = null;
   #loadRequestId = 0;
+  #statsRequestId = 0;
   #isConnected = false;
   #modalManager?: UmbModalManagerContext;
   #notificationContext?: UmbNotificationContext;
@@ -99,6 +100,12 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
   }
 
   #handleStoreChanged = (): void => {
+    this._stats = null;
+    this._statsError = false;
+    this._returns = [];
+    this._totalItems = 0;
+    this._totalPages = 0;
+    this._errorMessage = null;
     this._page = 1;
     void this._loadReturnsAndStats();
   };
@@ -177,7 +184,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
 
     const qs = params.toString();
     const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
-    window.history.replaceState({}, "", nextUrl);
+    window.history.replaceState(window.history.state, "", nextUrl);
   }
 
   private async _initializeAndLoad(): Promise<void> {
@@ -192,8 +199,9 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
   }
 
   private async _loadStats(): Promise<void> {
+    const requestId = ++this.#statsRequestId;
     const { data, error } = await MerchelloApi.getReturnStats();
-    if (!this.#isConnected) return;
+    if (!this.#isConnected || requestId !== this.#statsRequestId) return;
     if (error || !data) {
       console.warn("Failed to load return summary statistics:", error?.message);
       this._statsError = true;
@@ -454,7 +462,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
           @click=${() => this._handleTabChange("requested")}
         >
           <span class="kpi-label">${localizeTerm(this, "merchelloReturns_kpiPendingReview", "Pending Review")}</span>
-          <strong class="kpi-value">${stats.requestedCount}</strong>
+          <strong class="kpi-value">${formatNumber(stats.requestedCount)}</strong>
         </button>
         <button
           type="button"
@@ -462,7 +470,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
           @click=${() => this._handleTabChange("inTransit")}
         >
           <span class="kpi-label">${localizeTerm(this, "merchelloReturns_kpiInTransit", "In Transit")}</span>
-          <strong class="kpi-value">${stats.inTransitCount}</strong>
+          <strong class="kpi-value">${formatNumber(stats.inTransitCount)}</strong>
         </button>
         <button
           type="button"
@@ -470,7 +478,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
           @click=${() => this._handleTabChange("received")}
         >
           <span class="kpi-label">${localizeTerm(this, "merchelloReturns_kpiAwaitingSettlement", "Awaiting Settlement")}</span>
-          <strong class="kpi-value">${stats.receivedCount}</strong>
+          <strong class="kpi-value">${formatNumber(stats.receivedCount)}</strong>
         </button>
         <button
           type="button"
@@ -571,6 +579,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
                   ? html`
                       <uui-button
                         look="primary"
+                        color="positive"
                         label=${createReturnLabel}
                         @click=${() => void this._openCreateReturnModal()}
                       >
@@ -594,7 +603,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
                     <span class="tab-label-row">
                       <span>${t.label}</span>
                       ${count !== null && count > 0
-                        ? html`<span class="tab-count">${count}</span>`
+                        ? html`<span class="tab-count">${formatNumber(count)}</span>`
                         : nothing}
                     </span>
                   </uui-tab>
@@ -659,6 +668,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
                             <uui-button
                               slot="actions"
                               look="primary"
+                              color="positive"
                               label=${createReturnLabel}
                               @click=${() => void this._openCreateReturnModal()}
                             >
@@ -724,7 +734,7 @@ export class MerchelloReturnsListElement extends UmbElementMixin(LitElement) {
                                 ${localizeStatusLabel(this, ret.statusLabel)}
                               </span>
                             </uui-table-cell>
-                            <uui-table-cell class="numeric-col">${ret.itemCount}</uui-table-cell>
+                            <uui-table-cell class="numeric-col">${formatNumber(ret.itemCount)}</uui-table-cell>
                             <uui-table-cell class="numeric-col"><strong>${ret.formattedRefundAmount}</strong></uui-table-cell>
                             <uui-table-cell class="nowrap-col">${formatShortDate(ret.dateRequested)}</uui-table-cell>
                           </uui-table-row>

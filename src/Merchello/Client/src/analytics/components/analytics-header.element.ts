@@ -2,6 +2,7 @@ import {
   LitElement,
   html,
   css,
+  nothing,
   customElement,
   property,
   state,
@@ -47,6 +48,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
 
   @property({ type: String })
   activeTabLabel = "";
+
+  @property({ type: String })
+  exportScopeLabel = "";
 
   @state()
   private _activePreset: DateRangePreset = "last30days";
@@ -415,6 +419,10 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
     const granularityLabel = localizeTerm(this, "merchelloAnalytics_granularity", "Granularity");
     const exportCsvLabel = localizeTerm(this, "merchelloAnalytics_exportCsv", "Export CSV");
     const exportXlsxLabel = localizeTerm(this, "merchelloAnalytics_exportXlsx", "Export XLSX");
+    const csvShortLabel = localizeTerm(this, "merchelloAnalytics_formatCsv", "CSV");
+    const xlsxShortLabel = localizeTerm(this, "merchelloAnalytics_formatXlsx", "XLSX");
+    const currentStartValue = this._customStartDate || formatDateForApi(this.dateRange.startDate);
+    const currentEndValue = this._customEndDate || formatDateForApi(this.dateRange.endDate);
 
     return html`
       <div class="header">
@@ -470,14 +478,16 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                   <div class="custom-picker">
                     <uui-input
                       type="date"
-                      .value=${this._customStartDate || formatDateForApi(this.dateRange.startDate)}
+                      .value=${currentStartValue}
+                      max=${currentEndValue || nothing}
                       @change=${this._handleCustomStartChange}
                       label=${localizeTerm(this, "merchelloAnalytics_startDate", "Start date")}>
                     </uui-input>
                     <span class="date-separator">${toLabel}</span>
                     <uui-input
                       type="date"
-                      .value=${this._customEndDate || formatDateForApi(this.dateRange.endDate)}
+                      .value=${currentEndValue}
+                      min=${currentStartValue || nothing}
                       @change=${this._handleCustomEndChange}
                       label=${localizeTerm(this, "merchelloAnalytics_endDate", "End date")}>
                     </uui-input>
@@ -495,6 +505,9 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
           </div>
 
           <div class="export-actions">
+            ${this.exportScopeLabel
+              ? html`<span class="export-scope-label">${this.exportScopeLabel}:</span>`
+              : nothing}
             <uui-button
               look="outline"
               compact
@@ -508,7 +521,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                 ? localizeTerm(this, "merchelloAnalytics_exportReportCsvLabel", "Export %0% as CSV", this.activeTabLabel)
                 : exportCsvLabel}>
               <uui-icon name="icon-download-alt"></uui-icon>
-              ${exportCsvLabel}
+              ${this.exportScopeLabel ? csvShortLabel : exportCsvLabel}
             </uui-button>
             <uui-button
               look="secondary"
@@ -523,7 +536,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                 ? localizeTerm(this, "merchelloAnalytics_exportReportXlsxLabel", "Export %0% as XLSX", this.activeTabLabel)
                 : exportXlsxLabel}>
               <uui-icon name="icon-download-alt"></uui-icon>
-              ${exportXlsxLabel}
+              ${this.exportScopeLabel ? xlsxShortLabel : exportXlsxLabel}
             </uui-button>
           </div>
         </div>
@@ -570,6 +583,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                                 <uui-input
                                   type="date"
                                   .value=${this._compareCustomStartDate}
+                                  max=${this._compareCustomEndDate || nothing}
                                   @change=${this._handleCompareCustomStartChange}
                                   label=${localizeTerm(this, "merchelloAnalytics_compareStartDate", "Compare start date")}>
                                 </uui-input>
@@ -577,6 +591,7 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
                                 <uui-input
                                   type="date"
                                   .value=${this._compareCustomEndDate}
+                                  min=${this._compareCustomStartDate || nothing}
                                   @change=${this._handleCompareCustomEndChange}
                                   label=${localizeTerm(this, "merchelloAnalytics_compareEndDate", "Compare end date")}>
                                 </uui-input>
@@ -641,6 +656,12 @@ export class MerchelloAnalyticsHeader extends UmbElementMixin(LitElement) {
       gap: var(--uui-size-space-2);
       margin-inline-start: auto;
       flex-shrink: 0;
+    }
+
+    .export-scope-label {
+      font-size: var(--uui-type-small-size);
+      color: var(--uui-color-text-alt);
+      white-space: nowrap;
     }
 
     .preset-buttons {

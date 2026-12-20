@@ -38,6 +38,7 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
 
   @state() private _eligibility: ReturnEligibilityDto | null = null;
   @state() private _reasons: ReturnReasonDto[] = [];
+  @state() private _reasonsError: string | null = null;
   @state() private _selections: Record<string, ReturnLineSelection> = {};
   @state() private _returnType: ReturnType = ReturnType.Refund;
   @state() private _customerNotes = "";
@@ -48,6 +49,7 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
   @state() private _errorMessage: string | null = null;
 
   #orderSearchTimer: number | null = null;
+  #orderSearchRequestId = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -69,15 +71,17 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
   }
 
   private async _searchOrders(query: string): Promise<void> {
+    const requestId = ++this.#orderSearchRequestId;
     this._isSearchingOrders = true;
+    this._errorMessage = null;
     const { data, error } = await MerchelloApi.getOrders({
       search: query.trim() || undefined,
       page: 1,
-      pageSize: 10,
+      pageSize: 25,
       sortBy: "date",
       sortDir: "desc",
     });
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#orderSearchRequestId) return;
     this._isSearchingOrders = false;
     if (error) {
       this._errorMessage = error.message;
@@ -150,6 +154,7 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
   private async _loadData(invoiceId: string): Promise<void> {
     this._isLoading = true;
     this._errorMessage = null;
+    this._reasonsError = null;
 
     const [eligibilityResult, reasonsResult] = await Promise.all([
       MerchelloApi.getReturnEligibility(invoiceId),
@@ -170,9 +175,18 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
       return;
     }
 
-    const reasons = reasonsResult.data ?? [];
+    if (reasonsResult.error) {
+      this._reasonsError =
+        reasonsResult.error.message ||
+        localizeTerm(this, "merchelloReturns_failedToLoadReasons", "Failed to load return reasons.");
+      this._reasons = [];
+    } else {
+      this._reasonsError = null;
+      this._reasons = reasonsResult.data ?? [];
+    }
+
+    const reasons = this._reasons;
     this._eligibility = eligibilityResult.data;
-    this._reasons = reasons;
 
     const defaultReasonId = reasons[0]?.id ?? "";
     const nextSelections: Record<string, ReturnLineSelection> = {};
@@ -442,20 +456,39 @@ export class MerchelloCreateReturnModalElement extends UmbModalBaseElement<
                       </uui-box>
                     `
                   : html`
-                      ${this._reasons.length === 0
+                      ${this._reasonsError
                         ? html`
-                            <div class="warning-banner" role="alert">
+                            <div class="error-banner" role="alert">
                               <uui-icon name="icon-alert"></uui-icon>
-                              <span>
-                                ${localizeTerm(
-                                  this,
-                                  "merchelloReturns_noActiveReasonsWarning",
-                                  "No active return reasons are configured for this store. Add at least one under Store Settings → Return Reasons.",
-                                )}
-                              </span>
+                              <span>${this._reasonsError}</span>
+                              ${this._selectedInvoiceId
+                                ? html`
+                                    <uui-button
+                                      compact
+                                      look="secondary"
+                                      label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                                      @click=${() => void this._loadData(this._selectedInvoiceId!)}
+                                    >
+                                      ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                                    </uui-button>
+                                  `
+                                : nothing}
                             </div>
                           `
-                        : nothing}
+                        : this._reasons.length === 0
+                          ? html`
+                              <div class="warning-banner" role="alert">
+                                <uui-icon name="icon-alert"></uui-icon>
+                                <span>
+                                  ${localizeTerm(
+                                    this,
+                                    "merchelloReturns_noActiveReasonsWarning",
+                                    "No active return reasons are configured for this store. Add at least one under Store Settings → Return Reasons.",
+                                  )}
+                                </span>
+                              </div>
+                            `
+                          : nothing}
 
                       <uui-form>
                         <form id="create-return-form" @submit=${this._handleSubmit}>

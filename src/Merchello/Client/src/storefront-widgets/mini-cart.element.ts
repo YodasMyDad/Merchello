@@ -61,6 +61,7 @@ export interface MiniCartAppliedDiscount {
 export interface MiniCartBasket {
   items: MiniCartItem[];
   appliedDiscounts?: MiniCartAppliedDiscount[];
+  pendingDiscountCode?: string | null;
   itemCount: number;
   subTotal?: number;
   displaySubTotal?: number;
@@ -127,7 +128,8 @@ export class MerchelloMiniCartElement extends LitElement {
   @state() private _busyItemId: string | null = null;
   @state() private _applyingDiscount = false;
   @state() private _removingDiscountId: string | null = null;
-  @state() private _basket: MiniCartBasket = { items: [], appliedDiscounts: [], itemCount: 0, isEmpty: true };
+  @state() private _basket: MiniCartBasket = { items: [], appliedDiscounts: [], pendingDiscountCode: null, itemCount: 0, isEmpty: true };
+  @state() private _dismissedPendingDiscountCode: string | null = null;
   @state() private _discountCode = "";
   @state() private _message = "";
   @state() private _messageType: "info" | "success" | "error" = "info";
@@ -429,6 +431,7 @@ export class MerchelloMiniCartElement extends LitElement {
         items?: MiniCartItem[];
         lineItems?: MiniCartItem[];
         appliedDiscounts?: MiniCartAppliedDiscount[];
+        pendingDiscountCode?: string | null;
         itemCount?: number;
         subTotal?: number;
         displaySubTotal?: number;
@@ -456,10 +459,22 @@ export class MerchelloMiniCartElement extends LitElement {
       const rawItems = data.items ?? data.lineItems ?? [];
       const items = rawItems.filter(isDisplayableCartItem);
       const appliedDiscounts = Array.isArray(data.appliedDiscounts) ? data.appliedDiscounts : [];
+      const pendingDiscountCode =
+        typeof data.pendingDiscountCode === "string" && data.pendingDiscountCode.trim().length > 0
+          ? data.pendingDiscountCode.trim()
+          : null;
+      if (
+        !pendingDiscountCode ||
+        (this._dismissedPendingDiscountCode &&
+          this._dismissedPendingDiscountCode.toLowerCase() !== pendingDiscountCode.toLowerCase())
+      ) {
+        this._dismissedPendingDiscountCode = null;
+      }
       const itemCount = data.itemCount ?? items.reduce((sum, i) => sum + (i.quantity || 0), 0);
       this._basket = {
         items,
         appliedDiscounts,
+        pendingDiscountCode,
         itemCount,
         subTotal: data.subTotal,
         displaySubTotal: data.displaySubTotal,
@@ -583,19 +598,47 @@ export class MerchelloMiniCartElement extends LitElement {
         success?: boolean;
         message?: string;
         errorMessage?: string;
+        warnings?: string[] | null;
+        basket?: { appliedDiscounts?: MiniCartAppliedDiscount[] | null } | null;
       };
       if (res.ok && data.success) {
-        this._message = this._t("cart.discountApplied", "Applied {0}", code.toUpperCase());
-        this._messageType = "success";
-        this._discountCode = "";
-        await this.refresh();
-        dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
-          source: "mini-cart",
-          originId: this._originId,
-          action: "discount",
-          itemCount: this._basket.itemCount,
-          formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
-        });
+        const warnings = Array.isArray(data.warnings)
+          ? data.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
+          : [];
+        const returnedDiscounts = Array.isArray(data.basket?.appliedDiscounts)
+          ? data.basket.appliedDiscounts
+          : null;
+        const codeMatched =
+          returnedDiscounts === null
+            ? true
+            : returnedDiscounts.some(
+                (d) => typeof d.code === "string" && d.code.trim().toLowerCase() === code.toLowerCase(),
+              );
+
+        if (!codeMatched) {
+          this._message =
+            warnings[0] ||
+            this._t(
+              "checkout.discountCodeNotCombined",
+              'Discount code "{0}" could not be applied with your current discounts.',
+              code.toUpperCase(),
+            );
+          this._messageType = "error";
+          await this.refresh();
+        } else {
+          this._message =
+            warnings[0] || this._t("cart.discountApplied", "Applied {0}", code.toUpperCase());
+          this._messageType = warnings.length > 0 ? "info" : "success";
+          this._discountCode = "";
+          await this.refresh();
+          dispatchMerchelloEvent(MERCHELLO_EVENTS.CART_UPDATED, {
+            source: "mini-cart",
+            originId: this._originId,
+            action: "discount",
+            itemCount: this._basket.itemCount,
+            formattedDisplayTotal: this._basket.formattedDisplayTotal || this._basket.formattedTotal || "",
+          });
+        }
       } else {
         this._message = data.errorMessage || data.message || this._t("cart.invalidCode", "Invalid code");
         this._messageType = "error";
@@ -718,6 +761,19 @@ export class MerchelloMiniCartElement extends LitElement {
     const hasDiscount =
       (this._basket.displayPricesIncTax && (this._basket.taxInclusiveDisplayDiscount ?? 0) > 0) ||
       (this._basket.displayDiscount ?? 0) > 0;
+    const rawPendingCode = this._basket.pendingDiscountCode?.trim() || "";
+    const isPendingAlreadyApplied =
+      rawPendingCode.length > 0 &&
+      (this._basket.appliedDiscounts ?? []).some(
+        (d) => typeof d.code === "string" && d.code.trim().toLowerCase() === rawPendingCode.toLowerCase(),
+      );
+    const visiblePendingDiscountCode =
+      rawPendingCode.length > 0 &&
+      !isPendingAlreadyApplied &&
+      (!this._dismissedPendingDiscountCode ||
+        this._dismissedPendingDiscountCode.toLowerCase() !== rawPendingCode.toLowerCase())
+        ? rawPendingCode
+        : null;
 
     const hasCustomTriggerLabel = this.hasAttribute("trigger-label") && this.triggerLabel.trim().length > 0;
     const localizedTrigger =
@@ -827,6 +883,9 @@ export class MerchelloMiniCartElement extends LitElement {
                                           ? html`
                                               <div class="item-meta">
                                                 ${item.sellingPlanName || this._t("cart.subscriptionLabel", "Subscription")}
+                                                ${item.subscriptionTrialDays && item.subscriptionTrialDays > 0
+                                                  ? ` • ${this._t("checkout.freeTrialDays", "{0}-day free trial", item.subscriptionTrialDays)}`
+                                                  : ""}
                                                 ${item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal
                                                   ? ` • ${this._t("cart.thenRecurring", "then {0}", item.formattedDisplayRecurringLineTotal)}`
                                                   : ""}
@@ -859,9 +918,9 @@ export class MerchelloMiniCartElement extends LitElement {
                                       <span class="item-price">${lineTotal}</span>
                                     </div>
                                     <div class="qty-row">
-                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.decreaseQuantity", "Decrease quantity")} @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
+                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.decreaseQuantityFor", "Decrease quantity for {0}", title)} @click=${() => void this._updateQty(item.id, item.quantity - 1)}>−</button>
                                       <span>${item.quantity}</span>
-                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.increaseQuantity", "Increase quantity")} @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
+                                      <button type="button" ?disabled=${isBusy} aria-label=${this._t("cart.increaseQuantityFor", "Increase quantity for {0}", title)} @click=${() => void this._updateQty(item.id, item.quantity + 1)}>+</button>
                                       <button type="button" class="remove" ?disabled=${isBusy} @click=${() => void this._removeItem(item.id)}>${this._t("cart.remove", "Remove")}</button>
                                     </div>
                                   </div>
@@ -928,13 +987,55 @@ export class MerchelloMiniCartElement extends LitElement {
                               </div>
                             `
                           : nothing}
+                        ${visiblePendingDiscountCode
+                          ? html`
+                              <div class="pending-discount-banner" part="pending-discount" role="status">
+                                <span>
+                                  ${this._t(
+                                    "checkout.pendingDiscountCodeNotice",
+                                    'Discount code "{0}" will apply automatically once eligibility requirements are met.',
+                                    visiblePendingDiscountCode,
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  class="pending-discount-dismiss"
+                                  aria-label=${this._t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
+                                  @click=${() => {
+                                    this._dismissedPendingDiscountCode = visiblePendingDiscountCode;
+                                  }}
+                                >×</button>
+                              </div>
+                            `
+                          : nothing}
                         ${this._message
                           ? html`
                               <p
                                 class="feedback ${this._messageType === "error" ? "feedback-error" : this._messageType === "success" ? "feedback-success" : "muted"}"
                                 role=${this._messageType === "error" ? "alert" : "status"}
                               >
-                                ${this._message}
+                                ${visiblePendingDiscountCode
+                          ? html`
+                              <div class="pending-discount-banner" part="pending-discount" role="status">
+                                <span>
+                                  ${this._t(
+                                    "checkout.pendingDiscountCodeNotice",
+                                    'Discount code "{0}" will apply automatically once eligibility requirements are met.',
+                                    visiblePendingDiscountCode,
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  class="pending-discount-dismiss"
+                                  aria-label=${this._t("checkout.dismissPendingDiscountAria", "Dismiss discount code notice")}
+                                  @click=${() => {
+                                    this._dismissedPendingDiscountCode = visiblePendingDiscountCode;
+                                  }}
+                                >×</button>
+                              </div>
+                            `
+                          : nothing}
+                        ${this._message}
                               </p>
                             `
                           : nothing}
@@ -1003,6 +1104,24 @@ export class MerchelloMiniCartElement extends LitElement {
       border-color: var(--merchello-accent, #111827);
     }
     .trigger-icon { flex-shrink: 0; }
+    @media (max-width: 480px) {
+      .trigger {
+        padding: 7px 10px;
+        gap: 4px;
+        font-size: 0.85rem;
+      }
+      .trigger-label:not([part="badge"]) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+    }
     .overlay {
       position: fixed;
       inset: 0;
@@ -1115,6 +1234,11 @@ export class MerchelloMiniCartElement extends LitElement {
     }
     .qty-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     .qty-row button {
+      min-width: 36px;
+      min-height: 36px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       padding: 4px 10px;
       border: 1px solid var(--merchello-border, #d1d5db);
       background: var(--merchello-bg, #ffffff);
@@ -1123,13 +1247,21 @@ export class MerchelloMiniCartElement extends LitElement {
       cursor: pointer;
     }
     .qty-row button:disabled { opacity: 0.55; cursor: not-allowed; }
-    .qty-row .remove { margin-inline-start: auto; color: var(--merchello-danger, #b91c1c); border-color: #fecaca; font-size: 0.82rem; }
+    .qty-row .remove {
+      margin-inline-start: auto;
+      color: var(--merchello-danger, #b91c1c);
+      border-color: color-mix(in srgb, var(--merchello-danger, #b91c1c) 35%, var(--merchello-border, #e5e7eb));
+      font-size: 0.82rem;
+    }
     .promo-row { display: flex; gap: 8px; margin-top: 16px; }
     .promo-row input {
       flex: 1;
+      min-width: 0;
       padding: 8px 10px;
       border: 1px solid var(--merchello-border, #d1d5db);
       border-radius: 6px;
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
       font: inherit;
     }
     .promo-row button {
@@ -1202,13 +1334,48 @@ export class MerchelloMiniCartElement extends LitElement {
     .trigger:focus-visible,
     .close-btn:focus-visible,
     .qty-row button:focus-visible,
+    .promo-row input:focus-visible,
     .promo-row button:focus-visible,
     .discount-chip-remove:focus-visible,
+    .pending-discount-dismiss:focus-visible,
     .retry-btn:focus-visible,
     .checkout-btn:focus-visible,
     .basket-link:focus-visible {
       outline: 2px solid var(--merchello-accent, #111827);
       outline-offset: 2px;
+    }
+    .pending-discount-banner {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 10px;
+      padding: 9px 11px;
+      border-radius: var(--merchello-radius, 8px);
+      border: 1px solid var(--merchello-border, #e5e7eb);
+      background: var(--merchello-surface-subtle, #f9fafb);
+      color: var(--merchello-ink, #111827);
+      font-size: 0.82rem;
+      line-height: 1.4;
+    }
+    .pending-discount-dismiss {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 24px;
+      min-height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--merchello-muted, #6b7280);
+      font-size: 1rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .pending-discount-dismiss:hover {
+      color: var(--merchello-ink, #111827);
     }
     .load-error-state {
       text-align: center;

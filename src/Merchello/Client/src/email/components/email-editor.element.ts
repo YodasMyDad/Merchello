@@ -21,7 +21,11 @@ import type {
 } from "@email/types/email.types.js";
 import type { MerchelloEmailsWorkspaceContext } from "@email/contexts/email-workspace.context.js";
 import { MerchelloApi } from "@api/merchello-api.js";
-import { navigateToEmailDetail, getEmailsListHref } from "@shared/utils/navigation.js";
+import {
+  navigateToEmailDetail,
+  getEmailsListHref,
+  getStoreSettingsTabHref,
+} from "@shared/utils/navigation.js";
 import { formatRelativeDate } from "@shared/utils/formatting.js";
 import type { PaginationState, PageChangeEventDetail } from "@shared/types/pagination.types.js";
 import { MERCHELLO_EMAIL_PREVIEW_MODAL } from "@email/modals/email-preview-modal.token.js";
@@ -33,6 +37,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { isSimpleMode, subscribeStoreSettings } from "@api/store-settings.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeStatusLabel, localizeTerm } from "@localization/utils/localize.js";
 import "@localization/components/email-translation-panel.element.js";
 
@@ -1331,22 +1336,43 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     return !!(this._fieldErrors.subjectExpression || this._fieldErrors.bodyContent);
   }
 
-  private _renderCrossTabErrorBanner(targetTab: "details" | "content"): unknown {
-    const hasTargetErrors =
-      targetTab === "details"
-        ? !!(
-            this._fieldErrors.name ||
-            this._fieldErrors.topic ||
-            this._fieldErrors.templatePath ||
-            this._fieldErrors.toExpression
-          )
-        : Boolean(this._fieldErrors.bodyContent);
-    if (!hasTargetErrors) return nothing;
+  private _handleDeliveryRowKeydown(e: KeyboardEvent, delivery: EmailDeliveryDto): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const target = e.target;
+    if (
+      target instanceof Element &&
+      target.closest("a, button, uui-button, input, select, textarea")
+    ) {
+      return;
+    }
+    e.preventDefault();
+    void this._handleOpenDelivery(delivery);
+  }
 
-    const targetLabel =
-      targetTab === "details"
-        ? localizeTerm(this, "merchelloEmail_tabDetails", "Details")
-        : localizeTerm(this, "merchelloEmail_tabContent", "Content & Preview");
+  private _renderCrossTabErrorBanner(): unknown {
+    const isOnContent = this._activePath.includes("tab/content");
+    const isOnAdvanced = this._activePath.includes("tab/advanced");
+    const isOnDeliveries = this._activePath.includes("tab/deliveries");
+    const isOnDetails = !isOnContent && !isOnAdvanced && !isOnDeliveries;
+
+    const hasDetailsFieldErrors = Boolean(
+      this._fieldErrors.name ||
+        this._fieldErrors.topic ||
+        this._fieldErrors.templatePath ||
+        this._fieldErrors.toExpression ||
+        (!isOnDetails && !isOnContent && this._fieldErrors.subjectExpression),
+    );
+    const hasContentFieldErrors = Boolean(this._fieldErrors.bodyContent);
+
+    const tabsWithErrors: string[] = [];
+    if (!isOnDetails && hasDetailsFieldErrors) {
+      tabsWithErrors.push(localizeTerm(this, "merchelloEmail_tabDetails", "Details"));
+    }
+    if (!isOnContent && hasContentFieldErrors) {
+      tabsWithErrors.push(localizeTerm(this, "merchelloEmail_tabContent", "Content & Preview"));
+    }
+
+    if (tabsWithErrors.length === 0) return nothing;
 
     return html`
       <div class="inline-warning" role="alert">
@@ -1356,7 +1382,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
             this,
             "merchelloEmail_errorsOnOtherTab",
             "Fix the highlighted validation errors on the %0% tab before saving.",
-            targetLabel,
+            tabsWithErrors.join(" / "),
           )}
         </span>
       </div>
@@ -1750,7 +1776,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
 
     return html`
       ${this._renderTopicDataWarning()}
-      ${this._renderCrossTabErrorBanner("details")}
       ${isHostOverride
         ? html`
             <div class="inline-info" role="status">
@@ -2398,7 +2423,6 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
     return html`
       ${this._renderMetadataWarning()}
       ${this._renderTopicDataWarning()}
-      ${this._renderCrossTabErrorBanner("content")}
       ${mismatchWarning
         ? html`
             <div class="inline-warning" role="alert">
@@ -2962,7 +2986,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
                   "No deliveries recorded yet for this email configuration.",
                 )}</p>`
               : html`
-                  <div class="deliveries-table-wrapper">
+                  <div class="table-container deliveries-table-wrapper">
                     <uui-table>
                       <uui-table-head>
                         <uui-table-head-cell>${localizeTerm(this, "merchelloEmail_colRecipient", "Recipient")}</uui-table-head-cell>
@@ -2977,7 +3001,8 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
                           <uui-table-row
                             class="clickable-row"
                             tabindex="0"
-                            @click=${() => void this._handleOpenDelivery(delivery)}>
+                            @click=${() => void this._handleOpenDelivery(delivery)}
+                            @keydown=${(e: KeyboardEvent) => this._handleDeliveryRowKeydown(e, delivery)}>
                             <uui-table-cell>${delivery.emailRecipients || "—"}</uui-table-cell>
                             <uui-table-cell>
                               <div class="delivery-subject-cell">
@@ -3131,6 +3156,14 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
                 "Unsaved changes",
               )}</uui-tag>`
             : nothing}
+          <uui-button
+            look="outline"
+            compact
+            href=${getStoreSettingsTabHref("email")}
+            label=${localizeTerm(this, "merchelloEmail_storeEmailTheme", "Store Email Theme")}>
+            <uui-icon name="icon-palette"></uui-icon>
+            ${localizeTerm(this, "merchelloEmail_storeEmailTheme", "Store Email Theme")}
+          </uui-button>
         </div>
 
         <umb-body-layout header-fit-height header-no-padding>
@@ -3143,6 +3176,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
           </umb-router-slot>
 
           <div class="tab-content">
+            ${this._renderCrossTabErrorBanner()}
             ${this._renderActiveTabContent()}
           </div>
         </umb-body-layout>
@@ -3184,6 +3218,7 @@ export class MerchelloEmailEditorElement extends UmbElementMixin(LitElement) {
   }
 
   static override readonly styles = [
+    merchelloTableStyles,
     css`
       :host {
         display: block;

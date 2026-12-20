@@ -227,8 +227,15 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
       padding: 9px 11px;
       border: 1px solid var(--merchello-border, #d1d5db);
       border-radius: var(--merchello-radius, 8px);
+      background: var(--merchello-bg, #ffffff);
+      color: inherit;
       font: inherit;
       font-size: 0.92rem;
+    }
+    .field input:focus-visible,
+    .btn:focus-visible {
+      outline: 2px solid var(--merchello-accent, #111827);
+      outline-offset: 2px;
     }
     .btn {
       padding: 10px 16px;
@@ -247,8 +254,16 @@ export class MerchelloGiftCardBalanceElement extends LitElement {
       border-radius: 8px;
       font-size: 0.9rem;
     }
-    .banner.error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
-    .banner.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+    .banner.error {
+      background: color-mix(in srgb, var(--merchello-danger, #b91c1c) 10%, var(--merchello-bg, #ffffff));
+      color: var(--merchello-danger, #b91c1c);
+      border: 1px solid color-mix(in srgb, var(--merchello-danger, #b91c1c) 35%, var(--merchello-border, #e5e7eb));
+    }
+    .banner.ok {
+      background: color-mix(in srgb, var(--merchello-success, #0f6d43) 10%, var(--merchello-bg, #ffffff));
+      color: var(--merchello-success, #0f6d43);
+      border: 1px solid color-mix(in srgb, var(--merchello-success, #0f6d43) 35%, var(--merchello-border, #e5e7eb));
+    }
     .balance-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
     .expiry { margin-top: 4px; font-size: 0.8rem; opacity: 0.85; }
   `;

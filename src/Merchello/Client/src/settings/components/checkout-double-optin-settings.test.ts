@@ -197,6 +197,7 @@ describe("store-configuration-tabs Checkout tab RBAC & double opt-in guidance (P
     const warning = el.shadowRoot?.querySelector(".double-optin-warning");
     expect(warning).not.toBeNull();
     expect(warning?.textContent).toContain("Store Website URL is currently blank");
+    expect(warning?.textContent).toContain("Store tab");
   });
 
   it("hides blank Website URL warning when websiteUrl is configured, and enforces readonly on all Checkout umb-properties without settingsWrite", async () => {

@@ -1,7 +1,13 @@
+@using System.Globalization
+@using System.IO
+@using System.Text.Json
+@using System.Text.RegularExpressions
+@using Merchello.Core
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Fulfilment.Notifications
 @using Merchello.Core.Fulfilment.Extensions
 @using Merchello.Core.Accounting.Extensions
+@using Merchello.Core.Shared.Extensions
 @using Merchello.Email.Extensions
 @model EmailModel<SupplierOrderNotification>
 @{
@@ -9,6 +15,94 @@
     var hasBarcode = n.LineItems.Any(li => !string.IsNullOrWhiteSpace(li.Barcode));
     var addr = n.ShippingAddress;
     var supplierGreeting = !string.IsNullOrWhiteSpace(n.SupplierName) ? $"Hi {n.SupplierName}," : "Hello,";
+
+    static string FormatPropKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return string.Empty;
+        var s = Regex.Replace(key.Trim(), @"[_-]+", " ");
+        s = Regex.Replace(s, @"([a-z0-9])([A-Z])", "$1 $2");
+        s = Regex.Replace(s, @"\s+", " ").Trim();
+        return string.Join(' ', s.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => char.ToUpperInvariant(w[0]) + (w.Length > 1 ? w[1..] : string.Empty)));
+    }
+
+    static string FormatPropVal(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("merchello-upload:", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = trimmed.Split(':', 3);
+            if (parts.Length == 3 && !string.IsNullOrWhiteSpace(parts[2]))
+            {
+                var fn = System.IO.Path.GetFileName(parts[2].Trim());
+                if (!string.IsNullOrWhiteSpace(fn)) return fn;
+            }
+            return "Uploaded file";
+        }
+        var m = Regex.Match(trimmed, @"^[0-9a-fA-F]{32}(?:\.([a-zA-Z0-9]{1,8}))?$");
+        if (m.Success)
+        {
+            var ext = m.Groups[1].Value;
+            return !string.IsNullOrWhiteSpace(ext) ? $"Uploaded file ({ext.ToUpperInvariant()})" : "Uploaded file";
+        }
+        return trimmed;
+    }
+
+    static Dictionary<string, string> ExtractCustomProperties(Dictionary<string, object>? ext)
+    {
+        if (ext == null || ext.Count == 0) return [];
+        foreach (var candidateKey in new[] { "CustomProperties", "CustomPropertiesJson" })
+        {
+            if (!ext.TryGetValue(candidateKey, out var raw) || raw == null) continue;
+            if (raw is IDictionary<string, string> strDict)
+            {
+                return new Dictionary<string, string>(strDict, StringComparer.OrdinalIgnoreCase);
+            }
+            var unwrapped = raw.UnwrapJsonElement();
+            if (unwrapped is IDictionary<string, object> objDict)
+            {
+                return objDict
+                    .Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value.UnwrapJsonElement()?.ToString() ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+            }
+            var json = unwrapped?.ToString();
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                var parsed = CustomAndProtectedPropertiesExtensions.DeserializeStringDictionary(json);
+                if (parsed.Count > 0) return parsed;
+            }
+        }
+        return [];
+    }
+
+    static string? ExtractBackorderNote(Dictionary<string, object>? ext)
+    {
+        if (ext == null || ext.Count == 0) return null;
+        var isPreOrder = ext.TryGetValue(Constants.ExtendedDataKeys.IsPreOrder, out var preObj) &&
+                         bool.TryParse(preObj?.UnwrapJsonElement()?.ToString(), out var preFlag) && preFlag;
+        var isBackorder = ext.TryGetValue(Constants.ExtendedDataKeys.IsBackorder, out var boObj) &&
+                          bool.TryParse(boObj?.UnwrapJsonElement()?.ToString(), out var boFlag) && boFlag;
+        if (!isPreOrder && !isBackorder) return null;
+
+        string? formattedDate = null;
+        if (ext.TryGetValue(Constants.ExtendedDataKeys.ExpectedReleaseDateUtc, out var dateObj))
+        {
+            var rawDate = dateObj?.UnwrapJsonElement()?.ToString();
+            if (!string.IsNullOrWhiteSpace(rawDate) &&
+                DateTime.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var dt))
+            {
+                formattedDate = dt.ToString("MMM dd, yyyy", CultureInfo.InvariantCulture);
+            }
+        }
+
+        if (isPreOrder)
+        {
+            return !string.IsNullOrWhiteSpace(formattedDate) ? $"Pre-Order — Expected {formattedDate}" : "Pre-Order";
+        }
+
+        return !string.IsNullOrWhiteSpace(formattedDate) ? $"Backorder — Expected {formattedDate}" : "Backorder";
+    }
 }
 
 @Html.Mjml().EmailStart(
@@ -54,6 +148,8 @@
           rootName = item.Name ?? item.Sku;
         }
         var options = item.GetSelectedOptions();
+        var customProps = ExtractCustomProperties(item.ExtendedData);
+        var backorderNote = ExtractBackorderNote(item.ExtendedData);
         <tr style="border-bottom: 1px solid #ecedef;">
           <td style="padding: 8px 12px; font-family: monospace; font-size: 13px;">@item.Sku</td>
           <td style="padding: 8px 12px;">
@@ -61,6 +157,22 @@
             @if (options.Count > 0)
             {
               <div style="font-size: 12px; color: #666666;">@options.FormatOptionsCommaSeparated()</div>
+            }
+            @if (customProps.Count > 0)
+            {
+              foreach (var prop in customProps)
+              {
+                var pKey = FormatPropKey(prop.Key);
+                var pVal = FormatPropVal(prop.Value);
+                if (!string.IsNullOrWhiteSpace(pKey) && !string.IsNullOrWhiteSpace(pVal))
+                {
+                  <div style="font-size: 12px; color: #666666; margin-top: 2px;">@pKey: @pVal</div>
+                }
+              }
+            }
+            @if (!string.IsNullOrWhiteSpace(backorderNote))
+            {
+              <div style="font-size: 12px; color: #8a6500; font-weight: 600; margin-top: 2px;">@backorderNote</div>
             }
           </td>
           @if (hasBarcode)

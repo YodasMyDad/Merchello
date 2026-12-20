@@ -125,8 +125,8 @@ export class MerchelloSearchResultItemElement extends UmbElementMixin(LitElement
       }
 
       .item-icon-badge.tone-discount {
-        background: color-mix(in srgb, var(--uui-color-warning) 18%, transparent);
-        color: var(--uui-color-warning-standalone, var(--uui-color-warning));
+        background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 14%, transparent);
+        color: var(--merchello-color-warning-status-background, #8a6500);
       }
 
       .item-icon-badge.tone-draft {

@@ -66,6 +66,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   private _handleAddRule(): void {
+    if (this.readonly) return;
     const newRule: DiscountEligibilityRuleEdit = {
       id: crypto.randomUUID(),
       eligibilityType: DiscountEligibilityType.AllCustomers,
@@ -79,6 +80,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   private _handleRemoveRule(index: number): void {
+    if (this.readonly) return;
     this.rules = this.rules.filter((_, i) => i !== index);
     if (this._editingRule) {
       if (this._editingRule.index === index) {
@@ -94,6 +96,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   private _handleUpdateRule(index: number, updates: Partial<DiscountEligibilityRuleEdit>): void {
+    if (this.readonly) return;
     this.rules = this.rules.map((rule, i) => (i === index ? { ...rule, ...updates } : rule));
     if (this._editingRule?.index === index) {
       this._editingRule = { index, rule: this.rules[index] };
@@ -237,7 +240,7 @@ export class MerchelloEligibilityRuleBuilderElement extends UmbElementMixin(LitE
   }
 
   private _renderRuleCard(rule: DiscountEligibilityRuleEdit, index: number): unknown {
-    const isEditing = this._editingRule?.index === index;
+    const isEditing = !this.readonly && this._editingRule?.index === index;
     const hasSelection = rule.eligibilityIds && rule.eligibilityIds.length > 0;
 
     return html`

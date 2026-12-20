@@ -15,11 +15,15 @@ import type {
 } from "@analytics/types/analytics.types.js";
 import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
 import { getProductDetailHref, getVariantDetailHref } from "@shared/utils/navigation.js";
+import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
+import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { analyticsReportStyles } from "@analytics/styles/analytics-report.styles.js";
+import "@shared/components/merchello-empty-state.element.js";
 
 @customElement("merchello-analytics-best-sellers")
 export class MerchelloAnalyticsBestSellersElement extends UmbElementMixin(LitElement) {
+  #permissions = new MerchelloPermissionsController(this);
   @property({ type: Object })
   data: BestSellersReportDto | null = null;
 
@@ -46,6 +50,9 @@ export class MerchelloAnalyticsBestSellersElement extends UmbElementMixin(LitEle
   }
 
   private _getItemHref(item: BestSellerItemDto): string | null {
+    if (!this.#permissions.has(MERCHELLO_PERMISSIONS.catalogRead)) {
+      return null;
+    }
     if (item.productRootId && item.productId) {
       return getVariantDetailHref(item.productRootId, item.productId);
     }
@@ -140,7 +147,12 @@ export class MerchelloAnalyticsBestSellersElement extends UmbElementMixin(LitEle
                 </div>
               `
             : !this.data || this.data.items.length === 0
-              ? html`<div class="state-box">${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}</div>`
+              ? html`
+                  <merchello-empty-state
+                    icon="icon-box"
+                    headline=${localizeTerm(this, "merchelloAnalytics_noDataForPeriod", "No data available for this period")}>
+                  </merchello-empty-state>
+                `
               : html`
                   <div class="table-container">
                     <uui-table class="merchello-table">

@@ -185,9 +185,9 @@ describe("merchello-document-templates-tab", () => {
     expect(csvDangerButtons.length).toBe(1);
     expect(csvDangerButtons[0].textContent).toContain("Delete");
 
-    // Both Print and CSV Export rows render Preview action
+    // Both Print and CSV Export rows render Preview action with item identity
     const csvPreviewButton = Array.from(rows[1].querySelectorAll("uui-button")).find(
-      (b) => b.getAttribute("label") === "Preview",
+      (b) => b.getAttribute("label") === "Preview Orders CSV",
     );
     expect(csvPreviewButton).toBeTruthy();
   });

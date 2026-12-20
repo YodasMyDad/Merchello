@@ -13,8 +13,9 @@ import type { EmailDeliveryDto } from "@email/types/email.types.js";
 import type { AddressDto } from "@shared/types/address.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { modalLayoutStyles } from "@shared/styles/modal-layout.styles.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { formatItemCount, formatRelativeDate } from "@shared/utils/formatting.js";
-import { getOrderDetailHref } from "@shared/utils/navigation.js";
+import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
 import "@shared/components/merchello-status-badge.element.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
@@ -29,6 +30,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
   @state() private _detail: AbandonedCheckoutDetailDto | null = null;
   @state() private _deliveries: EmailDeliveryDto[] = [];
   @state() private _isLoadingDeliveries = false;
+  @state() private _deliveriesError: string | null = null;
   @state() private _errorMessage: string | null = null;
   @state() private _isCopyBusy = false;
   @state() private _isRegenerateBusy = false;
@@ -57,7 +59,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
     void this._loadDetail();
   }
 
-  private async _loadDetail(): Promise<void> {
+  private async _loadDetail(preserveScroll = false): Promise<void> {
     const checkoutId = this.data?.checkoutId;
     if (!checkoutId) {
       this._errorMessage = localizeTerm(this, "merchelloAbandoned_noCheckoutId", "No checkout ID provided");
@@ -65,12 +67,15 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       return;
     }
 
-    this._isLoading = true;
+    if (!preserveScroll) {
+      this._isLoading = true;
+    }
     this._isLoadingDeliveries = true;
+    this._deliveriesError = null;
 
     const [detailResult, deliveriesResult] = await Promise.all([
       MerchelloApi.getAbandonedCheckoutById(checkoutId),
-      MerchelloApi.getAbandonedCheckoutDeliveries(checkoutId, 1, 20),
+      MerchelloApi.getAbandonedCheckoutDeliveries(checkoutId),
     ]);
 
     if (!this.isConnected) return;
@@ -82,12 +87,19 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       return;
     }
 
+    this._errorMessage = null;
+
     if (detailResult.data) {
       this._detail = detailResult.data;
     }
 
-    if (deliveriesResult.data) {
-      this._deliveries = deliveriesResult.data.items;
+    if (deliveriesResult.error) {
+      this._deliveriesError =
+        deliveriesResult.error.message ||
+        localizeTerm(this, "merchelloAbandoned_deliveriesLoadError", "Unable to load recovery email history.");
+      this._deliveries = [];
+    } else {
+      this._deliveries = Array.isArray(deliveriesResult.data) ? deliveriesResult.data : [];
     }
   }
 
@@ -191,7 +203,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       });
     }
 
-    await this._loadDetail();
+    await this._loadDetail(true);
   }
 
   private async _handleResendEmail(): Promise<void> {
@@ -228,7 +240,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       },
     });
 
-    await this._loadDetail();
+    await this._loadDetail(true);
   }
 
   private async _handleExpire(): Promise<void> {
@@ -284,7 +296,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       },
     });
 
-    await this._loadDetail();
+    await this._loadDetail(true);
   }
 
   private _syncModalValue(): void {
@@ -417,7 +429,9 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
   private _renderCustomer(): unknown {
     if (!this._detail) return nothing;
-    if (!this._detail.customerEmail && !this._detail.customerName) return nothing;
+    const canReadCustomers = this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead);
+    const hasCustomerLink = Boolean(this._detail.customerId && canReadCustomers);
+    if (!this._detail.customerEmail && !this._detail.customerName && !hasCustomerLink) return nothing;
 
     return html`
       <uui-box headline=${localizeTerm(this, "merchelloAbandoned_colCustomer", "Customer")}>
@@ -426,7 +440,13 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
             ? html`
                 <div class="info-row">
                   <span class="info-label">${localizeTerm(this, "merchelloCommon_name", "Name")}</span>
-                  <span class="info-value">${this._detail.customerName}</span>
+                  <span class="info-value">
+                    ${hasCustomerLink && this._detail.customerId
+                      ? html`<a href=${getCustomerDetailHref(this._detail.customerId)} @click=${this._handleClose}>
+                          ${this._detail.customerName}
+                        </a>`
+                      : this._detail.customerName}
+                  </span>
                 </div>
               `
             : nothing}
@@ -436,6 +456,20 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
                   <span class="info-label">${localizeTerm(this, "merchelloCommon_email", "Email")}</span>
                   <span class="info-value">
                     <a href="mailto:${this._detail.customerEmail}">${this._detail.customerEmail}</a>
+                  </span>
+                </div>
+              `
+            : nothing}
+          ${hasCustomerLink && this._detail.customerId
+            ? html`
+                <div class="info-row">
+                  <span class="info-label">
+                    ${localizeTerm(this, "merchelloAbandoned_customerProfile", "Customer Profile")}
+                  </span>
+                  <span class="info-value">
+                    <a href=${getCustomerDetailHref(this._detail.customerId)} @click=${this._handleClose}>
+                      ${localizeTerm(this, "merchelloAbandoned_viewCustomerProfile", "View Customer Profile")}
+                    </a>
                   </span>
                 </div>
               `
@@ -546,45 +580,47 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
     return html`
       <uui-box headline=${basketItemsHeadline}>
-        <uui-table>
-          <uui-table-head>
-            <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colProduct", "Product")}</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloAbandoned_colQty", "Qty")}</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">${localizeTerm(this, "merchelloCommon_price", "Price")}</uui-table-head-cell>
-            <uui-table-head-cell class="num-col">${totalLabel}</uui-table-head-cell>
-          </uui-table-head>
-          ${this._detail.lineItems.map(
-            (item) => html`
-              <uui-table-row>
-                <uui-table-cell>
-                  <div class="line-item-identity">
-                    ${item.imageUrl
-                      ? html`<img src="${item.imageUrl}" alt="${item.productRootName}" class="line-item-img" />`
-                      : nothing}
-                    <div class="line-item-details">
-                      <span class="line-item-name">${item.productRootName || item.name}</span>
-                      ${item.selectedOptions.length
-                        ? html`<span class="line-item-options">
-                            ${item.selectedOptions.map((o) => `${o.optionName}: ${o.valueName}`).join(", ")}
-                          </span>`
+        <div class="table-container">
+          <uui-table>
+            <uui-table-head>
+              <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colProduct", "Product")}</uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloAbandoned_colQty", "Qty")}</uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">${localizeTerm(this, "merchelloCommon_price", "Price")}</uui-table-head-cell>
+              <uui-table-head-cell class="numeric-col">${totalLabel}</uui-table-head-cell>
+            </uui-table-head>
+            ${this._detail.lineItems.map(
+              (item) => html`
+                <uui-table-row>
+                  <uui-table-cell>
+                    <div class="line-item-identity">
+                      ${item.imageUrl
+                        ? html`<img src="${item.imageUrl}" alt="${item.productRootName}" class="line-item-img" />`
                         : nothing}
-                      ${item.sku ? html`<span class="line-item-sku">${item.sku}</span>` : nothing}
+                      <div class="line-item-details">
+                        <span class="line-item-name">${item.productRootName || item.name}</span>
+                        ${item.selectedOptions.length
+                          ? html`<span class="line-item-options">
+                              ${item.selectedOptions.map((o) => `${o.optionName}: ${o.valueName}`).join(", ")}
+                            </span>`
+                          : nothing}
+                        ${item.sku ? html`<span class="line-item-sku">${item.sku}</span>` : nothing}
+                      </div>
                     </div>
-                  </div>
-                </uui-table-cell>
-                <uui-table-cell class="num-col">${item.quantity}</uui-table-cell>
-                <uui-table-cell class="num-col">${item.formattedUnitPrice}</uui-table-cell>
-                <uui-table-cell class="num-col">${item.formattedLineTotal}</uui-table-cell>
-              </uui-table-row>
-            `,
-          )}
-          <uui-table-row class="total-row">
-            <uui-table-cell></uui-table-cell>
-            <uui-table-cell></uui-table-cell>
-            <uui-table-cell class="num-col total-label">${totalLabel}</uui-table-cell>
-            <uui-table-cell class="num-col total-value">${this._detail.formattedTotal}</uui-table-cell>
-          </uui-table-row>
-        </uui-table>
+                  </uui-table-cell>
+                  <uui-table-cell class="numeric-col">${item.quantity}</uui-table-cell>
+                  <uui-table-cell class="numeric-col">${item.formattedUnitPrice}</uui-table-cell>
+                  <uui-table-cell class="numeric-col">${item.formattedLineTotal}</uui-table-cell>
+                </uui-table-row>
+              `,
+            )}
+            <uui-table-row class="total-row">
+              <uui-table-cell></uui-table-cell>
+              <uui-table-cell></uui-table-cell>
+              <uui-table-cell class="numeric-col total-label">${totalLabel}</uui-table-cell>
+              <uui-table-cell class="numeric-col total-value">${this._detail.formattedTotal}</uui-table-cell>
+            </uui-table-row>
+          </uui-table>
+        </div>
       </uui-box>
     `;
   }
@@ -687,47 +723,64 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
       <uui-box headline=${localizeTerm(this, "merchelloAbandoned_deliveryHistoryHeadline", "Recovery Email History")}>
         ${this._isLoadingDeliveries
           ? html`<uui-loader-bar></uui-loader-bar>`
-          : this._deliveries.length === 0
-            ? html`<div class="empty-items">
-                ${localizeTerm(
-                  this,
-                  "merchelloAbandoned_noDeliveries",
-                  "No recovery email deliveries recorded for this checkout.",
-                )}
-              </div>`
-            : html`
-                <uui-table>
-                  <uui-table-head>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colTopicSubject", "Topic / Subject")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloStatus_sent", "Sent")}</uui-table-head-cell>
-                  </uui-table-head>
-                  ${this._deliveries.map(
-                    (delivery) => html`
-                      <uui-table-row>
-                        <uui-table-cell>
-                          <div class="delivery-subject">
-                            <strong>${delivery.emailSubject || delivery.configurationName || delivery.topic}</strong>
-                            <span class="delivery-meta">${delivery.topic}</span>
-                            ${delivery.errorMessage
-                              ? html`<span class="delivery-error">${delivery.errorMessage}</span>`
-                              : nothing}
-                          </div>
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <merchello-status-badge
-                            .cssClass=${delivery.statusCssClass}
-                            .label=${delivery.statusDisplay}
-                          ></merchello-status-badge>
-                        </uui-table-cell>
-                        <uui-table-cell title=${this._formatDate(delivery.dateSent ?? delivery.dateCreated)}>
-                          ${formatRelativeDate(delivery.dateSent ?? delivery.dateCreated)}
-                        </uui-table-cell>
-                      </uui-table-row>
-                    `,
+          : this._deliveriesError
+            ? html`
+                <div class="error-banner" role="alert">
+                  <uui-icon name="icon-alert"></uui-icon>
+                  <span>${this._deliveriesError}</span>
+                  <uui-button
+                    compact
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    @click=${() => void this._loadDetail(true)}
+                  >
+                    ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                  </uui-button>
+                </div>
+              `
+            : this._deliveries.length === 0
+              ? html`<div class="empty-items">
+                  ${localizeTerm(
+                    this,
+                    "merchelloAbandoned_noDeliveries",
+                    "No recovery email deliveries recorded for this checkout.",
                   )}
-                </uui-table>
-              `}
+                </div>`
+              : html`
+                  <div class="table-container">
+                    <uui-table>
+                      <uui-table-head>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloAbandoned_colTopicSubject", "Topic / Subject")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloStatus_sent", "Sent")}</uui-table-head-cell>
+                      </uui-table-head>
+                      ${this._deliveries.map(
+                        (delivery) => html`
+                          <uui-table-row>
+                            <uui-table-cell>
+                              <div class="delivery-subject">
+                                <strong>${delivery.emailSubject || delivery.configurationName || delivery.topic}</strong>
+                                <span class="delivery-meta">${delivery.topic}</span>
+                                ${delivery.errorMessage
+                                  ? html`<span class="delivery-error">${delivery.errorMessage}</span>`
+                                  : nothing}
+                              </div>
+                            </uui-table-cell>
+                            <uui-table-cell>
+                              <merchello-status-badge
+                                .cssClass=${delivery.statusCssClass}
+                                .label=${delivery.statusDisplay}
+                              ></merchello-status-badge>
+                            </uui-table-cell>
+                            <uui-table-cell title=${this._formatDate(delivery.dateSent ?? delivery.dateCreated)}>
+                              ${formatRelativeDate(delivery.dateSent ?? delivery.dateCreated)}
+                            </uui-table-cell>
+                          </uui-table-row>
+                        `,
+                      )}
+                    </uui-table>
+                  </div>
+                `}
       </uui-box>
     `;
   }
@@ -801,6 +854,7 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
 
   static override readonly styles = [
     modalLayoutStyles,
+    merchelloTableStyles,
     css`
       :host {
         display: block;
@@ -881,13 +935,8 @@ export class MerchelloAbandonedCheckoutDetailModalElement extends UmbModalBaseEl
         color: var(--uui-color-text);
       }
 
-      .info-value.tabular,
-      .num-col {
+      .info-value.tabular {
         font-variant-numeric: tabular-nums;
-      }
-
-      .num-col {
-        text-align: end;
       }
 
       .unsubscribed-note {

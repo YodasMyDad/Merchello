@@ -19,6 +19,7 @@ import {
 import {
   canImportDataSyncEntity,
   getEntityLabel,
+  getFirstPermittedImportEntity,
   getMigrationPipelineSteps,
   triggerBlobDownload,
 } from "@product-import-export/utils/data-sync-helpers.js";
@@ -26,6 +27,14 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import { localizeTerm } from "@localization/utils/localize.js";
+
+const SHOPIFY_PULL_ENTITIES: readonly DataSyncEntityType[] = [
+  DataSyncEntityType.Products,
+  DataSyncEntityType.Inventory,
+  DataSyncEntityType.Customers,
+  DataSyncEntityType.Orders,
+  DataSyncEntityType.Shipping,
+];
 
 @customElement("merchello-data-sync-migration-hub")
 export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitElement) {
@@ -47,6 +56,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
   #permissions = new MerchelloPermissionsController(this);
   #isConnected = false;
   #loadGeneration = 0;
+  #userSelectedShopifyEntity = false;
 
   #handleStoreChanged = (): void => {
     if (!this.#isConnected) return;
@@ -91,8 +101,24 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._ensurePermittedShopifyEntity();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     this._loadOverview();
+  }
+
+  protected override willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
+    super.willUpdate(changedProperties);
+    this._ensurePermittedShopifyEntity();
+  }
+
+  private _ensurePermittedShopifyEntity(): void {
+    if (this.#userSelectedShopifyEntity || this._canImport(this._shopifyEntity)) {
+      return;
+    }
+    const firstPermitted = getFirstPermittedImportEntity(this.#permissions, SHOPIFY_PULL_ENTITIES);
+    if (firstPermitted !== null) {
+      this._shopifyEntity = firstPermitted;
+    }
   }
 
   override disconnectedCallback(): void {
@@ -230,6 +256,9 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
 
     const overview = this._overview;
     const steps = getMigrationPipelineSteps(overview);
+    const defaultWorkbenchEntity =
+      steps.find((step) => step.isRecommendedNext && this._canImport(step.entityType))?.entityType ??
+      getFirstPermittedImportEntity(this.#permissions);
 
     return html`
       <div class="hub-page">
@@ -252,13 +281,13 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
               <uui-icon name="icon-refresh"></uui-icon>
               ${localizeTerm(this, "merchelloCommon_refresh", "Refresh")}
             </uui-button>
-            ${this._canImportAny
+            ${this._canImportAny && defaultWorkbenchEntity !== null
               ? html`
                   <uui-button
                     label=${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
                     look="primary"
                     color="positive"
-                    @click=${() => this._openEntityImport(DataSyncEntityType.Products)}>
+                    @click=${() => this._openEntityImport(defaultWorkbenchEntity)}>
                     <uui-icon name="icon-page-up"></uui-icon>
                     ${localizeTerm(this, "merchelloImportExport_openImportWorkbench", "Open Import Workbench")}
                   </uui-button>
@@ -355,31 +384,7 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
         </uui-box>
 
         ${this._canWriteCustomers && overview.customerCount > 0
-          ? html`
-              <uui-box headline=${localizeTerm(this, "merchelloImportExport_postMigrationActivationHeadline", "Post-Migration: Customer Account Activation")}>
-                <div class="activation-banner">
-                  <div class="activation-copy">
-                    <p class="box-intro activation-intro">
-                      ${localizeTerm(
-                        this,
-                        "merchelloImportExport_postMigrationActivationBody",
-                        "Shopify and legacy platforms cannot export customer passwords. Send cryptographically signed, single-use activation invites in waves so imported customers can choose a password and claim their historical orders safely.",
-                      )}
-                    </p>
-                  </div>
-                  <div class="activation-actions">
-                    <uui-button
-                      look="primary"
-                      color="positive"
-                      label=${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
-                      @click=${() => void this._openAccountActivationModal()}>
-                      <uui-icon name="icon-message"></uui-icon>
-                      ${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
-                    </uui-button>
-                  </div>
-                </div>
-              </uui-box>
-            `
+          ? this._renderAccountActivationBox(overview)
           : nothing}
 
         <div class="two-col">
@@ -435,21 +440,22 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
                     aria-label=${localizeTerm(this, "merchelloImportExport_entityToPullAria", "Entity to pull from Shopify")}
                     .value=${String(this._shopifyEntity)}
                     @change=${(e: Event) => {
+                      this.#userSelectedShopifyEntity = true;
                       this._shopifyEntity = Number((e.target as HTMLSelectElement).value) as DataSyncEntityType;
                     }}>
-                    <option value=${DataSyncEntityType.Products}>
+                    <option value=${DataSyncEntityType.Products} ?disabled=${!this._canImport(DataSyncEntityType.Products)}>
                       ${localizeTerm(this, "merchelloImportExport_stepProductsTitle", "Products & Media")}
                     </option>
-                    <option value=${DataSyncEntityType.Inventory}>
+                    <option value=${DataSyncEntityType.Inventory} ?disabled=${!this._canImport(DataSyncEntityType.Inventory)}>
                       ${localizeTerm(this, "merchelloImportExport_stepInventoryTitle", "Warehouse Inventory")}
                     </option>
-                    <option value=${DataSyncEntityType.Customers}>
+                    <option value=${DataSyncEntityType.Customers} ?disabled=${!this._canImport(DataSyncEntityType.Customers)}>
                       ${localizeTerm(this, "merchelloImportExport_shopifyEntityCustomers", "Customers & All Addresses")}
                     </option>
-                    <option value=${DataSyncEntityType.Orders}>
+                    <option value=${DataSyncEntityType.Orders} ?disabled=${!this._canImport(DataSyncEntityType.Orders)}>
                       ${localizeTerm(this, "merchelloImportExport_shopifyEntityOrders", "Orders, Payments & Tracking")}
                     </option>
-                    <option value=${DataSyncEntityType.Shipping}>
+                    <option value=${DataSyncEntityType.Shipping} ?disabled=${!this._canImport(DataSyncEntityType.Shipping)}>
                       ${localizeTerm(this, "merchelloImportExport_shopifyEntityShipping", "Shipping Profiles, Zones & Rates")}
                     </option>
                   </select>
@@ -541,6 +547,76 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
           </uui-box>
         </div>
       </div>
+    `;
+  }
+
+  private _renderAccountActivationBox(overview: DataSyncMigrationOverviewDto) {
+    const pendingCount = overview.pendingActivationCustomerCount;
+    const hasPendingCount = typeof pendingCount === "number";
+    const hasPending = hasPendingCount && pendingCount > 0;
+    const allActivated = hasPendingCount && pendingCount === 0;
+
+    return html`
+      <uui-box headline=${localizeTerm(this, "merchelloImportExport_postMigrationActivationHeadline", "Post-Migration: Customer Account Activation")}>
+        <div class="activation-banner">
+          <div class="activation-copy">
+            ${hasPending
+              ? html`
+                  <div class="activation-status-row">
+                    <span class="activation-pill activation-pill-pending">
+                      ${pendingCount === 1
+                        ? localizeTerm(
+                            this,
+                            "merchelloImportExport_pendingActivationSingular",
+                            "%0% customer awaiting activation",
+                            formatNumber(pendingCount, 0),
+                          )
+                        : localizeTerm(
+                            this,
+                            "merchelloImportExport_pendingActivationPlural",
+                            "%0% customers awaiting activation",
+                            formatNumber(pendingCount, 0),
+                          )}
+                    </span>
+                  </div>
+                `
+              : allActivated
+                ? html`
+                    <div class="activation-status-row">
+                      <uui-tag color="positive" look="secondary">
+                        ${localizeTerm(this, "merchelloImportExport_allCustomersActivatedBadge", "All accounts active")}
+                      </uui-tag>
+                    </div>
+                  `
+                : nothing}
+            <p class="box-intro activation-intro">
+              ${allActivated
+                ? localizeTerm(
+                    this,
+                    "merchelloImportExport_allCustomersActivatedBody",
+                    "All imported customers already have active store accounts. You can still review activation status or send invites if needed.",
+                  )
+                : localizeTerm(
+                    this,
+                    "merchelloImportExport_postMigrationActivationPlainBody",
+                    "Shopify and legacy platforms cannot export customer passwords. Send secure, single-use activation invites in waves so imported customers can choose a password and claim their historical orders safely.",
+                  )}
+            </p>
+          </div>
+          <div class="activation-actions">
+            <uui-button
+              look=${hasPending ? "primary" : "secondary"}
+              color=${hasPending ? "positive" : "default"}
+              label=${localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+              @click=${() => void this._openAccountActivationModal()}>
+              <uui-icon name="icon-message"></uui-icon>
+              ${allActivated
+                ? localizeTerm(this, "merchelloImportExport_manageActivationInvites", "Manage activation invites")
+                : localizeTerm(this, "merchelloCustomers_sendActivationInvites", "Send activation invites")}
+            </uui-button>
+          </div>
+        </div>
+      </uui-box>
     `;
   }
 
@@ -787,6 +863,28 @@ export class MerchelloDataSyncMigrationHubElement extends UmbElementMixin(LitEle
     .activation-copy {
       flex: 1;
       min-width: 280px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--uui-size-space-2);
+    }
+
+    .activation-status-row {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
+    }
+
+    .activation-pill {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 12px;
+      font-size: var(--uui-type-small-size);
+      font-weight: 600;
+    }
+
+    .activation-pill-pending {
+      background: var(--merchello-color-warning-status-background, #8a6500);
+      color: #ffffff;
     }
 
     .activation-intro {

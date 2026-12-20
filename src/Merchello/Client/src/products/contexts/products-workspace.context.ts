@@ -21,6 +21,7 @@ import type {
 } from "@shared/types/workspace-ai-bridge.types.js";
 import { MerchelloApi } from "@api/merchello-api.js";
 import { lookupLocalizedTerm } from "@localization/utils/localize.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 
 export const MERCHELLO_PRODUCTS_WORKSPACE_ALIAS = "Merchello.Products.Workspace";
 export const MERCHELLO_PRODUCT_CONTENT_TYPE_ALIAS = "merchello-product";
@@ -119,8 +120,18 @@ export class MerchelloProductsWorkspaceContext
       this.#getAllPropertyStructures().find((p) => p.alias.toLowerCase() === alias.toLowerCase()),
   };
 
+  #handleStoreChanged = (): void => {
+    this.#filterGroupsLoaded = false;
+    this.#filterGroups.setValue([]);
+    if (this.#productRootId && !this.#isNew) {
+      void this.reload();
+    }
+  };
+
   constructor(host: UmbControllerHost) {
     super(host, UMB_WORKSPACE_CONTEXT.toString());
+
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
 
     this.#entityContext.setEntityType(MERCHELLO_PRODUCTS_ENTITY_TYPE);
     this.#entityContext.setUnique("products");
@@ -203,6 +214,11 @@ export class MerchelloProductsWorkspaceContext
         redirectTo: "edit/products",
       },
     ]);
+  }
+
+  override destroy(): void {
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    super.destroy();
   }
 
   getEntityType(): string {

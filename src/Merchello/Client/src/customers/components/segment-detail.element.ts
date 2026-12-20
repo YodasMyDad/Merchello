@@ -20,6 +20,7 @@ import { triggerBlobDownload } from "@shared/utils/file-download.js";
 import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import "@customers/components/segment-members-table.element.js";
 import "@customers/components/segment-criteria-builder.element.js";
 import "@customers/components/segment-preview.element.js";
@@ -49,6 +50,12 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   #saveShortcut?: MerchelloSaveShortcutController;
   #isConnected = false;
   #initialSnapshot = "";
+
+  #handleStoreChanged = (): void => {
+    if (!this._isNew && this._segment?.id) {
+      void this.#workspaceContext?.reloadSegment();
+    }
+  };
 
   private _routes: UmbRoute[] = [
     { path: "tab/details", component: stubComponent },
@@ -111,11 +118,13 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
+    window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
   }
 
   private get _canWrite(): boolean {
@@ -224,7 +233,7 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
   }
 
   private async _handleExportCsv(): Promise<void> {
-    if (!this._segment?.id || this._isNew || this._isExporting) return;
+    if (!this._segment?.id || this._isNew || this._isExporting || this._isDirty()) return;
     if (!this.#permissions.has(MERCHELLO_PERMISSIONS.customersExport)) return;
 
     this._isExporting = true;
@@ -476,15 +485,13 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
               ? html`<div class="error-message" role="alert">${this._fieldErrors.criteria}</div>`
               : nothing}
 
-            <uui-box headline=${localizeTerm(this, "merchelloCustomers_livePreviewHeadline", "Live preview")}>
-              <merchello-segment-preview
-                .liveMode=${true}
-                .compact=${true}
-                .fullPreviewHref=${this._routerPath ? `${this._routerPath}/tab/preview` : ""}
-                .criteria=${this._formData.criteria || []}
-                .matchMode=${this._formData.matchMode || "All"}>
-              </merchello-segment-preview>
-            </uui-box>
+            <merchello-segment-preview
+              .liveMode=${true}
+              .compact=${true}
+              .fullPreviewHref=${this._routerPath ? `${this._routerPath}/tab/preview` : ""}
+              .criteria=${this._formData.criteria || []}
+              .matchMode=${this._formData.matchMode || "All"}>
+            </merchello-segment-preview>
           `
         : nothing}
 
@@ -623,16 +630,36 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
             : nothing}
           ${canExport
             ? html`
-                <uui-button
-                  look="secondary"
-                  label=${localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
-                  ?disabled=${this._isExporting}
-                  @click=${() => void this._handleExportCsv()}>
-                  <uui-icon name="icon-download-alt"></uui-icon>
-                  ${this._isExporting
-                    ? localizeTerm(this, "merchelloCustomers_exporting", "Exporting...")
-                    : localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
-                </uui-button>
+                <div class="header-export">
+                  ${this._isDirty()
+                    ? html`
+                        <span class="export-dirty-hint">
+                          ${localizeTerm(
+                            this,
+                            "merchelloCustomers_saveBeforeExportingCsv",
+                            "Save segment changes before exporting CSV",
+                          )}
+                        </span>
+                      `
+                    : nothing}
+                  <uui-button
+                    look="secondary"
+                    label=${localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                    title=${this._isDirty()
+                      ? localizeTerm(
+                          this,
+                          "merchelloCustomers_saveBeforeExportingCsv",
+                          "Save segment changes before exporting CSV",
+                        )
+                      : localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                    ?disabled=${this._isExporting || this._isDirty()}
+                    @click=${() => void this._handleExportCsv()}>
+                    <uui-icon name="icon-download-alt"></uui-icon>
+                    ${this._isExporting
+                      ? localizeTerm(this, "merchelloCustomers_exporting", "Exporting...")
+                      : localizeTerm(this, "merchelloCustomers_exportCsv", "Export CSV")}
+                  </uui-button>
+                </div>
               `
             : nothing}
         </div>
@@ -735,6 +762,19 @@ export class MerchelloSegmentDetailElement extends UmbElementMixin(LitElement) {
       #header umb-icon {
         font-size: 24px;
         color: var(--uui-color-text-alt);
+      }
+
+      .header-export {
+        display: flex;
+        align-items: center;
+        gap: var(--uui-size-space-2);
+        flex-shrink: 0;
+      }
+
+      .export-dirty-hint {
+        font-size: var(--uui-type-small-size);
+        color: var(--uui-color-text-alt);
+        white-space: nowrap;
       }
 
       #name-input {

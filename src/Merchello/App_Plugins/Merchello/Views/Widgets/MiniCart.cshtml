@@ -1,4 +1,7 @@
 @model MerchelloMiniCartViewModel
+@{
+    var culture = ViewData["Culture"] as string ?? CultureInfo.CurrentUICulture.Name;
+}
 @if (Model.IncludeScript)
 {
     <script type="module" src="/App_Plugins/Merchello/js/storefront/mini-cart.js"></script>
@@ -8,6 +11,7 @@
                      checkout-url="@Model.CheckoutUrl"
                      basket-url="@Model.BasketUrl"
                      store-key="@Model.StoreKey"
+                     culture="@culture"
                      show-trigger="@(Model.ShowTrigger ? "true" : "false")"
                      trigger-label="@Model.TriggerLabel"
                      open-on-add="@(Model.OpenOnAdd ? "true" : "false")"

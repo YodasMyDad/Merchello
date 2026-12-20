@@ -1,4 +1,6 @@
 @model CheckoutViewModel
+@using System.Text.Encodings.Web
+@using System.Text.Json
 @using Merchello.Models
 @using Merchello.Core.Checkout.Models
 @{
@@ -6,6 +8,7 @@
     var invoiceId = ViewData["InvoiceId"] as Guid?;
     var confirmationUrl = ViewData["ConfirmationUrl"] as string ?? "/";
     var assetVersion = typeof(CheckoutViewModel).Assembly.GetName().Version?.ToString() ?? "1";
+    var jsonOptions = new JsonSerializerOptions { Encoder = JavaScriptEncoder.Default };
 
     string T(string key, string fallback) =>
         Model.LocalizedStrings.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : fallback;
@@ -34,7 +37,8 @@
 }
 else
 {
-    <div class="w-full max-w-5xl mx-auto py-12" data-post-purchase data-invoice-id="@invoiceId" data-confirmation-url="@confirmationUrl">
+    <script id="post-purchase-localization" type="application/json">@Html.Raw(JsonSerializer.Serialize(Model.LocalizedStrings, jsonOptions).Replace("</", "<\\/"))</script>
+    <div class="w-full max-w-5xl mx-auto py-12" data-post-purchase data-invoice-id="@invoiceId" data-confirmation-url="@confirmationUrl" data-localization-script-id="post-purchase-localization">
         <div class="bg-surface border border-gray-200 rounded-lg p-6 shadow-xl mb-8">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
                 <div class="flex items-center gap-4">

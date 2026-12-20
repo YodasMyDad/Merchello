@@ -19,6 +19,19 @@
         ["availableOnBackorder"] = localizedStrings.GetValueOrDefault("checkout.availableOnBackorder", "Available on Backorder"),
         ["backorderExpected"] = localizedStrings.GetValueOrDefault("checkout.backorderExpected", "Backorder — Expected {0}"),
         ["backorderOrderNotice"] = localizedStrings.GetValueOrDefault("checkout.backorderOrderNotice", "One or more items in your order are on backorder or pre-order and will ship as soon as stock arrives."),
+        ["thenRecurring"] = localizedStrings.GetValueOrDefault("cart.thenRecurring", "then {0}"),
+        ["pendingDiscountCodeNotice"] = localizedStrings.GetValueOrDefault("checkout.pendingDiscountCodeNotice", "Discount code \"{0}\" will apply automatically once eligibility requirements are met."),
+        ["dismissPendingDiscountAria"] = localizedStrings.GetValueOrDefault("checkout.dismissPendingDiscountAria", "Dismiss discount code notice"),
+        ["discountCodePlaceholder"] = localizedStrings.GetValueOrDefault("cart.discountCodePlaceholder", "Discount code"),
+        ["apply"] = localizedStrings.GetValueOrDefault("cart.apply", "Apply"),
+        ["applying"] = localizedStrings.GetValueOrDefault("checkout.applying", "Applying..."),
+        ["discountCodeApplied"] = localizedStrings.GetValueOrDefault("checkout.discountCodeApplied", "Discount code \"{0}\" applied."),
+        ["discountCodeNotCombined"] = localizedStrings.GetValueOrDefault("checkout.discountCodeNotCombined", "Discount code \"{0}\" could not be applied with your current discounts."),
+        ["discountInvalid"] = localizedStrings.GetValueOrDefault("checkout.discountInvalid", "Invalid or inapplicable discount code."),
+        ["discountRemoved"] = localizedStrings.GetValueOrDefault("checkout.discountRemoved", "Discount removed."),
+        ["discountRemoveError"] = localizedStrings.GetValueOrDefault("checkout.discountRemoveError", "Unable to remove discount."),
+        ["removeDiscountAria"] = localizedStrings.GetValueOrDefault("checkout.removeDiscountAria", "Remove discount {0}"),
+        ["autoLabel"] = localizedStrings.GetValueOrDefault("checkout.auto", "Auto")
     };
     var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     var configJson = JsonSerializer.Serialize(basketData, jsonOptions);
@@ -47,6 +60,17 @@
             <li class="breadcrumb-item active" aria-current="page">Basket</li>
         </ol>
     </nav>
+
+    <!-- Pending Shareable Discount Code Banner -->
+    <template x-if="pendingDiscountCode && !pendingDiscountDismissed">
+        <div class="alert alert-info d-flex align-items-center justify-content-between gap-2 py-2 px-3 mb-3 small" role="status">
+            <span x-text="formattedPendingDiscountNotice"></span>
+            <button type="button"
+                    class="btn-close btn-sm flex-shrink-0"
+                    :aria-label="dismissPendingDiscountAria"
+                    @@click="dismissPendingDiscount()"></button>
+        </div>
+    </template>
 
     <!-- Empty Basket State -->
     <template x-if="isEmpty">
@@ -206,9 +230,11 @@
                                                     </template>
                                                     <template x-if="item.isSubscription">
                                                         <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">
-                                                            <span x-text="(item.subscriptionBillingIntervalCount && item.subscriptionBillingIntervalCount > 1)
-                                                                ? ('Every ' + item.subscriptionBillingIntervalCount + ' ' + ({Daily:'days',Weekly:'weeks',Monthly:'months',Yearly:'years'}[item.subscriptionBillingInterval || 'Monthly'] || 'months'))
-                                                                : (item.subscriptionBillingInterval || 'Monthly') + ' Subscription'"></span>
+                                                            <span x-text="item.sellingPlanName
+                                                                ? item.sellingPlanName
+                                                                : ((item.subscriptionBillingIntervalCount && item.subscriptionBillingIntervalCount > 1)
+                                                                    ? ('Every ' + item.subscriptionBillingIntervalCount + ' ' + ({Daily:'days',Weekly:'weeks',Monthly:'months',Yearly:'years'}[item.subscriptionBillingInterval || 'Monthly'] || 'months'))
+                                                                    : (item.subscriptionBillingInterval || 'Monthly') + ' Subscription')"></span>
                                                         </span>
                                                     </template>
                                                     <template x-if="item.isSubscription && item.subscriptionTrialDays && item.subscriptionTrialDays > 0">
@@ -251,7 +277,7 @@
                                                 <template x-for="addon in getAddonsForProduct(item.id, item.sku)" :key="addon.id">
                                                     <div class="basket-item-addon">
                                                         <span x-text="addon.name"></span>
-                                                        <span class="ms-1" x-text="'(+' + (addon.formattedDisplayUnitPriceWithAddons || addon.formattedDisplayUnitPrice || addon.formattedUnitPrice || '') + ')'"></span>
+                                                        <span class="ms-1" x-show="formatAddonPrice(addon)" x-text="formatAddonPrice(addon)"></span>
                                                     </div>
                                                 </template>
 
@@ -266,7 +292,10 @@
 
                                             <div class="basket-item-price-block">
                                                 <div class="basket-item-total" x-text="item.formattedDisplayLineTotalWithAddons || item.formattedDisplayLineTotal"></div>
-                                                <div class="basket-item-unit" x-show="item.quantity > 1" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></div>
+                                                <template x-if="item.isZeroUpfrontTrial && item.formattedDisplayRecurringLineTotal">
+                                                    <div class="basket-item-unit text-muted" x-text="formatThenRecurring(item.formattedDisplayRecurringLineTotal)"></div>
+                                                </template>
+                                                <div class="basket-item-unit" x-show="item.quantity > 1 && !item.isZeroUpfrontTrial" x-text="(item.formattedDisplayUnitPriceWithAddons || item.formattedDisplayUnitPrice) + ' each'"></div>
                                             </div>
                                         </div>
 
@@ -463,6 +492,57 @@
                     <p class="order-summary-tax-note"
                        x-show="displayPricesIncTax && taxIncludedMessage"
                        x-text="taxIncludedMessage"></p>
+
+                    <!-- Applied Discounts & Promo Code Entry -->
+                    <div class="basket-discounts-section mt-3 pt-3 border-top">
+                        <template x-if="appliedDiscounts.length > 0">
+                            <div class="d-flex flex-wrap gap-2 mb-2" role="list" aria-label="Applied discounts">
+                                <template x-for="disc in appliedDiscounts" :key="disc.id">
+                                    <span class="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle d-inline-flex align-items-center gap-1 py-1 px-2"
+                                          role="listitem">
+                                        <span x-text="disc.code || disc.name"></span>
+                                        <template x-if="disc.formattedAmount">
+                                            <span class="fw-semibold" x-text="'-' + disc.formattedAmount"></span>
+                                        </template>
+                                        <template x-if="disc.isAutomatic">
+                                            <span class="text-uppercase opacity-75" style="font-size: 0.7em;" x-text="autoLabel"></span>
+                                        </template>
+                                        <template x-if="!disc.isAutomatic">
+                                            <button type="button"
+                                                    class="btn-close ms-1"
+                                                    style="font-size: 0.55rem;"
+                                                    :disabled="removingDiscountId === disc.id || isApplyingDiscount"
+                                                    :aria-label="formatRemoveDiscountAria(disc)"
+                                                    @@click="removeDiscount(disc)"></button>
+                                        </template>
+                                    </span>
+                                </template>
+                            </div>
+                        </template>
+
+                        <form class="input-group input-group-sm" @@submit.prevent="applyDiscountCode()">
+                            <label for="basketDiscountCode" class="visually-hidden" x-text="discountCodePlaceholder">Discount code</label>
+                            <input id="basketDiscountCode"
+                                   type="text"
+                                   class="form-control"
+                                   autocomplete="off"
+                                   :placeholder="discountCodePlaceholder"
+                                   x-model="discountCodeInput"
+                                   :disabled="isApplyingDiscount" />
+                            <button type="submit"
+                                    class="btn btn-outline-dark"
+                                    :disabled="isApplyingDiscount || !discountCodeInput.trim()">
+                                <span x-text="isApplyingDiscount ? applyingLabel : applyLabel">Apply</span>
+                            </button>
+                        </form>
+
+                        <template x-if="discountMessage">
+                            <div class="small mt-2"
+                                 :class="discountMessageType === 'error' ? 'text-danger' : 'text-success'"
+                                 :role="discountMessageType === 'error' ? 'alert' : 'status'"
+                                 x-text="discountMessage"></div>
+                        </template>
+                    </div>
 
                     <a href="@checkoutUrl"
                        class="btn btn-primary btn-lg w-100 mt-3"

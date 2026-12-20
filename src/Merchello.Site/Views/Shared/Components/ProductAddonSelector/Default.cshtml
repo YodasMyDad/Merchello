@@ -3,9 +3,9 @@
 @using System.Text.Encodings.Web
 @using Merchello.Core.Products.Models
 @using Merchello.Site.Shared.Helpers
+@inject Merchello.Core.Shared.Services.Interfaces.ICurrencyService CurrencyService
 
 @{
-    var priceFormat = $"N{Model.DecimalPlaces}";
     var isMultiSelectJs = Model.IsMultiSelect ? "true" : "false";
     var errorId = $"addon-error-{Model.OptionId}";
     var selectId = $"addon-select-{Model.OptionId}";
@@ -17,8 +17,9 @@
     var isSelectUi = Model.UiType != "checkbox" && Model.UiType != "colour" && Model.UiType != "image" && Model.UiType != "radiobutton";
     string FormatJsDecimal(decimal amount) => amount.ToString(CultureInfo.InvariantCulture);
     string FormatSignedPrice(decimal amount) => amount >= 0
-        ? $"+{Model.CurrencySymbol}{amount.ToString(priceFormat)}"
-        : $"-{Model.CurrencySymbol}{Math.Abs(amount).ToString(priceFormat)}";
+        ? $"+{CurrencyService.FormatWithSymbol(amount, Model.CurrencySymbol, Model.DecimalPlaces)}"
+        : CurrencyService.FormatWithSymbol(amount, Model.CurrencySymbol, Model.DecimalPlaces);
+    string FormatSwatchPriceLabel(decimal amount) => amount == 0 ? "" : $" ({FormatSignedPrice(amount)})";
 
     string FormatMaxFileSize(long bytes)
     {
@@ -274,7 +275,7 @@ else
                     <div class="swiper-wrapper">
                         @foreach (var value in Model.Values)
                         {
-                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="color-swatch"
@@ -298,7 +299,7 @@ else
                 <div class="color-swatch-grid">
                     @foreach (var value in Model.Values)
                     {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                         <button type="button"
                                 class="color-swatch"
                                 :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"
@@ -321,7 +322,7 @@ else
                     <div class="swiper-wrapper">
                         @foreach (var value in Model.Values)
                         {
-                            var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                            var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                             <div class="swiper-slide" style="width: auto;">
                                 <button type="button"
                                         class="image-swatch"
@@ -351,7 +352,7 @@ else
                 <div class="image-swatch-grid">
                     @foreach (var value in Model.Values)
                     {
-                        var priceLabel = value.GetPriceLabel(Model.CurrencySymbol, Model.DecimalPlaces);
+                        var priceLabel = FormatSwatchPriceLabel(value.DisplayPriceAdjustment);
                         <button type="button"
                                 class="image-swatch"
                                 :class="{ 'selected': isAddonSelected('@Model.OptionId', '@value.Id') }"

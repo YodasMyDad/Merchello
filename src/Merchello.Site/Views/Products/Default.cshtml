@@ -41,7 +41,31 @@
         .ToList() ?? [];
 
     ViewData["Title"] = viewModel.MetaTitle;
-    ViewData["MetaDescription"] = viewModel.MetaDescription;
+    var resolvedMetaDescription = viewModel.MetaDescription;
+    if (string.IsNullOrWhiteSpace(resolvedMetaDescription))
+    {
+        string? rawDescription = null;
+        if (!string.IsNullOrWhiteSpace(productRootDescription))
+        {
+            rawDescription = (await productRootDescription.ToTipTapHtmlAsync(RichTextRenderer))?.ToString();
+        }
+        if (string.IsNullOrWhiteSpace(rawDescription))
+        {
+            rawDescription = description?.ToHtmlString();
+        }
+        if (!string.IsNullOrWhiteSpace(rawDescription))
+        {
+            var plain = System.Text.RegularExpressions.Regex.Replace(rawDescription, "<[^>]+>", " ");
+            plain = System.Net.WebUtility.HtmlDecode(plain);
+            plain = System.Text.RegularExpressions.Regex.Replace(plain, @"\s+", " ").Trim();
+            resolvedMetaDescription = plain.Length > 160 ? plain[..157].TrimEnd() + "..." : plain;
+        }
+        else
+        {
+            resolvedMetaDescription = productName;
+        }
+    }
+    ViewData["MetaDescription"] = resolvedMetaDescription;
 
     // Match the product's primary collection to an Umbraco category node for breadcrumb navigation
     var siteRoot = StorefrontSiteHelper.ResolveSiteRoot(Context, Umbraco, Model.Content);
@@ -296,7 +320,9 @@
             savePercent = localizedStrings.GetValueOrDefault("widget.savePercent", "Save {0}%"),
             trialOptionSummary = localizedStrings.GetValueOrDefault("widget.trialOptionSummary", "{0} today ({1}-day trial, then {2})"),
             trialHeroSummary = localizedStrings.GetValueOrDefault("widget.trialHeroSummary", "{0}-day free trial, then {1}"),
-            dueTodayFormat = localizedStrings.GetValueOrDefault("widget.dueTodayFormat", "{0} due today")
+            dueTodayFormat = localizedStrings.GetValueOrDefault("widget.dueTodayFormat", "{0} due today"),
+            thenRecurring = localizedStrings.GetValueOrDefault("cart.thenRecurring", "then {0}"),
+            freeTrialDays = localizedStrings.GetValueOrDefault("checkout.freeTrialDays", "{0}-day free trial")
         },
         variants = viewModel.AllVariants.Select(v =>
         {
@@ -362,14 +388,13 @@
                     variantPrice.CurrencyCode,
                     CurrencyService,
                     exchangeRateFromStore: sellingPlanExchangeRate);
-                var fmt = $"N{variantPrice.DecimalPlaces}";
                 return new
                 {
                     sellingPlanId = p.Id.ToString(),
                     upfrontUnitPrice = upfront,
-                    formattedUpfrontUnitPrice = $"{variantPrice.CurrencySymbol}{upfront.ToString(fmt)}",
+                    formattedUpfrontUnitPrice = CurrencyService.FormatWithSymbol(upfront, variantPrice.CurrencySymbol, variantPrice.DecimalPlaces),
                     recurringUnitPrice = recurring,
-                    formattedRecurringUnitPrice = $"{variantPrice.CurrencySymbol}{recurring.ToString(fmt)}",
+                    formattedRecurringUnitPrice = CurrencyService.FormatWithSymbol(recurring, variantPrice.CurrencySymbol, variantPrice.DecimalPlaces),
                     savingsPercentage = savingsPct,
                     isZeroUpfrontTrial = p.IsZeroUpfrontTrial && p.TrialDays is > 0
                 };
@@ -383,8 +408,8 @@
                 previousPrice = variantSale.CompareAtPrice,
                 displayPrice = variantDisplayPrice,
                 displayPreviousPrice = variantDisplayPreviousPrice,
-                formattedDisplayPrice = $"{variantPrice.CurrencySymbol}{variantDisplayPrice.ToString($"N{variantPrice.DecimalPlaces}")}",
-                formattedDisplayPreviousPrice = variantDisplayPreviousPrice.HasValue ? $"{variantPrice.CurrencySymbol}{variantDisplayPreviousPrice.Value.ToString($"N{variantPrice.DecimalPlaces}")}" : null,
+                formattedDisplayPrice = CurrencyService.FormatWithSymbol(variantDisplayPrice, variantPrice.CurrencySymbol, variantPrice.DecimalPlaces),
+                formattedDisplayPreviousPrice = variantDisplayPreviousPrice.HasValue ? CurrencyService.FormatWithSymbol(variantDisplayPreviousPrice.Value, variantPrice.CurrencySymbol, variantPrice.DecimalPlaces) : null,
                 includesTax = variantPrice.IncludesTax,
                 taxRate = variantTaxRate,
                 onSale = variantIsOnSale,
@@ -479,9 +504,9 @@
                             name = v.Name,
                             priceAdjustment = v.PriceAdjustment,
                             displayPriceAdjustment = addonDisplayPrice,
-                            formattedDisplayPriceAdjustment = v.PriceAdjustment >= 0
-                                ? $"+{displayContext.CurrencySymbol}{addonDisplayPrice.ToString($"N{displayContext.DecimalPlaces}")}"
-                                : $"-{displayContext.CurrencySymbol}{Math.Abs(addonDisplayPrice).ToString($"N{displayContext.DecimalPlaces}")}",
+                            formattedDisplayPriceAdjustment = addonDisplayPrice >= 0
+                                ? $"+{CurrencyService.FormatWithSymbol(addonDisplayPrice, displayContext.CurrencySymbol, displayContext.DecimalPlaces)}"
+                                : CurrencyService.FormatWithSymbol(addonDisplayPrice, displayContext.CurrencySymbol, displayContext.DecimalPlaces),
                             hexValue = v.HexValue,
                             mediaUrl = v.MediaKey.HasValue
                                 ? MediaCache.GetById(v.MediaKey.Value)?.GetCropUrl(width: 900)

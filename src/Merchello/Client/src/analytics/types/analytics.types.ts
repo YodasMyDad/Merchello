@@ -341,6 +341,13 @@ export interface InventoryValuationReportDto {
   outOfStockCount: number;
   deadStockCount: number;
   deadStockCostValue: number;
+  filteredTotalOnHandUnits?: number;
+  filteredTotalReservedUnits?: number;
+  filteredTotalAvailableUnits?: number;
+  filteredTotalInventoryCostValue?: number;
+  filteredTotalInventoryRetailValue?: number;
+  filteredTotalUnitsSold?: number;
+  filteredAverageSellThroughRatePercent?: number;
   warehouses: InventoryReportWarehouseOptionDto[];
   page: number;
   pageSize: number;

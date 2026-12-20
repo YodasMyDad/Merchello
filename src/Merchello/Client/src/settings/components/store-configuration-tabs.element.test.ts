@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoreConfigurationDto } from "@settings/types/store-configuration.types.js";
 
+const navigationMocks = vi.hoisted(() => ({
+  getDiscountsListHref: vi.fn(() => "#/discounts"),
+  getEmailsListHref: vi.fn(() => "#/emails"),
+  getInventoryWaitlistHref: vi.fn(() => "#/inventory/waitlist"),
+  getOverviewDashboardHref: vi.fn(() => "#/overview"),
+  getProvidersViewHref: vi.fn((view: string) => `#/providers/${view}`),
+  getStoresListHref: vi.fn(() => "#/stores"),
+  navigateToProviders: vi.fn(),
+}));
+
 const apiMocks = vi.hoisted(() => ({
   getStoreConfiguration: vi.fn(),
   saveStoreConfiguration: vi.fn(),
@@ -163,10 +173,7 @@ vi.mock("@permissions/controllers/permissions.controller.js", () => ({
   },
 }));
 
-vi.mock("@shared/utils/navigation.js", () => ({
-  getEmailsListHref: () => "#/emails",
-  getStoresListHref: () => "#/stores",
-}));
+vi.mock("@shared/utils/navigation.js", () => navigationMocks);
 
 vi.mock("@shared/utils/formatting.js", () => ({
   formatCurrency: (amount: number) => `£${amount}`,
@@ -464,5 +471,97 @@ describe("store-configuration-tabs element (FE-03)", () => {
       expect(beforeSwitchEvent.defaultPrevented).toBe(true);
       expect(beforeSwitchEvent.detail.isDirty).toBe(true);
     }
+  });
+
+  it("redirects ?tab=search deep links to Providers > Search and opens united returns tab for ?tab=return-reasons", async () => {
+    window.history.replaceState({}, "", "/?tab=search");
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(navigationMocks.navigateToProviders).toHaveBeenCalledWith("search");
+
+    element.remove();
+    window.history.replaceState({}, "", "/?tab=return-reasons");
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    expect(element._activeTab).toBe("returns");
+  });
+
+  it("keeps Save footer visible on instant-save tabs when dirty, and blocks Ctrl+S when clean on instant-save tabs", async () => {
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: createConfig("store-a", "Store A") });
+    const saveStateEvents: Array<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }> = [];
+    const onSaveState = (e: Event): void => {
+      saveStateEvents.push((e as CustomEvent<{ isSaving: boolean; canSave: boolean; showFooter?: boolean }>).detail);
+    };
+    window.addEventListener("merchello:settings-save-state", onSaveState);
+
+    try {
+      element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+      document.body.appendChild(element);
+      await flushMicrotasks();
+
+      const raw = element as unknown as {
+        _setActiveTab: (tab: string) => void;
+        _markDirty: () => void;
+      };
+
+      raw._setActiveTab("order-statuses");
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
+        isSaving: false,
+        canSave: false,
+        showFooter: false,
+      });
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+      await flushMicrotasks();
+      expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+
+      raw._markDirty();
+      expect(saveStateEvents[saveStateEvents.length - 1]).toEqual({
+        isSaving: false,
+        canSave: true,
+        showFooter: true,
+      });
+    } finally {
+      window.removeEventListener("merchello:settings-save-state", onSaveState);
+    }
+  });
+
+  it("blocks Save when self-service returns has zero resolutions enabled or a social link lacks https://", async () => {
+    const cfg = createConfig("store-a", "Store A");
+    cfg.returns = {
+      enableCustomerSelfServiceReturns: true,
+      returnWindowDays: 30,
+      requireShippedForSelfService: true,
+      defaultRestockingFeePercentage: 0,
+      allowRefundResolution: false,
+      allowStoreCreditResolution: false,
+      allowExchangeResolution: false,
+      autoRestockResellableByDefault: true,
+      returnAddressOverride: null,
+    };
+    apiMocks.getStoreConfiguration.mockResolvedValueOnce({ data: cfg });
+
+    element = new MerchelloStoreConfigurationTabsElement() as unknown as TestableTabsElement;
+    document.body.appendChild(element);
+    await flushMicrotasks();
+
+    await element._handleSave();
+    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(element._activeTab).toBe("returns");
+
+    // Fix returns resolution, add invalid social link URL -> blocks save and navigates to email tab
+    cfg.returns.allowRefundResolution = true;
+    cfg.email.socialLinks = [{ platform: "Website", label: "Site", url: "http://insecure.example" }];
+    await element._handleSave();
+    expect(apiMocks.saveStoreConfiguration).not.toHaveBeenCalled();
+    expect(element._activeTab).toBe("email");
   });
 });

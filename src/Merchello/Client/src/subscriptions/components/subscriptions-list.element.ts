@@ -6,9 +6,14 @@ import type { UmbModalManagerContext } from "@umbraco-cms/backoffice/modal";
 import { UMB_NOTIFICATION_CONTEXT } from "@umbraco-cms/backoffice/notification";
 import type { UmbNotificationContext } from "@umbraco-cms/backoffice/notification";
 import { MerchelloApi, type CountryDto } from "@api/merchello-api.js";
+import type { SubdivisionInfo } from "@warehouses/types/warehouses.types.js";
 import { merchelloTableStyles } from "@shared/styles/table.styles.js";
-import { formatCurrency } from "@shared/utils/formatting.js";
-import { getOrderDetailHref } from "@shared/utils/navigation.js";
+import { formatCurrency, formatNumber } from "@shared/utils/formatting.js";
+import { getCustomerDetailHref, getOrderDetailHref } from "@shared/utils/navigation.js";
+import type { PageChangeEventDetail, PaginationState } from "@shared/types/pagination.types.js";
+import { MerchelloSaveShortcutController } from "@shared/controllers/save-shortcut.controller.js";
+import "@shared/components/pagination.element.js";
+import "@shared/components/merchello-status-badge.element.js";
 import {
   getActiveBackofficeLocale,
   localizeStatusLabel,
@@ -17,6 +22,7 @@ import {
 } from "@localization/utils/localize.js";
 import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
+import { getCurrentUserPermissions } from "@permissions/services/permissions.store.js";
 import { MERCHELLO_STORE_CHANGED_EVENT } from "@stores/services/active-store.store.js";
 import {
   normalizeBillingInterval,
@@ -96,6 +102,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   @state() private _isEditingAddress = false;
   @state() private _editAddress: SubscriptionAddressDto = {};
   @state() private _countries: CountryDto[] = [];
+  @state() private _regions: SubdivisionInfo[] = [];
   @state() private _metrics: SubscriptionMetricsDto | null = null;
   @state() private _search = "";
   @state() private _statusFilter = "all";
@@ -110,12 +117,17 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   #permissions = new MerchelloPermissionsController(this);
   #loadRequestId = 0;
   #selectRequestId = 0;
+  #regionsRequestId = 0;
   #searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly _onStoreChanged = () => {
     this.#selectRequestId++;
+    this.#regionsRequestId++;
     this._selected = null;
+    this._isEditingAddress = false;
+    this._regions = [];
     this._items = [];
     this._metrics = null;
+    this._errorMessage = null;
     this._totalItems = 0;
     this._totalPages = 1;
     this._page = 1;
@@ -126,6 +138,21 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
 
   constructor() {
     super();
+    new MerchelloSaveShortcutController(this, {
+      onSave: () => {
+        if (this._isEditingAddress) {
+          return this._handleSaveShippingAddress();
+        }
+        if (this._isQuantityDirty()) {
+          return this._handleUpdateQuantity();
+        }
+      },
+      canSave: () =>
+        this._canWrite &&
+        this._busyId === null &&
+        (this._isEditingAddress || this._isQuantityDirty()),
+      isDirty: () => this._hasUnsavedChanges(),
+    });
     this.consumeContext(UMB_NOTIFICATION_CONTEXT, (ctx) => {
       this.#notificationContext = ctx;
     });
@@ -137,14 +164,31 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
   override connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this._onStoreChanged);
+    void this.#initialize();
+  }
+
+  async #initialize(): Promise<void> {
+    await getCurrentUserPermissions();
+    if (!this.isConnected) return;
+
     const params = new URLSearchParams(window.location.search);
-    if (params.get("tab") === "selling-plans" && this._canReadCatalog) {
+    const tabParam = params.get("tab");
+    const subscriptionIdParam = params.get("subscriptionId")?.trim() || null;
+
+    if (tabParam === "selling-plans" && this._canReadCatalog) {
       this._activeTab = "selling-plans";
     } else if (!this._canReadOrders && this._canReadCatalog) {
       this._activeTab = "selling-plans";
+    } else {
+      this._activeTab = "subscriptions";
     }
+
     if (this._canReadOrders) {
-      void this._loadData();
+      const tasks: Promise<unknown>[] = [this._loadData()];
+      if (subscriptionIdParam && this._activeTab === "subscriptions") {
+        tasks.push(this._selectSubscription(subscriptionIdParam));
+      }
+      void Promise.all(tasks);
     } else {
       this._loading = false;
     }
@@ -172,11 +216,50 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     return this.#permissions.has(MERCHELLO_PERMISSIONS.ordersWrite);
   }
 
+  private get _canReadCustomers(): boolean {
+    return this.#permissions.has(MERCHELLO_PERMISSIONS.customersRead);
+  }
+
+  private _isQuantityDirty(): boolean {
+    if (!this._selected) return false;
+    const statusName = normalizeSubscriptionStatus(this._selected.status);
+    if (statusName === "Cancelled" || statusName === "Ended") return false;
+    return this._editQuantity.trim() !== String(this._selected.quantity);
+  }
+
+  private _hasUnsavedChanges(): boolean {
+    if (!this._selected) return false;
+    return this._isEditingAddress || this._isQuantityDirty();
+  }
+
+  private _isInteractiveElement(event: Event): boolean {
+    const interactiveTags = new Set(["A", "BUTTON", "UUI-BUTTON", "INPUT", "UUI-CHECKBOX", "SELECT", "UUI-SELECT"]);
+    return event
+      .composedPath()
+      .some((node) => node instanceof HTMLElement && interactiveTags.has(node.tagName));
+  }
+
+  private _getSubscriptionBadgeCssClass(status: SubscriptionStatus | number | string): string {
+    return getSubscriptionStatusColor(status);
+  }
+
   private async _loadCountries(): Promise<void> {
     const { data } = await MerchelloApi.getCountries();
     if (this.isConnected && data) {
       this._countries = data;
     }
+  }
+
+  private async _loadRegionsForCountry(countryCode: string | null | undefined): Promise<void> {
+    const code = (countryCode ?? "").trim().toUpperCase();
+    const requestId = ++this.#regionsRequestId;
+    if (!code) {
+      this._regions = [];
+      return;
+    }
+    const { data } = await MerchelloApi.getLocalityRegions(code);
+    if (!this.isConnected || requestId !== this.#regionsRequestId) return;
+    this._regions = data ?? [];
   }
 
   private async _loadData(): Promise<void> {
@@ -198,6 +281,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       if (!this.isConnected || requestId !== this.#loadRequestId) return;
       if (pageRes.error) {
         this._errorMessage = pageRes.error.message;
+        this._items = [];
+        this._totalPages = 1;
+        this._totalItems = 0;
       } else if (pageRes.data) {
         this._items = pageRes.data.items;
         this._totalPages = Math.max(1, pageRes.data.totalPages);
@@ -585,8 +671,13 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
     const pauseLabel = localizeTerm(this, "merchelloCommon_pause", "Pause");
     const resumeLabel = localizeTerm(this, "merchelloCommon_resume", "Resume");
     const cancelLabel = localizeTerm(this, "merchelloCommon_cancel", "Cancel");
-    const previousLabel = localizeTerm(this, "merchelloCommon_previous", "Previous");
-    const nextLabel = localizeTerm(this, "merchelloCommon_next", "Next");
+
+    const paginationState: PaginationState = {
+      page: this._page,
+      pageSize: 25,
+      totalItems: this._totalItems,
+      totalPages: this._totalPages,
+    };
 
     const canReadOrders = this._canReadOrders;
     const canReadCatalog = this._canReadCatalog;
@@ -696,7 +787,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                     { name: "Stripe", value: "stripe", selected: this._providerFilter === "stripe" },
                     { name: "PayPal", value: "paypal", selected: this._providerFilter === "paypal" },
                     { name: "Braintree", value: "braintree", selected: this._providerFilter === "braintree" },
-                    { name: "Manual", value: "manual", selected: this._providerFilter === "manual" },
+                    { name: localizeTerm(this, "merchelloSubscriptions_providerManual", "Manual"), value: "manual", selected: this._providerFilter === "manual" },
                   ]}
                   @change=${(e: Event) => {
                     this._providerFilter = (e.target as HTMLSelectElement).value || "all";
@@ -715,14 +806,31 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
               </div>
 
               ${this._errorMessage
-                ? html`<div class="error-banner" role="alert">${this._errorMessage}</div>`
+                ? html`
+                    <div class="error-banner" role="alert">
+                      <div class="error-content">
+                        <uui-icon name="icon-alert"></uui-icon>
+                        <span>${this._errorMessage}</span>
+                      </div>
+                      <uui-button
+                        compact
+                        look="secondary"
+                        label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                        @click=${() => void this._loadData()}
+                      >
+                        ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                      </uui-button>
+                    </div>
+                  `
                 : nothing}
 
               ${this._loading
                 ? html`<div class="loader"><uui-loader></uui-loader></div>`
-                : this._items.length === 0
-                  ? html`<p class="empty">${localizeTerm(this, "merchelloSubscriptions_emptyFiltered", "No subscriptions match the current filters.")}</p>`
-                  : html`
+                : this._errorMessage
+                  ? nothing
+                  : this._items.length === 0
+                    ? html`<p class="empty">${localizeTerm(this, "merchelloSubscriptions_emptyFiltered", "No subscriptions match the current filters.")}</p>`
+                    : html`
                       <div class="table-container">
                         <uui-table>
                           <uui-table-head>
@@ -754,8 +862,12 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                 tabindex="0"
                                 role="button"
                                 aria-label=${localizeTerm(this, "merchelloSubscriptions_selectRowLabel", "View details for %0%", sub.planName)}
-                                @click=${() => void this._selectSubscription(sub.id)}
+                                @click=${(e: Event) => {
+                                  if (this._isInteractiveElement(e)) return;
+                                  void this._selectSubscription(sub.id);
+                                }}
                                 @keydown=${(e: KeyboardEvent) => {
+                                  if (this._isInteractiveElement(e)) return;
                                   if (e.key === "Enter" || e.key === " ") {
                                     e.preventDefault();
                                     void this._selectSubscription(sub.id);
@@ -774,9 +886,10 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                   <div class="subtext">${sub.customerEmail}</div>
                                 </uui-table-cell>
                                 <uui-table-cell class="nowrap-col">
-                                  <uui-tag color=${getSubscriptionStatusColor(sub.status)}>
-                                    ${this._localizeSubscriptionStatus(sub.status, sub.statusLabel)}
-                                  </uui-tag>
+                                  <merchello-status-badge
+                                    .cssClass=${this._getSubscriptionBadgeCssClass(sub.status)}
+                                    .label=${this._localizeSubscriptionStatus(sub.status, sub.statusLabel)}
+                                  ></merchello-status-badge>
                                   ${sub.cancelAtPeriodEnd
                                     ? html`<div class="subtext">${localizeTerm(this, "merchelloSubscriptions_cancelsAtPeriodEnd", "Cancels at period end")}</div>`
                                     : nothing}
@@ -855,33 +968,16 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                       </div>
                     `}
 
-              ${this._totalPages > 1
+              ${this._totalPages > 1 && !this._errorMessage
                 ? html`
-                    <div class="pagination">
-                      <uui-button
-                        look="secondary"
-                        label=${previousLabel}
-                        ?disabled=${this._page <= 1}
-                        @click=${() => {
-                          this._page -= 1;
-                          void this._loadData();
-                        }}
-                      >
-                        ${previousLabel}
-                      </uui-button>
-                      <span>${localizeTerm(this, "merchelloCommon_pageOf", "Page %0% of %1%", this._page, this._totalPages)}</span>
-                      <uui-button
-                        look="secondary"
-                        label=${nextLabel}
-                        ?disabled=${this._page >= this._totalPages}
-                        @click=${() => {
-                          this._page += 1;
-                          void this._loadData();
-                        }}
-                      >
-                        ${nextLabel}
-                      </uui-button>
-                    </div>
+                    <merchello-pagination
+                      .state=${paginationState}
+                      .disabled=${this._loading}
+                      @page-change=${(e: CustomEvent<PageChangeEventDetail>) => {
+                        this._page = e.detail.page;
+                        void this._loadData();
+                      }}
+                    ></merchello-pagination>
                   `
                 : nothing}
             </uui-box>
@@ -980,7 +1076,13 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
           : nothing}
 
         <div class="detail-meta">
-          <div><strong>${localizeTerm(this, "merchelloSubscriptions_colCustomer", "Customer")}:</strong> ${sub.customerName || sub.customerEmail} (${sub.customerEmail})</div>
+          <div>
+            <strong>${localizeTerm(this, "merchelloSubscriptions_colCustomer", "Customer")}:</strong>
+            ${this._canReadCustomers && sub.customerId
+              ? html`<a class="invoice-link" href=${getCustomerDetailHref(sub.customerId)}>${sub.customerName || sub.customerEmail}</a>`
+              : html`${sub.customerName || sub.customerEmail}`}
+            ${sub.customerEmail ? html` (${sub.customerEmail})` : nothing}
+          </div>
           ${sub.productName || sub.productSku
             ? html`
                 <div>
@@ -992,7 +1094,10 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
             : nothing}
           <div>
             <strong>${localizeTerm(this, "merchelloCommon_status", "Status")}:</strong>
-            <uui-tag color=${getSubscriptionStatusColor(sub.status)}>${this._localizeSubscriptionStatus(sub.status, sub.statusLabel)}</uui-tag>
+            <merchello-status-badge
+              .cssClass=${this._getSubscriptionBadgeCssClass(sub.status)}
+              .label=${this._localizeSubscriptionStatus(sub.status, sub.statusLabel)}
+            ></merchello-status-badge>
           </div>
           <div><strong>${localizeTerm(this, "merchelloSubscriptions_colCadence", "Cadence")}:</strong> ${formatSubscriptionCadence(sub.billingInterval, sub.billingIntervalCount)}</div>
           ${sub.sellingPlanName
@@ -1054,7 +1159,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                           ?disabled=${this._busyId === sub.id}
                           @click=${() => void this._handleUpdateQuantity()}
                         >
-                          ${localizeTerm(this, "merchelloSubscriptions_updateSeats", "Update Seats")}
+                          ${localizeTerm(this, "merchelloSubscriptions_updateQuantityLabel", "Update Quantity")}
                         </uui-button>
                       </div>
                     `
@@ -1113,6 +1218,7 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                           @click=${() => {
                             this._editAddress = { ...(sub.shippingAddress ?? {}) };
                             this._isEditingAddress = true;
+                            void this._loadRegionsForCountry(sub.shippingAddress?.countryCode);
                           }}
                         >
                           ${localizeTerm(this, "merchelloCommon_edit", "Edit")}
@@ -1181,13 +1287,54 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                           <uui-label slot="label" for="sub-addr-region">
                             ${localizeTerm(this, "merchelloCommon_region", "County / State")}
                           </uui-label>
-                          <uui-input
-                            id="sub-addr-region"
-                            label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
-                            placeholder=${localizeTerm(this, "merchelloCommon_region", "County / State")}
-                            .value=${this._editAddress.regionCode ?? ""}
-                            @input=${(e: Event) => (this._editAddress = { ...this._editAddress, regionCode: (e.target as HTMLInputElement).value })}
-                          ></uui-input>
+                          ${this._regions.length > 0
+                            ? html`
+                                <uui-select
+                                  id="sub-addr-region"
+                                  label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                                  .options=${[
+                                    {
+                                      name: localizeTerm(this, "merchelloDraftOrders_selectRegion", "Select county / state"),
+                                      value: "",
+                                      selected: !(this._editAddress.regionCode ?? ""),
+                                    },
+                                    ...this._regions.map((r) => ({
+                                      name: r.name,
+                                      value: r.regionCode,
+                                      selected:
+                                        (this._editAddress.regionCode ?? "").toUpperCase() ===
+                                        r.regionCode.toUpperCase(),
+                                    })),
+                                  ]}
+                                  @change=${(e: Event) => {
+                                    const code = (e.target as HTMLSelectElement).value;
+                                    const matched = this._regions.find(
+                                      (r) => r.regionCode.toUpperCase() === code.toUpperCase(),
+                                    );
+                                    this._editAddress = {
+                                      ...this._editAddress,
+                                      regionCode: code,
+                                      countyState: matched?.name ?? "",
+                                    };
+                                  }}
+                                ></uui-select>
+                              `
+                            : html`
+                                <uui-input
+                                  id="sub-addr-region"
+                                  label=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                                  placeholder=${localizeTerm(this, "merchelloCommon_region", "County / State")}
+                                  .value=${this._editAddress.countyState || this._editAddress.regionCode || ""}
+                                  @input=${(e: Event) => {
+                                    const val = (e.target as HTMLInputElement).value;
+                                    this._editAddress = {
+                                      ...this._editAddress,
+                                      countyState: val,
+                                      regionCode: val,
+                                    };
+                                  }}
+                                ></uui-input>
+                              `}
                         </uui-form-layout-item>
 
                         <uui-form-layout-item>
@@ -1225,11 +1372,20 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                         (this._editAddress.countryCode ?? "").toUpperCase() === c.code.toUpperCase(),
                                     })),
                                   ]}
-                                  @change=${(e: Event) =>
-                                    (this._editAddress = {
+                                  @change=${(e: Event) => {
+                                    const nextCode = (e.target as HTMLSelectElement).value;
+                                    const matchedCountry = this._countries.find(
+                                      (c) => c.code.toUpperCase() === nextCode.toUpperCase(),
+                                    );
+                                    this._editAddress = {
                                       ...this._editAddress,
-                                      countryCode: (e.target as HTMLSelectElement).value,
-                                    })}
+                                      countryCode: nextCode,
+                                      country: matchedCountry?.name ?? "",
+                                      regionCode: "",
+                                      countyState: "",
+                                    };
+                                    void this._loadRegionsForCountry(nextCode);
+                                  }}
                                 ></uui-select>
                               `
                             : html`
@@ -1239,11 +1395,14 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
                                   label=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
                                   placeholder=${localizeTerm(this, "merchelloDraftOrders_countryCode", "Country Code")}
                                   .value=${this._editAddress.countryCode ?? ""}
-                                  @input=${(e: Event) =>
-                                    (this._editAddress = {
+                                  @input=${(e: Event) => {
+                                    const nextCode = (e.target as HTMLInputElement).value;
+                                    this._editAddress = {
                                       ...this._editAddress,
-                                      countryCode: (e.target as HTMLInputElement).value,
-                                    })}
+                                      countryCode: nextCode,
+                                      country: nextCode,
+                                    };
+                                  }}
                                 ></uui-input>
                               `}
                         </uui-form-layout-item>
@@ -1347,25 +1506,25 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       <div class="kpi-grid">
         <uui-box>
           <div class="kpi-label">${localizeTerm(this, "merchelloStatus_active", "Active")}</div>
-          <div class="kpi-value">${m.activeCount}</div>
+          <div class="kpi-value">${formatNumber(m.activeCount)}</div>
         </uui-box>
         <uui-box>
           <div class="kpi-label">${localizeTerm(this, "merchelloStatus_trialing", "Trialing")}</div>
-          <div class="kpi-value">${m.trialingCount}</div>
+          <div class="kpi-value">${formatNumber(m.trialingCount)}</div>
         </uui-box>
         <uui-box>
           <div class="kpi-label">${localizeTerm(this, "merchelloStatus_pastDue", "Past Due")}</div>
-          <div class="kpi-value warn">${m.pastDueCount}</div>
+          <div class="kpi-value warn">${formatNumber(m.pastDueCount)}</div>
         </uui-box>
         <uui-box>
           <div class="kpi-label">${localizeTerm(this, "merchelloStatus_paused", "Paused")}</div>
-          <div class="kpi-value">${m.pausedCount}</div>
+          <div class="kpi-value">${formatNumber(m.pausedCount)}</div>
         </uui-box>
         ${(m.unpaidCount ?? 0) > 0
           ? html`
               <uui-box>
                 <div class="kpi-label">${localizeTerm(this, "merchelloStatus_unpaid", "Unpaid")}</div>
-                <div class="kpi-value warn">${m.unpaidCount}</div>
+                <div class="kpi-value warn">${formatNumber(m.unpaidCount ?? 0)}</div>
               </uui-box>
             `
           : nothing}
@@ -1481,8 +1640,9 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       padding: var(--uui-size-space-3);
       margin-bottom: var(--uui-size-space-4);
       border-radius: var(--uui-border-radius);
-      border: 1px solid var(--uui-color-warning);
-      background: color-mix(in srgb, var(--uui-color-warning) 10%, transparent);
+      border: 1px solid var(--merchello-color-warning-status-background, #8a6500);
+      border-inline-start: 4px solid var(--merchello-color-warning-status-background, #8a6500);
+      background: color-mix(in srgb, var(--merchello-color-warning-status-background, #8a6500) 10%, var(--uui-color-surface));
     }
     .approval-link,
     .invoice-link {
@@ -1497,11 +1657,21 @@ export class MerchelloSubscriptionsListElement extends UmbElementMixin(LitElemen
       outline-offset: -2px;
     }
     .error-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--uui-size-space-3);
+      flex-wrap: wrap;
       padding: var(--uui-size-space-3);
       margin-bottom: var(--uui-size-space-4);
       border-radius: var(--uui-border-radius);
       background: var(--uui-color-danger-standalone);
       color: var(--uui-color-danger-contrast);
+    }
+    .error-content {
+      display: flex;
+      align-items: center;
+      gap: var(--uui-size-space-2);
     }
     .clickable {
       cursor: pointer;

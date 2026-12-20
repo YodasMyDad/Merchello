@@ -79,16 +79,35 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   override connectedCallback(): void {
     super.connectedCallback();
     this.#isConnected = true;
+    this._applyQueryParamsFromUrl();
     window.addEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
     void this._initializeAndLoad();
+  }
+
+  private _applyQueryParamsFromUrl(): void {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const searchTerm = params.get("searchTerm")?.trim();
+    const entityType = params.get("entityType")?.trim();
+    if (searchTerm) {
+      this._searchTerm = searchTerm;
+    }
+    if (entityType) {
+      this._entityType = entityType;
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.#isConnected = false;
     window.removeEventListener(MERCHELLO_STORE_CHANGED_EVENT, this.#handleStoreChanged);
+    this._clearSearchDebounceTimer();
+  }
+
+  private _clearSearchDebounceTimer(): void {
     if (this._searchDebounceTimer) {
       clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
     }
   }
 
@@ -195,10 +214,9 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
 
   private _handleSearchInput(e: Event): void {
     const value = (e.target as HTMLInputElement).value;
-    if (this._searchDebounceTimer) {
-      clearTimeout(this._searchDebounceTimer);
-    }
+    this._clearSearchDebounceTimer();
     this._searchDebounceTimer = setTimeout(() => {
+      this._searchDebounceTimer = null;
       this._searchTerm = value;
       this._page = 1;
       void this._loadEntries();
@@ -206,12 +224,14 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   }
 
   private _handleSearchClear(): void {
+    this._clearSearchDebounceTimer();
     this._searchTerm = "";
     this._page = 1;
     void this._loadEntries();
   }
 
   private _handleClearFilters(): void {
+    this._clearSearchDebounceTimer();
     this._searchTerm = "";
     this._entityType = "";
     this._actionFilter = "";
@@ -330,13 +350,18 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
   }
 
   private _getEntityTypeOptions(): Array<{ name: string; value: string; selected?: boolean }> {
+    const entityTypes =
+      this._entityType && !this._filterOptions.entityTypes.includes(this._entityType)
+        ? [this._entityType, ...this._filterOptions.entityTypes]
+        : this._filterOptions.entityTypes;
+
     return [
       {
         name: localizeTerm(this, "merchelloAuditTrail_filterAllEntityTypes", "All entity types"),
         value: "",
         selected: this._entityType === "",
       },
-      ...this._filterOptions.entityTypes.map((type) => ({
+      ...entityTypes.map((type) => ({
         name: localizeAuditEntityType(this, type),
         value: type,
         selected: this._entityType === type,
@@ -480,31 +505,43 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
             }}>
           </uui-select>
 
-          <uui-input
-            class="filter-date"
-            type="date"
-            max=${this._toDate || nothing}
-            .value=${this._fromDate}
-            label=${localizeTerm(this, "merchelloAuditTrail_filterFromDate", "From Date")}
-            @change=${(e: Event) => {
-              this._fromDate = (e.target as HTMLInputElement).value;
-              this._page = 1;
-              void this._loadEntries();
-            }}>
-          </uui-input>
+          <div class="date-filter-field">
+            <label class="date-filter-label" for="audit-from-date">
+              ${localizeTerm(this, "merchelloAuditTrail_fromLabel", "From")}
+            </label>
+            <uui-input
+              id="audit-from-date"
+              class="filter-date"
+              type="date"
+              max=${this._toDate || nothing}
+              .value=${this._fromDate}
+              label=${localizeTerm(this, "merchelloAuditTrail_filterFromDate", "From Date")}
+              @change=${(e: Event) => {
+                this._fromDate = (e.target as HTMLInputElement).value;
+                this._page = 1;
+                void this._loadEntries();
+              }}>
+            </uui-input>
+          </div>
 
-          <uui-input
-            class="filter-date"
-            type="date"
-            min=${this._fromDate || nothing}
-            .value=${this._toDate}
-            label=${localizeTerm(this, "merchelloAuditTrail_filterToDate", "To Date")}
-            @change=${(e: Event) => {
-              this._toDate = (e.target as HTMLInputElement).value;
-              this._page = 1;
-              void this._loadEntries();
-            }}>
-          </uui-input>
+          <div class="date-filter-field">
+            <label class="date-filter-label" for="audit-to-date">
+              ${localizeTerm(this, "merchelloAuditTrail_toLabel", "To")}
+            </label>
+            <uui-input
+              id="audit-to-date"
+              class="filter-date"
+              type="date"
+              min=${this._fromDate || nothing}
+              .value=${this._toDate}
+              label=${localizeTerm(this, "merchelloAuditTrail_filterToDate", "To Date")}
+              @change=${(e: Event) => {
+                this._toDate = (e.target as HTMLInputElement).value;
+                this._page = 1;
+                void this._loadEntries();
+              }}>
+            </uui-input>
+          </div>
 
           ${this._hasActiveFilters()
             ? html`
@@ -571,11 +608,18 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
       entry.userName ||
       entry.userEmail ||
       localizeTerm(this, "merchelloAuditTrail_systemActor", "System");
-    const inspectLabel = localizeTerm(this, "merchelloAuditTrail_inspectEntry", "Inspect");
-
     const actionLabel = localizeAuditAction(this, entry.action, entry.actionLabel);
     const entityTypeLabel = localizeAuditEntityType(this, entry.entityType);
     const sourceLabel = entry.source ? localizeAuditSource(this, entry.source) : null;
+    const entityIdentity = entry.entityReference
+      ? `${entityTypeLabel} ${entry.entityReference}`
+      : `${entityTypeLabel} (${actionLabel})`;
+    const inspectLabel = localizeTerm(
+      this,
+      "merchelloAuditTrail_inspectNamedEntry",
+      "Inspect %0%",
+      entityIdentity,
+    );
 
     return html`
       <uui-table-row
@@ -755,16 +799,33 @@ export class MerchelloAuditTrailListElement extends UmbElementMixin(LitElement) 
       .filter-controls {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
+        align-items: flex-end;
         gap: var(--uui-size-space-2);
       }
 
       .filter-select {
-        min-width: 170px;
+        flex: 1 1 130px;
+        min-width: 125px;
+        max-width: 185px;
+      }
+
+      .date-filter-field {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 0 1 142px;
+        min-width: 128px;
+      }
+
+      .date-filter-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--uui-color-text-alt);
       }
 
       .filter-date {
-        min-width: 150px;
+        min-width: 0;
+        width: 100%;
       }
 
       .active-chips {

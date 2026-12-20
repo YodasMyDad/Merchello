@@ -53,6 +53,14 @@ export const manifests: Array<UmbExtensionManifest> = [
     ],
   },
 
+  // Customer create modal
+  {
+    type: "modal",
+    alias: "Merchello.Customer.Create.Modal",
+    name: "Customer Create Modal",
+    js: () => import("@customers/modals/customer-create-modal.element.js"),
+  },
+
   // Customer edit modal
   {
     type: "modal",

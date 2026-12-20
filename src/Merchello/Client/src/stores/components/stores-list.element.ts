@@ -22,6 +22,7 @@ import { MERCHELLO_PERMISSIONS } from "@permissions/constants.js";
 import { MerchelloPermissionsController } from "@permissions/controllers/permissions.controller.js";
 import { MERCHELLO_PRODUCT_PICKER_MODAL } from "@shared/product-picker/product-picker-modal.token.js";
 import { navigateToProviders, navigateToStoreSettings } from "@shared/utils/navigation.js";
+import { merchelloTableStyles } from "@shared/styles/table.styles.js";
 import { localizeTerm } from "@localization/utils/localize.js";
 
 type DetailTab = "general" | "domains" | "catalog" | "providers";
@@ -38,6 +39,8 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   @state() private _selectedStore: StoreDetailDto | null = null;
   @state() private _activeTab: DetailTab = "general";
   @state() private _isLoading = true;
+  @state() private _loadError: string | null = null;
+  @state() private _domainsError: string | null = null;
   @state() private _isBusy = false;
   @state() private _showCreateForm = false;
 
@@ -74,6 +77,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
   #modalManager?: UmbModalManagerContext;
   #permissions = new MerchelloPermissionsController(this);
   #storeController = new MerchelloActiveStoreController(this);
+  #selectRequestId = 0;
 
   constructor() {
     super();
@@ -117,6 +121,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _loadInitial(): Promise<void> {
     this._isLoading = true;
+    this._loadError = null;
     const [storesResult, warehousesResult, optionsResult, currenciesResult, countriesResult] =
       await Promise.all([
         MerchelloApi.getStores(true),
@@ -129,6 +134,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._isLoading = false;
 
     if (storesResult.error) {
+      this._loadError = storesResult.error.message;
       this.#notificationContext?.peek("danger", {
         data: {
           headline: localizeTerm(this, "merchelloStatus_error", "Error"),
@@ -150,11 +156,145 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     }
   }
 
+  private _hasUnsavedInspectorChanges(): boolean {
+    const store = this._selectedStore;
+    if (!store) return false;
+
+    const normalizeIds = (ids: string[] | undefined): string =>
+      [...(ids ?? [])]
+        .map((id) => id.toLowerCase())
+        .sort()
+        .join(",");
+
+    const generalDirty =
+      this._editDisplayName !== store.displayName ||
+      this._editSortOrder !== store.sortOrder ||
+      this._editStoreMode !== toNumericStoreMode(store.storeMode) ||
+      (this._isAdmin &&
+        (this._editIsActive !== store.isActive ||
+          this._editIsDefault !== store.isDefault ||
+          normalizeIds(this._editAllowedGroupKeys) !== normalizeIds(store.allowedUserGroupKeys)));
+
+    if (generalDirty) return true;
+
+    const serializeDomains = (domains: StoreDomainInputDto[]): string =>
+      JSON.stringify(
+        domains.map((d) => ({
+          umbracoRootKey: d.umbracoRootKey?.trim() || null,
+          hostname: d.hostname?.trim() || null,
+          pathPrefix: d.pathPrefix?.trim() || null,
+          culture: d.culture?.trim() || null,
+          isPrimary: Boolean(d.isPrimary),
+        })),
+      );
+
+    if (this._isAdmin) {
+      const originalDomains: StoreDomainInputDto[] = (store.domains ?? []).map((d) => ({
+        umbracoRootKey: d.umbracoRootKey,
+        hostname: d.hostname,
+        pathPrefix: d.pathPrefix,
+        culture: d.culture,
+        isPrimary: d.isPrimary,
+      }));
+      if (serializeDomains(this._editDomains) !== serializeDomains(originalDomains)) {
+        return true;
+      }
+
+      if (
+        this._editRestrictCatalog !== store.restrictCatalogToAssignedProducts ||
+        normalizeIds(this._editProductRootIds) !== normalizeIds(store.assignedProductRootIds) ||
+        this._editRestrictWarehouses !== store.restrictWarehousesToAssigned ||
+        normalizeIds(this._editWarehouseIds) !== normalizeIds(store.assignedWarehouseIds)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private async _confirmDiscardChangesIfDirty(): Promise<boolean> {
+    if (!this._hasUnsavedInspectorChanges()) {
+      return true;
+    }
+    if (!this.#modalManager) {
+      return true;
+    }
+
+    const modal = this.#modalManager.open(this, UMB_CONFIRM_MODAL, {
+      data: {
+        headline: localizeTerm(this, "merchelloStores_discardUnsavedHeadline", "Discard Unsaved Changes?"),
+        content: localizeTerm(
+          this,
+          "merchelloStores_discardInspectorUnsavedContent",
+          "You have unsaved changes for %0%. Continuing will discard them.",
+          this._selectedStore?.displayName ?? "",
+        ),
+        confirmLabel: localizeTerm(this, "merchelloCommon_discardChanges", "Discard changes"),
+        color: "danger",
+      },
+    });
+    try {
+      await modal.onSubmit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _handleRequestSelectStore(storeId: string): Promise<void> {
+    if (this._selectedStore?.id.toLowerCase() === storeId.toLowerCase()) {
+      return;
+    }
+    const ok = await this._confirmDiscardChangesIfDirty();
+    if (!ok || !this.isConnected) return;
+    await this._selectStore(storeId);
+  }
+
+  private async _handleRequestTabChange(nextTab: DetailTab): Promise<void> {
+    if (this._activeTab === nextTab) return;
+    const ok = await this._confirmDiscardChangesIfDirty();
+    if (!ok || !this.isConnected) return;
+    if (this._selectedStore) {
+      this._hydrateDraftsFromStore(this._selectedStore);
+    }
+    this._activeTab = nextTab;
+  }
+
+  private async _handleCloseInspector(): Promise<void> {
+    const ok = await this._confirmDiscardChangesIfDirty();
+    if (!ok || !this.isConnected) return;
+    this._domainsError = null;
+    this._selectedStore = null;
+  }
+
+  private _hydrateDraftsFromStore(data: StoreDetailDto): void {
+    this._domainsError = null;
+    this._editDisplayName = data.displayName;
+    this._editIsActive = data.isActive;
+    this._editIsDefault = data.isDefault;
+    this._editSortOrder = data.sortOrder;
+    this._editStoreMode = toNumericStoreMode(data.storeMode);
+    this._editAllowedGroupKeys = [...(data.allowedUserGroupKeys ?? [])];
+    this._editDomains = (data.domains ?? []).map((d) => ({
+      umbracoRootKey: d.umbracoRootKey,
+      hostname: d.hostname,
+      pathPrefix: d.pathPrefix,
+      culture: d.culture,
+      isPrimary: d.isPrimary,
+    }));
+    this._editRestrictCatalog = data.restrictCatalogToAssignedProducts;
+    this._editProductRootIds = [...(data.assignedProductRootIds ?? [])];
+    this._editRestrictWarehouses = data.restrictWarehousesToAssigned;
+    this._editWarehouseIds = [...(data.assignedWarehouseIds ?? [])];
+  }
+
   private async _selectStore(storeId: string, resetTabIfChanged = true): Promise<void> {
+    const requestId = ++this.#selectRequestId;
     const isDifferentStore = this._selectedStore?.id.toLowerCase() !== storeId.toLowerCase();
     this._isBusy = true;
     const { data, error } = await MerchelloApi.getStore(storeId);
-    if (!this.isConnected) return;
+    if (!this.isConnected || requestId !== this.#selectRequestId) return;
     this._isBusy = false;
 
     if (error || !data) {
@@ -174,23 +314,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     }
 
     this._selectedStore = data;
-    this._editDisplayName = data.displayName;
-    this._editIsActive = data.isActive;
-    this._editIsDefault = data.isDefault;
-    this._editSortOrder = data.sortOrder;
-    this._editStoreMode = toNumericStoreMode(data.storeMode);
-    this._editAllowedGroupKeys = [...(data.allowedUserGroupKeys ?? [])];
-    this._editDomains = (data.domains ?? []).map((d) => ({
-      umbracoRootKey: d.umbracoRootKey,
-      hostname: d.hostname,
-      pathPrefix: d.pathPrefix,
-      culture: d.culture,
-      isPrimary: d.isPrimary,
-    }));
-    this._editRestrictCatalog = data.restrictCatalogToAssignedProducts;
-    this._editProductRootIds = [...(data.assignedProductRootIds ?? [])];
-    this._editRestrictWarehouses = data.restrictWarehousesToAssigned;
-    this._editWarehouseIds = [...(data.assignedWarehouseIds ?? [])];
+    this._hydrateDraftsFromStore(data);
 
     if (data.assignedProducts && data.assignedProducts.length > 0) {
       const infoMap: Record<string, { name: string; sku?: string | null; productTypeName?: string | null }> = {
@@ -385,11 +509,11 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     this._isBusy = true;
     const { data, error } = await MerchelloApi.updateStoreMetadata(this._selectedStore.id, {
       displayName: this._editDisplayName.trim(),
-      isActive: this._editIsActive,
-      isDefault: this._editIsDefault,
+      isActive: this._isAdmin ? this._editIsActive : this._selectedStore.isActive,
+      isDefault: this._isAdmin ? this._editIsDefault : this._selectedStore.isDefault,
       sortOrder: this._editSortOrder,
       storeMode: this._editStoreMode,
-      allowedUserGroupKeys: this._editAllowedGroupKeys,
+      allowedUserGroupKeys: this._isAdmin ? this._editAllowedGroupKeys : undefined,
     });
     if (!this.isConnected) return;
     this._isBusy = false;
@@ -504,18 +628,30 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
   private async _handleSaveDomains(): Promise<void> {
     if (!this._selectedStore) return;
-    this._isBusy = true;
-    const cleaned = this._editDomains
-      .map((d) => ({
-        umbracoRootKey: d.umbracoRootKey?.trim() || null,
-        hostname: d.hostname?.trim() || null,
-        pathPrefix: d.pathPrefix?.trim() || null,
-        culture: d.culture?.trim() || null,
-        isPrimary: d.isPrimary,
-      }))
-      .filter((d) => d.umbracoRootKey || d.hostname || d.pathPrefix);
+    this._domainsError = null;
 
-    const { error } = await MerchelloApi.setStoreDomains(this._selectedStore.id, cleaned);
+    const normalized = this._editDomains.map((d) => ({
+      umbracoRootKey: d.umbracoRootKey?.trim() || null,
+      hostname: d.hostname?.trim() || null,
+      pathPrefix: d.pathPrefix?.trim() || null,
+      culture: d.culture?.trim() || null,
+      isPrimary: d.isPrimary,
+    }));
+
+    const hasIncompleteRow = normalized.some(
+      (d) => !d.umbracoRootKey && !d.hostname && !d.pathPrefix,
+    );
+    if (hasIncompleteRow) {
+      this._domainsError = localizeTerm(
+        this,
+        "merchelloStores_domainRowValidationError",
+        "Each domain binding must specify at least a Hostname, Path Prefix, or Umbraco Site Root. Remove any empty or culture-only rows before saving.",
+      );
+      return;
+    }
+
+    this._isBusy = true;
+    const { error } = await MerchelloApi.setStoreDomains(this._selectedStore.id, normalized);
     if (!this.isConnected) return;
     this._isBusy = false;
 
@@ -530,9 +666,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     }
 
     const updatedMessage =
-      cleaned.length === 1
-        ? localizeTerm(this, "merchelloStores_bindingsUpdatedSingular", "%0% binding updated.", cleaned.length)
-        : localizeTerm(this, "merchelloStores_bindingsUpdatedPlural", "%0% bindings updated.", cleaned.length);
+      normalized.length === 1
+        ? localizeTerm(this, "merchelloStores_bindingsUpdatedSingular", "%0% binding updated.", normalized.length)
+        : localizeTerm(this, "merchelloStores_bindingsUpdatedPlural", "%0% bindings updated.", normalized.length);
     this.#notificationContext?.peek("positive", {
       data: {
         headline: localizeTerm(this, "merchelloStores_domainsSaved", "Domains saved"),
@@ -789,118 +925,135 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
           ${this._isLoading
             ? html`<div class="loading-row"><uui-loader-circle></uui-loader-circle> ${localizeTerm(this, "merchelloStores_loadingStores", "Loading stores...")}</div>`
-            : html`
-                <uui-table>
-                  <uui-table-head>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_store", "Store")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colRouting", "Routing")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_currency", "Currency")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colMode", "Mode")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
-                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
-                  </uui-table-head>
-                  ${this._stores.map((store) => {
-                    const isSelected = this._selectedStore?.id === store.id;
-                    const isSidebarCurrent = isMultiStore && activeSidebarStoreId === store.id.toLowerCase();
-                    return html`
-                      <uui-table-row class=${isSelected ? "selected-row" : ""}>
-                        <uui-table-cell>
-                          <div class="store-cell">
-                            <div class="store-title-line">
-                              <strong>${store.displayName}</strong>
-                              ${store.isDefault
-                                ? html`<uui-tag color="positive" look="primary">${defaultLabel}</uui-tag>`
-                                : nothing}
-                            </div>
-                            <div class="store-sub-line">
-                              <code class="sub-code">${store.storeKey}</code>
-                              ${isSidebarCurrent
-                                ? html`<uui-tag color="default" look="secondary">${activeLabel}</uui-tag>`
-                                : nothing}
-                            </div>
-                          </div>
-                        </uui-table-cell>
-                        <uui-table-cell>${this._renderRoutingCell(store)}</uui-table-cell>
-                        <uui-table-cell class="tabular-cell">
-                          ${store.storeCurrencyCode} (${store.storeCurrencySymbol})
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <uui-tag look="secondary">${formatStoreModeLabel(store.storeMode)}</uui-tag>
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <uui-tag color=${store.isActive ? "positive" : "default"} look="secondary">
-                            ${store.isActive ? activeLabel : archivedLabel}
-                          </uui-tag>
-                        </uui-table-cell>
-                        <uui-table-cell>
-                          <div class="row-actions">
-                            <uui-button
-                              compact
-                              look=${isSelected ? "primary" : "secondary"}
-                              label=${localizeTerm(this, "merchelloStores_manageNamedStore", "Manage %0%", store.displayName)}
-                              @click=${() => void this._selectStore(store.id)}
-                            >
-                              ${manageLabel}
-                            </uui-button>
-                            ${store.isActive
-                              ? html`
-                                  <uui-button
-                                    compact
-                                    look="outline"
-                                    label=${localizeTerm(this, "merchelloStores_configureSettingsForStore", "Configure settings for %0%", store.displayName)}
-                                    @click=${() => void this._handleOpenStoreSettings(store)}
-                                  >
-                                    ${settingsLabel}
-                                  </uui-button>
-                                `
-                              : nothing}
-                            ${store.isActive && isMultiStore && !isSidebarCurrent
-                              ? html`
-                                  <uui-button
-                                    compact
-                                    look="outline"
-                                    label=${localizeTerm(this, "merchelloStores_switchSidebarStoreLabel", "Switch active sidebar store to %0%", store.displayName)}
-                                    @click=${() => void this._handleSwitchToStore(store)}
-                                  >
-                                    ${switchLabel}
-                                  </uui-button>
-                                `
-                              : nothing}
-                            ${this._isAdmin && !store.isDefault && store.isActive
-                              ? html`
-                                  <uui-button
-                                    compact
-                                    look="outline"
-                                    color="danger"
-                                    label=${localizeTerm(this, "merchelloStores_archiveNamedStore", "Archive %0%", store.displayName)}
-                                    ?disabled=${this._isBusy}
-                                    @click=${() => void this._handleArchiveStore(store)}
-                                  >
-                                    ${archiveLabel}
-                                  </uui-button>
-                                `
-                              : nothing}
-                            ${this._canWriteSettings && !store.isActive
-                              ? html`
-                                  <uui-button
-                                    compact
-                                    look="outline"
-                                    color="positive"
-                                    label=${localizeTerm(this, "merchelloStores_reactivateNamedStore", "Reactivate %0%", store.displayName)}
-                                    ?disabled=${this._isBusy}
-                                    @click=${() => void this._handleReactivateStore(store)}
-                                  >
-                                    ${reactivateLabel}
-                                  </uui-button>
-                                `
-                              : nothing}
-                          </div>
-                        </uui-table-cell>
-                      </uui-table-row>
-                    `;
-                  })}
-                </uui-table>
-              `}
+            : this._loadError
+              ? html`
+                  <div class="error-banner" role="alert">
+                    <uui-icon name="icon-alert"></uui-icon>
+                    <span>${this._loadError}</span>
+                    <uui-button
+                      look="secondary"
+                      compact
+                      label=${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                      @click=${() => void this._loadInitial()}
+                    >
+                      ${localizeTerm(this, "merchelloCommon_retry", "Retry")}
+                    </uui-button>
+                  </div>
+                `
+              : html`
+                  <div class="table-container">
+                    <uui-table>
+                      <uui-table-head>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_store", "Store")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colRouting", "Routing")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_currency", "Currency")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colMode", "Mode")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_status", "Status")}</uui-table-head-cell>
+                        <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                      </uui-table-head>
+                      ${this._stores.map((store) => {
+                        const isSelected = this._selectedStore?.id === store.id;
+                        const isSidebarCurrent = isMultiStore && activeSidebarStoreId === store.id.toLowerCase();
+                        return html`
+                          <uui-table-row class=${isSelected ? "selected-row" : ""}>
+                            <uui-table-cell>
+                              <div class="store-cell">
+                                <div class="store-title-line">
+                                  <strong>${store.displayName}</strong>
+                                  ${store.isDefault
+                                    ? html`<uui-tag color="positive" look="primary">${defaultLabel}</uui-tag>`
+                                    : nothing}
+                                </div>
+                                <div class="store-sub-line">
+                                  <code class="sub-code">${store.storeKey}</code>
+                                  ${isSidebarCurrent
+                                    ? html`<uui-tag color="default" look="secondary">${activeLabel}</uui-tag>`
+                                    : nothing}
+                                </div>
+                              </div>
+                            </uui-table-cell>
+                            <uui-table-cell>${this._renderRoutingCell(store)}</uui-table-cell>
+                            <uui-table-cell class="tabular-cell">
+                              ${store.storeCurrencyCode} (${store.storeCurrencySymbol})
+                            </uui-table-cell>
+                            <uui-table-cell>
+                              <uui-tag look="secondary">${formatStoreModeLabel(store.storeMode)}</uui-tag>
+                            </uui-table-cell>
+                            <uui-table-cell>
+                              <uui-tag color=${store.isActive ? "positive" : "default"} look="secondary">
+                                ${store.isActive ? activeLabel : archivedLabel}
+                              </uui-tag>
+                            </uui-table-cell>
+                            <uui-table-cell>
+                              <div class="row-actions">
+                                <uui-button
+                                  compact
+                                  look=${isSelected ? "primary" : "secondary"}
+                                  label=${localizeTerm(this, "merchelloStores_manageNamedStore", "Manage %0%", store.displayName)}
+                                  @click=${() => void this._handleRequestSelectStore(store.id)}
+                                >
+                                  ${manageLabel}
+                                </uui-button>
+                                ${store.isActive
+                                  ? html`
+                                      <uui-button
+                                        compact
+                                        look="outline"
+                                        label=${localizeTerm(this, "merchelloStores_configureSettingsForStore", "Configure settings for %0%", store.displayName)}
+                                        @click=${() => void this._handleOpenStoreSettings(store)}
+                                      >
+                                        ${settingsLabel}
+                                      </uui-button>
+                                    `
+                                  : nothing}
+                                ${store.isActive && isMultiStore && !isSidebarCurrent
+                                  ? html`
+                                      <uui-button
+                                        compact
+                                        look="outline"
+                                        label=${localizeTerm(this, "merchelloStores_switchSidebarStoreLabel", "Switch active sidebar store to %0%", store.displayName)}
+                                        @click=${() => void this._handleSwitchToStore(store)}
+                                      >
+                                        ${switchLabel}
+                                      </uui-button>
+                                    `
+                                  : nothing}
+                                ${this._isAdmin && !store.isDefault && store.isActive
+                                  ? html`
+                                      <uui-button
+                                        compact
+                                        look="outline"
+                                        color="danger"
+                                        label=${localizeTerm(this, "merchelloStores_archiveNamedStore", "Archive %0%", store.displayName)}
+                                        ?disabled=${this._isBusy}
+                                        @click=${() => void this._handleArchiveStore(store)}
+                                      >
+                                        ${archiveLabel}
+                                      </uui-button>
+                                    `
+                                  : nothing}
+                                ${this._isAdmin && !store.isActive
+                                  ? html`
+                                      <uui-button
+                                        compact
+                                        look="outline"
+                                        color="positive"
+                                        label=${localizeTerm(this, "merchelloStores_reactivateNamedStore", "Reactivate %0%", store.displayName)}
+                                        ?disabled=${this._isBusy}
+                                        @click=${() => void this._handleReactivateStore(store)}
+                                      >
+                                        ${reactivateLabel}
+                                      </uui-button>
+                                    `
+                                  : nothing}
+                              </div>
+                            </uui-table-cell>
+                          </uui-table-row>
+                        `;
+                      })}
+                    </uui-table>
+                  </div>
+                `}
         </uui-box>
 
         ${this._selectedStore ? this._renderSelectedStoreDetail(this._selectedStore) : nothing}
@@ -1031,8 +1184,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             <h4 class="section-heading">${localizeTerm(this, "merchelloStores_identityAndDefaults", "Identity & Defaults")}</h4>
             <div class="form-grid">
               <div class="field">
-                <label>${displayNameLabel} *</label>
+                <label for="create-store-name">${displayNameLabel} *</label>
                 <uui-input
+                  id="create-store-name"
                   label=${displayNameLabel}
                   placeholder=${localizeTerm(this, "merchelloStores_displayNamePlaceholder", "UK Flagship")}
                   .value=${this._createName}
@@ -1046,8 +1200,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-input>
               </div>
               <div class="field">
-                <label>${localizeTerm(this, "merchelloStores_storeKeySlugLabel", "Store Key (URL & webhook slug) *")}</label>
+                <label for="create-store-key">${localizeTerm(this, "merchelloStores_storeKeySlugLabel", "Store Key (URL & webhook slug) *")}</label>
                 <uui-input
+                  id="create-store-key"
                   label=${localizeTerm(this, "merchelloStores_storeKey", "Store Key")}
                   placeholder="uk"
                   .value=${this._createKey}
@@ -1059,8 +1214,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-input>
               </div>
               <div class="field">
-                <label>${storeCurrencyLabel}</label>
+                <label for="create-store-currency">${storeCurrencyLabel}</label>
                 <uui-select
+                  id="create-store-currency"
                   label=${storeCurrencyLabel}
                   .options=${currencyOptions}
                   @change=${(e: Event) => {
@@ -1069,8 +1225,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-select>
               </div>
               <div class="field">
-                <label>${defaultShippingCountryLabel}</label>
+                <label for="create-store-country">${defaultShippingCountryLabel}</label>
                 <uui-select
+                  id="create-store-country"
                   label=${defaultShippingCountryLabel}
                   .options=${countryOptions}
                   @change=${(e: Event) => {
@@ -1079,8 +1236,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-select>
               </div>
               <div class="field">
-                <label>${storeModeLabel}</label>
+                <label for="create-store-mode">${storeModeLabel}</label>
                 <uui-select
+                  id="create-store-mode"
                   label=${storeModeLabel}
                   .options=${modeOptions}
                   @change=${(e: Event) => {
@@ -1089,8 +1247,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-select>
               </div>
               <div class="field">
-                <label>${cloneSettingsFromLabel}</label>
+                <label for="create-store-clone">${cloneSettingsFromLabel}</label>
                 <uui-select
+                  id="create-store-clone"
                   label=${cloneSettingsFromLabel}
                   .options=${cloneOptions}
                   @change=${(e: Event) => {
@@ -1106,8 +1265,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             <h4 class="section-heading">${localizeTerm(this, "merchelloStores_initialRoutingHeading", "Initial Storefront Routing (Optional)")}</h4>
             <div class="form-grid">
               <div class="field">
-                <label>${localizeTerm(this, "merchelloStores_hostname", "Hostname")}</label>
+                <label for="create-store-hostname">${localizeTerm(this, "merchelloStores_hostname", "Hostname")}</label>
                 <uui-input
+                  id="create-store-hostname"
                   label=${localizeTerm(this, "merchelloStores_initialHostname", "Initial Hostname")}
                   placeholder=${localizeTerm(this, "merchelloStores_hostnamePlaceholderCreate", "Leave blank for any host (or shop.example.co.uk)")}
                   .value=${this._createHostname}
@@ -1117,8 +1277,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-input>
               </div>
               <div class="field">
-                <label>${localizeTerm(this, "merchelloStores_pathPrefix", "Path Prefix")}</label>
+                <label for="create-store-path-prefix">${localizeTerm(this, "merchelloStores_pathPrefix", "Path Prefix")}</label>
                 <uui-input
+                  id="create-store-path-prefix"
                   label=${localizeTerm(this, "merchelloStores_initialPathPrefix", "Initial Path Prefix")}
                   placeholder="/uk"
                   .value=${this._createPathPrefix}
@@ -1128,8 +1289,9 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                 ></uui-input>
               </div>
               <div class="field">
-                <label>${umbracoSiteRootLabel}</label>
+                <label for="create-store-root">${umbracoSiteRootLabel}</label>
                 <uui-select
+                  id="create-store-root"
                   label=${umbracoSiteRootLabel}
                   .options=${rootOptions}
                   @change=${(e: Event) => {
@@ -1225,9 +1387,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             compact
             look="outline"
             label=${localizeTerm(this, "merchelloStores_closeStorePanel", "Close store panel")}
-            @click=${() => {
-              this._selectedStore = null;
-            }}
+            @click=${() => void this._handleCloseInspector()}
           >
             ${localizeTerm(this, "merchelloCommon_close", "Close")}
           </uui-button>
@@ -1237,36 +1397,28 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
           <uui-tab
             label=${generalTabLabel}
             ?active=${this._activeTab === "general"}
-            @click=${() => {
-              this._activeTab = "general";
-            }}
+            @click=${() => void this._handleRequestTabChange("general")}
           >
             ${generalTabLabel}
           </uui-tab>
           <uui-tab
             label=${domainsTabLabel}
             ?active=${this._activeTab === "domains"}
-            @click=${() => {
-              this._activeTab = "domains";
-            }}
+            @click=${() => void this._handleRequestTabChange("domains")}
           >
             ${domainsTabLabel} (${this._editDomains.length})
           </uui-tab>
           <uui-tab
             label=${catalogTabLabel}
             ?active=${this._activeTab === "catalog"}
-            @click=${() => {
-              this._activeTab = "catalog";
-            }}
+            @click=${() => void this._handleRequestTabChange("catalog")}
           >
             ${catalogTabLabel}
           </uui-tab>
           <uui-tab
             label=${providersTabLabel}
             ?active=${this._activeTab === "providers"}
-            @click=${() => {
-              this._activeTab = "providers";
-            }}
+            @click=${() => void this._handleRequestTabChange("providers")}
           >
             ${providersTabLabel} (${overrideCount}/${store.providerOverrides.length})
           </uui-tab>
@@ -1393,7 +1545,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             <uui-toggle
               label=${localizeTerm(this, "merchelloStores_activeStorefrontToggle", "Active storefront")}
               .checked=${this._editIsActive}
-              ?disabled=${!this._canWriteSettings || store.isDefault}
+              ?disabled=${!this._isAdmin || store.isDefault}
               @change=${(e: Event) => {
                 this._editIsActive = (e.target as HTMLInputElement).checked;
               }}
@@ -1401,7 +1553,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             <uui-toggle
               label=${localizeTerm(this, "merchelloStores_defaultStoreToggle", "Default store")}
               .checked=${this._editIsDefault}
-              ?disabled=${!this._canWriteSettings || store.isDefault}
+              ?disabled=${!this._isAdmin || store.isDefault}
               @change=${(e: Event) => {
                 this._editIsDefault = (e.target as HTMLInputElement).checked;
               }}
@@ -1430,7 +1582,7 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           <uui-checkbox
                             label=${group.name}
                             .checked=${checked}
-                            ?disabled=${!this._canWriteSettings}
+                            ?disabled=${!this._isAdmin}
                             @change=${(e: Event) =>
                               this._toggleUserGroup(group.key, (e.target as HTMLInputElement).checked)}
                           ></uui-checkbox>
@@ -1493,6 +1645,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
             store.displayName,
           )}
         </p>
+
+        ${this._domainsError
+          ? html`
+              <div class="error-banner" role="alert">
+                <uui-icon name="icon-alert"></uui-icon>
+                <span>${this._domainsError}</span>
+              </div>
+            `
+          : nothing}
 
         ${this._editDomains.length === 0
           ? html`
@@ -1597,13 +1758,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
 
                       <div class="domain-fields-grid">
                         <div class="field">
-                          <label>${localizeTerm(this, "merchelloStores_hostnameOptional", "Hostname (optional)")}</label>
+                          <label for="domain-${index}-hostname">${localizeTerm(this, "merchelloStores_hostnameOptional", "Hostname (optional)")}</label>
                           <uui-input
+                            id="domain-${index}-hostname"
                             label=${hostnameLabel}
                             placeholder=${localizeTerm(this, "merchelloStores_hostnamePlaceholderEdit", "Any host (or shop.example.com)")}
                             .value=${domain.hostname ?? ""}
                             ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
+                              this._domainsError = null;
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], hostname: (e.target as HTMLInputElement).value };
                               this._editDomains = next;
@@ -1611,13 +1774,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           ></uui-input>
                         </div>
                         <div class="field">
-                          <label>${pathPrefixLabel}</label>
+                          <label for="domain-${index}-path-prefix">${pathPrefixLabel}</label>
                           <uui-input
+                            id="domain-${index}-path-prefix"
                             label=${pathPrefixLabel}
                             placeholder="/uk"
                             .value=${domain.pathPrefix ?? ""}
                             ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
+                              this._domainsError = null;
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], pathPrefix: (e.target as HTMLInputElement).value };
                               this._editDomains = next;
@@ -1625,13 +1790,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           ></uui-input>
                         </div>
                         <div class="field">
-                          <label>${cultureLabel}</label>
+                          <label for="domain-${index}-culture">${cultureLabel}</label>
                           <uui-input
+                            id="domain-${index}-culture"
                             label=${cultureLabel}
                             placeholder="en-GB"
                             .value=${domain.culture ?? ""}
                             ?disabled=${!this._isAdmin}
                             @input=${(e: Event) => {
+                              this._domainsError = null;
                               const next = [...this._editDomains];
                               next[index] = { ...next[index], culture: (e.target as HTMLInputElement).value };
                               this._editDomains = next;
@@ -1639,13 +1806,15 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                           ></uui-input>
                         </div>
                         <div class="field">
-                          <label>${umbracoSiteRootLabel}</label>
+                          <label for="domain-${index}-root">${umbracoSiteRootLabel}</label>
                           ${this._isAdmin
                             ? html`
                                 <uui-select
+                                  id="domain-${index}-root"
                                   label=${umbracoSiteRootLabel}
                                   .options=${rootOptions}
                                   @change=${(e: Event) => {
+                                    this._domainsError = null;
                                     const next = [...this._editDomains];
                                     next[index] = {
                                       ...next[index],
@@ -1740,7 +1909,10 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
                   <div class="check-card-grid ${!this._editRestrictWarehouses ? "is-dimmed" : ""}">
                     ${this._warehouses.map((warehouse) => {
                       const checked = this._editWarehouseIds.includes(warehouse.id);
-                      const label = warehouse.name ?? warehouse.code ?? warehouse.id;
+                      const label =
+                        warehouse.name ||
+                        warehouse.code ||
+                        localizeTerm(this, "merchelloStores_unnamedWarehouse", "Unnamed warehouse");
                       return html`
                         <div class="check-card ${checked ? "is-checked" : ""}">
                           <uui-checkbox
@@ -1964,80 +2136,101 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
         ${store.providerOverrides.length === 0
           ? html`<p class="hint">${localizeTerm(this, "merchelloStores_noProviders", "No providers configured yet.")}</p>`
           : html`
-              <uui-table>
-                <uui-table-head>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colProvider", "Provider")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colSource", "Source")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colWebhookUrl", "Store Webhook URL")}</uui-table-head-cell>
-                  <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
-                </uui-table-head>
-                ${store.providerOverrides.map(
-                  (item) => html`
-                    <uui-table-row>
-                      <uui-table-cell>${item.providerType}</uui-table-cell>
-                      <uui-table-cell>
-                        <strong>${item.displayName}</strong>
-                        <div class="sub-code"><code>${item.providerKey}</code></div>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        <uui-tag
-                          color=${item.hasStoreOverride ? "warning" : "default"}
-                          look="secondary"
-                        >
-                          ${item.hasStoreOverride ? storeOverrideLabel : inheritsGlobalLabel}
-                        </uui-tag>
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        ${item.storeWebhookPath
-                          ? html`
-                              <div class="webhook-cell">
-                                <code>${item.storeWebhookPath}</code>
+              <div class="table-container">
+                <uui-table>
+                  <uui-table-head>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_type", "Type")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colProvider", "Provider")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colSource", "Source")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloStores_colWebhookUrl", "Store Webhook URL")}</uui-table-head-cell>
+                    <uui-table-head-cell>${localizeTerm(this, "merchelloCommon_actions", "Actions")}</uui-table-head-cell>
+                  </uui-table-head>
+                  ${store.providerOverrides.map(
+                    (item) => html`
+                      <uui-table-row>
+                        <uui-table-cell>${item.providerType}</uui-table-cell>
+                        <uui-table-cell>
+                          <strong>${item.displayName}</strong>
+                          <div class="sub-code"><code>${item.providerKey}</code></div>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          <uui-tag
+                            color=${item.hasStoreOverride ? "warning" : "default"}
+                            look="secondary"
+                          >
+                            ${item.hasStoreOverride ? storeOverrideLabel : inheritsGlobalLabel}
+                          </uui-tag>
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          ${item.storeWebhookPath
+                            ? html`
+                                <div class="webhook-cell">
+                                  <code>${item.storeWebhookPath}</code>
+                                  <uui-button
+                                    compact
+                                    look="outline"
+                                    label=${copyWebhookUrlLabel}
+                                    @click=${() => void this._handleCopyWebhookUrl(item.storeWebhookPath!)}
+                                  >
+                                    ${copyLabel}
+                                  </uui-button>
+                                </div>
+                              `
+                            : html`<span class="muted">—</span>`}
+                        </uui-table-cell>
+                        <uui-table-cell>
+                          ${item.hasStoreOverride && this._canManageProviders
+                            ? html`
                                 <uui-button
                                   compact
                                   look="outline"
-                                  label=${copyWebhookUrlLabel}
-                                  @click=${() => void this._handleCopyWebhookUrl(item.storeWebhookPath!)}
+                                  color="warning"
+                                  label=${revertToGlobalLabel}
+                                  ?disabled=${this._isBusy}
+                                  @click=${() =>
+                                    void this._handleRevertProviderOverride(
+                                      item.providerType,
+                                      item.providerKey,
+                                    )}
                                 >
-                                  ${copyLabel}
+                                  ${revertToGlobalLabel}
                                 </uui-button>
-                              </div>
-                            `
-                          : html`<span class="muted">—</span>`}
-                      </uui-table-cell>
-                      <uui-table-cell>
-                        ${item.hasStoreOverride && this._canManageProviders
-                          ? html`
-                              <uui-button
-                                compact
-                                look="outline"
-                                color="warning"
-                                label=${revertToGlobalLabel}
-                                ?disabled=${this._isBusy}
-                                @click=${() =>
-                                  void this._handleRevertProviderOverride(
-                                    item.providerType,
-                                    item.providerKey,
-                                  )}
-                              >
-                                ${revertToGlobalLabel}
-                              </uui-button>
-                            `
-                          : html`<span class="muted">—</span>`}
-                      </uui-table-cell>
-                    </uui-table-row>
-                  `,
-                )}
-              </uui-table>
+                              `
+                            : html`<span class="muted">—</span>`}
+                        </uui-table-cell>
+                      </uui-table-row>
+                    `,
+                  )}
+                </uui-table>
+              </div>
             `}
       </div>
     `;
   }
 
-  static override readonly styles = css`
+  static override readonly styles = [
+    merchelloTableStyles,
+    css`
     :host {
       display: block;
       padding: var(--uui-size-layout-1, 20px);
+    }
+
+    .error-banner {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--uui-size-space-3, 12px);
+      padding: var(--uui-size-space-3, 12px) var(--uui-size-space-4, 16px);
+      margin-bottom: var(--uui-size-space-4, 16px);
+      border-radius: var(--uui-border-radius, 4px);
+      background: var(--uui-color-danger-standalone);
+      color: var(--uui-color-danger-contrast);
+      font-size: var(--uui-type-small-size, 0.875rem);
+    }
+
+    .error-banner span {
+      flex: 1 1 200px;
     }
 
     .stores-layout {
@@ -2429,7 +2622,8 @@ export class MerchelloStoresListElement extends UmbElementMixin(LitElement) {
     .muted {
       color: var(--uui-color-text-alt, #6b7280);
     }
-  `;
+  `,
+  ];
 }
 
 export default MerchelloStoresListElement;

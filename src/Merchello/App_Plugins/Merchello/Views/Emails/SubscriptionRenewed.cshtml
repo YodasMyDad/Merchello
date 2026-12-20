@@ -1,17 +1,27 @@
 @using System.Globalization
 @using Merchello.Core.Email.Models
 @using Merchello.Core.Notifications.Subscription
+@using Merchello.Core.Shared.Helpers
+@using Merchello.Core.Shared.Services.Interfaces
 @using Merchello.Email.Extensions
+@inject ICurrencyService CurrencyService
 @model EmailModel<SubscriptionRenewedNotification>
 @{
     var sub = Model.Notification.Subscription;
     var invoice = Model.Notification.RenewalInvoice;
     var customerName = !string.IsNullOrWhiteSpace(sub.Customer?.FirstName) ? sub.Customer!.FirstName : "there";
     var storeUrl = Model.Store.WebsiteUrl?.TrimEnd('/');
-    var manageUrl = !string.IsNullOrWhiteSpace(storeUrl) ? $"{storeUrl}/account?tab=subscriptions" : null;
-    var chargedAmount = invoice != null
-        ? $"{invoice.CurrencyCode} {invoice.Total.ToString("N2", CultureInfo.InvariantCulture)}"
-        : $"{sub.CurrencyCode} {(sub.Amount * Math.Max(1, sub.Quantity)).ToString("N2", CultureInfo.InvariantCulture)}";
+    var manageUrl = StoreUrlHelper.TryBuildStorefrontUrl(storeUrl, "/account?tab=subscriptions");
+    var effectiveCode = !string.IsNullOrWhiteSpace(invoice?.CurrencyCode)
+        ? invoice.CurrencyCode.ToUpperInvariant()
+        : (!string.IsNullOrWhiteSpace(sub.CurrencyCode) ? sub.CurrencyCode.ToUpperInvariant() : string.Empty);
+    var effectiveSymbol = !string.IsNullOrWhiteSpace(invoice?.CurrencySymbol)
+        ? invoice.CurrencySymbol
+        : (!string.IsNullOrWhiteSpace(effectiveCode) ? CurrencyService.GetCurrency(effectiveCode).Symbol : "$");
+    var decimals = !string.IsNullOrWhiteSpace(effectiveCode) ? CurrencyService.GetDecimalPlaces(effectiveCode) : 2;
+    var effectiveAmount = invoice != null ? invoice.Total : sub.Amount * Math.Max(1, sub.Quantity);
+    var chargedAmount = CurrencyService.FormatWithSymbol(effectiveAmount, effectiveSymbol, decimals) +
+                        (!string.IsNullOrWhiteSpace(effectiveCode) ? $" {effectiveCode}" : string.Empty);
 }
 
 @Html.Mjml().EmailStart(
