@@ -366,7 +366,11 @@
     "clearFilter": "Vymazat filtr",
     "product": "Produkt",
     "copyFailed": "Nepodařilo se zkopírovat do schránky.",
-    "error": "Chyba"
+    "error": "Chyba",
+    "extensionActionFailed": "Akce %0% selhala",
+    "bulkExtensionActionError": "Hromadná akce rozšíření vyvolala chybu.",
+    "extensionActionError": "Akce rozšíření vyvolala chybu.",
+    "manual": "Ruční"
   },
   "merchelloStatus": {
     "paid": "Zaplaceno",

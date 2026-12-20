@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "No hay destinos excluidos.",
     "postcodeRulesTableHint": "Bloquea la entrega o añade recargos para códigos postales específicos. Las reglas coinciden por prefijo (IM, HS), rango de código de salida del Reino Unido (IV21-IV28), rango numérico (20010-21000) o coincidencia exacta. Cuando coinciden varios patrones, prevalece la regla más específica.",
     "noPostcodeRules": "No hay reglas de código postal configuradas.",
-    "block": "Bloquear"
+    "block": "Bloquear",
+    "couldNotSavePickupSettings": "No se pudo guardar la configuración de Click & Collect.",
+    "pickupHoursValidationError": "Cada día de recogida abierto debe tener una hora de cierre posterior a la hora de apertura.",
+    "pickupSettingsSavedHeadline": "Click & Collect guardado",
+    "pickupSettingsSavedMessage": "Se ha actualizado tu configuración de recogida en tienda.",
+    "saveLocalPickup": "Guardar Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Almacén",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "No hay suscripciones de lista de espera coincidentes",
     "waitlistFilteredEmptyMessage": "Prueba a borrar o ajustar los filtros de estado, producto o búsqueda.",
     "waitlistNoEmailTemplateHeadline": "La plantilla de correo de reposición no está activada",
-    "waitlistNoEmailTemplateMessage": "Los suscriptores en espera permanecerán activos hasta que exista una plantilla de correo habilitada para el tema Reposición de stock (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Los suscriptores en espera permanecerán activos hasta que se configure una plantilla de correo habilitada de Reposición de stock en Correos electrónicos.",
+    "liveCarriersHelpPrefix": "Obtén tarifas en tiempo real desde las API de transportistas (configura los proveedores en",
+    "providersShippingLink": "Proveedores > Envíos",
+    "configureEmail": "Configurar correo",
+    "inventorySimpleSearchPlaceholder": "Buscar por producto o SKU...",
+    "waitlistAllStoresGuard": "Selecciona una tienda específica en la barra lateral para ejecutar una comprobación manual de reposición o eliminar suscripciones de la lista de espera.",
+    "waitlistAutomaticInfo": "Los correos de reposición se envían automáticamente cuando el stock repuesto alcanza el umbral de tu tienda. Usa \"Procesar avisos de reposición\" para ejecutar una comprobación manual inmediata."
   },
   "merchelloSuppliers": {
     "supplier": "Proveedor",

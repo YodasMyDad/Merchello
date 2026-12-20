@@ -450,7 +450,10 @@
     "colWebhookUrl": "Store Webhook URL",
     "storeOverride": "Store Override",
     "inheritsGlobal": "Inherits Global",
-    "copyWebhookUrl": "Copy webhook URL"
+    "copyWebhookUrl": "Copy webhook URL",
+    "discardInspectorUnsavedContent": "You have unsaved changes for %0%. Continuing will discard them.",
+    "domainRowValidationError": "Each domain binding must specify at least a Hostname, Path Prefix, or Umbraco Site Root. Remove any empty or culture-only rows before saving.",
+    "unnamedWarehouse": "Unnamed warehouse"
   },
   "merchelloHealthChecks": {
     "notChecked": "Not checked",

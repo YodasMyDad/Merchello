@@ -366,7 +366,11 @@
     "clearFilter": "Cancella filtro",
     "product": "Prodotto",
     "copyFailed": "Impossibile copiare negli appunti.",
-    "error": "Errore"
+    "error": "Errore",
+    "extensionActionFailed": "%0% non riuscita",
+    "bulkExtensionActionError": "L'azione di estensione in blocco ha generato un errore.",
+    "extensionActionError": "L'azione di estensione ha generato un errore.",
+    "manual": "Manuale"
   },
   "merchelloStatus": {
     "paid": "Pagato",

@@ -366,7 +366,11 @@
     "clearFilter": "Ryd filter",
     "product": "Produkt",
     "copyFailed": "Kunne ikke kopiere til udklipsholder.",
-    "error": "Fejl"
+    "error": "Fejl",
+    "extensionActionFailed": "%0% mislykkedes",
+    "bulkExtensionActionError": "Masseudvidelseshandlingen udløste en fejl.",
+    "extensionActionError": "Udvidelseshandlingen udløste en fejl.",
+    "manual": "Manuel"
   },
   "merchelloStatus": {
     "paid": "Betalt",

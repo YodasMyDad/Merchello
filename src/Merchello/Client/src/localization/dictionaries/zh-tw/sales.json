@@ -945,7 +945,15 @@
     "attributionCopyClickId": "複製點擊 ID",
     "attributionReferringSite": "推薦網站",
     "attributionLandingPage": "到達頁面",
-    "deleteConfirmUnavailable": "確認視窗無法使用。請重新整理後再試。"
+    "deleteConfirmUnavailable": "確認視窗無法使用。請重新整理後再試。",
+    "customOrderProperties": "自訂訂單屬性",
+    "protectedReadOnly": "受保護（唯讀）",
+    "bulkFailuresMore": "另有 %0% 筆",
+    "chooseCustomStatusAction": "選擇動作...",
+    "confirmPickedUp": "確認已取貨",
+    "resendEmailNoneSentHeadline": "未發送電子郵件",
+    "resendEmailNoneSentMessage": "找不到符合主題 %0% 且已啟用的電子郵件範本。",
+    "viewAuditTrail": "檢視稽核記錄"
   },
   "merchelloDraftOrders": {
     "headline": "草稿訂單與報價單",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "預估小計（未稅）",
     "taxCalculatedOnSaveHint": "最終稅額與總計將於儲存時計算。",
     "viewConvertedOrder": "檢視已轉換的訂單",
-    "draftOrder": "草稿訂單"
+    "draftOrder": "草稿訂單",
+    "closeForm": "關閉表單",
+    "convertPaidConfirmHeadline": "轉換草稿並標記為已付款？",
+    "convertPaidConfirmMessage": "確定要將草稿 %0% 轉換為正式發票，並立即記錄一筆 %1% 的手動付款嗎？",
+    "convertUnpaidConfirmHeadline": "將草稿轉換為未付款發票？",
+    "convertUnpaidConfirmMessage": "確定要將草稿 %0% 轉換為金額 %1% 的未付款正式發票嗎？此操作將會鎖定該草稿訂單。",
+    "emptyFilteredHeadline": "沒有符合篩選條件的草稿訂單",
+    "emptyFilteredMessage": "請嘗試其他搜尋關鍵字或狀態篩選條件。",
+    "emptyHeadline": "尚無草稿訂單",
+    "expiresInHours": "有效期限（小時）",
+    "failedToLoad": "載入草稿訂單失敗。"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "定義可重複使用的定期購頻率、週期折扣與 %0% 免費試用，再將群組套用至任意商品。",
     "trialDaysSummary": "%0% 天試用",
     "zeroUpfrontTrialSummary": "今日 %0%（%1% 天試用）",
-    "zeroUpfrontTrialToggleFormatted": "%0% 預付免費試用（今日儲存付款方式，試用結束後按週期價扣款）"
+    "zeroUpfrontTrialToggleFormatted": "%0% 預付免費試用（今日儲存付款方式，試用結束後按週期價扣款）",
+    "advancedGatewayOverrides": "進階：金流閘道方案覆寫",
+    "advancedGatewayOverridesHint": "留空即可讓 Merchello 自動建立並管理定期金流價格。僅在您已於付款服務商後台預先建立方案時，才需填寫外部 ID。",
+    "attachToProductsAction": "前往商品",
+    "discountAmountLabel": "折扣金額 (%0%)",
+    "discountPercentLabel": "折扣 (%)",
+    "fixedRecurringPriceLabel": "固定續訂價格 (%0%)",
+    "intervalCountHint": "週期重複頻率（例如：每月 + 2 代表每 2 個月計費一次）。",
+    "onboardingDesc": "在此建立可重複使用的配送頻率、定期折扣及選用免費試用群組，再透過「商品 → [商品] → 詳細資料 → 定期購享優惠」指派至商品。",
+    "onboardingTitle": "「定期購享優惠」銷售方案運作方式",
+    "providerManual": "手動",
+    "summaryBillsEveryDay": "每日計費",
+    "summaryBillsEveryDays": "每 %0% 天計費",
+    "summaryBillsEveryMonth": "每月計費",
+    "summaryBillsEveryMonths": "每 %0% 個月計費",
+    "summaryBillsEveryWeek": "每週計費",
+    "summaryBillsEveryWeeks": "每 %0% 週計費",
+    "summaryBillsEveryYear": "每年計費",
+    "summaryBillsEveryYears": "每 %0% 年計費",
+    "summaryFixedPrice": "固定價 %0%",
+    "summarySaveAmount": "現省 %0%",
+    "summarySavePercent": "現省 %0%%",
+    "summaryTrialThen": "%0% 天試用，之後 %1%",
+    "summaryZeroTrialThen": "%0% 天 %1% 免費試用，之後 %2%",
+    "zeroUpfrontTrialHint": "結帳時以今日 %0% 安全儲存顧客的付款方式，待試用期結束後自動依定期價格扣款。"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已將 %0% 張發票標記為已付款（含警告）",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "收款日期",
     "datePaymentReceivedLabel": "收到付款日期",
     "batchInfoNote": "每張發票都會建立一筆符合其未付餘額的付款記錄。",
-    "processing": "處理中..."
+    "processing": "處理中...",
+    "filteredByCustomerName": "客戶：%0%",
+    "unconvertedMixedCurrenciesWarning": "已選取多種幣別——由於部分發票缺少商店幣別換算金額，因此無法顯示合併總計。",
+    "unconvertedTotalHiddenWarning": "由於部分已選發票缺少商店幣別換算金額，因此無法顯示 %0% 合併總計。每張發票仍會依其原本幣別記錄。"
   },
   "merchelloAbandoned": {
     "resendNoEmail": "沒有可用的客戶電子郵件以重新寄送",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "挽回電子郵件寄送紀錄",
     "noDeliveries": "此結帳尚無挽回電子郵件寄送紀錄。",
     "colTopicSubject": "主題 / 主旨",
-    "resendEmail": "重新寄送電子郵件"
+    "resendEmail": "重新寄送電子郵件",
+    "customerProfile": "客戶資料",
+    "deliveriesLoadError": "無法載入挽回電子郵件記錄。",
+    "viewCustomerProfile": "檢視客戶資料"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "存取受限",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "來源 / 媒介",
     "dimUtmCampaign": "廣告活動",
     "dimUtmSource": "UTM 來源",
-    "dimReferrer": "推薦來源"
+    "dimReferrer": "推薦來源",
+    "dimGroupAttribution": "行銷歸因",
+    "dimGroupCommerce": "商務資料",
+    "exportSalesBreakdown": "匯出銷售明細",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "沒有符合篩選條件的結果",
+    "noMatchingResultsMessage": "請嘗試調整或清除篩選條件以檢視報表資料。",
+    "salesBreakdownDataset": "銷售明細"
   },
   "merchelloReturns": {
     "allTypes": "所有類型",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "未命名倉庫",
     "notRestockableDamaged": "不可重新入庫（損壞/瑕疵）",
     "notRestockableUnshipped": "未出貨",
-    "return": "退貨"
+    "return": "退貨",
+    "exchangeDestinationPayment": "退回原付款方式",
+    "exchangeDestinationStoreCredit": "發放為商店購物金",
+    "exchangeDifferenceDestinationLabel": "換貨差額退款方式",
+    "failedToLoadReasons": "載入退貨原因失敗。",
+    "overrideActiveNote": "自訂覆寫已生效——將取代系統計算的小計與退貨處理費"
   }
 }

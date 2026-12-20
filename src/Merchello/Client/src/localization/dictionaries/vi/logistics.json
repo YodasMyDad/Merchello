@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Chưa có điểm đến nào bị loại trừ.",
     "postcodeRulesTableHint": "Chặn giao hàng hoặc thêm phụ phí cho các mã bưu chính cụ thể. Quy tắc khớp theo tiền tố (IM, HS), phạm vi outcode Vương quốc Anh (IV21-IV28), phạm vi số (20010-21000) hoặc khớp chính xác. Quy tắc cụ thể nhất sẽ được áp dụng khi nhiều mẫu cùng khớp.",
     "noPostcodeRules": "Chưa cấu hình quy tắc mã bưu chính.",
-    "block": "Chặn"
+    "block": "Chặn",
+    "couldNotSavePickupSettings": "Không thể lưu cài đặt Đặt trước và nhận tại cửa hàng.",
+    "pickupHoursValidationError": "Mỗi ngày mở cửa nhận hàng phải có giờ đóng cửa muộn hơn giờ mở cửa.",
+    "pickupSettingsSavedHeadline": "Đã lưu Đặt trước và nhận tại cửa hàng",
+    "pickupSettingsSavedMessage": "Cài đặt nhận hàng tại cửa hàng của bạn đã được cập nhật.",
+    "saveLocalPickup": "Lưu Đặt trước và nhận tại cửa hàng"
   },
   "merchelloWarehouses": {
     "warehouse": "Kho hàng",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Không có đăng ký danh sách chờ nào phù hợp",
     "waitlistFilteredEmptyMessage": "Hãy thử xóa hoặc điều chỉnh bộ lọc trạng thái, sản phẩm hoặc tìm kiếm.",
     "waitlistNoEmailTemplateHeadline": "Mẫu email thông báo có hàng trở lại chưa được bật",
-    "waitlistNoEmailTemplateMessage": "Người đăng ký chờ sẽ vẫn ở trạng thái hoạt động cho đến khi có mẫu email được bật cho chủ đề Có hàng trở lại (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Người đăng ký chờ sẽ vẫn ở trạng thái hoạt động cho đến khi một mẫu email Có hàng trở lại được bật và cấu hình trong mục Email.",
+    "liveCarriersHelpPrefix": "Nhận giá cước trực tiếp từ API đơn vị vận chuyển (cấu hình nhà cung cấp trong",
+    "providersShippingLink": "Nhà cung cấp dịch vụ > Vận chuyển",
+    "configureEmail": "Cấu hình Email",
+    "inventorySimpleSearchPlaceholder": "Tìm theo sản phẩm hoặc SKU...",
+    "waitlistAllStoresGuard": "Chọn một cửa hàng cụ thể trên thanh bên để chạy kiểm tra nhập hàng thủ công hoặc xóa đăng ký danh sách chờ.",
+    "waitlistAutomaticInfo": "Email thông báo có hàng trở lại sẽ tự động gửi bất cứ khi nào tồn kho nhập mới đạt ngưỡng của cửa hàng. Nhấn \"Gửi thông báo nhập hàng\" để chạy kiểm tra thủ công ngay lập tức."
   },
   "merchelloSuppliers": {
     "supplier": "Nhà cung cấp",

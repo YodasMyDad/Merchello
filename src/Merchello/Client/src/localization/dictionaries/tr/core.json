@@ -366,7 +366,11 @@
     "clearFilter": "Filtreyi temizle",
     "product": "Ürün",
     "copyFailed": "Panoya kopyalanamadı.",
-    "error": "Hata"
+    "error": "Hata",
+    "extensionActionFailed": "%0% başarısız oldu",
+    "bulkExtensionActionError": "Toplu eklenti eylemi bir hata oluşturdu.",
+    "extensionActionError": "Eklenti eylemi bir hata oluşturdu.",
+    "manual": "Manuel"
   },
   "merchelloStatus": {
     "paid": "Ödendi",

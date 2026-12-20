@@ -366,7 +366,11 @@
     "clearFilter": "Șterge filtrul",
     "product": "Produs",
     "copyFailed": "Nu s-a putut copia în clipboard.",
-    "error": "Eroare"
+    "error": "Eroare",
+    "extensionActionFailed": "%0% a eșuat",
+    "bulkExtensionActionError": "Acțiunea de extensie în bloc a generat o eroare.",
+    "extensionActionError": "Acțiunea de extensie a generat o eroare.",
+    "manual": "Manual"
   },
   "merchelloStatus": {
     "paid": "Plătit",

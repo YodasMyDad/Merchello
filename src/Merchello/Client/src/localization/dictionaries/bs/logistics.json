@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nema izuzetih odredišta.",
     "postcodeRulesTableHint": "Blokirajte dostavu ili dodajte doplate za određene poštanske brojeve. Pravila se podudaraju po prefiksu (IM, HS), britanskom rasponu izlaznih kodova (IV21-IV28), numeričkom rasponu (20010-21000) ili tačnom podudaranju. Najspecifičnije pravilo pobjeđuje kada se podudara više obrazaca.",
     "noPostcodeRules": "Nema konfigurisanih pravila poštanskih brojeva.",
-    "block": "Blokiraj"
+    "block": "Blokiraj",
+    "couldNotSavePickupSettings": "Nije bilo moguće sačuvati Click & Collect postavke.",
+    "pickupHoursValidationError": "Svaki otvoreni dan za preuzimanje mora imati vrijeme zatvaranja koje je kasnije od vremena otvaranja.",
+    "pickupSettingsSavedHeadline": "Click & Collect sačuvan",
+    "pickupSettingsSavedMessage": "Vaše postavke za lokalno preuzimanje su ažurirane.",
+    "saveLocalPickup": "Sačuvaj Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Skladište",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Nema odgovarajućih prijava na listi čekanja",
     "waitlistFilteredEmptyMessage": "Pokušajte očistiti ili prilagoditi filtere statusa, proizvoda ili pretrage.",
     "waitlistNoEmailTemplateHeadline": "Predložak e-pošte za povratak na stanje nije omogućen",
-    "waitlistNoEmailTemplateMessage": "Pretplatnici na čekanju ostat će aktivni dok ne bude omogućen predložak e-pošte za temu Povratak na stanje (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Pretplatnici na čekanju ostat će aktivni dok u sekciji E-mailovi ne bude konfigurisan omogućen predložak e-maila za povratak na stanje.",
+    "liveCarriersHelpPrefix": "Preuzmite aktuelne cijene putem API-ja prevoznika (konfigurišite pružaoce usluga u sekciji",
+    "providersShippingLink": "Pružaoci usluga > Dostava",
+    "configureEmail": "Konfiguriši e-mail",
+    "inventorySimpleSearchPlaceholder": "Pretraži po proizvodu ili SKU...",
+    "waitlistAllStoresGuard": "Odaberite određenu trgovinu u bočnoj traci da biste pokrenuli ručnu provjeru dopune zaliha ili uklonili pretplate sa liste čekanja.",
+    "waitlistAutomaticInfo": "E-mailovi o povratku na stanje šalju se automatski kad god dopunjena zaliha dostigne prag vaše trgovine. Koristite dugme „Obradi obavijesti o dopuni“ da biste odmah pokrenuli ručnu provjeru."
   },
   "merchelloSuppliers": {
     "supplier": "Dobavljač",

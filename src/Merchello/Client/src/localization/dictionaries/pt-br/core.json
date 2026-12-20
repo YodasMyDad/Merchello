@@ -366,7 +366,11 @@
     "clearFilter": "Limpar filtro",
     "product": "Produto",
     "copyFailed": "Não foi possível copiar para a área de transferência.",
-    "error": "Erro"
+    "error": "Erro",
+    "extensionActionFailed": "%0% falhou",
+    "bulkExtensionActionError": "A ação de extensão em lote gerou um erro.",
+    "extensionActionError": "A ação de extensão gerou um erro.",
+    "manual": "Manual"
   },
   "merchelloStatus": {
     "paid": "Pago",

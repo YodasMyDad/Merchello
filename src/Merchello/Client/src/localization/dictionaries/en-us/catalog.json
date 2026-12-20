@@ -35,7 +35,6 @@
   "merchelloCollections": {
     "emptyMessage": "Create collections to organize and group your products.",
     "seoHeadline": "Search engine optimization",
-    "slugHint": "Used in headless catalog URLs (/collections/%0%). Leave blank to generate automatically from the name.",
     "noneAvailableHint": "Create a collection in Catalog > Collections before selecting it here."
   },
   "merchelloProductTypes": {
@@ -56,12 +55,12 @@
     "cataloguePricingModeOverride": "Catalog pricing mode override"
   },
   "merchelloFeeds": {
-    "descAdsMetadata": "Configure up to 5 key/value entries serialized into OpenAI's ads_metadata JSON object for ChatGPT Ads segmentation (e.g. best_seller, margin_tier, price_tier).",
+    "descAdsMetadata": "Configure up to 5 key/value entries serialized into OpenAI's ads metadata for ChatGPT Ads segmentation (e.g. best_seller, margin_tier, price_tier).",
     "descAllowCustomAttributes": "Allow custom merchant-defined attribute names beyond OpenAI's standard catalog fields.",
     "descDimensionUnit": "Unit converted from Merchello's stored centimeters.",
-    "descEmitAdsMetadata": "Serialize configured Custom Labels tab entries into OpenAI's ads_metadata JSON object.",
+    "descEmitAdsMetadata": "Serialize configured Custom Labels tab entries into OpenAI's ads metadata object.",
     "descEmitVariantDict": "Emit structured variant option key/value pairs (e.g. color, size) on multi-variant items.",
-    "hintGoogleAutoDiscounts": "Enable Google Automatic Discounts to include cost_of_goods_sold and auto_pricing_min_price in your product feed. Google uses these to optimize product prices in Shopping ads.",
+    "hintGoogleAutoDiscounts": "Enable Google Automatic Discounts to include Cost of Goods and minimum price bounds in your product feed. Google uses these to optimize product prices in Shopping ads.",
     "hintSnapshotsCache": "Snapshots are cached feed outputs used for public feed responses and fallback behavior. They are created during rebuild, scheduled refresh, or when feed URLs are requested.",
     "unitCm": "Centimeters (cm)",
     "unitM": "Meters (m)",
@@ -83,6 +82,7 @@
     "normaliseOptionValuesAria": "Normalize slugified option values like a-1 and white without changing URLs",
     "normaliseOptionValuesLabel": "Normalize Option Labels (e.g. a-1 -> A1, white -> White)",
     "openUnfulfilledPaidOrdersMessage": "%0% — These will import as Ready to Fulfill so you can ship them after cutover.",
-    "stepProductsSubtitle": "Import product catalog, options, variants, SEO, URLs, and re-host Shopify CDN images."
+    "stepProductsSubtitle": "Import product catalog, options, variants, SEO, URLs, and re-host Shopify CDN images.",
+    "createMissingWarehousesAria": "Automatically create warehouses for unmatched source fulfillment locations"
   }
 }

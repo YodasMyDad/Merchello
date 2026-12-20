@@ -450,7 +450,10 @@
     "colWebhookUrl": "ストア Webhook URL",
     "storeOverride": "ストアの上書き",
     "inheritsGlobal": "グローバルを継承",
-    "copyWebhookUrl": "Webhook URL をコピー"
+    "copyWebhookUrl": "Webhook URL をコピー",
+    "discardInspectorUnsavedContent": "%0% に未保存の変更があります。続行すると変更は破棄されます。",
+    "domainRowValidationError": "各ドメインバインディングには、ホスト名、パスプレフィックス、またはUmbraco サイトルートのいずれか1つ以上を指定してください。保存前に空の行やカルチャのみの行を削除してください。",
+    "unnamedWarehouse": "名称未設定の倉庫"
   },
   "merchelloHealthChecks": {
     "notChecked": "未チェック",

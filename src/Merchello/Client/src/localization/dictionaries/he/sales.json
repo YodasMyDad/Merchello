@@ -945,7 +945,15 @@
     "attributionCopyClickId": "העתק מזהה קליק",
     "attributionReferringSite": "אתר מפנה",
     "attributionLandingPage": "דף נחיתה",
-    "deleteConfirmUnavailable": "חלון האישור אינו זמין. רענן ונסה שוב."
+    "deleteConfirmUnavailable": "חלון האישור אינו זמין. רענן ונסה שוב.",
+    "customOrderProperties": "מאפייני הזמנה מותאמים אישית",
+    "protectedReadOnly": "מוגן (לקריאה בלבד)",
+    "bulkFailuresMore": "+%0% נוספים",
+    "chooseCustomStatusAction": "בחר פעולה...",
+    "confirmPickedUp": "אשר איסוף",
+    "resendEmailNoneSentHeadline": "לא נשלח אימייל",
+    "resendEmailNoneSentMessage": "לא נמצאה תבנית אימייל פעילה התואמת לנושא %0%.",
+    "viewAuditTrail": "הצג יומן ביקורת"
   },
   "merchelloDraftOrders": {
     "headline": "טיוטות הזמנה והצעות מחיר",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "סכום ביניים משוער (ללא מס)",
     "taxCalculatedOnSaveHint": "המס והסכומים הסופיים מחושבים בעת השמירה.",
     "viewConvertedOrder": "צפה בהזמנה שהומרה",
-    "draftOrder": "טיוטת הזמנה"
+    "draftOrder": "טיוטת הזמנה",
+    "closeForm": "סגור טופס",
+    "convertPaidConfirmHeadline": "להמיר טיוטה ולסמן כשולמה?",
+    "convertPaidConfirmMessage": "להמיר את הטיוטה %0% לחשבונית פעילה ולתעד מיד תשלום ידני בסך %1%?",
+    "convertUnpaidConfirmHeadline": "להמיר טיוטה לחשבונית שלא שולמה?",
+    "convertUnpaidConfirmMessage": "להמיר את הטיוטה %0% לחשבונית פעילה שלא שולמה בסך %1%? פעולה זו תנעל את טיוטת ההזמנה.",
+    "emptyFilteredHeadline": "אין טיוטות הזמנה התואמות למסננים שלך",
+    "emptyFilteredMessage": "נסה מונח חיפוש אחר או מסנן סטטוס אחר.",
+    "emptyHeadline": "אין עדיין טיוטות הזמנה",
+    "expiresInHours": "תוקף יפוג בעוד (שעות)",
+    "failedToLoad": "טעינת טיוטות ההזמנה נכשלה."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "יומי",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "הגדר תדירויות מנוי חוזרות, הנחות קבועות ותקופות ניסיון חינם ב-%0%, ושייך קבוצות לכל מוצר.",
     "trialDaysSummary": "ניסיון ל-%0% ימים",
     "zeroUpfrontTrialSummary": "%0% היום (ניסיון ל-%1% ימים)",
-    "zeroUpfrontTrialToggleFormatted": "תקופת ניסיון חינם ב-%0% מראש (שמירת אמצעי תשלום היום וחיוב המחיר החוזר בסיום הניסיון)"
+    "zeroUpfrontTrialToggleFormatted": "תקופת ניסיון חינם ב-%0% מראש (שמירת אמצעי תשלום היום וחיוב המחיר החוזר בסיום הניסיון)",
+    "advancedGatewayOverrides": "מתקדם: דריסות תוכניות בשער התשלום",
+    "advancedGatewayOverridesHint": "השאר שדות אלה ריקים כדי לאפשר ל-Merchello ליצור ולנהל מחירים מחזוריים בשער התשלום באופן אוטומטי. הזן מזהים חיצוניים רק אם יצרת מראש תוכניות בלוח הבקרה של ספק התשלומים שלך.",
+    "attachToProductsAction": "עבור אל מוצרים",
+    "discountAmountLabel": "סכום הנחה (%0%)",
+    "discountPercentLabel": "הנחה (%)",
+    "fixedRecurringPriceLabel": "מחיר מחזורי קבוע (%0%)",
+    "intervalCountHint": "תדירות החזרה של מרווח הזמן (לדוגמה, חודשי + 2 מחייב כל חודשיים).",
+    "onboardingDesc": "צור כאן קבוצה רב-פעמית של תדירויות אספקה, הנחות מחזוריות ותקופות ניסיון חינם אופציונליות, ולאחר מכן צרף אותה למוצרים דרך מוצרים ← [מוצר] ← פרטים ← הירשמו וחסכו.",
+    "onboardingTitle": "כיצד פועלות תוכניות מכירה של הירשמו וחסכו",
+    "providerManual": "ידני",
+    "summaryBillsEveryDay": "חיוב יומי",
+    "summaryBillsEveryDays": "חיוב כל %0% ימים",
+    "summaryBillsEveryMonth": "חיוב חודשי",
+    "summaryBillsEveryMonths": "חיוב כל %0% חודשים",
+    "summaryBillsEveryWeek": "חיוב שבועי",
+    "summaryBillsEveryWeeks": "חיוב כל %0% שבועות",
+    "summaryBillsEveryYear": "חיוב שנתי",
+    "summaryBillsEveryYears": "חיוב כל %0% שנים",
+    "summaryFixedPrice": "קבוע %0%",
+    "summarySaveAmount": "חסוך %0%",
+    "summarySavePercent": "חסוך %0%%",
+    "summaryTrialThen": "תקופת ניסיון של %0% ימים, לאחר מכן %1%",
+    "summaryZeroTrialThen": "ניסיון חינם של %0% ימים ב-%1%, לאחר מכן %2%",
+    "zeroUpfrontTrialHint": "שומר את אמצעי התשלום של הרוכש בתשלום תמורת %0% היום ומחייב אוטומטית את המחיר המחזורי לאחר תום תקופת הניסיון."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% חשבונית סומנה כשולמה עם אזהרות",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "תאריך קבלה",
     "datePaymentReceivedLabel": "תאריך קבלת התשלום",
     "batchInfoNote": "כל חשבונית מקבלת רשומת תשלום התואמת ליתרה הפתוחה שלה.",
-    "processing": "מעבד..."
+    "processing": "מעבד...",
+    "filteredByCustomerName": "לקוח: %0%",
+    "unconvertedMixedCurrenciesWarning": "נבחרו מטבעות מעורבים — סך כולל משולב אינו זמין מכיוון שלחלק מהחשבוניות חסרה המרה למטבע החנות.",
+    "unconvertedTotalHiddenWarning": "סך כולל משולב ב-%0% אינו זמין מכיוון שלחלק מהחשבוניות שנבחרו אין סכומים מומרים למטבע החנות. כל חשבונית תתועד עדיין במטבע שלה."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "אין כתובת אימייל של הלקוח לשליחה חוזרת",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "היסטוריית אימיילים לשחזור",
     "noDeliveries": "לא תועדו משלוחי אימיילים לשחזור עבור תהליך תשלום זה.",
     "colTopicSubject": "נושא",
-    "resendEmail": "שלח אימייל מחדש"
+    "resendEmail": "שלח אימייל מחדש",
+    "customerProfile": "פרופיל לקוח",
+    "deliveriesLoadError": "לא ניתן לטעון את היסטוריית אימיילי השחזור.",
+    "viewCustomerProfile": "הצג פרופיל לקוח"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "הגישה מוגבלת",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "מקור / אמצעי",
     "dimUtmCampaign": "קמפיין",
     "dimUtmSource": "מקור UTM",
-    "dimReferrer": "מפנה"
+    "dimReferrer": "מפנה",
+    "dimGroupAttribution": "שיוך שיווקי",
+    "dimGroupCommerce": "מסחר",
+    "exportSalesBreakdown": "ייצא פירוט מכירות",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "אין תוצאות התואמות למסננים אלה",
+    "noMatchingResultsMessage": "נסה להתאים או לנקות את המסננים כדי להציג נתוני דוח.",
+    "salesBreakdownDataset": "פירוט מכירות"
   },
   "merchelloReturns": {
     "allTypes": "כל הסוגים",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "מחסן ללא שם",
     "notRestockableDamaged": "לא ניתן להחזרה למלאי (פגום/תקול)",
     "notRestockableUnshipped": "לא נשלח",
-    "return": "החזרה"
+    "return": "החזרה",
+    "exchangeDestinationPayment": "החזר לאמצעי התשלום המקורי",
+    "exchangeDestinationStoreCredit": "הנפק כזיכוי בחנות",
+    "exchangeDifferenceDestinationLabel": "יעד ההחזר להפרש ההחלפה",
+    "failedToLoadReasons": "טעינת סיבות ההחזרה נכשלה.",
+    "overrideActiveNote": "דריסה מותאמת אישית פעילה — מחליפה את סכום הביניים המחושב ודמי ההחזרה למלאי"
   }
 }

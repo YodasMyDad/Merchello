@@ -366,7 +366,11 @@
     "clearFilter": "Effacer le filtre",
     "product": "Produit",
     "copyFailed": "Impossible de copier dans le presse-papiers.",
-    "error": "Erreur"
+    "error": "Erreur",
+    "extensionActionFailed": "Échec de %0%",
+    "bulkExtensionActionError": "L'action d'extension groupée a généré une erreur.",
+    "extensionActionError": "L'action d'extension a généré une erreur.",
+    "manual": "Manuel"
   },
   "merchelloStatus": {
     "paid": "Payé",

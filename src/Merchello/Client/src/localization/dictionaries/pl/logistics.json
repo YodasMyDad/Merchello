@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Brak wykluczonych miejsc docelowych.",
     "postcodeRulesTableHint": "Blokuj dostawę lub dodawaj dopłaty dla określonych kodów pocztowych. Reguły dopasowują według prefiksu (IM, HS), zakresu brytyjskiego outcode (IV21-IV28), zakresu liczbowego (20010-21000) lub dokładnego dopasowania. Gdy pasuje wiele wzorców, wygrywa najbardziej szczegółowa reguła.",
     "noPostcodeRules": "Nie skonfigurowano reguł kodów pocztowych.",
-    "block": "Blokuj"
+    "block": "Blokuj",
+    "couldNotSavePickupSettings": "Nie można zapisać ustawień Click & Collect.",
+    "pickupHoursValidationError": "Dla każdego dnia otwartego do odbioru godzina zamknięcia musi być późniejsza niż godzina otwarcia.",
+    "pickupSettingsSavedHeadline": "Zapisano ustawienia Click & Collect",
+    "pickupSettingsSavedMessage": "Ustawienia odbioru osobistego zostały zaktualizowane.",
+    "saveLocalPickup": "Zapisz Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Magazyn",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Brak pasujących zapisów na liście oczekujących",
     "waitlistFilteredEmptyMessage": "Spróbuj wyczyścić lub zmienić filtry statusu, produktu lub wyszukiwania.",
     "waitlistNoEmailTemplateHeadline": "Szablon e-mail powiadomienia o dostępności nie jest włączony",
-    "waitlistNoEmailTemplateMessage": "Oczekujący subskrybenci pozostaną aktywni, dopóki nie zostanie włączony szablon e-mail dla tematu Powrót do magazynu (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Oczekujący subskrybenci pozostaną aktywni, dopóki w sekcji E-maile nie zostanie skonfigurowany włączony szablon e-mail dla powiadomień o powrocie do magazynu.",
+    "liveCarriersHelpPrefix": "Pobieraj bieżące stawki z interfejsów API przewoźników (skonfiguruj dostawców usług w sekcji",
+    "providersShippingLink": "Dostawcy usług > Wysyłka",
+    "configureEmail": "Skonfiguruj e-mail",
+    "inventorySimpleSearchPlaceholder": "Szukaj według produktu lub SKU...",
+    "waitlistAllStoresGuard": "Wybierz konkretny sklep na pasku bocznym, aby uruchomić ręczne przetwarzanie uzupełnień lub usunąć subskrypcje listy oczekujących.",
+    "waitlistAutomaticInfo": "E-maile o powrocie do magazynu są wysyłane automatycznie za każdym razem, gdy uzupełniony zapas osiągnie próg sklepu. Użyj przycisku „Przetwórz powiadomienia o dostępności”, aby uruchomić natychmiastowe przetwarzanie ręczne."
   },
   "merchelloSuppliers": {
     "supplier": "Dostawca",

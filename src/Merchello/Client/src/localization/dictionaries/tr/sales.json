@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Tıklama kimliğini kopyala",
     "attributionReferringSite": "Yönlendiren Site",
     "attributionLandingPage": "Açılış Sayfası",
-    "deleteConfirmUnavailable": "Onay penceresi kullanılamıyor. Lütfen yenileyip tekrar deneyin."
+    "deleteConfirmUnavailable": "Onay penceresi kullanılamıyor. Lütfen yenileyip tekrar deneyin.",
+    "customOrderProperties": "Özel Sipariş Özellikleri",
+    "protectedReadOnly": "Korumalı (Salt Okunur)",
+    "bulkFailuresMore": "+%0% daha",
+    "chooseCustomStatusAction": "Bir eylem seçin...",
+    "confirmPickedUp": "Teslim Alındığını Onayla",
+    "resendEmailNoneSentHeadline": "E-posta gönderilmedi",
+    "resendEmailNoneSentMessage": "%0% konusuyla eşleşen etkin bir e-posta şablonu bulunamadı.",
+    "viewAuditTrail": "Denetim Kaydını Görüntüle"
   },
   "merchelloDraftOrders": {
     "headline": "Taslak Siparişler ve Teklifler",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Tahmini ara toplam (vergi hariç)",
     "taxCalculatedOnSaveHint": "Nihai vergi ve toplamlar kaydedildiğinde hesaplanır.",
     "viewConvertedOrder": "Dönüştürülen siparişi görüntüle",
-    "draftOrder": "Taslak sipariş"
+    "draftOrder": "Taslak sipariş",
+    "closeForm": "Formu Kapat",
+    "convertPaidConfirmHeadline": "Taslak Dönüştürülüp Ödendi Olarak İşaretlensin mi?",
+    "convertPaidConfirmMessage": "%0% taslağı gerçek faturaya dönüştürülsün ve hemen %1% tutarında manuel ödeme kaydedilsin mi?",
+    "convertUnpaidConfirmHeadline": "Taslak Ödenmemiş Faturaya Dönüştürülsün mü?",
+    "convertUnpaidConfirmMessage": "%0% taslağı %1% tutarında ödenmemiş gerçek bir faturaya dönüştürülsün mü? Bu işlem taslak siparişi kilitler.",
+    "emptyFilteredHeadline": "Filtrelerinizle eşleşen taslak sipariş yok",
+    "emptyFilteredMessage": "Farklı bir arama terimi veya durum filtresi deneyin.",
+    "emptyHeadline": "Henüz taslak sipariş yok",
+    "expiresInHours": "Geçerlilik süresi (saat)",
+    "failedToLoad": "Taslak siparişler yüklenemedi."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Günlük",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Yeniden kullanılabilir abonelik sıklıkları, yinelenen indirimler ve %0% ücretsiz denemeler tanımlayın, ardından grupları herhangi bir ürüne ekleyin.",
     "trialDaysSummary": "%0% günlük deneme",
     "zeroUpfrontTrialSummary": "Bugün %0% (%1% günlük deneme)",
-    "zeroUpfrontTrialToggleFormatted": "Ön ödemesiz %0% ücretsiz deneme (ödeme yöntemini bugün kaydet, deneme sonrası düzenli fiyatı tahsil et)"
+    "zeroUpfrontTrialToggleFormatted": "Ön ödemesiz %0% ücretsiz deneme (ödeme yöntemini bugün kaydet, deneme sonrası düzenli fiyatı tahsil et)",
+    "advancedGatewayOverrides": "Gelişmiş: Ödeme Ağ Geçidi Plan Geçersiz Kılmaları",
+    "advancedGatewayOverridesHint": "Merchello'nun yinelenen ağ geçidi fiyatlarını otomatik olarak oluşturup yönetmesi için bu alanları boş bırakın. Harici kimlikleri yalnızca ödeme sağlayıcınızın panelinde önceden plan oluşturduysanız girin.",
+    "attachToProductsAction": "Ürünlere Git",
+    "discountAmountLabel": "İndirim Tutarı (%0%)",
+    "discountPercentLabel": "İndirim (%)",
+    "fixedRecurringPriceLabel": "Sabit Yinelenen Fiyat (%0%)",
+    "intervalCountHint": "Aralığın ne sıklıkla tekrarlandığı (ör. Aylık + 2, her 2 ayda bir faturalandırır).",
+    "onboardingDesc": "Burada yeniden kullanılabilir teslimat sıklıkları, yinelenen indirimler ve isteğe bağlı ücretsiz deneme sürelerinden oluşan bir grup oluşturun; ardından Ürünler → [Ürün] → Ayrıntılar → Abone Ol ve Tasarruf Et üzerinden ürünlere bağlayın.",
+    "onboardingTitle": "Abone Ol ve Tasarruf Et Satış Planları nasıl çalışır?",
+    "providerManual": "Manuel",
+    "summaryBillsEveryDay": "Günlük faturalandırılır",
+    "summaryBillsEveryDays": "Her %0% günde bir faturalandırılır",
+    "summaryBillsEveryMonth": "Aylık faturalandırılır",
+    "summaryBillsEveryMonths": "Her %0% ayda bir faturalandırılır",
+    "summaryBillsEveryWeek": "Haftalık faturalandırılır",
+    "summaryBillsEveryWeeks": "Her %0% haftada bir faturalandırılır",
+    "summaryBillsEveryYear": "Yıllık faturalandırılır",
+    "summaryBillsEveryYears": "Her %0% yılda bir faturalandırılır",
+    "summaryFixedPrice": "Sabit %0%",
+    "summarySaveAmount": "%0% tasarruf",
+    "summarySavePercent": "%%0% tasarruf",
+    "summaryTrialThen": "%0% günlük deneme, ardından %1%",
+    "summaryZeroTrialThen": "%0% günlük %1% ücretsiz deneme, ardından %2%",
+    "zeroUpfrontTrialHint": "Ödeme sırasında müşterinin ödeme yöntemini bugün %0% karşılığında kasaya kaydeder ve deneme süresi sona erdiğinde yinelenen tutarı otomatik olarak tahsil eder."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fatura uyarılarla ödendi olarak işaretlendi",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Alındığı tarih",
     "datePaymentReceivedLabel": "Ödemenin alındığı tarih",
     "batchInfoNote": "Her fatura, ödenmemiş bakiyesiyle eşleşen bir ödeme kaydı alır.",
-    "processing": "İşleniyor..."
+    "processing": "İşleniyor...",
+    "filteredByCustomerName": "Müşteri: %0%",
+    "unconvertedMixedCurrenciesWarning": "Farklı para birimleri seçildi — bazı faturalarda mağaza para birimi dönüşümü bulunmadığı için birleşik toplam kullanılamıyor.",
+    "unconvertedTotalHiddenWarning": "Seçilen bazı faturalarda mağaza para birimine dönüştürülmüş tutar bulunmadığından birleşik %0% toplamı kullanılamıyor. Her fatura yine kendi para biriminde kaydedilecektir."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Yeniden gönderim için kullanılabilir müşteri e-postası yok",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Kurtarma E-postası Geçmişi",
     "noDeliveries": "Bu ödeme adımı için kaydedilmiş kurtarma e-postası gönderimi yok.",
     "colTopicSubject": "Konu / Başlık",
-    "resendEmail": "E-postayı Yeniden Gönder"
+    "resendEmail": "E-postayı Yeniden Gönder",
+    "customerProfile": "Müşteri Profili",
+    "deliveriesLoadError": "Kurtarma e-postası geçmişi yüklenemedi.",
+    "viewCustomerProfile": "Müşteri Profilini Görüntüle"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Erişim kısıtlı",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Kaynak / Aracı",
     "dimUtmCampaign": "Kampanya",
     "dimUtmSource": "UTM Kaynağı",
-    "dimReferrer": "Yönlendiren"
+    "dimReferrer": "Yönlendiren",
+    "dimGroupAttribution": "Pazarlama İlişkilendirmesi",
+    "dimGroupCommerce": "Ticaret",
+    "exportSalesBreakdown": "Satış Dağılımını Dışa Aktar",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Bu filtrelerle eşleşen sonuç yok",
+    "noMatchingResultsMessage": "Rapor verilerini görüntülemek için filtrelerinizi değiştirmeyi veya temizlemeyi deneyin.",
+    "salesBreakdownDataset": "Satış Dağılımı"
   },
   "merchelloReturns": {
     "allTypes": "Tüm Türler",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Adsız depo",
     "notRestockableDamaged": "Stoğa eklenemez (Hasarlı/Arızalı)",
     "notRestockableUnshipped": "Gönderilmedi",
-    "return": "İade"
+    "return": "İade",
+    "exchangeDestinationPayment": "Orijinal ödeme yöntemine iade et",
+    "exchangeDestinationStoreCredit": "Mağaza Kredisi olarak tanımla",
+    "exchangeDifferenceDestinationLabel": "Değişim Farkı İade Hedefi",
+    "failedToLoadReasons": "İade nedenleri yüklenemedi.",
+    "overrideActiveNote": "Özel geçersiz kılma aktif — hesaplanan ara toplamı ve yeniden stoklama ücretini geçersiz kılar"
   }
 }

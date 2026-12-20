@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Inga destinationer undantagna.",
     "postcodeRulesTableHint": "Blockera leverans eller lägg till tilläggsavgifter för specifika postnummer. Regler matchar via prefix (IM, HS), brittiskt outcode-intervall (IV21-IV28), numeriskt intervall (20010-21000) eller exakt matchning. Den mest specifika regeln vinner när flera mönster matchar.",
     "noPostcodeRules": "Inga postnummerregler har konfigurerats.",
-    "block": "Blockera"
+    "block": "Blockera",
+    "couldNotSavePickupSettings": "Kunde inte spara inställningar för Click & Collect.",
+    "pickupHoursValidationError": "Varje öppen upphämtningsdag måste ha en stängningstid som är senare än öppningstiden.",
+    "pickupSettingsSavedHeadline": "Click & Collect sparades",
+    "pickupSettingsSavedMessage": "Dina inställningar för lokal upphämtning har uppdaterats.",
+    "saveLocalPickup": "Spara Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Lager",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Inga matchande väntelisteanmälningar",
     "waitlistFilteredEmptyMessage": "Försök rensa eller justera dina status-, produkt- eller sökfilter.",
     "waitlistNoEmailTemplateHeadline": "E-postmall för åter i lager är inte aktiverad",
-    "waitlistNoEmailTemplateMessage": "Väntande prenumeranter förblir aktiva tills en aktiverad e-postmall finns för ämnet Åter i lager (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Väntande prenumeranter förblir aktiva tills en aktiverad e-postmall för Åter i lager har konfigurerats under E-post.",
+    "liveCarriersHelpPrefix": "Hämta aktuella fraktpriser från transportörers API:er (konfigurera tjänsteleverantörer under",
+    "providersShippingLink": "Tjänsteleverantörer > Frakt",
+    "configureEmail": "Konfigurera e-post",
+    "inventorySimpleSearchPlaceholder": "Sök efter produkt eller SKU...",
+    "waitlistAllStoresGuard": "Välj en specifik butik i sidofältet för att köra en manuell lagergenomgång eller ta bort prenumerationer på väntelistan.",
+    "waitlistAutomaticInfo": "E-post om åter i lager skickas automatiskt när påfyllt lager når din butiks tröskelvärde. Använd \"Bearbeta lageraviseringar\" för att köra en omedelbar manuell genomgång."
   },
   "merchelloSuppliers": {
     "supplier": "Leverantör",

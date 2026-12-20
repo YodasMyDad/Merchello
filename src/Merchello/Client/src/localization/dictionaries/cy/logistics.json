@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Dim cyrchfannau wedi'u heithrio.",
     "postcodeRulesTableHint": "Rhwystrwch ddanfoniadau neu ychwanegwch gordaliadau ar gyfer codau post penodol. Mae rheolau'n cyfateb yn ôl rhagddodiad (IM, HS), ystod cod allanol y DU (IV21-IV28), ystod rifol (20010-21000), neu gyfatebiaeth union. Y rheol fwyaf penodol sy'n ennill pan fydd sawl patrwm yn cyfateb.",
     "noPostcodeRules": "Dim rheolau cod post wedi'u ffurfweddu.",
-    "block": "Rhwystro"
+    "block": "Rhwystro",
+    "couldNotSavePickupSettings": "Methwyd cadw gosodiadau Clicio a Chasglu.",
+    "pickupHoursValidationError": "Rhaid i bob diwrnod casglu agored gael amser cau sy'n hwyrach na'i amser agor.",
+    "pickupSettingsSavedHeadline": "Cadwyd Clicio a Chasglu",
+    "pickupSettingsSavedMessage": "Mae eich gosodiadau casglu lleol wedi'u diweddaru.",
+    "saveLocalPickup": "Cadw Clicio a Chasglu"
   },
   "merchelloWarehouses": {
     "warehouse": "Warws",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Dim tanysgrifiadau rhestr aros sy'n cyfateb",
     "waitlistFilteredEmptyMessage": "Rhowch gynnig ar glirio neu addasu eich hidlyddion statws, cynnyrch, neu chwilio.",
     "waitlistNoEmailTemplateHeadline": "Nid yw'r templed e-bost yn ôl mewn stoc wedi'i alluogi",
-    "waitlistNoEmailTemplateMessage": "Bydd tanysgrifwyr sy'n aros yn aros yn weithredol nes bod templed e-bost wedi'i alluogi ar gyfer pwnc Yn ôl mewn Stoc (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Bydd tanysgrifwyr sy'n aros yn parhau'n weithredol nes bod templed e-bost Yn ôl mewn Stoc wedi'i alluogi a'i ffurfweddu yn E-byst.",
+    "liveCarriersHelpPrefix": "Cael cyfraddau byw o APIs cludwyr (ffurfweddwch ddarparwyr yn",
+    "providersShippingLink": "Darparwyr > Cludo",
+    "configureEmail": "Ffurfweddu E-bost",
+    "inventorySimpleSearchPlaceholder": "Chwilio yn ôl cynnyrch neu SKU...",
+    "waitlistAllStoresGuard": "Dewiswch siop benodol yn y bar ochr i redeg chwiliad ailstocio â llaw neu i dynnu tanysgrifiadau rhestr aros.",
+    "waitlistAutomaticInfo": "Anfonir e-byst yn ôl mewn stoc yn awtomatig pryd bynnag y bydd stoc wedi'i ailstocio yn cyrraedd trothwy eich siop. Defnyddiwch \"Prosesu Rhybuddion Ailstocio\" i redeg chwiliad â llaw ar unwaith."
   },
   "merchelloSuppliers": {
     "supplier": "Cyflenwr",

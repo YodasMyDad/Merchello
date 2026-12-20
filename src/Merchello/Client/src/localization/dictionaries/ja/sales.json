@@ -945,7 +945,15 @@
     "attributionCopyClickId": "クリック ID をコピー",
     "attributionReferringSite": "参照元サイト",
     "attributionLandingPage": "ランディングページ",
-    "deleteConfirmUnavailable": "確認モーダルを利用できません。再読み込みして再試行してください。"
+    "deleteConfirmUnavailable": "確認モーダルを利用できません。再読み込みして再試行してください。",
+    "customOrderProperties": "カスタム注文プロパティ",
+    "protectedReadOnly": "保護済み（読み取り専用）",
+    "bulkFailuresMore": "他 +%0% 件",
+    "chooseCustomStatusAction": "アクションを選択...",
+    "confirmPickedUp": "受取完了を確認",
+    "resendEmailNoneSentHeadline": "メールは送信されませんでした",
+    "resendEmailNoneSentMessage": "トピック %0% に一致する有効なメールテンプレートがありません。",
+    "viewAuditTrail": "監査ログを表示"
   },
   "merchelloDraftOrders": {
     "headline": "下書き注文・見積書",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "概算小計（税抜）",
     "taxCalculatedOnSaveHint": "最終的な税額と合計は保存時に計算されます。",
     "viewConvertedOrder": "変換済み注文を表示",
-    "draftOrder": "下書き注文"
+    "draftOrder": "下書き注文",
+    "closeForm": "フォームを閉じる",
+    "convertPaidConfirmHeadline": "下書きを請求書に変換して支払済みにしますか？",
+    "convertPaidConfirmMessage": "下書き %0% を正式な請求書に変換し、%1% の手動決済を直ちに記録しますか？",
+    "convertUnpaidConfirmHeadline": "下書きを未払い請求書に変換しますか？",
+    "convertUnpaidConfirmMessage": "下書き %0% を %1% の未払いの正式な請求書に変換しますか？これにより下書き注文はロックされます。",
+    "emptyFilteredHeadline": "条件に一致する下書き注文がありません",
+    "emptyFilteredMessage": "別の検索語またはステータスフィルターをお試しください。",
+    "emptyHeadline": "下書き注文はまだありません",
+    "expiresInHours": "有効期限（時間）",
+    "failedToLoad": "下書き注文の読み込みに失敗しました。"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "毎日",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "再利用可能な定期購入の配送間隔、継続割引、%0% 無料トライアルを定義し、任意の商品にグループを割り当てます。",
     "trialDaysSummary": "%0%日間トライアル",
     "zeroUpfrontTrialSummary": "本日 %0%（%1%日間トライアル）",
-    "zeroUpfrontTrialToggleFormatted": "初回 %0% 無料トライアル（本日は支払い方法を登録し、トライアル終了後に継続料金を課金）"
+    "zeroUpfrontTrialToggleFormatted": "初回 %0% 無料トライアル（本日は支払い方法を登録し、トライアル終了後に継続料金を課金）",
+    "advancedGatewayOverrides": "詳細設定：決済ゲートウェイプランの上書き",
+    "advancedGatewayOverridesHint": "空欄のままにすると、Merchelloが決済ゲートウェイの定期課金価格を自動作成・管理します。決済プロバイダーの管理画面でプランを事前作成した場合のみ外部IDを入力してください。",
+    "attachToProductsAction": "商品へ移動",
+    "discountAmountLabel": "割引額（%0%）",
+    "discountPercentLabel": "割引率（%）",
+    "fixedRecurringPriceLabel": "定期固定価格（%0%）",
+    "intervalCountHint": "請求間隔の繰り返し回数（例：「毎月」＋「2」の場合は2か月ごとに請求）。",
+    "onboardingDesc": "ここで配送頻度、定期割引、任意の無料トライアルを再利用可能なグループとして作成し、商品 → [商品] → 詳細 → 定期お得便 から商品に紐づけます。",
+    "onboardingTitle": "定期お得便の販売プランの仕組み",
+    "providerManual": "手動",
+    "summaryBillsEveryDay": "毎日請求",
+    "summaryBillsEveryDays": "%0%日ごとに請求",
+    "summaryBillsEveryMonth": "毎月請求",
+    "summaryBillsEveryMonths": "%0%か月ごとに請求",
+    "summaryBillsEveryWeek": "毎週請求",
+    "summaryBillsEveryWeeks": "%0%週間ごとに請求",
+    "summaryBillsEveryYear": "毎年請求",
+    "summaryBillsEveryYears": "%0%年ごとに請求",
+    "summaryFixedPrice": "固定 %0%",
+    "summarySaveAmount": "%0% オフ",
+    "summarySavePercent": "%0%% オフ",
+    "summaryTrialThen": "%0%日間のトライアル後、%1%",
+    "summaryZeroTrialThen": "%0%日間の %1% 無料トライアル後、%2%",
+    "zeroUpfrontTrialHint": "チェックアウト時に購入者の決済方法を %0% で登録し、トライアル期間終了後に定期課金価格を自動で請求します。"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "警告付きで%0%件の請求書を支払済みにしました",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "受領日",
     "datePaymentReceivedLabel": "入金日",
     "batchInfoNote": "各請求書に対して未払い残高に一致する支払い記録が作成されます。",
-    "processing": "処理中..."
+    "processing": "処理中...",
+    "filteredByCustomerName": "顧客：%0%",
+    "unconvertedMixedCurrenciesWarning": "複数の通貨が選択されています — 一部の請求書にストア通貨への換算額がないため、合算合計を表示できません。",
+    "unconvertedTotalHiddenWarning": "選択した一部の請求書にストア通貨への換算額がないため、%0% での合算合計は表示できません。各請求書は引き続きそれぞれの通貨で記録されます。"
   },
   "merchelloAbandoned": {
     "resendNoEmail": "再送信できる顧客メールアドレスがありません",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "リカバリーメール送信履歴",
     "noDeliveries": "このチェックアウトに対するリカバリーメールの送信履歴はありません。",
     "colTopicSubject": "トピック / 件名",
-    "resendEmail": "メールを再送信"
+    "resendEmail": "メールを再送信",
+    "customerProfile": "顧客プロフィール",
+    "deliveriesLoadError": "リカバリーメールの履歴を読み込めませんでした。",
+    "viewCustomerProfile": "顧客プロフィールを表示"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "アクセス制限",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "参照元 / メディア",
     "dimUtmCampaign": "キャンペーン",
     "dimUtmSource": "UTM 参照元",
-    "dimReferrer": "リファラー"
+    "dimReferrer": "リファラー",
+    "dimGroupAttribution": "マーケティングアトリビューション",
+    "dimGroupCommerce": "コマース",
+    "exportSalesBreakdown": "売上内訳をエクスポート",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "条件に一致する結果がありません",
+    "noMatchingResultsMessage": "レポートデータを表示するには、フィルターを調整するかクリアしてください。",
+    "salesBreakdownDataset": "売上内訳"
   },
   "merchelloReturns": {
     "allTypes": "すべての種類",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "無名の倉庫",
     "notRestockableDamaged": "再入庫不可（破損/不良）",
     "notRestockableUnshipped": "未発送",
-    "return": "返品"
+    "return": "返品",
+    "exchangeDestinationPayment": "元の決済方法へ返金",
+    "exchangeDestinationStoreCredit": "ストアクレジットとして発行",
+    "exchangeDifferenceDestinationLabel": "交換差額の返金先",
+    "failedToLoadReasons": "返品理由の読み込みに失敗しました。",
+    "overrideActiveNote": "カスタム上書きが有効 — 計算された小計と再入庫手数料を置き換えます"
   }
 }

@@ -366,7 +366,11 @@
     "clearFilter": "清除筛选",
     "product": "商品",
     "copyFailed": "无法复制到剪贴板。",
-    "error": "错误"
+    "error": "错误",
+    "extensionActionFailed": "%0% 失败",
+    "bulkExtensionActionError": "批量扩展操作发生错误。",
+    "extensionActionError": "扩展操作发生错误。",
+    "manual": "手动"
   },
   "merchelloStatus": {
     "paid": "已付款",

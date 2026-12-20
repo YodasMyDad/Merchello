@@ -450,7 +450,10 @@
     "colWebhookUrl": "Webhook-URL för butik",
     "storeOverride": "Butiksåsidosättning",
     "inheritsGlobal": "Ärver globalt",
-    "copyWebhookUrl": "Kopiera webhook-URL"
+    "copyWebhookUrl": "Kopiera webhook-URL",
+    "discardInspectorUnsavedContent": "Du har osparade ändringar för %0%. Om du fortsätter kommer de att kasseras.",
+    "domainRowValidationError": "Varje domänbindning måste ange minst ett värdnamn, ett sökvägsprefix eller en webbplatsrot i Umbraco. Ta bort tomma rader eller rader med enbart språk/kultur innan du sparar.",
+    "unnamedWarehouse": "Namnlöst lager"
   },
   "merchelloHealthChecks": {
     "notChecked": "Inte kontrollerad",

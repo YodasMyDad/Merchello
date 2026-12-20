@@ -366,7 +366,11 @@
     "clearFilter": "Filter löschen",
     "product": "Produkt",
     "copyFailed": "Kopieren in die Zwischenablage fehlgeschlagen.",
-    "error": "Fehler"
+    "error": "Fehler",
+    "extensionActionFailed": "%0% fehlgeschlagen",
+    "bulkExtensionActionError": "Bei der Massen-Erweiterungsaktion ist ein Fehler aufgetreten.",
+    "extensionActionError": "Bei der Erweiterungsaktion ist ein Fehler aufgetreten.",
+    "manual": "Manuell"
   },
   "merchelloStatus": {
     "paid": "Bezahlt",

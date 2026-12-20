@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "I provider vengono rilevati automaticamente dai pacchetti installati.",
     "saved": "Salvato",
     "unexpectedError": "Errore imprevisto",
-    "unexpectedErrorOccurred": "Si è verificato un errore imprevisto."
+    "unexpectedErrorOccurred": "Si è verificato un errore imprevisto.",
+    "hideNamed": "Nascondi %0%",
+    "restrictedAllStoresBody": "Il tuo account non ha accesso alle impostazioni globali predefinite dei provider. Seleziona uno dei negozi a te assegnati qui sotto per visualizzare o configurare sovrascritture specifiche per negozio.",
+    "showNamed": "Mostra %0%",
+    "storeOverrideSecretsHeadline": "Creazione di una sovrascrittura negozio",
+    "storeOverrideSecretsMessage": "I segreti globali ereditati non vengono mai copiati nelle sovrascritture di negozio. Inserisci le credenziali per questo negozio prima di salvare."
   },
   "merchelloPayments": {
     "loadingProviders": "Caricamento dei provider di pagamento...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Richiede credenziali",
     "noCredentialsRequired": "Nessuna credenziale richiesta",
     "connectionSuccess": "Connessione al provider riuscita",
-    "testInstructions": "Esegui un test per verificare che questo provider possa connettersi e restituire suggerimenti di indirizzi. Questa operazione non memorizza alcun dato del cliente."
+    "testInstructions": "Esegui un test per verificare che questo provider possa connettersi e restituire suggerimenti di indirizzi. Questa operazione non memorizza alcun dato del cliente.",
+    "configureBeforeActivatingHeadline": "Configurazione richiesta",
+    "configureBeforeActivatingMessage": "Configura le credenziali per %0% prima di attivarlo nel checkout.",
+    "setupRequired": "Configurazione richiesta"
   }
 }

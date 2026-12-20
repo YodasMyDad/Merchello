@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Hariç tutulan varış noktası yok.",
     "postcodeRulesTableHint": "Belirli posta kodları için teslimatı engelleyin veya ek ücret uygulayın. Kurallar ön ek (IM, HS), Birleşik Krallık dış kod aralığı (IV21-IV28), sayısal aralık (20010-21000) veya tam eşleşmeye göre eşleşir. Birden fazla desen eşleştiğinde en spesifik kural geçerli olur.",
     "noPostcodeRules": "Yapılandırılmış posta kodu kuralı yok.",
-    "block": "Engelle"
+    "block": "Engelle",
+    "couldNotSavePickupSettings": "Tıkla ve Gel Al ayarları kaydedilemedi.",
+    "pickupHoursValidationError": "Açık olan her teslim alma gününün kapanış saati, açılış saatinden daha geç olmalıdır.",
+    "pickupSettingsSavedHeadline": "Tıkla ve Gel Al kaydedildi",
+    "pickupSettingsSavedMessage": "Yerel teslim alma ayarlarınız güncellendi.",
+    "saveLocalPickup": "Tıkla ve Gel Al'ı Kaydet"
   },
   "merchelloWarehouses": {
     "warehouse": "Depo",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Eşleşen bekleme listesi kaydı yok",
     "waitlistFilteredEmptyMessage": "Durum, ürün veya arama filtrelerini temizlemeyi veya değiştirmeyi deneyin.",
     "waitlistNoEmailTemplateHeadline": "Stoğa dönüş e-posta şablonu etkinleştirilmedi",
-    "waitlistNoEmailTemplateMessage": "Stoğa Dönüş konusu (inventory.back_in_stock) için etkin bir e-posta şablonu bulunana kadar bekleyen aboneler etkin kalacaktır."
+    "waitlistNoEmailTemplateMessage": "E-postalar bölümünde etkin bir Stoğa Dönüş e-posta şablonu yapılandırılana kadar bekleyen aboneler aktif kalacaktır.",
+    "liveCarriersHelpPrefix": "Taşıyıcı API'lerinden canlı kargo ücretleri alın (sağlayıcıları şurada yapılandırın:",
+    "providersShippingLink": "Sağlayıcılar > Kargo",
+    "configureEmail": "E-postayı Yapılandır",
+    "inventorySimpleSearchPlaceholder": "Ürün veya SKU ile ara...",
+    "waitlistAllStoresGuard": "Manuel stok kontrolü çalıştırmak veya bekleme listesi aboneliklerini kaldırmak için kenar çubuğundan belirli bir mağaza seçin.",
+    "waitlistAutomaticInfo": "Yenilenen stok mağaza eşiğinize ulaştığında stoğa dönüş e-postaları otomatik olarak gönderilir. Anında manuel kontrol çalıştırmak için \"Stok Uyarılarını İşle\" seçeneğini kullanın."
   },
   "merchelloSuppliers": {
     "supplier": "Tedarikçi",

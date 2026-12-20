@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "除外された配送先はありません。",
     "postcodeRulesTableHint": "特定の郵便番号に対して配送をブロックしたり、追加料金を設定したりします。ルールはプレフィックス（IM、HS）、英国アウトコード範囲（IV21-IV28）、数値範囲（20010-21000）、または完全一致で照合されます。複数のパターンが一致した場合は、最も具体的なルールが適用されます。",
     "noPostcodeRules": "郵便番号ルールが設定されていません。",
-    "block": "ブロック"
+    "block": "ブロック",
+    "couldNotSavePickupSettings": "クリック＆コレクト設定を保存できませんでした。",
+    "pickupHoursValidationError": "受取可能な各曜日の営業終了時刻は、営業開始時刻より後に設定してください。",
+    "pickupSettingsSavedHeadline": "クリック＆コレクトを保存しました",
+    "pickupSettingsSavedMessage": "店舗受取の設定を更新しました。",
+    "saveLocalPickup": "クリック＆コレクトを保存"
   },
   "merchelloWarehouses": {
     "warehouse": "倉庫",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "一致する再入荷通知登録はありません",
     "waitlistFilteredEmptyMessage": "ステータス、商品、または検索フィルターをクリアまたは調整してみてください。",
     "waitlistNoEmailTemplateHeadline": "再入荷通知メールテンプレートが有効になっていません",
-    "waitlistNoEmailTemplateMessage": "再入荷トピック（inventory.back_in_stock）の有効なメールテンプレートが設定されるまで、待機中の登録者はアクティブのままになります。"
+    "waitlistNoEmailTemplateMessage": "「メール」で有効な再入荷通知メールテンプレートが設定されるまで、待機中の登録者はアクティブのままになります。",
+    "liveCarriersHelpPrefix": "配送業者のAPIからリアルタイム料金を取得します（プロバイダーの設定先：",
+    "providersShippingLink": "プロバイダー > 配送",
+    "configureEmail": "メールを設定",
+    "inventorySimpleSearchPlaceholder": "商品名またはSKUで検索...",
+    "waitlistAllStoresGuard": "手動の再入荷チェックを実行したり再入荷待ち登録を削除したりするには、サイドバーで特定のストアを選択してください。",
+    "waitlistAutomaticInfo": "再入荷在庫がストアのしきい値に達すると、再入荷通知メールが自動的に送信されます。今すぐ手動で一括処理を実行するには「再入荷通知を今すぐ送信」を使用してください。"
   },
   "merchelloSuppliers": {
     "supplier": "仕入先",

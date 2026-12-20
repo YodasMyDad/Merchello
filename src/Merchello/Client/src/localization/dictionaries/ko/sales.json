@@ -945,7 +945,15 @@
     "attributionCopyClickId": "클릭 ID 복사",
     "attributionReferringSite": "유입 사이트",
     "attributionLandingPage": "랜딩 페이지",
-    "deleteConfirmUnavailable": "확인 모달을 사용할 수 없습니다. 새로 고침 후 다시 시도하세요."
+    "deleteConfirmUnavailable": "확인 모달을 사용할 수 없습니다. 새로 고침 후 다시 시도하세요.",
+    "customOrderProperties": "사용자 지정 주문 속성",
+    "protectedReadOnly": "보호됨 (읽기 전용)",
+    "bulkFailuresMore": "+%0%건 더 보기",
+    "chooseCustomStatusAction": "작업 선택...",
+    "confirmPickedUp": "픽업 완료 확인",
+    "resendEmailNoneSentHeadline": "전송된 이메일 없음",
+    "resendEmailNoneSentMessage": "주제 %0%과(와) 일치하는 활성화된 이메일 템플릿이 없습니다.",
+    "viewAuditTrail": "감사 로그 보기"
   },
   "merchelloDraftOrders": {
     "headline": "임시 주문 및 견적",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "예상 소계(세금 별도)",
     "taxCalculatedOnSaveHint": "최종 세금 및 합계는 저장 시 계산됩니다.",
     "viewConvertedOrder": "변환된 주문 보기",
-    "draftOrder": "임시 주문"
+    "draftOrder": "임시 주문",
+    "closeForm": "양식 닫기",
+    "convertPaidConfirmHeadline": "임시 주문을 변환하고 결제 완료로 표시하시겠습니까?",
+    "convertPaidConfirmMessage": "임시 주문 %0%을(를) 실제 송장으로 변환하고 %1%의 수동 결제를 즉시 기록하시겠습니까?",
+    "convertUnpaidConfirmHeadline": "임시 주문을 미결제 송장으로 변환하시겠습니까?",
+    "convertUnpaidConfirmMessage": "임시 주문 %0%을(를) %1%의 미결제 실제 송장으로 변환하시겠습니까? 변환 후 임시 주문은 잠깁니다.",
+    "emptyFilteredHeadline": "필터와 일치하는 임시 주문이 없습니다",
+    "emptyFilteredMessage": "다른 검색어나 상태 필터를 사용해 보세요.",
+    "emptyHeadline": "아직 임시 주문이 없습니다",
+    "expiresInHours": "만료 시간(시간)",
+    "failedToLoad": "임시 주문을 불러오지 못했습니다."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "매일",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "재사용 가능한 정기 구독 주기, 반복 할인 및 %0% 무료 체험을 정의하고 모든 상품에 그룹을 연결하세요.",
     "trialDaysSummary": "%0%일 체험",
     "zeroUpfrontTrialSummary": "오늘 %0% (%1%일 체험)",
-    "zeroUpfrontTrialToggleFormatted": "선결제 %0% 무료 체험 (오늘 결제 수단 저장 후 체험 종료 시 정기 금액 청구)"
+    "zeroUpfrontTrialToggleFormatted": "선결제 %0% 무료 체험 (오늘 결제 수단 저장 후 체험 종료 시 정기 금액 청구)",
+    "advancedGatewayOverrides": "고급: 결제 게이트웨이 플랜 재정의",
+    "advancedGatewayOverridesHint": "Merchello가 정기 결제 게이트웨이 가격을 자동으로 생성하고 관리하도록 하려면 비워 두세요. 결제 공급자 대시보드에서 미리 생성한 플랜이 있는 경우에만 외부 ID를 입력하세요.",
+    "attachToProductsAction": "상품으로 이동",
+    "discountAmountLabel": "할인 금액 (%0%)",
+    "discountPercentLabel": "할인 (%)",
+    "fixedRecurringPriceLabel": "고정 정기 결제 금액 (%0%)",
+    "intervalCountHint": "주기가 반복되는 빈도입니다(예: 매월 + 2는 2개월마다 청구).",
+    "onboardingDesc": "여기에서 배송 주기, 정기 할인 및 선택적 무료 체험을 재사용 가능한 그룹으로 만든 다음, 상품 → [상품] → 세부 정보 → 정기 구독 할인을 통해 상품에 연결하세요.",
+    "onboardingTitle": "정기 구독 할인 판매 플랜 작동 방식",
+    "providerManual": "수동",
+    "summaryBillsEveryDay": "매일 청구",
+    "summaryBillsEveryDays": "%0%일마다 청구",
+    "summaryBillsEveryMonth": "매월 청구",
+    "summaryBillsEveryMonths": "%0%개월마다 청구",
+    "summaryBillsEveryWeek": "매주 청구",
+    "summaryBillsEveryWeeks": "%0%주마다 청구",
+    "summaryBillsEveryYear": "매년 청구",
+    "summaryBillsEveryYears": "%0%년마다 청구",
+    "summaryFixedPrice": "고정 %0%",
+    "summarySaveAmount": "%0% 할인",
+    "summarySavePercent": "%0%% 할인",
+    "summaryTrialThen": "%0%일 체험 후 %1%",
+    "summaryZeroTrialThen": "%0%일 %1% 무료 체험 후 %2%",
+    "zeroUpfrontTrialHint": "결제 시 오늘 %0%로 고객의 결제 수단을 안전하게 저장하고 체험 기간이 끝나면 정기 결제 금액을 자동으로 청구합니다."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0%건의 청구서를 경고와 함께 결제 완료로 표시했습니다",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "수납일",
     "datePaymentReceivedLabel": "결제 수납일",
     "batchInfoNote": "각 청구서에 미결제 잔액과 일치하는 결제 기록이 생성됩니다.",
-    "processing": "처리 중..."
+    "processing": "처리 중...",
+    "filteredByCustomerName": "고객: %0%",
+    "unconvertedMixedCurrenciesWarning": "서로 다른 통화가 선택되었습니다 — 일부 송장에 스토어 통화 환산 금액이 없어 합산 총액을 표시할 수 없습니다.",
+    "unconvertedTotalHiddenWarning": "선택한 일부 송장에 스토어 통화 환산 금액이 없어 %0% 합산 총액을 표시할 수 없습니다. 각 송장은 원래 통화로 기록됩니다."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "다시 보낼 고객 이메일이 없습니다",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "복구 이메일 발송 내역",
     "noDeliveries": "이 체크아웃에 대해 기록된 복구 이메일 발송 내역이 없습니다.",
     "colTopicSubject": "주제 / 제목",
-    "resendEmail": "이메일 다시 보내기"
+    "resendEmail": "이메일 다시 보내기",
+    "customerProfile": "고객 프로필",
+    "deliveriesLoadError": "복구 이메일 기록을 불러올 수 없습니다.",
+    "viewCustomerProfile": "고객 프로필 보기"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "접근 제한됨",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "소스 / 매체",
     "dimUtmCampaign": "캠페인",
     "dimUtmSource": "UTM 소스",
-    "dimReferrer": "리퍼러"
+    "dimReferrer": "리퍼러",
+    "dimGroupAttribution": "마케팅 기여도",
+    "dimGroupCommerce": "커머스",
+    "exportSalesBreakdown": "매출 상세 내역 내보내기",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "필터와 일치하는 결과가 없습니다",
+    "noMatchingResultsMessage": "보고서 데이터를 보려면 필터를 조정하거나 지워 보세요.",
+    "salesBreakdownDataset": "매출 상세 내역"
   },
   "merchelloReturns": {
     "allTypes": "모든 유형",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "이름 없는 창고",
     "notRestockableDamaged": "재입고 불가 (손상/불량)",
     "notRestockableUnshipped": "미발송",
-    "return": "반품"
+    "return": "반품",
+    "exchangeDestinationPayment": "원래 결제 수단으로 환불",
+    "exchangeDestinationStoreCredit": "스토어 크레딧으로 발급",
+    "exchangeDifferenceDestinationLabel": "교환 차액 환불 대상",
+    "failedToLoadReasons": "반품 사유를 불러오지 못했습니다.",
+    "overrideActiveNote": "사용자 지정 재정의 활성 — 계산된 소계 및 재입고 수수료를 대체합니다"
   }
 }

@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Les fournisseurs sont détectés automatiquement à partir des paquets installés.",
     "saved": "Enregistré",
     "unexpectedError": "Erreur inattendue",
-    "unexpectedErrorOccurred": "Une erreur inattendue s'est produite."
+    "unexpectedErrorOccurred": "Une erreur inattendue s'est produite.",
+    "hideNamed": "Masquer %0%",
+    "restrictedAllStoresBody": "Votre compte n'a pas accès aux paramètres globaux par défaut des prestataires. Sélectionnez l'une de vos boutiques attribuées ci-dessous pour consulter ou configurer des substitutions propres à la boutique.",
+    "showNamed": "Afficher %0%",
+    "storeOverrideSecretsHeadline": "Création d'une substitution de boutique",
+    "storeOverrideSecretsMessage": "Les secrets globaux hérités ne sont jamais copiés dans les substitutions de boutique. Saisissez les identifiants de cette boutique avant d'enregistrer."
   },
   "merchelloPayments": {
     "loadingProviders": "Chargement des fournisseurs de paiement...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Identifiants requis",
     "noCredentialsRequired": "Aucun identifiant requis",
     "connectionSuccess": "Connexion au fournisseur réussie",
-    "testInstructions": "Exécutez un test pour confirmer que ce fournisseur peut se connecter et renvoyer des suggestions d'adresse. Aucune donnée client n'est enregistrée."
+    "testInstructions": "Exécutez un test pour confirmer que ce fournisseur peut se connecter et renvoyer des suggestions d'adresse. Aucune donnée client n'est enregistrée.",
+    "configureBeforeActivatingHeadline": "Configuration requise",
+    "configureBeforeActivatingMessage": "Configurez les identifiants de %0% avant de l'activer pour le paiement.",
+    "setupRequired": "Configuration requise"
   }
 }

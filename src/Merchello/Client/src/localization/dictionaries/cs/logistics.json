@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nejsou vyloučeny žádné destinace.",
     "postcodeRulesTableHint": "Blokujte doručení nebo přidejte příplatky pro konkrétní PSČ. Pravidla vyhodnocují shodu podle předpony (IM, HS), rozsahu britských kódů outcode (IV21-IV28), číselného rozsahu (20010-21000) nebo přesné shody. Pokud odpovídá více vzorů, platí nejkonkrétnější pravidlo.",
     "noPostcodeRules": "Nejsou nastavena žádná pravidla pro PSČ.",
-    "block": "Blokovat"
+    "block": "Blokovat",
+    "couldNotSavePickupSettings": "Nepodařilo se uložit nastavení Click & Collect.",
+    "pickupHoursValidationError": "Každý otevřený den pro vyzvednutí musí mít zavírací dobu pozdější než otevírací dobu.",
+    "pickupSettingsSavedHeadline": "Click & Collect uloženo",
+    "pickupSettingsSavedMessage": "Nastavení osobního odběru bylo aktualizováno.",
+    "saveLocalPickup": "Uložit Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Sklad",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Žádné odpovídající záznamy na čekací listině",
     "waitlistFilteredEmptyMessage": "Zkuste vymazat nebo upravit filtry stavu, produktu nebo vyhledávání.",
     "waitlistNoEmailTemplateHeadline": "E-mailová šablona pro naskladnění není povolena",
-    "waitlistNoEmailTemplateMessage": "Čekající odběratelé zůstanou aktivní, dokud nebude povolena e-mailová šablona pro téma Zpět skladem (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Čekající odběratelé zůstanou aktivní, dokud nebude v sekci E-maily nastavena povolená e-mailová šablona pro upozornění na naskladnění.",
+    "liveCarriersHelpPrefix": "Získejte aktuální sazby z API dopravců (nastavte poskytovatele v sekci",
+    "providersShippingLink": "Poskytovatelé > Doprava",
+    "configureEmail": "Nastavit e-mail",
+    "inventorySimpleSearchPlaceholder": "Hledat podle produktu nebo SKU...",
+    "waitlistAllStoresGuard": "Vyberte konkrétní obchod v postranním panelu, chcete-li spustit ruční kontrolu naskladnění nebo odebrat odběry čekací listiny.",
+    "waitlistAutomaticInfo": "E-maily o naskladnění se odesílají automaticky, kdykoli doplněné zásoby dosáhnou prahové hodnoty obchodu. Použijte tlačítko „Zpracovat upozornění na naskladnění“ pro okamžité ruční spuštění."
   },
   "merchelloSuppliers": {
     "supplier": "Dodavatel",

@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Ingen destinasjoner ekskludert.",
     "postcodeRulesTableHint": "Blokker levering eller legg til tillegg for bestemte postnummer. Regler samsvarer via prefiks (IM, HS), britisk outcode-område (IV21-IV28), numerisk område (20010-21000) eller eksakt treff. Den mest spesifikke regelen vinner når flere mønstre samsvarer.",
     "noPostcodeRules": "Ingen postnummerregler konfigurert.",
-    "block": "Blokker"
+    "block": "Blokker",
+    "couldNotSavePickupSettings": "Kunne ikke lagre innstillinger for Klikk og hent.",
+    "pickupHoursValidationError": "Hver åpen hentedag må ha et stengetidspunkt som er senere enn åpningstidspunktet.",
+    "pickupSettingsSavedHeadline": "Klikk og hent lagret",
+    "pickupSettingsSavedMessage": "Innstillingene for lokal henting er oppdatert.",
+    "saveLocalPickup": "Lagre Klikk og hent"
   },
   "merchelloWarehouses": {
     "warehouse": "Lager",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Ingen samsvarende ventelistepåmeldinger",
     "waitlistFilteredEmptyMessage": "Prøv å tømme eller justere status-, produkt- eller søkefiltrene dine.",
     "waitlistNoEmailTemplateHeadline": "E-postmal for tilbake på lager er ikke aktivert",
-    "waitlistNoEmailTemplateMessage": "Ventende abonnenter forblir aktive til det finnes en aktivert e-postmal for emnet Tilbake på lager (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Ventende abonnenter forblir aktive til en aktivert e-postmal for Tilbake på lager er konfigurert i E-poster.",
+    "liveCarriersHelpPrefix": "Hent sanntidspriser fra transportør-API-er (konfigurer tilbydere i",
+    "providersShippingLink": "Tilbydere > Frakt",
+    "configureEmail": "Konfigurer e-post",
+    "inventorySimpleSearchPlaceholder": "Søk etter produkt eller SKU...",
+    "waitlistAllStoresGuard": "Velg en bestemt butikk i sidefeltet for å kjøre et manuelt lagervarselsøk eller fjerne ventelistepåmeldinger.",
+    "waitlistAutomaticInfo": "E-poster om varer tilbake på lager sendes automatisk så snart påfylt lagerbeholdning oppfyller butikkens terskel. Bruk \"Behandle lagervarsler\" for å kjøre en umiddelbar manuell gjennomgang."
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

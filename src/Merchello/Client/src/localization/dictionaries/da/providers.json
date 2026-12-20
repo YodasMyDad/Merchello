@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Udbydere registreres automatisk fra installerede pakker.",
     "saved": "Gemt",
     "unexpectedError": "Uventet fejl",
-    "unexpectedErrorOccurred": "Der opstod en uventet fejl."
+    "unexpectedErrorOccurred": "Der opstod en uventet fejl.",
+    "hideNamed": "Skjul %0%",
+    "restrictedAllStoresBody": "Din konto har ikke adgang til globale udbyderstandarder. Vælg en af dine tildelte butikker nedenfor for at se eller konfigurere butiksspecifikke udbydertilsidesættelser.",
+    "showNamed": "Vis %0%",
+    "storeOverrideSecretsHeadline": "Opretter en butikstilsidesættelse",
+    "storeOverrideSecretsMessage": "Nedarvede globale hemmeligheder kopieres aldrig til butikstilsidesættelser. Indtast legitimationsoplysninger for denne butik, før du gemmer."
   },
   "merchelloPayments": {
     "loadingProviders": "Indlæser betalingsudbydere...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Kræver legitimationsoplysninger",
     "noCredentialsRequired": "Ingen legitimationsoplysninger påkrævet",
     "connectionSuccess": "Forbindelse til udbyder oprettet",
-    "testInstructions": "Kør en test for at bekræfte, at denne udbyder kan oprette forbindelse og returnere adresseforslag. Der gemmes ingen kundedata."
+    "testInstructions": "Kør en test for at bekræfte, at denne udbyder kan oprette forbindelse og returnere adresseforslag. Der gemmes ingen kundedata.",
+    "configureBeforeActivatingHeadline": "Konfiguration påkrævet",
+    "configureBeforeActivatingMessage": "Konfigurer legitimationsoplysninger for %0%, før du aktiverer tjenesten til kassen.",
+    "setupRequired": "Opsætning påkrævet"
   }
 }

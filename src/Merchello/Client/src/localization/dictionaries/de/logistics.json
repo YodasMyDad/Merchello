@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Keine Zielorte ausgeschlossen.",
     "postcodeRulesTableHint": "Sperren Sie Lieferungen oder fügen Sie Zuschläge für bestimmte Postleitzahlen hinzu. Regeln greifen per Präfix (IM, HS), britischem Outcode-Bereich (IV21-IV28), numerischem Bereich (20010-21000) oder exakter Übereinstimmung. Bei mehreren Treffern gewinnt die spezifischste Regel.",
     "noPostcodeRules": "Keine PLZ-Regeln konfiguriert.",
-    "block": "Sperren"
+    "block": "Sperren",
+    "couldNotSavePickupSettings": "Click & Collect-Einstellungen konnten nicht gespeichert werden.",
+    "pickupHoursValidationError": "Für jeden geöffneten Abholtag muss die Schließzeit nach der Öffnungszeit liegen.",
+    "pickupSettingsSavedHeadline": "Click & Collect gespeichert",
+    "pickupSettingsSavedMessage": "Ihre Einstellungen für die Abholung vor Ort wurden aktualisiert.",
+    "saveLocalPickup": "Click & Collect speichern"
   },
   "merchelloWarehouses": {
     "warehouse": "Lager",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Keine passenden Wartelisteneinträge",
     "waitlistFilteredEmptyMessage": "Versuchen Sie, Ihre Status-, Produkt- oder Suchfilter zu löschen oder anzupassen.",
     "waitlistNoEmailTemplateHeadline": "E-Mail-Vorlage für Wieder-auf-Lager ist nicht aktiviert",
-    "waitlistNoEmailTemplateMessage": "Wartende Abonnenten bleiben aktiv, bis eine aktivierte E-Mail-Vorlage für das Thema Wieder auf Lager (inventory.back_in_stock) vorhanden ist."
+    "waitlistNoEmailTemplateMessage": "Wartende Abonnenten bleiben aktiv, bis unter „E-Mails“ eine aktivierte E-Mail-Vorlage für „Wieder auf Lager“ konfiguriert ist.",
+    "liveCarriersHelpPrefix": "Live-Tarife über Versanddienstleister-APIs abrufen (Anbieter konfigurieren unter",
+    "providersShippingLink": "Anbieter > Versand",
+    "configureEmail": "E-Mail konfigurieren",
+    "inventorySimpleSearchPlaceholder": "Nach Produkt oder SKU suchen...",
+    "waitlistAllStoresGuard": "Wählen Sie in der Seitenleiste einen bestimmten Shop aus, um eine manuelle Lagerbestandsprüfung auszuführen oder Wartelisten-Abonnements zu entfernen.",
+    "waitlistAutomaticInfo": "Wieder-auf-Lager-E-Mails werden automatisch versendet, sobald der aufgefüllte Lagerbestand den Schwellenwert Ihres Shops erreicht. Verwenden Sie „Verfügbarkeitsmeldungen senden“ für eine sofortige manuelle Prüfung."
   },
   "merchelloSuppliers": {
     "supplier": "Lieferant",

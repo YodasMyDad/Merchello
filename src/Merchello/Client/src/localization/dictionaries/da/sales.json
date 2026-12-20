@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Kopiér klik-ID",
     "attributionReferringSite": "Henvisende website",
     "attributionLandingPage": "Landingsside",
-    "deleteConfirmUnavailable": "Bekræftelsesdialogen er utilgængelig. Opdater og prøv igen."
+    "deleteConfirmUnavailable": "Bekræftelsesdialogen er utilgængelig. Opdater og prøv igen.",
+    "customOrderProperties": "Brugerdefinerede ordreegenskaber",
+    "protectedReadOnly": "Beskyttet (skrivebeskyttet)",
+    "bulkFailuresMore": "+%0% flere",
+    "chooseCustomStatusAction": "Vælg en handling...",
+    "confirmPickedUp": "Bekræft afhentet",
+    "resendEmailNoneSentHeadline": "Ingen e-mail sendt",
+    "resendEmailNoneSentMessage": "Ingen aktiveret e-mailskabelon matchede emnet %0%.",
+    "viewAuditTrail": "Vis revisionsspor"
   },
   "merchelloDraftOrders": {
     "headline": "Ordrekladder og tilbud",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Anslået subtotal (ekskl. moms)",
     "taxCalculatedOnSaveHint": "Endelig moms og totaler beregnes ved lagring.",
     "viewConvertedOrder": "Vis konverteret ordre",
-    "draftOrder": "Ordrekladde"
+    "draftOrder": "Ordrekladde",
+    "closeForm": "Luk formular",
+    "convertPaidConfirmHeadline": "Konverter kladde og marker som betalt?",
+    "convertPaidConfirmMessage": "Vil du konvertere kladde %0% til en aktiv faktura og straks registrere en manuel betaling på %1%?",
+    "convertUnpaidConfirmHeadline": "Konverter kladde til ubetalt faktura?",
+    "convertUnpaidConfirmMessage": "Vil du konvertere kladde %0% til en ubetalt aktiv faktura på %1%? Dette låser ordrekladden.",
+    "emptyFilteredHeadline": "Ingen ordrekladder matcher dine filtre",
+    "emptyFilteredMessage": "Prøv et andet søgeord eller statusfilter.",
+    "emptyHeadline": "Ingen ordrekladder endnu",
+    "expiresInHours": "Udløber om (timer)",
+    "failedToLoad": "Kunne ikke indlæse ordrekladder."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagligt",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definer genanvendelige Abonner og spar-frekvenser, løbende rabatter og gratis prøveperioder til %0%, og knyt grupper til ethvert produkt.",
     "trialDaysSummary": "%0%-dages prøve",
     "zeroUpfrontTrialSummary": "%0% i dag (%1%-dages prøve)",
-    "zeroUpfrontTrialToggleFormatted": "%0% forudbetalt gratis prøveperiode (gem betalingsmetode i dag, opkræv løbende pris efter prøveperioden)"
+    "zeroUpfrontTrialToggleFormatted": "%0% forudbetalt gratis prøveperiode (gem betalingsmetode i dag, opkræv løbende pris efter prøveperioden)",
+    "advancedGatewayOverrides": "Avanceret: tilsidesættelser for betalingsgateway-planer",
+    "advancedGatewayOverridesHint": "Lad disse felter være tomme, så Merchello automatisk kan oprette og administrere tilbagevendende gatewaypriser. Indtast kun eksterne ID'er, hvis du har oprettet planer på forhånd hos din betalingsudbyder.",
+    "attachToProductsAction": "Gå til Produkter",
+    "discountAmountLabel": "Rabatbeløb (%0%)",
+    "discountPercentLabel": "Rabat (%)",
+    "fixedRecurringPriceLabel": "Fast tilbagevendende pris (%0%)",
+    "intervalCountHint": "Hvor ofte intervallet gentages (f.eks. Månedlig + 2 fakturerer hver 2. måned).",
+    "onboardingDesc": "Opret en genanvendelig gruppe med leveringsfrekvenser, tilbagevendende rabatter og valgfri gratis prøveperioder her, og tilknyt den derefter til produkter via Produkter → [Produkt] → Detaljer → Abonner og spar.",
+    "onboardingTitle": "Sådan fungerer salgsplaner for Abonner og spar",
+    "providerManual": "Manuel",
+    "summaryBillsEveryDay": "Faktureres dagligt",
+    "summaryBillsEveryDays": "Faktureres hver %0%. dag",
+    "summaryBillsEveryMonth": "Faktureres månedligt",
+    "summaryBillsEveryMonths": "Faktureres hver %0%. måned",
+    "summaryBillsEveryWeek": "Faktureres ugentligt",
+    "summaryBillsEveryWeeks": "Faktureres hver %0%. uge",
+    "summaryBillsEveryYear": "Faktureres årligt",
+    "summaryBillsEveryYears": "Faktureres hvert %0%. år",
+    "summaryFixedPrice": "Fast %0%",
+    "summarySaveAmount": "Spar %0%",
+    "summarySavePercent": "Spar %0% %",
+    "summaryTrialThen": "%0% dages prøveperiode, derefter %1%",
+    "summaryZeroTrialThen": "%0% dages gratis prøveperiode (%1%), derefter %2%",
+    "zeroUpfrontTrialHint": "Gemmer kundens betalingsmetode ved kassen for %0% i dag og opkræver automatisk den tilbagevendende pris, når prøveperioden slutter."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Markerede %0% faktura som betalt med advarsler",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Modtagelsesdato",
     "datePaymentReceivedLabel": "Dato for modtaget betaling",
     "batchInfoNote": "Hver faktura modtager en betalingspost svarende til dens udestående saldo.",
-    "processing": "Behandler..."
+    "processing": "Behandler...",
+    "filteredByCustomerName": "Kunde: %0%",
+    "unconvertedMixedCurrenciesWarning": "Blandede valutaer valgt — samlet total er utilgængelig, fordi nogle fakturaer mangler omregning til butikkens valuta.",
+    "unconvertedTotalHiddenWarning": "En samlet total i %0% er utilgængelig, fordi nogle valgte fakturaer mangler omregningsbeløb til butikkens valuta. Hver faktura registreres stadig i sin egen valuta."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Ingen kunde-e-mail tilgængelig til gensendelse",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Historik for gendannelses-e-mails",
     "noDeliveries": "Ingen leveringer af gendannelses-e-mails registreret for denne kurv.",
     "colTopicSubject": "Emne",
-    "resendEmail": "Send e-mail igen"
+    "resendEmail": "Send e-mail igen",
+    "customerProfile": "Kundeprofil",
+    "deliveriesLoadError": "Kunne ikke indlæse historik for gendannelses-e-mails.",
+    "viewCustomerProfile": "Vis kundeprofil"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Adgang begrænset",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Kilde / Medium",
     "dimUtmCampaign": "Kampagne",
     "dimUtmSource": "UTM-kilde",
-    "dimReferrer": "Henviser"
+    "dimReferrer": "Henviser",
+    "dimGroupAttribution": "Marketingtilskrivning",
+    "dimGroupCommerce": "Handel",
+    "exportSalesBreakdown": "Eksporter salgsfordeling",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Ingen resultater matcher disse filtre",
+    "noMatchingResultsMessage": "Prøv at justere eller rydde dine filtre for at se rapportdata.",
+    "salesBreakdownDataset": "Salgsfordeling"
   },
   "merchelloReturns": {
     "allTypes": "Alle typer",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Unavngivet lager",
     "notRestockableDamaged": "Kan ikke genpåfyldes (Beskadiget/Defekt)",
     "notRestockableUnshipped": "Ikke afsendt",
-    "return": "Returnering"
+    "return": "Returnering",
+    "exchangeDestinationPayment": "Refunder til oprindelig betalingsmetode",
+    "exchangeDestinationStoreCredit": "Udsted som tilgodebevis",
+    "exchangeDifferenceDestinationLabel": "Destination for ombytningsrefusion",
+    "failedToLoadReasons": "Kunne ikke indlæse returårsager.",
+    "overrideActiveNote": "Brugerdefineret tilsidesættelse aktiv — erstatter beregnet subtotal og genindlagringsgebyr"
   }
 }

@@ -366,7 +366,11 @@
     "clearFilter": "נקה מסנן",
     "product": "מוצר",
     "copyFailed": "לא ניתן להעתיק ללוח.",
-    "error": "שגיאה"
+    "error": "שגיאה",
+    "extensionActionFailed": "הפעולה %0% נכשלה",
+    "bulkExtensionActionError": "פעולת הרחבה מרובה החזירה שגיאה.",
+    "extensionActionError": "פעולת ההרחבה החזירה שגיאה.",
+    "manual": "ידני"
   },
   "merchelloStatus": {
     "paid": "שולם",

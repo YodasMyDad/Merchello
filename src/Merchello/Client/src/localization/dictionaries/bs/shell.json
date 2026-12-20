@@ -450,7 +450,10 @@
     "colWebhookUrl": "Webhook URL prodavnice",
     "storeOverride": "Zamjena prodavnice",
     "inheritsGlobal": "Nasljeđuje globalno",
-    "copyWebhookUrl": "Kopiraj webhook URL"
+    "copyWebhookUrl": "Kopiraj webhook URL",
+    "discardInspectorUnsavedContent": "Imate nesačuvane izmjene za %0%. Ako nastavite, one će biti odbačene.",
+    "domainRowValidationError": "Svako povezivanje domene mora sadržavati barem naziv hosta, prefiks putanje ili korijensku Umbraco stranicu. Uklonite sve prazne redove ili redove sa samo odabranom kulturom prije čuvanja.",
+    "unnamedWarehouse": "Neimenovano skladište"
   },
   "merchelloHealthChecks": {
     "notChecked": "Nije provjereno",

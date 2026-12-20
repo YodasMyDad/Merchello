@@ -945,7 +945,15 @@
     "attributionCopyClickId": "复制点击 ID",
     "attributionReferringSite": "引荐网站",
     "attributionLandingPage": "着陆页",
-    "deleteConfirmUnavailable": "确认弹窗不可用。请刷新后重试。"
+    "deleteConfirmUnavailable": "确认弹窗不可用。请刷新后重试。",
+    "customOrderProperties": "自定义订单属性",
+    "protectedReadOnly": "受保护（只读）",
+    "bulkFailuresMore": "另有 %0% 项",
+    "chooseCustomStatusAction": "选择操作...",
+    "confirmPickedUp": "确认已自提",
+    "resendEmailNoneSentHeadline": "未发送邮件",
+    "resendEmailNoneSentMessage": "未找到匹配主题 %0% 的已启用邮件模板。",
+    "viewAuditTrail": "查看审计日志"
   },
   "merchelloDraftOrders": {
     "headline": "草稿订单与报价单",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "预估小计（不含税）",
     "taxCalculatedOnSaveHint": "最终税费和总计将在保存时计算。",
     "viewConvertedOrder": "查看已转换的订单",
-    "draftOrder": "草稿订单"
+    "draftOrder": "草稿订单",
+    "closeForm": "关闭表单",
+    "convertPaidConfirmHeadline": "转换草稿并标记为已付款？",
+    "convertPaidConfirmMessage": "是否将草稿 %0% 转换为正式账单发票，并立即记录一笔 %1% 的手动付款？",
+    "convertUnpaidConfirmHeadline": "将草稿转换为未付款账单发票？",
+    "convertUnpaidConfirmMessage": "是否将草稿 %0% 转换为金额为 %1% 的未付款正式账单发票？此操作将锁定该草稿订单。",
+    "emptyFilteredHeadline": "没有符合筛选条件的草稿订单",
+    "emptyFilteredMessage": "请尝试其他搜索词或状态筛选条件。",
+    "emptyHeadline": "暂无草稿订单",
+    "expiresInHours": "过期时长（小时）",
+    "failedToLoad": "加载草稿订单失败。"
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "每日",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "定义可复用的定期购频率、周期折扣和 %0% 免费试用，然后将分组关联到任意商品。",
     "trialDaysSummary": "%0% 天试用",
     "zeroUpfrontTrialSummary": "今日 %0%（%1% 天试用）",
-    "zeroUpfrontTrialToggleFormatted": "%0% 预付免费试用（今日保存支付方式，试用结束后按周期价扣款）"
+    "zeroUpfrontTrialToggleFormatted": "%0% 预付免费试用（今日保存支付方式，试用结束后按周期价扣款）",
+    "advancedGatewayOverrides": "高级：支付网关方案覆盖",
+    "advancedGatewayOverridesHint": "留空以让 Merchello 自动创建和管理周期性网关价格。仅当您在支付服务商后台预先创建了方案时，才需要填写外部 ID。",
+    "attachToProductsAction": "前往商品",
+    "discountAmountLabel": "折扣金额 (%0%)",
+    "discountPercentLabel": "折扣 (%)",
+    "fixedRecurringPriceLabel": "固定续订价格 (%0%)",
+    "intervalCountHint": "周期重复频率（例如：按月 + 2 表示每 2 个月计费一次）。",
+    "onboardingDesc": "在此创建可复用的配送周期、周期性折扣和可选免费试用组合，然后通过“商品 → [商品] → 详情 → 定期购享优惠”将其关联到商品。",
+    "onboardingTitle": "“定期购享优惠”销售方案的工作原理",
+    "providerManual": "手动",
+    "summaryBillsEveryDay": "每日计费",
+    "summaryBillsEveryDays": "每 %0% 天计费",
+    "summaryBillsEveryMonth": "每月计费",
+    "summaryBillsEveryMonths": "每 %0% 个月计费",
+    "summaryBillsEveryWeek": "每周计费",
+    "summaryBillsEveryWeeks": "每 %0% 周计费",
+    "summaryBillsEveryYear": "每年计费",
+    "summaryBillsEveryYears": "每 %0% 年计费",
+    "summaryFixedPrice": "固定价 %0%",
+    "summarySaveAmount": "立省 %0%",
+    "summarySavePercent": "立省 %0%%",
+    "summaryTrialThen": "%0% 天试用，之后 %1%",
+    "summaryZeroTrialThen": "%0% 天 %1% 免费试用，之后 %2%",
+    "zeroUpfrontTrialHint": "结账时以今日 %0% 保存购物者的支付方式，试用期结束后自动按周期性价格扣款。"
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "已将 %0% 张账单标记为已付款（含警告）",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "收款日期",
     "datePaymentReceivedLabel": "收款日期",
     "batchInfoNote": "每张账单都会收到一条与其未结余额相匹配的付款记录。",
-    "processing": "正在处理..."
+    "processing": "正在处理...",
+    "filteredByCustomerName": "客户：%0%",
+    "unconvertedMixedCurrenciesWarning": "选择了多种货币——由于部分账单发票缺少商店货币换算金额，无法显示汇总总额。",
+    "unconvertedTotalHiddenWarning": "由于部分已选账单发票缺少商店货币换算金额，无法显示 %0% 汇总总额。每张账单发票仍将按其自身货币记录。"
   },
   "merchelloAbandoned": {
     "resendNoEmail": "没有可用于重发的客户邮箱",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "挽回邮件发送记录",
     "noDeliveries": "此结账暂无挽回邮件发送记录。",
     "colTopicSubject": "主题",
-    "resendEmail": "重新发送邮件"
+    "resendEmail": "重新发送邮件",
+    "customerProfile": "客户资料",
+    "deliveriesLoadError": "无法加载挽回邮件历史记录。",
+    "viewCustomerProfile": "查看客户资料"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "访问受限",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "来源 / 媒介",
     "dimUtmCampaign": "广告系列",
     "dimUtmSource": "UTM 来源",
-    "dimReferrer": "引荐来源"
+    "dimReferrer": "引荐来源",
+    "dimGroupAttribution": "营销归因",
+    "dimGroupCommerce": "商业数据",
+    "exportSalesBreakdown": "导出销售明细",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "没有符合这些筛选条件的结果",
+    "noMatchingResultsMessage": "请尝试调整或清除筛选条件以查看报表数据。",
+    "salesBreakdownDataset": "销售明细"
   },
   "merchelloReturns": {
     "allTypes": "全部类型",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "未命名仓库",
     "notRestockableDamaged": "不可重新入库（损坏/有缺陷）",
     "notRestockableUnshipped": "未发货",
-    "return": "退货"
+    "return": "退货",
+    "exchangeDestinationPayment": "退回原支付方式",
+    "exchangeDestinationStoreCredit": "发放为商店抵用金",
+    "exchangeDifferenceDestinationLabel": "换货差价退款去向",
+    "failedToLoadReasons": "加载退货原因失败。",
+    "overrideActiveNote": "自定义覆盖已生效——将替换自动计算的小计和退货手续费"
   }
 }

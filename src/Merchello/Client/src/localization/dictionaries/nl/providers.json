@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Providers worden automatisch gedetecteerd vanuit geïnstalleerde pakketten.",
     "saved": "Opgeslagen",
     "unexpectedError": "Onverwachte fout",
-    "unexpectedErrorOccurred": "Er is een onverwachte fout opgetreden."
+    "unexpectedErrorOccurred": "Er is een onverwachte fout opgetreden.",
+    "hideNamed": "%0% verbergen",
+    "restrictedAllStoresBody": "Je account heeft geen toegang tot globale standaardinstellingen van providers. Selecteer hieronder een van je toegewezen winkels om winkelspecifieke provideroverschrijvingen te bekijken of te configureren.",
+    "showNamed": "%0% tonen",
+    "storeOverrideSecretsHeadline": "Winkeloverschrijving aanmaken",
+    "storeOverrideSecretsMessage": "Overgenomen globale geheimen worden nooit gekopieerd naar winkeloverschrijvingen. Voer de inloggegevens voor deze winkel in voordat je opslaat."
   },
   "merchelloPayments": {
     "loadingProviders": "Betalingsproviders laden...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Toegangsgegevens vereist",
     "noCredentialsRequired": "Geen toegangsgegevens vereist",
     "connectionSuccess": "Verbinding met provider geslaagd",
-    "testInstructions": "Voer een test uit om te controleren of deze provider verbinding kan maken en adressuggesties kan retourneren. Er worden geen klantgegevens opgeslagen."
+    "testInstructions": "Voer een test uit om te controleren of deze provider verbinding kan maken en adressuggesties kan retourneren. Er worden geen klantgegevens opgeslagen.",
+    "configureBeforeActivatingHeadline": "Configuratie vereist",
+    "configureBeforeActivatingMessage": "Configureer inloggegevens voor %0% voordat je deze activeert voor het afrekenen.",
+    "setupRequired": "Instellen vereist"
   }
 }

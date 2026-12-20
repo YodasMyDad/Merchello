@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Копировать ID клика",
     "attributionReferringSite": "Сайт-источник",
     "attributionLandingPage": "Целевая страница",
-    "deleteConfirmUnavailable": "Окно подтверждения недоступно. Обновите страницу и повторите попытку."
+    "deleteConfirmUnavailable": "Окно подтверждения недоступно. Обновите страницу и повторите попытку.",
+    "customOrderProperties": "Пользовательские свойства заказа",
+    "protectedReadOnly": "Защищено (только чтение)",
+    "bulkFailuresMore": "ещё +%0%",
+    "chooseCustomStatusAction": "Выберите действие...",
+    "confirmPickedUp": "Подтвердить самовывоз",
+    "resendEmailNoneSentHeadline": "Письмо не отправлено",
+    "resendEmailNoneSentMessage": "Не найден включённый шаблон письма для темы %0%.",
+    "viewAuditTrail": "Открыть журнал аудита"
   },
   "merchelloDraftOrders": {
     "headline": "Черновики заказов и коммерческие предложения",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Предварительный итог (без налога)",
     "taxCalculatedOnSaveHint": "Итоговый налог и суммы рассчитываются при сохранении.",
     "viewConvertedOrder": "Открыть созданный заказ",
-    "draftOrder": "Черновик заказа"
+    "draftOrder": "Черновик заказа",
+    "closeForm": "Закрыть форму",
+    "convertPaidConfirmHeadline": "Преобразовать черновик и отметить как оплаченный?",
+    "convertPaidConfirmMessage": "Преобразовать черновик %0% в активный счёт и сразу зарегистрировать ручной платёж на сумму %1%?",
+    "convertUnpaidConfirmHeadline": "Преобразовать черновик в неоплаченный счёт?",
+    "convertUnpaidConfirmMessage": "Преобразовать черновик %0% в неоплаченный активный счёт на сумму %1%? Черновик заказа будет заблокирован.",
+    "emptyFilteredHeadline": "Нет черновиков заказов по заданным фильтрам",
+    "emptyFilteredMessage": "Попробуйте другой поисковый запрос или фильтр статуса.",
+    "emptyHeadline": "Черновиков заказов пока нет",
+    "expiresInHours": "Истекает через (часов)",
+    "failedToLoad": "Не удалось загрузить черновики заказов."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Ежедневно",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Настройте переиспользуемую периодичность подписок, регулярные скидки и бесплатные пробные периоды за %0%, затем привяжите группы к любым товарам.",
     "trialDaysSummary": "Пробный период %0% дн.",
     "zeroUpfrontTrialSummary": "%0% сегодня (пробный период %1% дн.)",
-    "zeroUpfrontTrialToggleFormatted": "Бесплатный пробный период за %0% сегодня (сохранить способ оплаты сегодня, списать регулярную цену после окончания)"
+    "zeroUpfrontTrialToggleFormatted": "Бесплатный пробный период за %0% сегодня (сохранить способ оплаты сегодня, списать регулярную цену после окончания)",
+    "advancedGatewayOverrides": "Дополнительно: переопределения планов платёжного шлюза",
+    "advancedGatewayOverridesHint": "Оставьте поля пустыми, чтобы Merchello автоматически создавал и управлял регулярными тарифами в платёжном шлюзе. Указывайте внешние идентификаторы только в том случае, если вы заранее создали планы в панели платёжного провайдера.",
+    "attachToProductsAction": "Перейти к товарам",
+    "discountAmountLabel": "Сумма скидки (%0%)",
+    "discountPercentLabel": "Скидка (%)",
+    "fixedRecurringPriceLabel": "Фиксированная регулярная цена (%0%)",
+    "intervalCountHint": "Как часто повторяется интервал (например, «Ежемесячно» + 2 означает списание каждые 2 месяца).",
+    "onboardingDesc": "Создайте здесь многоразовую группу частот доставки, регулярных скидок и дополнительных бесплатных пробных периодов, а затем привяжите её к товарам через «Товары → [Товар] → Детали → Подписка с выгодой».",
+    "onboardingTitle": "Как работают планы продаж «Подписка с выгодой»",
+    "providerManual": "Вручную",
+    "summaryBillsEveryDay": "Списание ежедневно",
+    "summaryBillsEveryDays": "Списание каждые %0% дн.",
+    "summaryBillsEveryMonth": "Списание ежемесячно",
+    "summaryBillsEveryMonths": "Списание каждые %0% мес.",
+    "summaryBillsEveryWeek": "Списание еженедельно",
+    "summaryBillsEveryWeeks": "Списание каждые %0% нед.",
+    "summaryBillsEveryYear": "Списание ежегодно",
+    "summaryBillsEveryYears": "Списание каждые %0% г.",
+    "summaryFixedPrice": "Фикс. %0%",
+    "summarySaveAmount": "Экономия %0%",
+    "summarySavePercent": "Экономия %0%%",
+    "summaryTrialThen": "Пробный период %0% дн., затем %1%",
+    "summaryZeroTrialThen": "Бесплатный пробный период %0% дн. (%1%), затем %2%",
+    "zeroUpfrontTrialHint": "Сохраняет способ оплаты покупателя при оформлении заказа за %0% сегодня и автоматически списывает регулярную стоимость после окончания пробного периода."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Счёт (%0%) отмечен как оплаченный с предупреждениями",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Дата получения",
     "datePaymentReceivedLabel": "Дата поступления платежа",
     "batchInfoNote": "Для каждого счёта создаётся запись о платеже на сумму его непогашенного остатка.",
-    "processing": "Обработка..."
+    "processing": "Обработка...",
+    "filteredByCustomerName": "Клиент: %0%",
+    "unconvertedMixedCurrenciesWarning": "Выбраны разные валюты — общая сумма недоступна, так как для некоторых счетов отсутствует пересчёт в валюту магазина.",
+    "unconvertedTotalHiddenWarning": "Общая сумма в %0% недоступна, так как для некоторых выбранных счетов отсутствуют суммы, пересчитанные в валюту магазина. Каждый счёт по-прежнему будет проведён в своей собственной валюте."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Нет адреса эл. почты клиента для повторной отправки",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "История писем восстановления",
     "noDeliveries": "Для этого оформления заказа не зафиксировано отправок писем восстановления.",
     "colTopicSubject": "Тема / Заголовок",
-    "resendEmail": "Отправить письмо повторно"
+    "resendEmail": "Отправить письмо повторно",
+    "customerProfile": "Профиль клиента",
+    "deliveriesLoadError": "Не удалось загрузить историю писем о восстановлении корзины.",
+    "viewCustomerProfile": "Открыть профиль клиента"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Доступ ограничен",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Источник / Канал",
     "dimUtmCampaign": "Кампания",
     "dimUtmSource": "Источник UTM",
-    "dimReferrer": "Реферер"
+    "dimReferrer": "Реферер",
+    "dimGroupAttribution": "Маркетинговая атрибуция",
+    "dimGroupCommerce": "Коммерция",
+    "exportSalesBreakdown": "Экспортировать разбивку продаж",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Нет результатов, соответствующих фильтрам",
+    "noMatchingResultsMessage": "Попробуйте изменить или сбросить фильтры, чтобы просмотреть данные отчёта.",
+    "salesBreakdownDataset": "Разбивка продаж"
   },
   "merchelloReturns": {
     "allTypes": "Все типы",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Склад без названия",
     "notRestockableDamaged": "Не возвращается на склад (Повреждён/Брак)",
     "notRestockableUnshipped": "Не отправлен",
-    "return": "Возврат"
+    "return": "Возврат",
+    "exchangeDestinationPayment": "Возврат на исходный способ оплаты",
+    "exchangeDestinationStoreCredit": "Зачислить как кредит магазина",
+    "exchangeDifferenceDestinationLabel": "Способ возврата разницы при обмене",
+    "failedToLoadReasons": "Не удалось загрузить причины возврата.",
+    "overrideActiveNote": "Активно ручное переопределение — заменяет расчётный промежуточный итог и комиссию за возврат на склад"
   }
 }

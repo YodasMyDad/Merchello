@@ -366,7 +366,11 @@
     "clearFilter": "Očisti filter",
     "product": "Proizvod",
     "copyFailed": "Kopiranje u međuspremnik nije uspjelo.",
-    "error": "Greška"
+    "error": "Greška",
+    "extensionActionFailed": "Akcija %0% nije uspjela",
+    "bulkExtensionActionError": "Grupna akcija proširenja prijavila je grešku.",
+    "extensionActionError": "Akcija proširenja prijavila je grešku.",
+    "manual": "Ručno"
   },
   "merchelloStatus": {
     "paid": "Plaćeno",

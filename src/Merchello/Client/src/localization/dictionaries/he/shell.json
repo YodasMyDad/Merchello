@@ -450,7 +450,10 @@
     "colWebhookUrl": "כתובת URL של Webhook לחנות",
     "storeOverride": "דריסת חנות",
     "inheritsGlobal": "יורש מגלובלי",
-    "copyWebhookUrl": "העתק כתובת URL של Webhook"
+    "copyWebhookUrl": "העתק כתובת URL של Webhook",
+    "discardInspectorUnsavedContent": "יש לך שינויים שלא נשמרו עבור %0%. המשך הפעולה יבטל אותם.",
+    "domainRowValidationError": "כל שיוך דומיין חייב לציין לפחות שם מארח, קידומת נתיב או שורש אתר Umbraco. הסר שורות ריקות או שורות הכוללות שפה בלבד לפני השמירה.",
+    "unnamedWarehouse": "מחסן ללא שם"
   },
   "merchelloHealthChecks": {
     "notChecked": "לא נבדק",

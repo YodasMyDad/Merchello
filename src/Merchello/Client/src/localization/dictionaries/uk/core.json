@@ -366,7 +366,11 @@
     "clearFilter": "Очистити фільтр",
     "product": "Товар",
     "copyFailed": "Не вдалося скопіювати до буфера обміну.",
-    "error": "Помилка"
+    "error": "Помилка",
+    "extensionActionFailed": "Не вдалося виконати: %0%",
+    "bulkExtensionActionError": "Масова дія розширення завершилася з помилкою.",
+    "extensionActionError": "Дія розширення завершилася з помилкою.",
+    "manual": "Вручну"
   },
   "merchelloStatus": {
     "paid": "Оплачено",

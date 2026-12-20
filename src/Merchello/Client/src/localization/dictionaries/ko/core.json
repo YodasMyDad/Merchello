@@ -366,7 +366,11 @@
     "clearFilter": "필터 지우기",
     "product": "상품",
     "copyFailed": "클립보드에 복사할 수 없습니다.",
-    "error": "오류"
+    "error": "오류",
+    "extensionActionFailed": "%0% 실패",
+    "bulkExtensionActionError": "일괄 확장 작업에서 오류가 발생했습니다.",
+    "extensionActionError": "확장 작업에서 오류가 발생했습니다.",
+    "manual": "수동"
   },
   "merchelloStatus": {
     "paid": "결제 완료",

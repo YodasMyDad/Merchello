@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "공급자는 설치된 패키지에서 자동으로 검색됩니다.",
     "saved": "저장됨",
     "unexpectedError": "예기치 않은 오류",
-    "unexpectedErrorOccurred": "예기치 않은 오류가 발생했습니다."
+    "unexpectedErrorOccurred": "예기치 않은 오류가 발생했습니다.",
+    "hideNamed": "%0% 숨기기",
+    "restrictedAllStoresBody": "계정에 전역 공급자 기본값에 대한 액세스 권한이 없습니다. 스토어별 공급자 재정의를 보거나 구성하려면 아래에서 할당된 스토어 중 하나를 선택하세요.",
+    "showNamed": "%0% 표시",
+    "storeOverrideSecretsHeadline": "스토어 재정의 생성",
+    "storeOverrideSecretsMessage": "상속된 전역 비밀 키는 스토어 재정의에 복사되지 않습니다. 저장하기 전에 이 스토어의 자격 증명을 입력하세요."
   },
   "merchelloPayments": {
     "loadingProviders": "결제 공급자를 불러오는 중...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "인증 정보 필요",
     "noCredentialsRequired": "인증 정보 필요 없음",
     "connectionSuccess": "공급자 연결 성공",
-    "testInstructions": "이 공급자가 연결되어 주소 추천을 반환할 수 있는지 확인하려면 테스트를 실행하세요. 이 작업은 고객 데이터를 저장하지 않습니다."
+    "testInstructions": "이 공급자가 연결되어 주소 추천을 반환할 수 있는지 확인하려면 테스트를 실행하세요. 이 작업은 고객 데이터를 저장하지 않습니다.",
+    "configureBeforeActivatingHeadline": "구성 필요",
+    "configureBeforeActivatingMessage": "결제에서 활성화하기 전에 %0%의 자격 증명을 구성하세요.",
+    "setupRequired": "설정 필요"
   }
 }

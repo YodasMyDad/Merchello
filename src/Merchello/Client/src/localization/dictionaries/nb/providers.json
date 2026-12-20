@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Leverandører oppdages automatisk fra installerte pakker.",
     "saved": "Lagret",
     "unexpectedError": "Uventet feil",
-    "unexpectedErrorOccurred": "Det oppsto en uventet feil."
+    "unexpectedErrorOccurred": "Det oppsto en uventet feil.",
+    "hideNamed": "Skjul %0%",
+    "restrictedAllStoresBody": "Kontoen din har ikke tilgang til globale standardinnstillinger for tilbydere. Velg en av dine tildelte butikker nedenfor for å vise eller konfigurere butikkspesifikke overstyringer.",
+    "showNamed": "Vis %0%",
+    "storeOverrideSecretsHeadline": "Oppretter en butikkoverstyring",
+    "storeOverrideSecretsMessage": "Arvede globale hemmeligheter kopieres aldri inn i butikkoverstyringer. Skriv inn legitimasjon for denne butikken før du lagrer."
   },
   "merchelloPayments": {
     "loadingProviders": "Laster inn betalingsleverandører...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Krever tilgangsopplysninger",
     "noCredentialsRequired": "Ingen tilgangsopplysninger kreves",
     "connectionSuccess": "Tilkobling til leverandør var vellykket",
-    "testInstructions": "Kjør en test for å bekrefte at denne leverandøren kan koble til og returnere adresseforslag. Dette lagrer ingen kundedata."
+    "testInstructions": "Kjør en test for å bekrefte at denne leverandøren kan koble til og returnere adresseforslag. Dette lagrer ingen kundedata.",
+    "configureBeforeActivatingHeadline": "Konfigurasjon kreves",
+    "configureBeforeActivatingMessage": "Konfigurer legitimasjon for %0% før du aktiverer den i kassen.",
+    "setupRequired": "Oppsett kreves"
   }
 }

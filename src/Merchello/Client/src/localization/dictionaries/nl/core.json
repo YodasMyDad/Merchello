@@ -366,7 +366,11 @@
     "clearFilter": "Filter wissen",
     "product": "Product",
     "copyFailed": "Kan niet kopiëren naar het klembord.",
-    "error": "Fout"
+    "error": "Fout",
+    "extensionActionFailed": "%0% mislukt",
+    "bulkExtensionActionError": "Bulkextensieactie heeft een fout veroorzaakt.",
+    "extensionActionError": "Extensieactie heeft een fout veroorzaakt.",
+    "manual": "Handmatig"
   },
   "merchelloStatus": {
     "paid": "Betaald",

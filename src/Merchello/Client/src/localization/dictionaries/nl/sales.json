@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Klik-ID kopiëren",
     "attributionReferringSite": "Verwijzende site",
     "attributionLandingPage": "Landingspagina",
-    "deleteConfirmUnavailable": "Bevestigingsvenster is niet beschikbaar. Vernieuw en probeer opnieuw."
+    "deleteConfirmUnavailable": "Bevestigingsvenster is niet beschikbaar. Vernieuw en probeer opnieuw.",
+    "customOrderProperties": "Aangepaste besteleigenschappen",
+    "protectedReadOnly": "Beveiligd (alleen-lezen)",
+    "bulkFailuresMore": "+%0% meer",
+    "chooseCustomStatusAction": "Kies een actie...",
+    "confirmPickedUp": "Afhaling bevestigen",
+    "resendEmailNoneSentHeadline": "Geen e-mail verzonden",
+    "resendEmailNoneSentMessage": "Geen ingeschakeld e-mailsjabloon kwam overeen met onderwerp %0%.",
+    "viewAuditTrail": "Auditlogboek bekijken"
   },
   "merchelloDraftOrders": {
     "headline": "Conceptbestellingen & offertes",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Geschat subtotaal (excl. btw)",
     "taxCalculatedOnSaveHint": "Definitieve btw en totalen worden bij opslaan berekend.",
     "viewConvertedOrder": "Omgezette bestelling bekijken",
-    "draftOrder": "Conceptbestelling"
+    "draftOrder": "Conceptbestelling",
+    "closeForm": "Formulier sluiten",
+    "convertPaidConfirmHeadline": "Concept omzetten & als betaald markeren?",
+    "convertPaidConfirmMessage": "Concept %0% omzetten in een definitieve factuur en direct een handmatige betaling van %1% registreren?",
+    "convertUnpaidConfirmHeadline": "Concept omzetten in onbetaalde factuur?",
+    "convertUnpaidConfirmMessage": "Concept %0% omzetten in een onbetaalde definitieve factuur voor %1%? Hiermee wordt de conceptbestelling vergrendeld.",
+    "emptyFilteredHeadline": "Geen conceptbestellingen voldoen aan je filters",
+    "emptyFilteredMessage": "Probeer een andere zoekterm of statusfilter.",
+    "emptyHeadline": "Nog geen conceptbestellingen",
+    "expiresInHours": "Verloopt over (uren)",
+    "failedToLoad": "Kan conceptbestellingen niet laden."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagelijks",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definieer herbruikbare abonnementsfrequenties, terugkerende kortingen en gratis proefperiodes van %0% en koppel groepen aan elk product.",
     "trialDaysSummary": "%0% dagen proef",
     "zeroUpfrontTrialSummary": "%0% vandaag (%1% dagen proef)",
-    "zeroUpfrontTrialToggleFormatted": "Gratis proefperiode voor %0% vooraf (sla betaalmethode vandaag op, incasseer periodieke prijs na de proefperiode)"
+    "zeroUpfrontTrialToggleFormatted": "Gratis proefperiode voor %0% vooraf (sla betaalmethode vandaag op, incasseer periodieke prijs na de proefperiode)",
+    "advancedGatewayOverrides": "Geavanceerd: overschrijvingen voor betaalgateway-abonnementen",
+    "advancedGatewayOverridesHint": "Laat deze velden leeg om Merchello automatisch terugkerende gatewayprijzen te laten aanmaken en beheren. Voer alleen externe ID's in als je vooraf plannen hebt aangemaakt in het dashboard van je betaalprovider.",
+    "attachToProductsAction": "Ga naar Producten",
+    "discountAmountLabel": "Kortingsbedrag (%0%)",
+    "discountPercentLabel": "Korting (%)",
+    "fixedRecurringPriceLabel": "Vaste terugkerende prijs (%0%)",
+    "intervalCountHint": "Hoe vaak het interval zich herhaalt (bijv. Maandelijks + 2 factureert elke 2 maanden).",
+    "onboardingDesc": "Maak hier een herbruikbare groep met bezorgfrequenties, terugkerende kortingen en optionele gratis proefperiodes aan en koppel deze vervolgens aan producten via Producten → [Product] → Details → Abonneer en bespaar.",
+    "onboardingTitle": "Zo werken verkoopplannen voor Abonneer en bespaar",
+    "providerManual": "Handmatig",
+    "summaryBillsEveryDay": "Factureert dagelijks",
+    "summaryBillsEveryDays": "Factureert elke %0% dagen",
+    "summaryBillsEveryMonth": "Factureert maandelijks",
+    "summaryBillsEveryMonths": "Factureert elke %0% maanden",
+    "summaryBillsEveryWeek": "Factureert wekelijks",
+    "summaryBillsEveryWeeks": "Factureert elke %0% weken",
+    "summaryBillsEveryYear": "Factureert jaarlijks",
+    "summaryBillsEveryYears": "Factureert elke %0% jaar",
+    "summaryFixedPrice": "Vast %0%",
+    "summarySaveAmount": "Bespaar %0%",
+    "summarySavePercent": "Bespaar %0%%",
+    "summaryTrialThen": "%0% dagen proefperiode, daarna %1%",
+    "summaryZeroTrialThen": "%0% dagen gratis proefperiode (%1%), daarna %2%",
+    "zeroUpfrontTrialHint": "Slaat de betaalmethode van de klant vandaag op tijdens het afrekenen voor %0% en brengt na afloop van de proefperiode automatisch de terugkerende prijs in rekening."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factuur gemarkeerd als betaald met waarschuwingen",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Ontvangstdatum",
     "datePaymentReceivedLabel": "Datum waarop betaling is ontvangen",
     "batchInfoNote": "Elke factuur ontvangt een betalingsregistratie gelijk aan het openstaande saldo.",
-    "processing": "Verwerken..."
+    "processing": "Verwerken...",
+    "filteredByCustomerName": "Klant: %0%",
+    "unconvertedMixedCurrenciesWarning": "Gemengde valuta's geselecteerd — gecombineerd totaal niet beschikbaar omdat sommige facturen geen omrekening naar de winkelvaluta hebben.",
+    "unconvertedTotalHiddenWarning": "Een gecombineerd totaal in %0% is niet beschikbaar omdat sommige geselecteerde facturen geen bedragen in de winkelvaluta hebben. Elke factuur wordt nog steeds in de eigen valuta geregistreerd."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Geen e-mailadres van klant beschikbaar voor opnieuw verzenden",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Geschiedenis van herstel-e-mails",
     "noDeliveries": "Geen verzonden herstel-e-mails geregistreerd voor deze winkelwagen.",
     "colTopicSubject": "Onderwerp",
-    "resendEmail": "E-mail opnieuw verzenden"
+    "resendEmail": "E-mail opnieuw verzenden",
+    "customerProfile": "Klantprofiel",
+    "deliveriesLoadError": "Kan geschiedenis van herstel-e-mails niet laden.",
+    "viewCustomerProfile": "Klantprofiel bekijken"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Toegang beperkt",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Bron / Medium",
     "dimUtmCampaign": "Campagne",
     "dimUtmSource": "UTM-bron",
-    "dimReferrer": "Verwijzer"
+    "dimReferrer": "Verwijzer",
+    "dimGroupAttribution": "Marketingattributie",
+    "dimGroupCommerce": "Commercie",
+    "exportSalesBreakdown": "Omzetverdeling exporteren",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Geen resultaten voor deze filters",
+    "noMatchingResultsMessage": "Pas je filters aan of wis ze om rapportgegevens te bekijken.",
+    "salesBreakdownDataset": "Omzetverdeling"
   },
   "merchelloReturns": {
     "allTypes": "Alle typen",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Magazijn zonder naam",
     "notRestockableDamaged": "Niet herbevoorraadbaar (Beschadigd/Defect)",
     "notRestockableUnshipped": "Niet verzonden",
-    "return": "Retour"
+    "return": "Retour",
+    "exchangeDestinationPayment": "Terugbetalen via oorspronkelijke betaalmethode",
+    "exchangeDestinationStoreCredit": "Uitkeren als winkeltegoed",
+    "exchangeDifferenceDestinationLabel": "Bestemming terugbetaling bij omruiling",
+    "failedToLoadReasons": "Kan retourredenen niet laden.",
+    "overrideActiveNote": "Aangepaste overschrijving actief — vervangt berekend subtotaal en herbevoorradingskosten"
   }
 }

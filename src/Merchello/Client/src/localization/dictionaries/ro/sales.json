@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Copiază ID clic",
     "attributionReferringSite": "Site de referință",
     "attributionLandingPage": "Pagină de destinație",
-    "deleteConfirmUnavailable": "Fereastra de confirmare nu este disponibilă. Reîmprospătați și încercați din nou."
+    "deleteConfirmUnavailable": "Fereastra de confirmare nu este disponibilă. Reîmprospătați și încercați din nou.",
+    "customOrderProperties": "Proprietăți personalizate ale comenzii",
+    "protectedReadOnly": "Protejat (Doar citire)",
+    "bulkFailuresMore": "+%0% în plus",
+    "chooseCustomStatusAction": "Alegeți o acțiune...",
+    "confirmPickedUp": "Confirmă ridicarea",
+    "resendEmailNoneSentHeadline": "Niciun e-mail trimis",
+    "resendEmailNoneSentMessage": "Niciun șablon de e-mail activat nu a corespuns subiectului %0%.",
+    "viewAuditTrail": "Vezi jurnalul de audit"
   },
   "merchelloDraftOrders": {
     "headline": "Comenzi ciornă și oferte",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Subtotal estimat (fără taxe)",
     "taxCalculatedOnSaveHint": "Taxele și totalurile finale sunt calculate la salvare.",
     "viewConvertedOrder": "Vezi comanda convertită",
-    "draftOrder": "Schiță de comandă"
+    "draftOrder": "Schiță de comandă",
+    "closeForm": "Închide formularul",
+    "convertPaidConfirmHeadline": "Convertiți schița și marcați ca plătită?",
+    "convertPaidConfirmMessage": "Convertiți schița %0% într-o factură activă și înregistrați imediat o plată manuală de %1%?",
+    "convertUnpaidConfirmHeadline": "Convertiți schița în factură neplătită?",
+    "convertUnpaidConfirmMessage": "Convertiți schița %0% într-o factură activă neplătită de %1%? Aceasta blochează schița de comandă.",
+    "emptyFilteredHeadline": "Nicio schiță de comandă nu corespunde filtrelor dvs.",
+    "emptyFilteredMessage": "Încercați un alt termen de căutare sau un alt filtru de stare.",
+    "emptyHeadline": "Nu există încă schițe de comenzi",
+    "expiresInHours": "Expiră în (ore)",
+    "failedToLoad": "Încărcarea schițelor de comenzi a eșuat."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Zilnic",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definește frecvențe reutilizabile de abonament, reduceri recurente și perioade de probă gratuite de %0%, apoi atașează grupurile oricărui produs.",
     "trialDaysSummary": "Probă de %0% zile",
     "zeroUpfrontTrialSummary": "%0% astăzi (probă de %1% zile)",
-    "zeroUpfrontTrialToggleFormatted": "Probă gratuită la %0% inițial (salvează metoda de plată azi, încasează prețul recurent după probă)"
+    "zeroUpfrontTrialToggleFormatted": "Probă gratuită la %0% inițial (salvează metoda de plată azi, încasează prețul recurent după probă)",
+    "advancedGatewayOverrides": "Avansat: Suprascrieri planuri gateway de plăți",
+    "advancedGatewayOverridesHint": "Lăsați aceste câmpuri necompletate pentru ca Merchello să creeze și să gestioneze automat prețurile recurente în gateway. Introduceți ID-uri externe doar dacă ați creat în prealabil planuri în panoul furnizorului de plăți.",
+    "attachToProductsAction": "Mergi la Produse",
+    "discountAmountLabel": "Valoare reducere (%0%)",
+    "discountPercentLabel": "Reducere (%)",
+    "fixedRecurringPriceLabel": "Preț recurent fix (%0%)",
+    "intervalCountHint": "Cât de des se repetă intervalul (de ex., Lunar + 2 facturează la fiecare 2 luni).",
+    "onboardingDesc": "Creați aici un grup reutilizabil de frecvențe de livrare, reduceri recurente și perioade opționale de probă gratuite, apoi atașați-l produselor din Produse → [Produs] → Detalii → Abonează-te și economisește.",
+    "onboardingTitle": "Cum funcționează Planurile de vânzare Abonează-te și economisește",
+    "providerManual": "Manual",
+    "summaryBillsEveryDay": "Facturare zilnică",
+    "summaryBillsEveryDays": "Facturare la fiecare %0% zile",
+    "summaryBillsEveryMonth": "Facturare lunară",
+    "summaryBillsEveryMonths": "Facturare la fiecare %0% luni",
+    "summaryBillsEveryWeek": "Facturare săptămânală",
+    "summaryBillsEveryWeeks": "Facturare la fiecare %0% săptămâni",
+    "summaryBillsEveryYear": "Facturare anuală",
+    "summaryBillsEveryYears": "Facturare la fiecare %0% ani",
+    "summaryFixedPrice": "Fix %0%",
+    "summarySaveAmount": "Economisești %0%",
+    "summarySavePercent": "Economisești %0%%",
+    "summaryTrialThen": "Probă de %0% zile, apoi %1%",
+    "summaryZeroTrialThen": "Probă gratuită de %0% zile la %1%, apoi %2%",
+    "zeroUpfrontTrialHint": "Salvează în siguranță metoda de plată a cumpărătorului la finalizarea comenzii pentru %0% astăzi și debitează automat prețul recurent după încheierea perioadei de probă."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% factură marcată ca plătită cu avertismente",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Data primirii",
     "datePaymentReceivedLabel": "Data primirii plății",
     "batchInfoNote": "Fiecare factură primește o înregistrare de plată corespunzătoare soldului său neachitat.",
-    "processing": "Se procesează..."
+    "processing": "Se procesează...",
+    "filteredByCustomerName": "Client: %0%",
+    "unconvertedMixedCurrenciesWarning": "Monede mixte selectate — totalul combinat nu este disponibil deoarece unele facturi nu au conversie în moneda magazinului.",
+    "unconvertedTotalHiddenWarning": "Un total combinat în %0% nu este disponibil deoarece unele facturi selectate nu au sume convertite în moneda magazinului. Fiecare factură va fi înregistrată în continuare în propria monedă."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Nu există o adresă de e-mail a clientului pentru retrimitere",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Istoric e-mailuri de recuperare",
     "noDeliveries": "Nu există livrări de e-mailuri de recuperare înregistrate pentru această finalizare de comandă.",
     "colTopicSubject": "Subiect / Temă",
-    "resendEmail": "Retrimite e-mailul"
+    "resendEmail": "Retrimite e-mailul",
+    "customerProfile": "Profil client",
+    "deliveriesLoadError": "Nu s-a putut încărca istoricul e-mailurilor de recuperare.",
+    "viewCustomerProfile": "Vezi profilul clientului"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Acces restricționat",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Sursă / Mediu",
     "dimUtmCampaign": "Campanie",
     "dimUtmSource": "Sursă UTM",
-    "dimReferrer": "Referrer"
+    "dimReferrer": "Referrer",
+    "dimGroupAttribution": "Atribuire marketing",
+    "dimGroupCommerce": "Comerț",
+    "exportSalesBreakdown": "Exportă defalcarea vânzărilor",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Niciun rezultat nu corespunde acestor filtre",
+    "noMatchingResultsMessage": "Încercați să ajustați sau să ștergeți filtrele pentru a vizualiza datele raportului.",
+    "salesBreakdownDataset": "Defalcare vânzări"
   },
   "merchelloReturns": {
     "allTypes": "Toate tipurile",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Depozit fără nume",
     "notRestockableDamaged": "Nu poate fi repus în stoc (Deteriorat/Defect)",
     "notRestockableUnshipped": "Neexpediat",
-    "return": "Retur"
+    "return": "Retur",
+    "exchangeDestinationPayment": "Rambursare în metoda originală de plată",
+    "exchangeDestinationStoreCredit": "Emite ca Credit magazin",
+    "exchangeDifferenceDestinationLabel": "Destinația rambursării pentru schimb",
+    "failedToLoadReasons": "Încărcarea motivelor de retur a eșuat.",
+    "overrideActiveNote": "Suprascriere personalizată activă — înlocuiește subtotalul calculat și taxa de repunere în stoc"
   }
 }

@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Los proveedores se detectan automáticamente a partir de los paquetes instalados.",
     "saved": "Guardado",
     "unexpectedError": "Error inesperado",
-    "unexpectedErrorOccurred": "Se ha producido un error inesperado."
+    "unexpectedErrorOccurred": "Se ha producido un error inesperado.",
+    "hideNamed": "Ocultar %0%",
+    "restrictedAllStoresBody": "Tu cuenta no tiene acceso a la configuración global predeterminada de proveedores. Selecciona una de tus tiendas asignadas a continuación para ver o configurar las anulaciones específicas de esa tienda.",
+    "showNamed": "Mostrar %0%",
+    "storeOverrideSecretsHeadline": "Creando una anulación de tienda",
+    "storeOverrideSecretsMessage": "Los secretos globales heredados nunca se copian en las anulaciones de tienda. Introduce las credenciales de esta tienda antes de guardar."
   },
   "merchelloPayments": {
     "loadingProviders": "Cargando proveedores de pago...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Requiere credenciales",
     "noCredentialsRequired": "No requiere credenciales",
     "connectionSuccess": "Conexión con el proveedor realizada correctamente",
-    "testInstructions": "Ejecuta una prueba para confirmar que este proveedor puede conectarse y devolver sugerencias de direcciones. Esto no almacena ningún dato del cliente."
+    "testInstructions": "Ejecuta una prueba para confirmar que este proveedor puede conectarse y devolver sugerencias de direcciones. Esto no almacena ningún dato del cliente.",
+    "configureBeforeActivatingHeadline": "Configuración obligatoria",
+    "configureBeforeActivatingMessage": "Configura las credenciales de %0% antes de activarlo para finalizar compra.",
+    "setupRequired": "Configuración obligatoria"
   }
 }

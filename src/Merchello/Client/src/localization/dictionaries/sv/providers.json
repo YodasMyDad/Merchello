@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Leverantörer upptäcks automatiskt från installerade paket.",
     "saved": "Sparad",
     "unexpectedError": "Oväntat fel",
-    "unexpectedErrorOccurred": "Ett oväntat fel uppstod."
+    "unexpectedErrorOccurred": "Ett oväntat fel uppstod.",
+    "hideNamed": "Dölj %0%",
+    "restrictedAllStoresBody": "Ditt konto har inte åtkomst till globala standardinställningar för tjänsteleverantörer. Välj en av dina tilldelade butiker nedan för att visa eller konfigurera butiksspecifika åsidosättningar.",
+    "showNamed": "Visa %0%",
+    "storeOverrideSecretsHeadline": "Skapar butiksåsidosättning",
+    "storeOverrideSecretsMessage": "Ärvda globala hemligheter kopieras aldrig till butiksåsidosättningar. Ange inloggningsuppgifter för denna butik innan du sparar."
   },
   "merchelloPayments": {
     "loadingProviders": "Läser in betalningsleverantörer...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Kräver autentiseringsuppgifter",
     "noCredentialsRequired": "Inga autentiseringsuppgifter krävs",
     "connectionSuccess": "Anslutningen till leverantören lyckades",
-    "testInstructions": "Kör ett test för att bekräfta att den här leverantören kan ansluta och returnera adressförslag. Detta lagrar inga kunduppgifter."
+    "testInstructions": "Kör ett test för att bekräfta att den här leverantören kan ansluta och returnera adressförslag. Detta lagrar inga kunduppgifter.",
+    "configureBeforeActivatingHeadline": "Konfiguration krävs",
+    "configureBeforeActivatingMessage": "Konfigurera inloggningsuppgifter för %0% innan du aktiverar tjänsten i kassan.",
+    "setupRequired": "Konfiguration krävs"
   }
 }

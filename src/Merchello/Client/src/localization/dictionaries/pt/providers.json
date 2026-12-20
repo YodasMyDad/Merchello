@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Os fornecedores são detetados automaticamente a partir dos pacotes instalados.",
     "saved": "Guardado",
     "unexpectedError": "Erro inesperado",
-    "unexpectedErrorOccurred": "Ocorreu um erro inesperado."
+    "unexpectedErrorOccurred": "Ocorreu um erro inesperado.",
+    "hideNamed": "Ocultar %0%",
+    "restrictedAllStoresBody": "A sua conta não tem acesso às predefinições globais de provedores. Selecione uma das suas lojas atribuídas abaixo para ver ou configurar substituições de provedores específicas da loja.",
+    "showNamed": "Mostrar %0%",
+    "storeOverrideSecretsHeadline": "A criar uma substituição de loja",
+    "storeOverrideSecretsMessage": "Os segredos globais herdados nunca são copiados para substituições de loja. Introduza as credenciais para esta loja antes de guardar."
   },
   "merchelloPayments": {
     "loadingProviders": "A carregar fornecedores de pagamento...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Requer credenciais",
     "noCredentialsRequired": "Não requer credenciais",
     "connectionSuccess": "Ligação ao fornecedor bem-sucedida",
-    "testInstructions": "Execute um teste para confirmar se este fornecedor consegue estabelecer ligação e devolver sugestões de moradas. Isto não guarda quaisquer dados de clientes."
+    "testInstructions": "Execute um teste para confirmar se este fornecedor consegue estabelecer ligação e devolver sugestões de moradas. Isto não guarda quaisquer dados de clientes.",
+    "configureBeforeActivatingHeadline": "Configuração necessária",
+    "configureBeforeActivatingMessage": "Configure as credenciais para %0% antes de o ativar para o checkout.",
+    "setupRequired": "Configuração necessária"
   }
 }

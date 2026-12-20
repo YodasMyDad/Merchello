@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nicio destinație exclusă.",
     "postcodeRulesTableHint": "Blochează livrarea sau adaugă suprataxe pentru anumite coduri poștale. Regulile se potrivesc după prefix (IM, HS), interval outcode din Regatul Unit (IV21-IV28), interval numeric (20010-21000) sau potrivire exactă. Regula cea mai specifică câștigă atunci când se potrivesc mai multe modele.",
     "noPostcodeRules": "Nu există reguli pentru cod poștal configurate.",
-    "block": "Blochează"
+    "block": "Blochează",
+    "couldNotSavePickupSettings": "Nu s-au putut salva setările Click & Collect.",
+    "pickupHoursValidationError": "Fiecare zi deschisă pentru ridicare trebuie să aibă o oră de închidere ulterioară orei de deschidere.",
+    "pickupSettingsSavedHeadline": "Click & Collect salvat",
+    "pickupSettingsSavedMessage": "Setările dvs. de ridicare locală au fost actualizate.",
+    "saveLocalPickup": "Salvează Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Depozit",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Nu există înscrieri corespunzătoare în lista de așteptare",
     "waitlistFilteredEmptyMessage": "Încearcă să ștergi sau să ajustezi filtrele de stare, produs sau căutare.",
     "waitlistNoEmailTemplateHeadline": "Șablonul de e-mail pentru revenire în stoc nu este activat",
-    "waitlistNoEmailTemplateMessage": "Abonații în așteptare vor rămâne activi până când există un șablon de e-mail activat pentru subiectul Înapoi în stoc (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Abonații în așteptare vor rămâne activi până când un șablon de e-mail activat pentru Înapoi în stoc este configurat în E-mailuri.",
+    "liveCarriersHelpPrefix": "Obțineți tarife în timp real prin API-urile curierilor (configurați furnizorii în",
+    "providersShippingLink": "Furnizori de servicii > Livrare",
+    "configureEmail": "Configurează e-mail",
+    "inventorySimpleSearchPlaceholder": "Caută după produs sau SKU...",
+    "waitlistAllStoresGuard": "Selectați un magazin specific din bara laterală pentru a rula o verificare manuală de reaprovizionare sau pentru a elimina abonamentele din lista de așteptare.",
+    "waitlistAutomaticInfo": "E-mailurile de revenire în stoc se trimit automat ori de câte ori stocul reaprovizionat atinge pragul magazinului dvs. Utilizați „Procesează alertele de reaprovizionare” pentru a rula o verificare manuală imediată."
   },
   "merchelloSuppliers": {
     "supplier": "Furnizor",

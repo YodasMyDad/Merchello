@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "No destinations excluded.",
     "postcodeRulesTableHint": "Block delivery or add surcharges for specific postcodes. Rules match by prefix (IM, HS), UK outcode range (IV21-IV28), numeric range (20010-21000), or exact match. The most specific rule wins when multiple patterns match.",
     "noPostcodeRules": "No postcode rules configured.",
-    "block": "Block"
+    "block": "Block",
+    "couldNotSavePickupSettings": "Could not save Click & Collect settings.",
+    "pickupHoursValidationError": "Each open pickup day must have a closing time later than its opening time.",
+    "pickupSettingsSavedHeadline": "Click & Collect saved",
+    "pickupSettingsSavedMessage": "Your local pickup settings have been updated.",
+    "saveLocalPickup": "Save Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Warehouse",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "No matching waitlist subscriptions",
     "waitlistFilteredEmptyMessage": "Try clearing or adjusting your status, product, or search filters.",
     "waitlistNoEmailTemplateHeadline": "Back-in-stock email template is not enabled",
-    "waitlistNoEmailTemplateMessage": "Waiting subscribers will remain active until an enabled email template exists for the Back-in-Stock topic (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Waiting subscribers will remain active until an enabled Back-in-Stock email template is configured in Emails.",
+    "liveCarriersHelpPrefix": "Get live rates from carrier APIs (configure providers in",
+    "providersShippingLink": "Providers > Shipping",
+    "configureEmail": "Configure Email",
+    "inventorySimpleSearchPlaceholder": "Search by product or SKU...",
+    "waitlistAllStoresGuard": "Select a specific store in the sidebar to run a manual restock sweep or remove waitlist subscriptions.",
+    "waitlistAutomaticInfo": "Back-in-stock emails send automatically whenever restocked inventory meets your store threshold. Use \"Process Restock Alerts\" to run an immediate manual sweep."
   },
   "merchelloSuppliers": {
     "supplier": "Supplier",

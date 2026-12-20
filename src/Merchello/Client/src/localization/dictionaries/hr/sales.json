@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Kopiraj ID klika",
     "attributionReferringSite": "Preporučujuća stranica",
     "attributionLandingPage": "Odredišna stranica",
-    "deleteConfirmUnavailable": "Dijalog za potvrdu nije dostupan. Osvježite i pokušajte ponovno."
+    "deleteConfirmUnavailable": "Dijalog za potvrdu nije dostupan. Osvježite i pokušajte ponovno.",
+    "customOrderProperties": "Prilagođena svojstva narudžbe",
+    "protectedReadOnly": "Zaštićeno (samo za čitanje)",
+    "bulkFailuresMore": "+ još %0%",
+    "chooseCustomStatusAction": "Odaberite radnju...",
+    "confirmPickedUp": "Potvrdi preuzimanje",
+    "resendEmailNoneSentHeadline": "E-poruka nije poslana",
+    "resendEmailNoneSentMessage": "Nijedan omogućeni predložak e-pošte ne odgovara temi %0%.",
+    "viewAuditTrail": "Prikaži revizijski trag"
   },
   "merchelloDraftOrders": {
     "headline": "Nacrti narudžbi i ponude",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Procijenjeni međuzbroj (bez poreza)",
     "taxCalculatedOnSaveHint": "Konačni porez i iznosi izračunavaju se prilikom spremanja.",
     "viewConvertedOrder": "Prikaži pretvorenu narudžbu",
-    "draftOrder": "Nacrt narudžbe"
+    "draftOrder": "Nacrt narudžbe",
+    "closeForm": "Zatvori obrazac",
+    "convertPaidConfirmHeadline": "Pretvoriti nacrt i označiti kao plaćeno?",
+    "convertPaidConfirmMessage": "Pretvoriti nacrt %0% u važeći račun i odmah evidentirati ručno plaćanje u iznosu od %1%?",
+    "convertUnpaidConfirmHeadline": "Pretvoriti nacrt u neplaćeni račun?",
+    "convertUnpaidConfirmMessage": "Pretvoriti nacrt %0% u neplaćeni važeći račun u iznosu od %1%? Time se nacrt narudžbe zaključava.",
+    "emptyFilteredHeadline": "Nijedan nacrt narudžbe ne odgovara vašim filtrima",
+    "emptyFilteredMessage": "Pokušajte s drugim pojmom za pretraživanje ili filtrom statusa.",
+    "emptyHeadline": "Još nema nacrta narudžbi",
+    "expiresInHours": "Istječe za (sati)",
+    "failedToLoad": "Učitavanje nacrta narudžbi nije uspjelo."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dnevno",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definirajte višekratne učestalosti Pretplati se i uštedi, ponavljajuće popuste i besplatna probna razdoblja od %0%, a zatim pridružite grupe bilo kojem proizvodu.",
     "trialDaysSummary": "%0%-dnevna proba",
     "zeroUpfrontTrialSummary": "%0% danas (%1%-dnevna proba)",
-    "zeroUpfrontTrialToggleFormatted": "Besplatna proba za %0% unaprijed (spremi način plaćanja danas, naplati redovnu cijenu nakon probe)"
+    "zeroUpfrontTrialToggleFormatted": "Besplatna proba za %0% unaprijed (spremi način plaćanja danas, naplati redovnu cijenu nakon probe)",
+    "advancedGatewayOverrides": "Napredno: nadjačavanja planova pristupnika plaćanja",
+    "advancedGatewayOverridesHint": "Ostavite prazno kako bi Merchello automatski izrađivao i upravljao ponavljajućim cijenama pristupnika. Unesite vanjske identifikatore samo ako ste prethodno izradili planove na nadzornoj ploči pružatelja plaćanja.",
+    "attachToProductsAction": "Idi na proizvode",
+    "discountAmountLabel": "Iznos popusta (%0%)",
+    "discountPercentLabel": "Popust (%)",
+    "fixedRecurringPriceLabel": "Fiksna ponavljajuća cijena (%0%)",
+    "intervalCountHint": "Koliko se često interval ponavlja (npr. Mjesečno + 2 naplaćuje svaka 2 mjeseca).",
+    "onboardingDesc": "Ovdje izradite višekratno upotrebljivu grupu učestalosti dostave, ponavljajućih popusta i neobaveznih besplatnih probnih razdoblja, a zatim je pridružite proizvodima putem Proizvodi → [Proizvod] → Pojedinosti → Pretplati se i uštedi.",
+    "onboardingTitle": "Kako funkcioniraju prodajni planovi Pretplati se i uštedi",
+    "providerManual": "Ručno",
+    "summaryBillsEveryDay": "Naplaćuje se svakodnevno",
+    "summaryBillsEveryDays": "Naplaćuje se svakih %0% dana",
+    "summaryBillsEveryMonth": "Naplaćuje se svaki mjesec",
+    "summaryBillsEveryMonths": "Naplaćuje se svakih %0% mjeseci",
+    "summaryBillsEveryWeek": "Naplaćuje se svaki tjedan",
+    "summaryBillsEveryWeeks": "Naplaćuje se svakih %0% tjedana",
+    "summaryBillsEveryYear": "Naplaćuje se svake godine",
+    "summaryBillsEveryYears": "Naplaćuje se svakih %0% godina",
+    "summaryFixedPrice": "Fiksno %0%",
+    "summarySaveAmount": "Uštedite %0%",
+    "summarySavePercent": "Uštedite %0%%",
+    "summaryTrialThen": "%0%-dnevno probno razdoblje, zatim %1%",
+    "summaryZeroTrialThen": "%0%-dnevno besplatno probno razdoblje (%1%), zatim %2%",
+    "zeroUpfrontTrialHint": "Sigurno pohranjuje kupčev način plaćanja na naplati za %0% danas te automatski naplaćuje ponavljajuću cijenu nakon završetka probnog razdoblja."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% račun označen je kao plaćen uz upozorenja",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Datum primitka",
     "datePaymentReceivedLabel": "Datum primitka plaćanja",
     "batchInfoNote": "Svaki račun dobiva zapis plaćanja u visini svojeg nepodmirenog salda.",
-    "processing": "Obrada..."
+    "processing": "Obrada...",
+    "filteredByCustomerName": "Kupac: %0%",
+    "unconvertedMixedCurrenciesWarning": "Odabrane su različite valute — zbirni ukupni iznos nije dostupan jer nekim računima nedostaje preračun u valutu trgovine.",
+    "unconvertedTotalHiddenWarning": "Zbirni ukupni iznos u valuti %0% nije dostupan jer neki odabrani računi nemaju iznose preračunate u valutu trgovine. Svaki će račun i dalje biti evidentiran u vlastitoj valuti."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Nema dostupne adrese e-pošte kupca za ponovno slanje",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Povijest e-poruka za oporavak",
     "noDeliveries": "Za ovu blagajnu nije zabilježena nijedna poslana e-poruka za oporavak.",
     "colTopicSubject": "Tema / Predmet",
-    "resendEmail": "Ponovno pošalji e-poruku"
+    "resendEmail": "Ponovno pošalji e-poruku",
+    "customerProfile": "Profil kupca",
+    "deliveriesLoadError": "Nije moguće učitati povijest e-poruka za oporavak.",
+    "viewCustomerProfile": "Prikaži profil kupca"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Pristup ograničen",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Izvor / Medij",
     "dimUtmCampaign": "Kampanja",
     "dimUtmSource": "UTM izvor",
-    "dimReferrer": "Preporučitelj"
+    "dimReferrer": "Preporučitelj",
+    "dimGroupAttribution": "Marketinška atribucija",
+    "dimGroupCommerce": "Trgovina",
+    "exportSalesBreakdown": "Izvezi raščlambu prodaje",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Nema rezultata koji odgovaraju ovim filtrima",
+    "noMatchingResultsMessage": "Pokušajte prilagoditi ili očistiti filtre za prikaz podataka izvješća.",
+    "salesBreakdownDataset": "Raščlamba prodaje"
   },
   "merchelloReturns": {
     "allTypes": "Sve vrste",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Neimenovano skladište",
     "notRestockableDamaged": "Nije za zalihu (Oštećeno/Neispravno)",
     "notRestockableUnshipped": "Nije poslano",
-    "return": "Povrat"
+    "return": "Povrat",
+    "exchangeDestinationPayment": "Povrat na izvorni način plaćanja",
+    "exchangeDestinationStoreCredit": "Izdaj kao kredit trgovine",
+    "exchangeDifferenceDestinationLabel": "Odredište povrata razlike kod zamjene",
+    "failedToLoadReasons": "Učitavanje razloga povrata nije uspjelo.",
+    "overrideActiveNote": "Aktivno je prilagođeno nadjačavanje — zamjenjuje izračunati međuzbroj i naknadu za povrat na zalihu"
   }
 }

@@ -366,7 +366,11 @@
     "clearFilter": "Wyczyść filtr",
     "product": "Produkt",
     "copyFailed": "Nie można skopiować do schowka.",
-    "error": "Błąd"
+    "error": "Błąd",
+    "extensionActionFailed": "Akcja %0% nie powiodła się",
+    "bulkExtensionActionError": "Masowa akcja rozszerzenia zgłosiła błąd.",
+    "extensionActionError": "Akcja rozszerzenia zgłosiła błąd.",
+    "manual": "Ręczny"
   },
   "merchelloStatus": {
     "paid": "Opłacone",

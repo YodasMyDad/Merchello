@@ -945,7 +945,15 @@
     "attributionCopyClickId": "نسخ معرّف النقرة",
     "attributionReferringSite": "الموقع المُحيل",
     "attributionLandingPage": "صفحة الهبوط",
-    "deleteConfirmUnavailable": "نافذة التأكيد غير متوفرة. يرجى التحديث والمحاولة مجددًا."
+    "deleteConfirmUnavailable": "نافذة التأكيد غير متوفرة. يرجى التحديث والمحاولة مجددًا.",
+    "customOrderProperties": "خصائص الطلب المخصصة",
+    "protectedReadOnly": "محمي (للقراءة فقط)",
+    "bulkFailuresMore": "+%0% أخرى",
+    "chooseCustomStatusAction": "اختر إجراءً...",
+    "confirmPickedUp": "تأكيد الاستلام",
+    "resendEmailNoneSentHeadline": "لم يتم إرسال أي بريد إلكتروني",
+    "resendEmailNoneSentMessage": "لم يطابق أي قالب بريد إلكتروني مفعّل الموضوع %0%.",
+    "viewAuditTrail": "عرض سجل التدقيق"
   },
   "merchelloDraftOrders": {
     "headline": "مسودات الطلبات وعروض الأسعار",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "المجموع الفرعي التقديري (بدون الضريبة)",
     "taxCalculatedOnSaveHint": "تُحسب الضريبة والإجماليات النهائية عند الحفظ.",
     "viewConvertedOrder": "عرض الطلب المحوّل",
-    "draftOrder": "مسودة طلب"
+    "draftOrder": "مسودة طلب",
+    "closeForm": "إغلاق النموذج",
+    "convertPaidConfirmHeadline": "تحويل المسودة وتمييزها كمدفوعة؟",
+    "convertPaidConfirmMessage": "هل تريد تحويل المسودة %0% إلى فاتورة فعلية وتسجيل دفعة يدوية بقيمة %1% فوراً؟",
+    "convertUnpaidConfirmHeadline": "تحويل المسودة إلى فاتورة غير مدفوعة؟",
+    "convertUnpaidConfirmMessage": "هل تريد تحويل المسودة %0% إلى فاتورة فعلية غير مدفوعة بقيمة %1%؟ سيؤدي هذا إلى قفل مسودة الطلب.",
+    "emptyFilteredHeadline": "لا توجد مسودات طلبات تطابق المرشحات",
+    "emptyFilteredMessage": "جرّب عبارة بحث أخرى أو مرشح حالة مختلفاً.",
+    "emptyHeadline": "لا توجد مسودات طلبات بعد",
+    "expiresInHours": "تنتهي الصلاحية خلال (ساعات)",
+    "failedToLoad": "فشل تحميل مسودات الطلبات."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "يومياً",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "حدّد تكرارات الاشتراك والتوفير والخصومات المتكررة والتجارب المجانية بقيمة %0% القابلة لإعادة الاستخدام، ثم اربط المجموعات بأي منتج.",
     "trialDaysSummary": "تجربة %0% يومًا",
     "zeroUpfrontTrialSummary": "%0% اليوم (تجربة %1% يومًا)",
-    "zeroUpfrontTrialToggleFormatted": "تجربة مجانية بمقدم %0% (حفظ وسيلة الدفع اليوم، وتحصيل السعر المتكرر بعد انتهاء التجربة)"
+    "zeroUpfrontTrialToggleFormatted": "تجربة مجانية بمقدم %0% (حفظ وسيلة الدفع اليوم، وتحصيل السعر المتكرر بعد انتهاء التجربة)",
+    "advancedGatewayOverrides": "إعدادات متقدمة: تجاوزات خطط بوابة الدفع",
+    "advancedGatewayOverridesHint": "اترك هذه الحقول فارغة ليتولى Merchello إنشاء أسعار البوابة المتكررة وإدارتها تلقائياً. أدخل المعرّفات الخارجية فقط إذا كنت قد أنشأت خططاً مسبقاً في لوحة تحكم مزود الدفع.",
+    "attachToProductsAction": "الانتقال إلى المنتجات",
+    "discountAmountLabel": "مبلغ الخصم (%0%)",
+    "discountPercentLabel": "الخصم (%)",
+    "fixedRecurringPriceLabel": "سعر متكرر ثابت (%0%)",
+    "intervalCountHint": "معدل تكرار الفترة الزمنية (مثلاً: شهرياً + 2 تعني الفوترة كل شهرين).",
+    "onboardingDesc": "أنشئ هنا مجموعة قابلة لإعادة الاستخدام من وتيرات التوصيل والخصومات المتكررة والفترات التجريبية المجانية الاختيارية، ثم اربطها بالمنتجات عبر المنتجات ← [المنتج] ← التفاصيل ← اشترك ووفّر.",
+    "onboardingTitle": "كيف تعمل خطط البيع في اشترك ووفّر",
+    "providerManual": "يدوي",
+    "summaryBillsEveryDay": "تُفوتر يومياً",
+    "summaryBillsEveryDays": "تُفوتر كل %0% أيام",
+    "summaryBillsEveryMonth": "تُفوتر شهرياً",
+    "summaryBillsEveryMonths": "تُفوتر كل %0% أشهر",
+    "summaryBillsEveryWeek": "تُفوتر أسبوعياً",
+    "summaryBillsEveryWeeks": "تُفوتر كل %0% أسابيع",
+    "summaryBillsEveryYear": "تُفوتر سنوياً",
+    "summaryBillsEveryYears": "تُفوتر كل %0% سنوات",
+    "summaryFixedPrice": "سعر ثابت %0%",
+    "summarySaveAmount": "وفّر %0%",
+    "summarySavePercent": "وفّر %0%%",
+    "summaryTrialThen": "فترة تجريبية لمدة %0% يوماً، ثم %1%",
+    "summaryZeroTrialThen": "فترة تجريبية مجانية لمدة %0% يوماً بسعر %1%، ثم %2%",
+    "zeroUpfrontTrialHint": "يحفظ وسيلة دفع المتسوق عند الدفع مقابل %0% اليوم ويخصم السعر المتكرر تلقائياً بعد انتهاء الفترة التجريبية."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "تم تحديد %0% فاتورة كمدفوعة مع وجود تحذيرات",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "تاريخ الاستلام",
     "datePaymentReceivedLabel": "تاريخ استلام الدفعة",
     "batchInfoNote": "تتلقى كل فاتورة سجل دفع يطابق رصيدها المستحق.",
-    "processing": "جارٍ المعالجة..."
+    "processing": "جارٍ المعالجة...",
+    "filteredByCustomerName": "العميل: %0%",
+    "unconvertedMixedCurrenciesWarning": "تم تحديد عملات مختلطة — الإجمالي المجمّع غير متوفر لأن بعض الفواتير تفتقر إلى التحويل إلى عملة المتجر.",
+    "unconvertedTotalHiddenWarning": "الإجمالي المجمّع بعملة %0% غير متوفر لأن بعض الفواتير المحددة لا تحتوي على مبالغ محوّلة إلى عملة المتجر. سيستمر تسجيل كل فاتورة بعملتها الخاصة."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "لا يتوفر بريد إلكتروني للعميل لإعادة الإرسال",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "سجل رسائل الاسترداد",
     "noDeliveries": "لا توجد رسائل استرداد مسجلة لعملية إتمام الطلب هذه.",
     "colTopicSubject": "الموضوع / العنوان",
-    "resendEmail": "إعادة إرسال البريد الإلكتروني"
+    "resendEmail": "إعادة إرسال البريد الإلكتروني",
+    "customerProfile": "ملف العميل",
+    "deliveriesLoadError": "تعذر تحميل سجل رسائل البريد الإلكتروني للاسترداد.",
+    "viewCustomerProfile": "عرض ملف العميل"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "الوصول مقيد",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "المصدر / الوسيط",
     "dimUtmCampaign": "الحملة",
     "dimUtmSource": "مصدر UTM",
-    "dimReferrer": "المُحيل"
+    "dimReferrer": "المُحيل",
+    "dimGroupAttribution": "إسناد التسويق",
+    "dimGroupCommerce": "التجارة",
+    "exportSalesBreakdown": "تصدير تفصيل المبيعات",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "لا توجد نتائج تطابق هذه المرشحات",
+    "noMatchingResultsMessage": "جرّب تعديل المرشحات أو مسحها لعرض بيانات التقرير.",
+    "salesBreakdownDataset": "تفصيل المبيعات"
   },
   "merchelloReturns": {
     "allTypes": "جميع الأنواع",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "مستودع بدون اسم",
     "notRestockableDamaged": "غير قابل لإعادة التخزين (تالف/معيب)",
     "notRestockableUnshipped": "لم يُشحن",
-    "return": "مرتجع"
+    "return": "مرتجع",
+    "exchangeDestinationPayment": "الاسترداد إلى وسيلة الدفع الأصلية",
+    "exchangeDestinationStoreCredit": "الإصدار كرصيد متجر",
+    "exchangeDifferenceDestinationLabel": "وجهة استرداد فرق الاستبدال",
+    "failedToLoadReasons": "فشل تحميل أسباب الإرجاع.",
+    "overrideActiveNote": "التجاوز المخصص نشط — يستبدل المجموع الفرعي المحسوب ورسوم إعادة التخزين"
   }
 }

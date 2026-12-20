@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "يتم اكتشاف المزودين تلقائياً من الحزم المثبتة.",
     "saved": "تم الحفظ",
     "unexpectedError": "خطأ غير متوقع",
-    "unexpectedErrorOccurred": "حدث خطأ غير متوقع."
+    "unexpectedErrorOccurred": "حدث خطأ غير متوقع.",
+    "hideNamed": "إخفاء %0%",
+    "restrictedAllStoresBody": "لا يملك حسابك صلاحية الوصول إلى الإعدادات الافتراضية العامة للمزودين. اختر أحد المتاجر المخصصة لك أدناه لعرض تجاوزات المزودين الخاصة بالمتجر أو تكوينها.",
+    "showNamed": "إظهار %0%",
+    "storeOverrideSecretsHeadline": "إنشاء تجاوز للمتجر",
+    "storeOverrideSecretsMessage": "لا يتم نسخ الأسرار العامة الموروثة مطلقاً إلى تجاوزات المتجر. أدخل بيانات الاعتماد لهذا المتجر قبل الحفظ."
   },
   "merchelloPayments": {
     "loadingProviders": "جارٍ تحميل مزودي الدفع...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "يتطلب بيانات اعتماد",
     "noCredentialsRequired": "لا يتطلب بيانات اعتماد",
     "connectionSuccess": "تم الاتصال بالمزود بنجاح",
-    "testInstructions": "شغّل اختبارًا للتأكد من قدرة هذا المزود على الاتصال وإرجاع اقتراحات العناوين. لا يقوم هذا بتخزين أي بيانات للعملاء."
+    "testInstructions": "شغّل اختبارًا للتأكد من قدرة هذا المزود على الاتصال وإرجاع اقتراحات العناوين. لا يقوم هذا بتخزين أي بيانات للعملاء.",
+    "configureBeforeActivatingHeadline": "التكوين مطلوب",
+    "configureBeforeActivatingMessage": "قم بتكوين بيانات الاعتماد لـ %0% قبل تفعيله في صفحة الدفع.",
+    "setupRequired": "الإعداد مطلوب"
   }
 }

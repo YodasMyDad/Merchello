@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "제외된 배송지가 없습니다.",
     "postcodeRulesTableHint": "특정 우편번호에 대해 배송을 차단하거나 추가 요금을 부과합니다. 규칙은 접두사(IM, HS), 영국 외부 코드(outcode) 범위(IV21-IV28), 숫자 범위(20010-21000) 또는 정확한 일치를 기준으로 적용됩니다. 여러 패턴이 일치하는 경우 가장 구체적인 규칙이 적용됩니다.",
     "noPostcodeRules": "구성된 우편번호 규칙이 없습니다.",
-    "block": "차단"
+    "block": "차단",
+    "couldNotSavePickupSettings": "클릭 앤 콜렉트 설정을 저장하지 못했습니다.",
+    "pickupHoursValidationError": "운영하는 각 픽업 요일의 마감 시간은 시작 시간보다 늦어야 합니다.",
+    "pickupSettingsSavedHeadline": "클릭 앤 콜렉트 저장됨",
+    "pickupSettingsSavedMessage": "매장 픽업 설정이 업데이트되었습니다.",
+    "saveLocalPickup": "클릭 앤 콜렉트 저장"
   },
   "merchelloWarehouses": {
     "warehouse": "창고",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "일치하는 대기자 명단 신청이 없습니다",
     "waitlistFilteredEmptyMessage": "상태, 상품 또는 검색 필터를 지우거나 조정해 보세요.",
     "waitlistNoEmailTemplateHeadline": "재입고 알림 이메일 템플릿이 활성화되지 않았습니다",
-    "waitlistNoEmailTemplateMessage": "재입고 주제(inventory.back_in_stock)에 활성화된 이메일 템플릿이 설정될 때까지 대기 중인 구독자는 활성 상태로 유지됩니다."
+    "waitlistNoEmailTemplateMessage": "이메일에서 활성화된 재입고 알림 이메일 템플릿이 구성될 때까지 대기 중인 구독자는 활성 상태로 유지됩니다.",
+    "liveCarriersHelpPrefix": "배송사 API에서 실시간 요금 조회 (공급자 구성 위치:",
+    "providersShippingLink": "공급자 > 배송",
+    "configureEmail": "이메일 구성",
+    "inventorySimpleSearchPlaceholder": "상품 또는 SKU로 검색...",
+    "waitlistAllStoresGuard": "수동 재입고 일괄 처리를 실행하거나 대기자 명단 구독을 제거하려면 사이드바에서 특정 스토어를 선택하세요.",
+    "waitlistAutomaticInfo": "재입고된 재고가 스토어 임계값에 도달하면 재입고 알림 이메일이 자동으로 발송됩니다. 즉시 수동 일괄 처리를 실행하려면 \"재입고 알림 처리\"를 사용하세요."
   },
   "merchelloSuppliers": {
     "supplier": "공급업체",

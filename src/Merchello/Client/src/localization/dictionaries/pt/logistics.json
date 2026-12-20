@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nenhum destino excluído.",
     "postcodeRulesTableHint": "Bloqueie entregas ou adicione sobretaxas para códigos postais específicos. As regras correspondem por prefixo (IM, HS), intervalo de código inicial (outcode) do Reino Unido (IV21-IV28), intervalo numérico (20010-21000) ou correspondência exata. A regra mais específica prevalece quando vários padrões correspondem.",
     "noPostcodeRules": "Nenhuma regra de código postal configurada.",
-    "block": "Bloquear"
+    "block": "Bloquear",
+    "couldNotSavePickupSettings": "Não foi possível guardar as definições de Click & Collect.",
+    "pickupHoursValidationError": "Cada dia aberto para levantamento deve ter uma hora de fecho posterior à hora de abertura.",
+    "pickupSettingsSavedHeadline": "Click & Collect guardado",
+    "pickupSettingsSavedMessage": "As suas definições de levantamento local foram atualizadas.",
+    "saveLocalPickup": "Guardar Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Armazém",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Nenhuma subscrição da lista de espera correspondente",
     "waitlistFilteredEmptyMessage": "Tente limpar ou ajustar os filtros de estado, produto ou pesquisa.",
     "waitlistNoEmailTemplateHeadline": "O modelo de e-mail de reposição não está ativado",
-    "waitlistNoEmailTemplateMessage": "Os subscritores em espera permanecerão ativos até existir um modelo de e-mail ativado para o tópico Reposição de stock (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Os subscritores em espera permanecerão ativos até que um modelo de e-mail de Reposição de stock ativado seja configurado em E-mails.",
+    "liveCarriersHelpPrefix": "Obtenha tarifas em tempo real a partir das APIs das transportadoras (configure os provedores em",
+    "providersShippingLink": "Provedores > Envio",
+    "configureEmail": "Configurar e-mail",
+    "inventorySimpleSearchPlaceholder": "Pesquisar por produto ou SKU...",
+    "waitlistAllStoresGuard": "Selecione uma loja específica na barra lateral para executar uma verificação manual de reposição ou remover subscrições da lista de espera.",
+    "waitlistAutomaticInfo": "Os e-mails de reposição de stock são enviados automaticamente sempre que o inventário reposto atinge o limite da sua loja. Utilize \"Processar alertas de reposição\" para executar uma verificação manual imediata."
   },
   "merchelloSuppliers": {
     "supplier": "Fornecedor",

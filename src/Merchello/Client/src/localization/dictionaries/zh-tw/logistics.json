@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "尚未排除任何目的地。",
     "postcodeRulesTableHint": "針對特定郵遞區號封鎖配送或加收附加費。規則可依字首（IM、HS）、英國外部代碼範圍（IV21-IV28）、數字範圍（20010-21000）或完全比對進行配對。當多個樣式同時符合時，將以最精確的規則為準。",
     "noPostcodeRules": "尚未設定郵遞區號規則。",
-    "block": "封鎖"
+    "block": "封鎖",
+    "couldNotSavePickupSettings": "無法儲存網訂店取設定。",
+    "pickupHoursValidationError": "每個開放取貨的營業日，打烊時間必須晚於開始時間。",
+    "pickupSettingsSavedHeadline": "已儲存網訂店取設定",
+    "pickupSettingsSavedMessage": "您的門市取貨設定已更新。",
+    "saveLocalPickup": "儲存網訂店取"
   },
   "merchelloWarehouses": {
     "warehouse": "倉庫",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "沒有符合的候補名單訂閱",
     "waitlistFilteredEmptyMessage": "請嘗試清除或調整狀態、商品或搜尋篩選條件。",
     "waitlistNoEmailTemplateHeadline": "到貨通知電子郵件範本未啟用",
-    "waitlistNoEmailTemplateMessage": "在為到貨通知主題（inventory.back_in_stock）啟用電子郵件範本前，等待中的訂閱者將維持啟用狀態。"
+    "waitlistNoEmailTemplateMessage": "在「電子郵件」中設定已啟用的到貨通知電子郵件範本前，等待中的訂閱者將維持啟用狀態。",
+    "liveCarriersHelpPrefix": "透過物流商 API 取得即時運費 (服務提供者設定位置：",
+    "providersShippingLink": "服務提供者 > 運送",
+    "configureEmail": "設定電子郵件",
+    "inventorySimpleSearchPlaceholder": "依商品名稱或 SKU 搜尋...",
+    "waitlistAllStoresGuard": "請在側邊欄選擇特定商店，以執行手動補貨掃描或移除候補名單訂閱。",
+    "waitlistAutomaticInfo": "每當補貨後的庫存達到商店門檻時，系統會自動發送到貨通知電子郵件。點擊「立即發送補貨提醒」可立刻執行手動掃描。"
   },
   "merchelloSuppliers": {
     "supplier": "供應商",

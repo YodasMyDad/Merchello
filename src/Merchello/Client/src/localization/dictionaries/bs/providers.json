@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Pružatelji usluga se automatski otkrivaju iz instaliranih paketa.",
     "saved": "Sačuvano",
     "unexpectedError": "Neočekivana greška",
-    "unexpectedErrorOccurred": "Došlo je do neočekivane greške."
+    "unexpectedErrorOccurred": "Došlo je do neočekivane greške.",
+    "hideNamed": "Sakrij %0%",
+    "restrictedAllStoresBody": "Vaš nalog nema pristup globalnim podrazumijevanim postavkama pružalaca usluga. Odaberite jednu od dodijeljenih trgovina ispod da biste pregledali ili konfigurisali posebna podešavanja pružalaca usluga za tu trgovinu.",
+    "showNamed": "Prikaži %0%",
+    "storeOverrideSecretsHeadline": "Kreiranje posebnog podešavanja za trgovinu",
+    "storeOverrideSecretsMessage": "Naslijeđeni globalni tajni podaci se nikada ne kopiraju u posebna podešavanja trgovine. Unesite pristupne podatke za ovu trgovinu prije čuvanja."
   },
   "merchelloPayments": {
     "loadingProviders": "Učitavanje pružatelja platnih usluga...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Zahtijeva pristupne podatke",
     "noCredentialsRequired": "Pristupni podaci nisu potrebni",
     "connectionSuccess": "Povezivanje s pružateljem je uspješno",
-    "testInstructions": "Pokrenite test kako biste potvrdili da se ovaj pružatelj može povezati i vratiti prijedloge adresa. Ovo ne pohranjuje nikakve podatke o kupcima."
+    "testInstructions": "Pokrenite test kako biste potvrdili da se ovaj pružatelj može povezati i vratiti prijedloge adresa. Ovo ne pohranjuje nikakve podatke o kupcima.",
+    "configureBeforeActivatingHeadline": "Potrebna je konfiguracija",
+    "configureBeforeActivatingMessage": "Konfigurišite pristupne podatke za %0% prije nego što ga aktivirate za naplatu.",
+    "setupRequired": "Potrebno je podešavanje"
   }
 }

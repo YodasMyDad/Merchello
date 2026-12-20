@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nenhum destino excluído.",
     "postcodeRulesTableHint": "Bloqueie entregas ou adicione taxas extras para CEPs específicos. As regras correspondem por prefixo (IM, HS), intervalo de outcode do Reino Unido (IV21-IV28), intervalo numérico (20010-21000) ou correspondência exata. A regra mais específica vence quando vários padrões correspondem.",
     "noPostcodeRules": "Nenhuma regra de CEP configurada.",
-    "block": "Bloquear"
+    "block": "Bloquear",
+    "couldNotSavePickupSettings": "Não foi possível salvar as configurações de Click & Collect.",
+    "pickupHoursValidationError": "Cada dia aberto para retirada deve ter um horário de fechamento posterior ao horário de abertura.",
+    "pickupSettingsSavedHeadline": "Click & Collect salvo",
+    "pickupSettingsSavedMessage": "Suas configurações de retirada local foram atualizadas.",
+    "saveLocalPickup": "Salvar Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Armazém",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Nenhuma inscrição na lista de espera correspondente",
     "waitlistFilteredEmptyMessage": "Tente limpar ou ajustar os filtros de status, produto ou busca.",
     "waitlistNoEmailTemplateHeadline": "O modelo de e-mail de reposição não está ativado",
-    "waitlistNoEmailTemplateMessage": "Os inscritos em espera permanecerão ativos até que exista um modelo de e-mail ativado para o tópico De volta ao estoque (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Os inscritos em espera permanecerão ativos até que um modelo de e-mail ativado de De volta ao estoque seja configurado em E-mails.",
+    "liveCarriersHelpPrefix": "Obtenha tarifas em tempo real das APIs das transportadoras (configure os provedores em",
+    "providersShippingLink": "Provedores > Frete",
+    "configureEmail": "Configurar e-mail",
+    "inventorySimpleSearchPlaceholder": "Buscar por produto ou SKU...",
+    "waitlistAllStoresGuard": "Selecione uma loja específica na barra lateral para executar uma varredura manual de reposição ou remover inscrições da lista de espera.",
+    "waitlistAutomaticInfo": "Os e-mails de volta ao estoque são enviados automaticamente sempre que o estoque reposto atinge o limite da sua loja. Use \"Processar alertas de reposição\" para executar uma varredura manual imediata."
   },
   "merchelloSuppliers": {
     "supplier": "Fornecedor",

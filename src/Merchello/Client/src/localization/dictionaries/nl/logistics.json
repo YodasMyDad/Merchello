@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Geen bestemmingen uitgesloten.",
     "postcodeRulesTableHint": "Blokkeer bezorging of voeg toeslagen toe voor specifieke postcodes. Regels matchen op voorvoegsel (IM, HS), VK outcode-bereik (IV21-IV28), numeriek bereik (20010-21000) of exacte match. De meest specifieke regel wint wanneer meerdere patronen overeenkomen.",
     "noPostcodeRules": "Geen postcoderegels geconfigureerd.",
-    "block": "Blokkeren"
+    "block": "Blokkeren",
+    "couldNotSavePickupSettings": "Kan Click & Collect-instellingen niet opslaan.",
+    "pickupHoursValidationError": "Elke geopende afhaaldag moet een sluitingstijd hebben die later is dan de openingstijd.",
+    "pickupSettingsSavedHeadline": "Click & Collect opgeslagen",
+    "pickupSettingsSavedMessage": "Je instellingen voor afhalen in de winkel zijn bijgewerkt.",
+    "saveLocalPickup": "Click & Collect opslaan"
   },
   "merchelloWarehouses": {
     "warehouse": "Magazijn",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Geen overeenkomende wachtlijstinschrijvingen",
     "waitlistFilteredEmptyMessage": "Probeer je status-, product- of zoekfilters te wissen of aan te passen.",
     "waitlistNoEmailTemplateHeadline": "E-mailsjabloon voor weer op voorraad is niet ingeschakeld",
-    "waitlistNoEmailTemplateMessage": "Wachtende abonnees blijven actief totdat er een ingeschakeld e-mailsjabloon bestaat voor het onderwerp Weer op voorraad (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Wachtende abonnees blijven actief totdat er onder E-mails een ingeschakeld e-mailsjabloon voor Weer op voorraad is geconfigureerd.",
+    "liveCarriersHelpPrefix": "Haal actuele tarieven op via vervoerders-API's (configureer providers onder",
+    "providersShippingLink": "Providers > Verzending",
+    "configureEmail": "E-mail configureren",
+    "inventorySimpleSearchPlaceholder": "Zoeken op product of SKU...",
+    "waitlistAllStoresGuard": "Selecteer een specifieke winkel in de zijbalk om een handmatige voorraadcontrole uit te voeren of wachtlijstinschrijvingen te verwijderen.",
+    "waitlistAutomaticInfo": "E-mails voor weer op voorraad worden automatisch verzonden zodra aangevulde voorraad de drempelwaarde van je winkel bereikt. Gebruik \"Voorraadmeldingen verwerken\" voor een directe handmatige controle."
   },
   "merchelloSuppliers": {
     "supplier": "Leverancier",

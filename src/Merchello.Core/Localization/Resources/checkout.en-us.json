@@ -99,5 +99,6 @@
   "widget.backInStockSuccess": "You're on the list! We'll email you as soon as this item is back in stock.",
   "account.postalCodeLabel": "ZIP / Postal code",
   "account.regionCodeLabel": "State / Region",
-  "widget.subscriptionAutoRenews": "Auto-renews until canceled. Skip deliveries, update quantity, or cancel anytime."
+  "widget.subscriptionAutoRenews": "Auto-renews until canceled. Skip deliveries, update quantity, or cancel anytime.",
+  "reviews.titlePlaceholder": "Summarize your experience"
 }

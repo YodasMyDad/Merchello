@@ -450,7 +450,10 @@
     "colWebhookUrl": "URL webhook magazin",
     "storeOverride": "Suprascriere magazin",
     "inheritsGlobal": "Moștenește global",
-    "copyWebhookUrl": "Copiază URL-ul webhook"
+    "copyWebhookUrl": "Copiază URL-ul webhook",
+    "discardInspectorUnsavedContent": "Aveți modificări nesalvate pentru %0%. Continuarea le va elimina.",
+    "domainRowValidationError": "Fiecare asociere de domeniu trebuie să specifice cel puțin un Nume de gazdă, un Prefix de cale sau o Rădăcină de site Umbraco. Eliminați rândurile goale sau cele care conțin doar cultura înainte de salvare.",
+    "unnamedWarehouse": "Depozit fără nume"
   },
   "merchelloHealthChecks": {
     "notChecked": "Neverificat",

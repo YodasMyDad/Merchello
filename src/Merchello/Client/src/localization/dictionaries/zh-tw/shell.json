@@ -450,7 +450,10 @@
     "colWebhookUrl": "商店 Webhook URL",
     "storeOverride": "商店覆寫",
     "inheritsGlobal": "繼承全域設定",
-    "copyWebhookUrl": "複製 Webhook URL"
+    "copyWebhookUrl": "複製 Webhook URL",
+    "discardInspectorUnsavedContent": "您對 %0% 有尚未儲存的變更。繼續操作將會捨棄這些變更。",
+    "domainRowValidationError": "每筆網域繫結至少必須指定主機名稱、路徑前綴或 Umbraco 網站根節點其中一項。儲存前請先移除空白列或僅設定語系的列。",
+    "unnamedWarehouse": "未命名倉庫"
   },
   "merchelloHealthChecks": {
     "notChecked": "尚未檢查",

@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Các nhà cung cấp được tự động phát hiện từ các gói đã cài đặt.",
     "saved": "Đã lưu",
     "unexpectedError": "Lỗi không mong muốn",
-    "unexpectedErrorOccurred": "Đã xảy ra lỗi không mong muốn."
+    "unexpectedErrorOccurred": "Đã xảy ra lỗi không mong muốn.",
+    "hideNamed": "Ẩn %0%",
+    "restrictedAllStoresBody": "Tài khoản của bạn không có quyền truy cập vào cấu hình nhà cung cấp mặc định toàn cục. Hãy chọn một trong các cửa hàng được phân quyền bên dưới để xem hoặc cấu hình ghi đè nhà cung cấp riêng cho cửa hàng.",
+    "showNamed": "Hiển thị %0%",
+    "storeOverrideSecretsHeadline": "Đang tạo ghi đè theo cửa hàng",
+    "storeOverrideSecretsMessage": "Các khóa bí mật toàn cục kế thừa sẽ không bao giờ được sao chép sang ghi đè theo cửa hàng. Hãy nhập thông tin xác thực cho cửa hàng này trước khi lưu."
   },
   "merchelloPayments": {
     "loadingProviders": "Đang tải nhà cung cấp thanh toán...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Yêu cầu thông tin xác thực",
     "noCredentialsRequired": "Không yêu cầu thông tin xác thực",
     "connectionSuccess": "Kết nối nhà cung cấp thành công",
-    "testInstructions": "Chạy kiểm tra để xác nhận nhà cung cấp này có thể kết nối và trả về gợi ý địa chỉ. Thao tác này không lưu trữ bất kỳ dữ liệu khách hàng nào."
+    "testInstructions": "Chạy kiểm tra để xác nhận nhà cung cấp này có thể kết nối và trả về gợi ý địa chỉ. Thao tác này không lưu trữ bất kỳ dữ liệu khách hàng nào.",
+    "configureBeforeActivatingHeadline": "Cần cấu hình",
+    "configureBeforeActivatingMessage": "Hãy cấu hình thông tin xác thực cho %0% trước khi kích hoạt cho trang thanh toán.",
+    "setupRequired": "Cần thiết lập"
   }
 }

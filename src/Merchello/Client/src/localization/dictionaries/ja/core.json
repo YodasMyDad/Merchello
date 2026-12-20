@@ -366,7 +366,11 @@
     "clearFilter": "フィルターをクリア",
     "product": "商品",
     "copyFailed": "クリップボードにコピーできませんでした。",
-    "error": "エラー"
+    "error": "エラー",
+    "extensionActionFailed": "%0% に失敗しました",
+    "bulkExtensionActionError": "一括拡張アクションでエラーが発生しました。",
+    "extensionActionError": "拡張アクションでエラーが発生しました。",
+    "manual": "手動"
   },
   "merchelloStatus": {
     "paid": "支払い済み",

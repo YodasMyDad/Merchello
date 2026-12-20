@@ -450,7 +450,10 @@
     "colWebhookUrl": "URL Webhook negozio",
     "storeOverride": "Override negozio",
     "inheritsGlobal": "Eredita globale",
-    "copyWebhookUrl": "Copia URL webhook"
+    "copyWebhookUrl": "Copia URL webhook",
+    "discardInspectorUnsavedContent": "Hai modifiche non salvate per %0%. Continuando verranno scartate.",
+    "domainRowValidationError": "Ogni associazione di dominio deve specificare almeno un nome host, un prefisso di percorso o una radice del sito Umbraco. Rimuovi eventuali righe vuote o con sola lingua prima di salvare.",
+    "unnamedWarehouse": "Magazzino senza nome"
   },
   "merchelloHealthChecks": {
     "notChecked": "Non verificato",

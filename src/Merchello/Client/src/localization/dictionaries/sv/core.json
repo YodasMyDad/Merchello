@@ -366,7 +366,11 @@
     "clearFilter": "Rensa filter",
     "product": "Produkt",
     "copyFailed": "Kunde inte kopiera till urklipp.",
-    "error": "Fel"
+    "error": "Fel",
+    "extensionActionFailed": "%0% misslyckades",
+    "bulkExtensionActionError": "Massåtgärden för tillägget utlöste ett fel.",
+    "extensionActionError": "Tilläggsåtgärden utlöste ett fel.",
+    "manual": "Manuell"
   },
   "merchelloStatus": {
     "paid": "Betald",

@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Nessuna destinazione esclusa.",
     "postcodeRulesTableHint": "Blocca la consegna o aggiungi supplementi per codici postali specifici. Le regole corrispondono per prefisso (IM, HS), intervallo outcode del Regno Unito (IV21-IV28), intervallo numerico (20010-21000) o corrispondenza esatta. Quando più schemi corrispondono, prevale la regola più specifica.",
     "noPostcodeRules": "Nessuna regola per codice postale configurata.",
-    "block": "Blocca"
+    "block": "Blocca",
+    "couldNotSavePickupSettings": "Impossibile salvare le impostazioni Click & Collect.",
+    "pickupHoursValidationError": "Ogni giorno di ritiro aperto deve avere un orario di chiusura successivo all'orario di apertura.",
+    "pickupSettingsSavedHeadline": "Click & Collect salvato",
+    "pickupSettingsSavedMessage": "Le impostazioni di ritiro in negozio sono state aggiornate.",
+    "saveLocalPickup": "Salva Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Magazzino",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Nessuna iscrizione alla lista d'attesa corrispondente",
     "waitlistFilteredEmptyMessage": "Prova a cancellare o modificare i filtri di stato, prodotto o ricerca.",
     "waitlistNoEmailTemplateHeadline": "Il modello email di riassortimento non è abilitato",
-    "waitlistNoEmailTemplateMessage": "Gli iscritti in attesa rimarranno attivi finché non sarà abilitato un modello email per l'argomento Torna disponibile (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Gli iscritti in attesa rimarranno attivi finché non sarà configurato un modello email abilitato per Torna disponibile in Email.",
+    "liveCarriersHelpPrefix": "Ottieni tariffe in tempo reale dalle API dei corrieri (configura i provider in",
+    "providersShippingLink": "Provider > Spedizione",
+    "configureEmail": "Configura email",
+    "inventorySimpleSearchPlaceholder": "Cerca per prodotto o SKU...",
+    "waitlistAllStoresGuard": "Seleziona un negozio specifico nella barra laterale per eseguire un controllo manuale di riassortimento o rimuovere iscrizioni dalla lista d'attesa.",
+    "waitlistAutomaticInfo": "Le email di ritorno disponibile vengono inviate automaticamente quando la giacenza riassortita raggiunge la soglia del negozio. Usa \"Elabora avvisi di riassortimento\" per eseguire un controllo manuale immediato."
   },
   "merchelloSuppliers": {
     "supplier": "Fornitore",

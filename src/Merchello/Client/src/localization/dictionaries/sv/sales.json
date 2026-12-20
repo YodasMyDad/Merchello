@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Kopiera klick-ID",
     "attributionReferringSite": "Hänvisande webbplats",
     "attributionLandingPage": "Landningssida",
-    "deleteConfirmUnavailable": "Bekräftelsedialogen är inte tillgänglig. Ladda om och försök igen."
+    "deleteConfirmUnavailable": "Bekräftelsedialogen är inte tillgänglig. Ladda om och försök igen.",
+    "customOrderProperties": "Anpassade orderegenskaper",
+    "protectedReadOnly": "Skyddad (skrivskyddad)",
+    "bulkFailuresMore": "+%0% till",
+    "chooseCustomStatusAction": "Välj en åtgärd...",
+    "confirmPickedUp": "Bekräfta upphämtad",
+    "resendEmailNoneSentHeadline": "Ingen e-post skickad",
+    "resendEmailNoneSentMessage": "Ingen aktiverad e-postmall matchade ämnet %0%.",
+    "viewAuditTrail": "Visa granskningslogg"
   },
   "merchelloDraftOrders": {
     "headline": "Beställningsutkast och offerter",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Beräknad delsumma (exkl. moms)",
     "taxCalculatedOnSaveHint": "Slutlig moms och totalsummor beräknas när du sparar.",
     "viewConvertedOrder": "Visa konverterad beställning",
-    "draftOrder": "Orderutkast"
+    "draftOrder": "Orderutkast",
+    "closeForm": "Stäng formulär",
+    "convertPaidConfirmHeadline": "Konvertera utkast och markera som betald?",
+    "convertPaidConfirmMessage": "Vill du konvertera utkast %0% till en aktiv faktura och direkt registrera en manuell betalning på %1%?",
+    "convertUnpaidConfirmHeadline": "Konvertera utkast till obetald faktura?",
+    "convertUnpaidConfirmMessage": "Vill du konvertera utkast %0% till en obetald aktiv faktura på %1%? Detta låser orderutkastet.",
+    "emptyFilteredHeadline": "Inga orderutkast matchar dina filter",
+    "emptyFilteredMessage": "Prova ett annat sökord eller statusfilter.",
+    "emptyHeadline": "Inga orderutkast ännu",
+    "expiresInHours": "Går ut om (timmar)",
+    "failedToLoad": "Kunde inte läsa in orderutkast."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Dagligen",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definiera återanvändbara prenumerationsintervall, återkommande rabatter och gratis provperioder för %0%, och koppla grupper till valfri produkt.",
     "trialDaysSummary": "%0% dagars provperiod",
     "zeroUpfrontTrialSummary": "%0% idag (%1% dagars provperiod)",
-    "zeroUpfrontTrialToggleFormatted": "Gratis provperiod för %0% idag (spara betalningsmetod idag, debitera löpande pris efter provperioden)"
+    "zeroUpfrontTrialToggleFormatted": "Gratis provperiod för %0% idag (spara betalningsmetod idag, debitera löpande pris efter provperioden)",
+    "advancedGatewayOverrides": "Avancerat: åsidosättningar för betalningsgateway-planer",
+    "advancedGatewayOverridesHint": "Lämna dessa fält tomma för att låta Merchello automatiskt skapa och hantera återkommande gatewaypriser. Ange endast externa ID:n om du har skapat planer i förväg hos din betalningsleverantör.",
+    "attachToProductsAction": "Gå till Produkter",
+    "discountAmountLabel": "Rabattbelopp (%0%)",
+    "discountPercentLabel": "Rabatt (%)",
+    "fixedRecurringPriceLabel": "Fast återkommande pris (%0%)",
+    "intervalCountHint": "Hur ofta intervallet upprepas (t.ex. Månadsvis + 2 fakturerar varannan månad).",
+    "onboardingDesc": "Skapa en återanvändbar grupp med leveransintervall, återkommande rabatter och valfria kostnadsfria provperioder här och koppla den sedan till produkter via Produkter → [Produkt] → Detaljer → Prenumerera och spara.",
+    "onboardingTitle": "Så fungerar försäljningsplaner för Prenumerera och spara",
+    "providerManual": "Manuell",
+    "summaryBillsEveryDay": "Faktureras dagligen",
+    "summaryBillsEveryDays": "Faktureras var %0%:e dag",
+    "summaryBillsEveryMonth": "Faktureras månadsvis",
+    "summaryBillsEveryMonths": "Faktureras var %0%:e månad",
+    "summaryBillsEveryWeek": "Faktureras veckovis",
+    "summaryBillsEveryWeeks": "Faktureras var %0%:e vecka",
+    "summaryBillsEveryYear": "Faktureras årsvis",
+    "summaryBillsEveryYears": "Faktureras vart %0%:e år",
+    "summaryFixedPrice": "Fast %0%",
+    "summarySaveAmount": "Spara %0%",
+    "summarySavePercent": "Spara %0% %",
+    "summaryTrialThen": "%0% dagars provperiod, därefter %1%",
+    "summaryZeroTrialThen": "%0% dagars kostnadsfri provperiod (%1%), därefter %2%",
+    "zeroUpfrontTrialHint": "Sparar kundens betalningsmetod i kassan för %0% i dag och debiterar automatiskt det återkommande priset när provperioden slutar."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Markerade %0% faktura som betald med varningar",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Mottagningsdatum",
     "datePaymentReceivedLabel": "Datum då betalning mottogs",
     "batchInfoNote": "Varje faktura får en betalningspost som motsvarar det obetalda saldot.",
-    "processing": "Bearbetar..."
+    "processing": "Bearbetar...",
+    "filteredByCustomerName": "Kund: %0%",
+    "unconvertedMixedCurrenciesWarning": "Blandade valutor har valts — sammanlagd summa är inte tillgänglig eftersom vissa fakturor saknar omräkning till butiksvalutan.",
+    "unconvertedTotalHiddenWarning": "En sammanlagd summa i %0% är inte tillgänglig eftersom vissa valda fakturor saknar omräkningsbelopp i butiksvalutan. Varje faktura registreras ändå i sin egen valuta."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Ingen e-postadress finns för kunden att skicka till",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Historik för återställningsmejl",
     "noDeliveries": "Inga levererade återställningsmejl registrerade för denna kassa.",
     "colTopicSubject": "Ämne / Rubrik",
-    "resendEmail": "Skicka e-post igen"
+    "resendEmail": "Skicka e-post igen",
+    "customerProfile": "Kundprofil",
+    "deliveriesLoadError": "Kunde inte läsa in historik för återställningsmejl.",
+    "viewCustomerProfile": "Visa kundprofil"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Åtkomst begränsad",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Källa / Medium",
     "dimUtmCampaign": "Kampanj",
     "dimUtmSource": "UTM-källa",
-    "dimReferrer": "Hänvisare"
+    "dimReferrer": "Hänvisare",
+    "dimGroupAttribution": "Marknadsföringsattribuering",
+    "dimGroupCommerce": "Handel",
+    "exportSalesBreakdown": "Exportera försäljningsfördelning",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Inga resultat matchar dessa filter",
+    "noMatchingResultsMessage": "Försök att justera eller rensa dina filter för att visa rapportdata.",
+    "salesBreakdownDataset": "Försäljningsfördelning"
   },
   "merchelloReturns": {
     "allTypes": "Alla typer",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Namnlöst lager",
     "notRestockableDamaged": "Ej återlagerförbar (Skadad/Defekt)",
     "notRestockableUnshipped": "Ej skickad",
-    "return": "Retur"
+    "return": "Retur",
+    "exchangeDestinationPayment": "Återbetala till ursprunglig betalningsmetod",
+    "exchangeDestinationStoreCredit": "Utfärda som butikskredit",
+    "exchangeDifferenceDestinationLabel": "Destination för bytesåterbetalning",
+    "failedToLoadReasons": "Kunde inte läsa in returorsaker.",
+    "overrideActiveNote": "Anpassad åsidosättning aktiv — ersätter beräknad delsumma och återlagringsavgift"
   }
 }

@@ -450,7 +450,10 @@
     "colWebhookUrl": "URL вебхука магазину",
     "storeOverride": "Перевизначення магазину",
     "inheritsGlobal": "Успадковує глобальне",
-    "copyWebhookUrl": "Копіювати URL вебхука"
+    "copyWebhookUrl": "Копіювати URL вебхука",
+    "discardInspectorUnsavedContent": "Для «%0%» є незбережені зміни. Якщо продовжити, їх буде скасовано.",
+    "domainRowValidationError": "Кожна прив'язка домену має містити принаймні ім'я хоста, префікс шляху або кореневий вузол сайту Umbraco. Видаліть порожні рядки або рядки, що містять лише культуру, перед збереженням.",
+    "unnamedWarehouse": "Склад без назви"
   },
   "merchelloHealthChecks": {
     "notChecked": "Не перевірено",

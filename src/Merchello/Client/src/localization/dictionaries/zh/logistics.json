@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "未排除任何目的地。",
     "postcodeRulesTableHint": "屏蔽特定邮政编码的配送服务或添加附加费。规则支持前缀匹配 (IM, HS)、英国外区代码范围 (IV21-IV28)、数字范围 (20010-21000) 或精确匹配。当多个模式匹配时，最具体的规则生效。",
     "noPostcodeRules": "未配置邮政编码规则。",
-    "block": "屏蔽"
+    "block": "屏蔽",
+    "couldNotSavePickupSettings": "无法保存网订店取设置。",
+    "pickupHoursValidationError": "每个开放自提的营业日，其结束时间必须晚于开始时间。",
+    "pickupSettingsSavedHeadline": "网订店取已保存",
+    "pickupSettingsSavedMessage": "您的到店自提设置已更新。",
+    "saveLocalPickup": "保存网订店取"
   },
   "merchelloWarehouses": {
     "warehouse": "仓库",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "没有匹配的候补名单订阅",
     "waitlistFilteredEmptyMessage": "请尝试清除或调整状态、商品或搜索筛选条件。",
     "waitlistNoEmailTemplateHeadline": "到货通知邮件模板未启用",
-    "waitlistNoEmailTemplateMessage": "在为到货通知主题（inventory.back_in_stock）启用邮件模板之前，等待中的订阅者将保持活跃状态。"
+    "waitlistNoEmailTemplateMessage": "在“电子邮件”中配置已启用的到货通知邮件模板之前，等待中的订阅者将保持活跃状态。",
+    "liveCarriersHelpPrefix": "从承运商 API 获取实时运费 (服务提供商配置位置：",
+    "providersShippingLink": "服务提供商 > 配送",
+    "configureEmail": "配置邮件",
+    "inventorySimpleSearchPlaceholder": "按商品或 SKU 搜索...",
+    "waitlistAllStoresGuard": "请在侧边栏中选择一个具体商店，以运行手动补货扫描或移除候补名单订阅。",
+    "waitlistAutomaticInfo": "每当补货后的库存达到商店阈值时，系统会自动发送到货通知邮件。点击“立即发送补货提醒”可立刻执行一次手动扫描。"
   },
   "merchelloSuppliers": {
     "supplier": "供应商",

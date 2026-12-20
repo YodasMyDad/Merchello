@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Poskytovatelé jsou automaticky rozpoznáni z nainstalovaných balíčků.",
     "saved": "Uloženo",
     "unexpectedError": "Neočekávaná chyba",
-    "unexpectedErrorOccurred": "Došlo k neočekávané chybě."
+    "unexpectedErrorOccurred": "Došlo k neočekávané chybě.",
+    "hideNamed": "Skrýt %0%",
+    "restrictedAllStoresBody": "Váš účet nemá přístup ke globálním výchozím nastavením poskytovatelů. Níže vyberte jeden z přiřazených obchodů pro zobrazení nebo nastavení přepisů poskytovatelů pro konkrétní obchod.",
+    "showNamed": "Zobrazit %0%",
+    "storeOverrideSecretsHeadline": "Vytvoření přepisu pro obchod",
+    "storeOverrideSecretsMessage": "Zděděné globální tajné údaje se nikdy nekopírují do přepisů pro obchod. Před uložením zadejte přihlašovací údaje pro tento obchod."
   },
   "merchelloPayments": {
     "loadingProviders": "Načítání poskytovatelů plateb...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Vyžaduje přihlašovací údaje",
     "noCredentialsRequired": "Nejsou vyžadovány žádné přihlašovací údaje",
     "connectionSuccess": "Připojení k poskytovateli bylo úspěšné",
-    "testInstructions": "Spusťte test, abyste potvrdili, že se tento poskytovatel dokáže připojit a vracet návrhy adres. Neukládají se přitom žádná data zákazníků."
+    "testInstructions": "Spusťte test, abyste potvrdili, že se tento poskytovatel dokáže připojit a vracet návrhy adres. Neukládají se přitom žádná data zákazníků.",
+    "configureBeforeActivatingHeadline": "Vyžadována konfigurace",
+    "configureBeforeActivatingMessage": "Před aktivací pro pokladnu nastavte přihlašovací údaje pro %0%.",
+    "setupRequired": "Vyžadováno nastavení"
   }
 }

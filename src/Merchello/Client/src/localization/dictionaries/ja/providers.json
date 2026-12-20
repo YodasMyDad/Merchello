@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "プロバイダーはインストール済みのパッケージから自動的に検出されます。",
     "saved": "保存しました",
     "unexpectedError": "予期しないエラー",
-    "unexpectedErrorOccurred": "予期しないエラーが発生しました。"
+    "unexpectedErrorOccurred": "予期しないエラーが発生しました。",
+    "hideNamed": "%0% を非表示",
+    "restrictedAllStoresBody": "お使いのアカウントにはグローバルのプロバイダー既定設定へのアクセス権がありません。ストア固有のプロバイダーの上書きを表示または設定するには、以下から割り当てられたストアを選択してください。",
+    "showNamed": "%0% を表示",
+    "storeOverrideSecretsHeadline": "ストアの上書きを作成",
+    "storeOverrideSecretsMessage": "継承されたグローバルシークレットはストアの上書きにコピーされません。保存前にこのストアの認証情報を入力してください。"
   },
   "merchelloPayments": {
     "loadingProviders": "決済プロバイダーを読み込んでいます...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "認証情報が必要",
     "noCredentialsRequired": "認証情報は不要",
     "connectionSuccess": "プロバイダーへの接続に成功しました",
-    "testInstructions": "テストを実行して、このプロバイダーが接続して住所候補を返せるか確認します。顧客データは保存されません。"
+    "testInstructions": "テストを実行して、このプロバイダーが接続して住所候補を返せるか確認します。顧客データは保存されません。",
+    "configureBeforeActivatingHeadline": "設定が必要です",
+    "configureBeforeActivatingMessage": "チェックアウトで有効化する前に、%0% の認証情報を設定してください。",
+    "setupRequired": "セットアップが必要"
   }
 }

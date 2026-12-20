@@ -450,7 +450,10 @@
     "colWebhookUrl": "Webhook URL cửa hàng",
     "storeOverride": "Ghi đè cửa hàng",
     "inheritsGlobal": "Kế thừa Toàn cục",
-    "copyWebhookUrl": "Sao chép webhook URL"
+    "copyWebhookUrl": "Sao chép webhook URL",
+    "discardInspectorUnsavedContent": "Bạn có các thay đổi chưa lưu cho %0%. Nếu tiếp tục, các thay đổi này sẽ bị hủy bỏ.",
+    "domainRowValidationError": "Mỗi liên kết tên miền phải chỉ định ít nhất một Tên máy chủ, Tiền tố đường dẫn hoặc Gốc trang web Umbraco. Hãy xóa mọi dòng trống hoặc dòng chỉ có ngôn ngữ văn hóa trước khi lưu.",
+    "unnamedWarehouse": "Kho hàng chưa đặt tên"
   },
   "merchelloHealthChecks": {
     "notChecked": "Chưa kiểm tra",

@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "لا توجد وجهات مستثناة.",
     "postcodeRulesTableHint": "احظر التوصيل أو أضف رسوماً إضافية لرموز بريدية محددة. تتطابق القواعد حسب البادئة (IM, HS)، أو نطاق الجزء الأول للرمز البريدي البريطاني (IV21-IV28)، أو النطاق الرقمي (20010-21000)، أو المطابقة التامة. تفوز القاعدة الأكثر تحديداً عند تطابق عدة أنماط.",
     "noPostcodeRules": "لم يتم ضبط قواعد للرمز البريدي.",
-    "block": "حظر"
+    "block": "حظر",
+    "couldNotSavePickupSettings": "تعذر حفظ إعدادات الاستلام من المتجر (Click & Collect).",
+    "pickupHoursValidationError": "يجب أن يكون وقت الإغلاق لكل يوم متاح للاستلام بعد وقت الافتتاح.",
+    "pickupSettingsSavedHeadline": "تم حفظ الاستلام من المتجر",
+    "pickupSettingsSavedMessage": "تم تحديث إعدادات الاستلام المحلي بنجاح.",
+    "saveLocalPickup": "حفظ الاستلام من المتجر"
   },
   "merchelloWarehouses": {
     "warehouse": "المستودع",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "لا توجد اشتراكات قائمة انتظار مطابقة",
     "waitlistFilteredEmptyMessage": "جرّب مسح أو تعديل فلاتر الحالة أو المنتج أو البحث.",
     "waitlistNoEmailTemplateHeadline": "قالب بريد التوفر في المخزون غير مفعّل",
-    "waitlistNoEmailTemplateMessage": "سيبقى المشتركون المنتظرون نشطين حتى يتوفر قالب بريد إلكتروني مفعّل لموضوع توفر المخزون (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "سيبقى المشتركون المنتظرون نشطين حتى يتم تكوين قالب بريد إلكتروني مفعّل لتوفر المخزون في رسائل البريد الإلكتروني.",
+    "liveCarriersHelpPrefix": "احصل على أسعار فورية من واجهات برمجة تطبيقات شركات الشحن (قم بتكوين المزودين في",
+    "providersShippingLink": "المزودون > الشحن",
+    "configureEmail": "تكوين البريد الإلكتروني",
+    "inventorySimpleSearchPlaceholder": "البحث حسب المنتج أو SKU...",
+    "waitlistAllStoresGuard": "اختر متجراً محدداً في الشريط الجانبي لتشغيل فحص إعادة توفر يدوي أو إزالة اشتراكات قائمة الانتظار.",
+    "waitlistAutomaticInfo": "تُرسل رسائل توفر المخزون تلقائياً كلما وصل المخزون المُعاد توفيره إلى الحد المحدد لمتجرك. استخدم «معالجة تنبيهات إعادة التوفر» لتشغيل فحص يدوي فوري."
   },
   "merchelloSuppliers": {
     "supplier": "المورد",

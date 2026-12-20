@@ -366,7 +366,11 @@
     "clearFilter": "Limpiar filtro",
     "product": "Producto",
     "copyFailed": "No se pudo copiar al portapapeles.",
-    "error": "Error"
+    "error": "Error",
+    "extensionActionFailed": "Error en %0%",
+    "bulkExtensionActionError": "La acción de extensión masiva produjo un error.",
+    "extensionActionError": "La acción de extensión produjo un error.",
+    "manual": "Manual"
   },
   "merchelloStatus": {
     "paid": "Pagado",

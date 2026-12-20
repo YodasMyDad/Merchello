@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Sağlayıcılar yüklü paketlerden otomatik olarak algılanır.",
     "saved": "Kaydedildi",
     "unexpectedError": "Beklenmeyen hata",
-    "unexpectedErrorOccurred": "Beklenmeyen bir hata oluştu."
+    "unexpectedErrorOccurred": "Beklenmeyen bir hata oluştu.",
+    "hideNamed": "%0% öğesini gizle",
+    "restrictedAllStoresBody": "Hesabınızın genel sağlayıcı varsayılanlarına erişimi yok. Mağazaya özel sağlayıcı geçersiz kılmalarını görüntülemek veya yapılandırmak için aşağıdan size atanan mağazalardan birini seçin.",
+    "showNamed": "%0% öğesini göster",
+    "storeOverrideSecretsHeadline": "Mağaza geçersiz kılması oluşturuluyor",
+    "storeOverrideSecretsMessage": "Devralınan genel gizli anahtarlar hiçbir zaman mağaza geçersiz kılmalarına kopyalanmaz. Kaydetmeden önce bu mağaza için kimlik bilgilerini girin."
   },
   "merchelloPayments": {
     "loadingProviders": "Ödeme sağlayıcıları yükleniyor...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Kimlik bilgileri gerektirir",
     "noCredentialsRequired": "Kimlik bilgisi gerekmez",
     "connectionSuccess": "Sağlayıcı bağlantısı başarılı",
-    "testInstructions": "Bu sağlayıcının bağlanabildiğini ve adres önerileri döndürebildiğini doğrulamak için bir test çalıştırın. Bu işlem hiçbir müşteri verisini saklamaz."
+    "testInstructions": "Bu sağlayıcının bağlanabildiğini ve adres önerileri döndürebildiğini doğrulamak için bir test çalıştırın. Bu işlem hiçbir müşteri verisini saklamaz.",
+    "configureBeforeActivatingHeadline": "Yapılandırma gerekli",
+    "configureBeforeActivatingMessage": "Ödeme adımında etkinleştirmeden önce %0% için kimlik bilgilerini yapılandırın.",
+    "setupRequired": "Kurulum gerekli"
   }
 }

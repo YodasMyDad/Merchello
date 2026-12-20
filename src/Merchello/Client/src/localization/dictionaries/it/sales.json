@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Copia ID clic",
     "attributionReferringSite": "Sito di provenienza",
     "attributionLandingPage": "Pagina di destinazione",
-    "deleteConfirmUnavailable": "La finestra di conferma non è disponibile. Aggiorna e riprova."
+    "deleteConfirmUnavailable": "La finestra di conferma non è disponibile. Aggiorna e riprova.",
+    "customOrderProperties": "Proprietà personalizzate dell'ordine",
+    "protectedReadOnly": "Protetto (sola lettura)",
+    "bulkFailuresMore": "+%0% altri",
+    "chooseCustomStatusAction": "Scegli un'azione...",
+    "confirmPickedUp": "Conferma ritiro",
+    "resendEmailNoneSentHeadline": "Nessuna email inviata",
+    "resendEmailNoneSentMessage": "Nessun modello email abilitato corrisponde all'argomento %0%.",
+    "viewAuditTrail": "Visualizza registro di audit"
   },
   "merchelloDraftOrders": {
     "headline": "Bozze ordini e preventivi",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Subtotale stimato (IVA escl.)",
     "taxCalculatedOnSaveHint": "Imposte e totali finali vengono calcolati al salvataggio.",
     "viewConvertedOrder": "Visualizza ordine convertito",
-    "draftOrder": "Ordine in bozza"
+    "draftOrder": "Ordine in bozza",
+    "closeForm": "Chiudi modulo",
+    "convertPaidConfirmHeadline": "Convertire la bozza e contrassegnare come pagata?",
+    "convertPaidConfirmMessage": "Convertire la bozza %0% in una fattura attiva e registrare immediatamente un pagamento manuale di %1%?",
+    "convertUnpaidConfirmHeadline": "Convertire la bozza in fattura non pagata?",
+    "convertUnpaidConfirmMessage": "Convertire la bozza %0% in una fattura attiva non pagata di %1%? Questa operazione bloccherà l'ordine in bozza.",
+    "emptyFilteredHeadline": "Nessun ordine in bozza corrisponde ai tuoi filtri",
+    "emptyFilteredMessage": "Prova un altro termine di ricerca o filtro di stato.",
+    "emptyHeadline": "Nessun ordine in bozza ancora",
+    "expiresInHours": "Scade tra (ore)",
+    "failedToLoad": "Impossibile caricare gli ordini in bozza."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Giornaliera",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definisci frequenze riutilizzabili di abbonamento, sconti ricorrenti e prove gratuite a %0%, poi associa i gruppi a qualsiasi prodotto.",
     "trialDaysSummary": "Prova di %0% giorni",
     "zeroUpfrontTrialSummary": "%0% oggi (prova di %1% giorni)",
-    "zeroUpfrontTrialToggleFormatted": "Prova gratuita a %0% oggi (salva il metodo di pagamento oggi, addebita il prezzo ricorrente al termine della prova)"
+    "zeroUpfrontTrialToggleFormatted": "Prova gratuita a %0% oggi (salva il metodo di pagamento oggi, addebita il prezzo ricorrente al termine della prova)",
+    "advancedGatewayOverrides": "Avanzate: Sovrascritture piani gateway di pagamento",
+    "advancedGatewayOverridesHint": "Lascia questi campi vuoti per consentire a Merchello di creare e gestire automaticamente i prezzi ricorrenti del gateway. Inserisci ID esterni solo se hai già creato piani nella dashboard del tuo provider di pagamento.",
+    "attachToProductsAction": "Vai a Prodotti",
+    "discountAmountLabel": "Importo sconto (%0%)",
+    "discountPercentLabel": "Sconto (%)",
+    "fixedRecurringPriceLabel": "Prezzo ricorrente fisso (%0%)",
+    "intervalCountHint": "Frequenza di ripetizione dell'intervallo (es. Mensile + 2 addebita ogni 2 mesi).",
+    "onboardingDesc": "Crea qui un gruppo riutilizzabile di frequenze di consegna, sconti ricorrenti e prove gratuite facoltative, quindi collegalo ai prodotti tramite Prodotti → [Prodotto] → Dettagli → Abbonati e risparmia.",
+    "onboardingTitle": "Come funzionano i piani di vendita Abbonati e risparmia",
+    "providerManual": "Manuale",
+    "summaryBillsEveryDay": "Addebito giornaliero",
+    "summaryBillsEveryDays": "Addebito ogni %0% giorni",
+    "summaryBillsEveryMonth": "Addebito mensile",
+    "summaryBillsEveryMonths": "Addebito ogni %0% mesi",
+    "summaryBillsEveryWeek": "Addebito settimanale",
+    "summaryBillsEveryWeeks": "Addebito ogni %0% settimane",
+    "summaryBillsEveryYear": "Addebito annuale",
+    "summaryBillsEveryYears": "Addebito ogni %0% anni",
+    "summaryFixedPrice": "Fisso %0%",
+    "summarySaveAmount": "Risparmia %0%",
+    "summarySavePercent": "Risparmia il %0%%",
+    "summaryTrialThen": "Prova di %0% giorni, poi %1%",
+    "summaryZeroTrialThen": "Prova gratuita di %0% giorni a %1%, poi %2%",
+    "zeroUpfrontTrialHint": "Salva il metodo di pagamento del cliente al checkout per %0% oggi e addebita automaticamente il prezzo ricorrente al termine della prova."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "%0% fattura contrassegnata come pagata con avvisi",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Data di ricezione",
     "datePaymentReceivedLabel": "Data di ricezione del pagamento",
     "batchInfoNote": "Ogni fattura riceve un record di pagamento corrispondente al saldo residuo.",
-    "processing": "Elaborazione in corso..."
+    "processing": "Elaborazione in corso...",
+    "filteredByCustomerName": "Cliente: %0%",
+    "unconvertedMixedCurrenciesWarning": "Valute miste selezionate — il totale combinato non è disponibile perché alcune fatture non dispongono della conversione nella valuta del negozio.",
+    "unconvertedTotalHiddenWarning": "Un totale combinato in %0% non è disponibile perché alcune fatture selezionate non dispongono di importi convertiti nella valuta del negozio. Ogni fattura verrà comunque registrata nella propria valuta."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Nessuna email cliente disponibile per il reinvio",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Cronologia email di recupero",
     "noDeliveries": "Nessun invio di email di recupero registrato per questo checkout.",
     "colTopicSubject": "Argomento / Oggetto",
-    "resendEmail": "Invia di nuovo email"
+    "resendEmail": "Invia di nuovo email",
+    "customerProfile": "Profilo cliente",
+    "deliveriesLoadError": "Impossibile caricare la cronologia delle email di recupero.",
+    "viewCustomerProfile": "Visualizza profilo cliente"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Accesso limitato",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Sorgente / Mezzo",
     "dimUtmCampaign": "Campagna",
     "dimUtmSource": "Sorgente UTM",
-    "dimReferrer": "Referrer"
+    "dimReferrer": "Referrer",
+    "dimGroupAttribution": "Attribuzione marketing",
+    "dimGroupCommerce": "Commercio",
+    "exportSalesBreakdown": "Esporta dettaglio vendite",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Nessun risultato corrisponde a questi filtri",
+    "noMatchingResultsMessage": "Prova a modificare o cancellare i filtri per visualizzare i dati del report.",
+    "salesBreakdownDataset": "Dettaglio vendite"
   },
   "merchelloReturns": {
     "allTypes": "Tutti i tipi",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Magazzino senza nome",
     "notRestockableDamaged": "Non riassortibile (Danneggiato/Difettoso)",
     "notRestockableUnshipped": "Non spedito",
-    "return": "Reso"
+    "return": "Reso",
+    "exchangeDestinationPayment": "Rimborsa sul metodo di pagamento originale",
+    "exchangeDestinationStoreCredit": "Emetti come credito negozio",
+    "exchangeDifferenceDestinationLabel": "Destinazione rimborso cambio",
+    "failedToLoadReasons": "Impossibile caricare i motivi di reso.",
+    "overrideActiveNote": "Sovrascrittura personalizzata attiva — sostituisce il subtotale calcolato e la commissione di riassortimento"
   }
 }

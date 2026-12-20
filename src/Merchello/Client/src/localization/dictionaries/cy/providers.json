@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Caiff darparwyr eu canfod yn awtomatig o becynnau sydd wedi'u gosod.",
     "saved": "Wedi'i gadw",
     "unexpectedError": "Gwall annisgwyl",
-    "unexpectedErrorOccurred": "Digwyddodd gwall annisgwyl."
+    "unexpectedErrorOccurred": "Digwyddodd gwall annisgwyl.",
+    "hideNamed": "Cuddio %0%",
+    "restrictedAllStoresBody": "Nid oes gan eich cyfrif fynediad at ragosodiadau darparwyr byd-eang. Dewiswch un o'ch siopau a neilltuwyd isod i weld neu ffurfweddu gwrthwneud darparwyr penodol i'r siop.",
+    "showNamed": "Dangos %0%",
+    "storeOverrideSecretsHeadline": "Creu gwrthwneud siop",
+    "storeOverrideSecretsMessage": "Ni chaiff cyfrinachau byd-eang etifeddol byth eu copïo i wrthwneud siop. Rhowch gymwysterau ar gyfer y siop hon cyn cadw."
   },
   "merchelloPayments": {
     "loadingProviders": "Wrthi'n llwytho darparwyr taliadau...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Mae angen manylion dilysu",
     "noCredentialsRequired": "Dim angen manylion dilysu",
     "connectionSuccess": "Cysylltiad â'r darparwr yn llwyddiannus",
-    "testInstructions": "Rhedwch brawf i gadarnhau y gall y darparwr hwn gysylltu a dychwelyd awgrymiadau cyfeiriadau. Nid yw hyn yn storio unrhyw ddata cwsmeriaid."
+    "testInstructions": "Rhedwch brawf i gadarnhau y gall y darparwr hwn gysylltu a dychwelyd awgrymiadau cyfeiriadau. Nid yw hyn yn storio unrhyw ddata cwsmeriaid.",
+    "configureBeforeActivatingHeadline": "Angen ffurfweddu",
+    "configureBeforeActivatingMessage": "Ffurfweddwch gymwysterau ar gyfer %0% cyn ei actifadu ar gyfer y ddesg dalu.",
+    "setupRequired": "Angen gosod"
   }
 }

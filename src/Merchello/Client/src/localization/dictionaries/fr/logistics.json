@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Aucune destination exclue.",
     "postcodeRulesTableHint": "Bloquez la livraison ou ajoutez des suppléments pour des codes postaux spécifiques. Les règles correspondent par préfixe (IM, HS), plage de code externe britannique (IV21-IV28), plage numérique (20010-21000) ou correspondance exacte. La règle la plus précise l'emporte lorsque plusieurs motifs correspondent.",
     "noPostcodeRules": "Aucune règle de code postal configurée.",
-    "block": "Bloquer"
+    "block": "Bloquer",
+    "couldNotSavePickupSettings": "Impossible d'enregistrer les paramètres Click & Collect.",
+    "pickupHoursValidationError": "Chaque jour de retrait ouvert doit avoir une heure de fermeture postérieure à son heure d'ouverture.",
+    "pickupSettingsSavedHeadline": "Click & Collect enregistré",
+    "pickupSettingsSavedMessage": "Vos paramètres de retrait en magasin ont été mis à jour.",
+    "saveLocalPickup": "Enregistrer Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Entrepôt",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Aucune inscription sur liste d'attente correspondante",
     "waitlistFilteredEmptyMessage": "Essayez d'effacer ou d'ajuster vos filtres de statut, de produit ou de recherche.",
     "waitlistNoEmailTemplateHeadline": "Le modèle d'e-mail de retour en stock n'est pas activé",
-    "waitlistNoEmailTemplateMessage": "Les abonnés en attente resteront actifs jusqu'à ce qu'un modèle d'e-mail activé existe pour le sujet Retour en stock (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Les abonnés en attente resteront actifs jusqu'à ce qu'un modèle d'e-mail Retour en stock activé soit configuré dans E-mails.",
+    "liveCarriersHelpPrefix": "Obtenez des tarifs en temps réel via les API des transporteurs (configurez les prestataires dans",
+    "providersShippingLink": "Prestataires > Expédition",
+    "configureEmail": "Configurer l'e-mail",
+    "inventorySimpleSearchPlaceholder": "Rechercher par produit ou SKU...",
+    "waitlistAllStoresGuard": "Sélectionnez une boutique précise dans la barre latérale pour lancer une analyse manuelle de réassort ou supprimer des inscriptions en liste d'attente.",
+    "waitlistAutomaticInfo": "Les e-mails de retour en stock sont envoyés automatiquement dès que le stock réapprovisionné atteint le seuil de votre boutique. Utilisez « Traiter les alertes de réassort » pour lancer une exécution manuelle immédiate."
   },
   "merchelloSuppliers": {
     "supplier": "Fournisseur",

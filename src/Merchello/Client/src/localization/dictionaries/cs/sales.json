@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Kopírovat ID kliknutí",
     "attributionReferringSite": "Odkazující web",
     "attributionLandingPage": "Vstupní stránka",
-    "deleteConfirmUnavailable": "Potvrzovací dialog není dostupný. Obnovte stránku a zkuste to znovu."
+    "deleteConfirmUnavailable": "Potvrzovací dialog není dostupný. Obnovte stránku a zkuste to znovu.",
+    "customOrderProperties": "Vlastní vlastnosti objednávky",
+    "protectedReadOnly": "Chráněno (jen pro čtení)",
+    "bulkFailuresMore": "+%0% dalších",
+    "chooseCustomStatusAction": "Vyberte akci...",
+    "confirmPickedUp": "Potvrdit vyzvednutí",
+    "resendEmailNoneSentHeadline": "Nebyl odeslán žádný e-mail",
+    "resendEmailNoneSentMessage": "Tématu %0% neodpovídá žádná povolená e-mailová šablona.",
+    "viewAuditTrail": "Zobrazit auditní záznam"
   },
   "merchelloDraftOrders": {
     "headline": "Koncepty objednávek a nabídky",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Odhadovaný mezisoučet (bez daně)",
     "taxCalculatedOnSaveHint": "Konečná daň a součty se vypočítají při uložení.",
     "viewConvertedOrder": "Zobrazit převedenou objednávku",
-    "draftOrder": "Koncept objednávky"
+    "draftOrder": "Koncept objednávky",
+    "closeForm": "Zavřít formulář",
+    "convertPaidConfirmHeadline": "Převést koncept a označit jako zaplacený?",
+    "convertPaidConfirmMessage": "Převést koncept %0% na ostrou fakturu a okamžitě zaznamenat ruční platbu ve výši %1%?",
+    "convertUnpaidConfirmHeadline": "Převést koncept na nezaplacenou fakturu?",
+    "convertUnpaidConfirmMessage": "Převést koncept %0% na nezaplacenou ostrou fakturu ve výši %1%? Tím se koncept objednávky uzamkne.",
+    "emptyFilteredHeadline": "Vašim filtrům neodpovídají žádné koncepty objednávek",
+    "emptyFilteredMessage": "Zkuste jiný vyhledávací dotaz nebo filtr stavu.",
+    "emptyHeadline": "Zatím žádné koncepty objednávek",
+    "expiresInHours": "Vyprší za (hodin)",
+    "failedToLoad": "Nepodařilo se načíst koncepty objednávek."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Denně",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definujte opakovaně použitelné frekvence předplatného, pravidelné slevy a zkušební doby zdarma za %0%, a přiřaďte skupiny k libovolnému produktu.",
     "trialDaysSummary": "%0%denní zkouška",
     "zeroUpfrontTrialSummary": "%0% dnes (%1%denní zkouška)",
-    "zeroUpfrontTrialToggleFormatted": "Zkušební doba zdarma za %0% předem (uložit platební metodu dnes, účtovat pravidelnou cenu po skončení)"
+    "zeroUpfrontTrialToggleFormatted": "Zkušební doba zdarma za %0% předem (uložit platební metodu dnes, účtovat pravidelnou cenu po skončení)",
+    "advancedGatewayOverrides": "Pokročilé: přepisy plánů platební brány",
+    "advancedGatewayOverridesHint": "Ponechte prázdné, aby Merchello automaticky vytvářelo a spravovalo opakované ceny v platební bráně. Externí ID zadejte pouze v případě, že jste plány předem vytvořili v administraci poskytovatele plateb.",
+    "attachToProductsAction": "Přejít na produkty",
+    "discountAmountLabel": "Výše slevy (%0%)",
+    "discountPercentLabel": "Sleva (%)",
+    "fixedRecurringPriceLabel": "Pevná opakovaná cena (%0%)",
+    "intervalCountHint": "Jak často se interval opakuje (např. Měsíčně + 2 účtuje každé 2 měsíce).",
+    "onboardingDesc": "Vytvořte zde znovupoužitelnou skupinu frekvencí doručení, opakovaných slev a volitelných bezplatných zkušebních období a poté ji přiřaďte k produktům v sekci Produkty → [Produkt] → Podrobnosti → Předplatit a ušetřit.",
+    "onboardingTitle": "Jak fungují prodejní plány Předplatit a ušetřit",
+    "providerManual": "Ruční",
+    "summaryBillsEveryDay": "Účtuje se denně",
+    "summaryBillsEveryDays": "Účtuje se každých %0% dní",
+    "summaryBillsEveryMonth": "Účtuje se měsíčně",
+    "summaryBillsEveryMonths": "Účtuje se každých %0% měsíců",
+    "summaryBillsEveryWeek": "Účtuje se týdně",
+    "summaryBillsEveryWeeks": "Účtuje se každých %0% týdnů",
+    "summaryBillsEveryYear": "Účtuje se ročně",
+    "summaryBillsEveryYears": "Účtuje se každých %0% let",
+    "summaryFixedPrice": "Pevná cena %0%",
+    "summarySaveAmount": "Ušetřete %0%",
+    "summarySavePercent": "Ušetřete %0% %",
+    "summaryTrialThen": "%0%denní zkušební období, poté %1%",
+    "summaryZeroTrialThen": "%0%denní bezplatné zkušební období (%1%), poté %2%",
+    "zeroUpfrontTrialHint": "Bezpečně uloží platební metodu zákazníka v pokladně za %0% dnes a po skončení zkušebního období automaticky strhne opakovanou cenu."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Označena %0% faktura jako zaplacená s upozorněními",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Datum přijetí",
     "datePaymentReceivedLabel": "Datum přijetí platby",
     "batchInfoNote": "Každá faktura obdrží záznam platby odpovídající jejímu neuhrazenému zůstatku.",
-    "processing": "Zpracovávání..."
+    "processing": "Zpracovávání...",
+    "filteredByCustomerName": "Zákazník: %0%",
+    "unconvertedMixedCurrenciesWarning": "Byly vybrány různé měny — společný součet není k dispozici, protože u některých faktur chybí přepočet do měny obchodu.",
+    "unconvertedTotalHiddenWarning": "Společný součet v měně %0% není k dispozici, protože některé vybrané faktury nemají přepočtené částky v měně obchodu. Každá faktura však bude zaúčtována ve své vlastní měně."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Pro opětovné odeslání není k dispozici žádný e-mail zákazníka",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Historie e-mailů pro obnovení",
     "noDeliveries": "Pro tuto pokladnu nebyly zaznamenány žádné odeslané e-maily pro obnovení.",
     "colTopicSubject": "Téma / Předmět",
-    "resendEmail": "Znovu odeslat e-mail"
+    "resendEmail": "Znovu odeslat e-mail",
+    "customerProfile": "Profil zákazníka",
+    "deliveriesLoadError": "Nepodařilo se načíst historii e-mailů pro obnovu košíku.",
+    "viewCustomerProfile": "Zobrazit profil zákazníka"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Přístup omezen",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Zdroj / Médium",
     "dimUtmCampaign": "Kampaň",
     "dimUtmSource": "UTM zdroj",
-    "dimReferrer": "Odkazující zdroj"
+    "dimReferrer": "Odkazující zdroj",
+    "dimGroupAttribution": "Marketingová atribuce",
+    "dimGroupCommerce": "Obchod",
+    "exportSalesBreakdown": "Exportovat rozpis tržeb",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Těmto filtrům neodpovídají žádné výsledky",
+    "noMatchingResultsMessage": "Zkuste upravit nebo vymazat filtry pro zobrazení dat sestavy.",
+    "salesBreakdownDataset": "Rozpis tržeb"
   },
   "merchelloReturns": {
     "allTypes": "Všechny typy",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Nepojmenovaný sklad",
     "notRestockableDamaged": "Nelze naskladnit (Poškozeno/Vadné)",
     "notRestockableUnshipped": "Neodesláno",
-    "return": "Vrácení"
+    "return": "Vrácení",
+    "exchangeDestinationPayment": "Vrátit na původní platební metodu",
+    "exchangeDestinationStoreCredit": "Vystavit jako kredit v obchodě",
+    "exchangeDifferenceDestinationLabel": "Cíl vrácení rozdílu při výměně",
+    "failedToLoadReasons": "Nepodařilo se načíst důvody vrácení.",
+    "overrideActiveNote": "Aktivní vlastní přepis — nahrazuje vypočtený mezisoučet a poplatek za naskladnění"
   }
 }

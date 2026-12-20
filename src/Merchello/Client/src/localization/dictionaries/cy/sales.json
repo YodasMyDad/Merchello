@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Copïo ID clicio",
     "attributionReferringSite": "Safle Atgyfeirio",
     "attributionLandingPage": "Tudalen Lanio",
-    "deleteConfirmUnavailable": "Nid yw'r ffenestr gadarnhau ar gael. Adnewyddwch a rhowch gynnig arall arni."
+    "deleteConfirmUnavailable": "Nid yw'r ffenestr gadarnhau ar gael. Adnewyddwch a rhowch gynnig arall arni.",
+    "customOrderProperties": "Priodweddau Archeb Cyfaddas",
+    "protectedReadOnly": "Wedi'i Warchod (Darllen yn Unig)",
+    "bulkFailuresMore": "+%0% yn fwy",
+    "chooseCustomStatusAction": "Dewiswch weithred...",
+    "confirmPickedUp": "Cadarnhau Wedi'i Gasglu",
+    "resendEmailNoneSentHeadline": "Dim e-bost wedi'i anfon",
+    "resendEmailNoneSentMessage": "Ni wnaeth unrhyw dempled e-bost wedi'i alluogi gyfateb i'r pwnc %0%.",
+    "viewAuditTrail": "Gweld Llwybr Archwilio"
   },
   "merchelloDraftOrders": {
     "headline": "Archebion Drafft a Dyfynbrisiau",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Is-gyfanswm amcangyfrifedig (heb dreth)",
     "taxCalculatedOnSaveHint": "Cyfrifir y dreth a'r cyfansymiau terfynol wrth gadw.",
     "viewConvertedOrder": "Gweld yr archeb wedi'i throsi",
-    "draftOrder": "Archeb drafft"
+    "draftOrder": "Archeb drafft",
+    "closeForm": "Cau Ffurflen",
+    "convertPaidConfirmHeadline": "Trosi Drafft a Nodi Wedi Talu?",
+    "convertPaidConfirmMessage": "Trosi drafft %0% yn anfoneb fyw a chofnodi taliad â llaw o %1% ar unwaith?",
+    "convertUnpaidConfirmHeadline": "Trosi Drafft yn Anfoneb Heb ei Thalu?",
+    "convertUnpaidConfirmMessage": "Trosi drafft %0% yn anfoneb fyw heb ei thalu am %1%? Mae hyn yn cloi'r archeb drafft.",
+    "emptyFilteredHeadline": "Dim archebion drafft yn cyfateb i'ch hidlyddion",
+    "emptyFilteredMessage": "Rhowch gynnig ar derm chwilio neu hidlydd statws gwahanol.",
+    "emptyHeadline": "Dim archebion drafft eto",
+    "expiresInHours": "Yn dod i ben mewn (oriau)",
+    "failedToLoad": "Methwyd llwytho archebion drafft."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Yn ddyddiol",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Diffiniwch amlderau Tanysgrifio ac Arbed ailddefnyddiadwy, gostyngiadau cylchol, a threialon am ddim o %0%, yna cysylltwch grwpiau ag unrhyw gynnyrch.",
     "trialDaysSummary": "Treial %0% diwrnod",
     "zeroUpfrontTrialSummary": "%0% heddiw (treial %1% diwrnod)",
-    "zeroUpfrontTrialToggleFormatted": "Treial am ddim %0% ymlaen llaw (casglu dull talu heddiw, codi'r pris cylchol ar ôl y treial)"
+    "zeroUpfrontTrialToggleFormatted": "Treial am ddim %0% ymlaen llaw (casglu dull talu heddiw, codi'r pris cylchol ar ôl y treial)",
+    "advancedGatewayOverrides": "Uwch: Gwrthwneud Cynlluniau Porth Talu",
+    "advancedGatewayOverridesHint": "Gadewch y rhain yn wag i adael i Merchello greu a rheoli prisiau porth cylchol yn awtomatig. Rhowch IDs allanol yn unig os gwnaethoch rag-greu cynlluniau yn nangosfwrdd eich darparwr talu.",
+    "attachToProductsAction": "Mynd i Gynhyrchion",
+    "discountAmountLabel": "Swm Disgownt (%0%)",
+    "discountPercentLabel": "Disgownt (%)",
+    "fixedRecurringPriceLabel": "Pris Cylchol Sefydlog (%0%)",
+    "intervalCountHint": "Pa mor aml mae'r cyfnod yn ailadrodd (e.e., Misol + 2 yn bilio bob 2 fis).",
+    "onboardingDesc": "Crëwch grŵp y gellir ei ailddefnyddio o amleddau danfon, disgowntiau cylchol, a threialon am ddim dewisol yma, yna atodwch ef i gynhyrchion drwy Cynhyrchion → [Cynnyrch] → Manylion → Tanysgrifio ac Arbed.",
+    "onboardingTitle": "Sut mae Cynlluniau Gwerthu Tanysgrifio ac Arbed yn gweithio",
+    "providerManual": "Â llaw",
+    "summaryBillsEveryDay": "Yn bilio'n ddyddiol",
+    "summaryBillsEveryDays": "Yn bilio bob %0% diwrnod",
+    "summaryBillsEveryMonth": "Yn bilio bob mis",
+    "summaryBillsEveryMonths": "Yn bilio bob %0% mis",
+    "summaryBillsEveryWeek": "Yn bilio'n wythnosol",
+    "summaryBillsEveryWeeks": "Yn bilio bob %0% wythnos",
+    "summaryBillsEveryYear": "Yn bilio'n flynyddol",
+    "summaryBillsEveryYears": "Yn bilio bob %0% blynedd",
+    "summaryFixedPrice": "Sefydlog %0%",
+    "summarySaveAmount": "Arbedwch %0%",
+    "summarySavePercent": "Arbedwch %0%%",
+    "summaryTrialThen": "Treial %0% diwrnod, yna %1%",
+    "summaryZeroTrialThen": "Treial am ddim %0% diwrnod am %1%, yna %2%",
+    "zeroUpfrontTrialHint": "Yn storio dull talu'r siopwr yn ddiogel wrth y ddesg dalu am %0% heddiw ac yn codi'r pris cylchol yn awtomatig ar ôl i'r treial ddod i ben."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marcio %0% anfoneb fel un wedi'i thalu gyda rhybuddion",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Dyddiad derbyn",
     "datePaymentReceivedLabel": "Dyddiad derbyn y taliad",
     "batchInfoNote": "Mae pob anfoneb yn derbyn cofnod taliad sy'n cyfateb i'w balans dyledus.",
-    "processing": "Yn prosesu..."
+    "processing": "Yn prosesu...",
+    "filteredByCustomerName": "Cwsmer: %0%",
+    "unconvertedMixedCurrenciesWarning": "Arian cyfred cymysg wedi'i ddewis — nid yw'r cyfanswm cyfunol ar gael oherwydd bod rhai anfonebau heb drawsnewidiad i arian cyfred y siop.",
+    "unconvertedTotalHiddenWarning": "Nid yw cyfanswm cyfunol %0% ar gael oherwydd nad oes gan rai anfonebau a ddewiswyd symiau wedi'u trosi i arian cyfred y siop. Bydd pob anfoneb yn dal i gael ei chofnodi yn ei harian cyfred ei hun."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Dim e-bost cwsmer ar gael i'w ailanfon",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Hanes E-byst Adfer",
     "noDeliveries": "Dim danfoniadau e-byst adfer wedi'u cofnodi ar gyfer y ddesg dalu hon.",
     "colTopicSubject": "Testun / Pwnc",
-    "resendEmail": "Ail-anfon E-bost"
+    "resendEmail": "Ail-anfon E-bost",
+    "customerProfile": "Proffil Cwsmer",
+    "deliveriesLoadError": "Methwyd llwytho hanes e-byst adfer.",
+    "viewCustomerProfile": "Gweld Proffil Cwsmer"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Mynediad cyfyngedig",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Ffynhonnell / Cyfrwng",
     "dimUtmCampaign": "Ymgyrch",
     "dimUtmSource": "Ffynhonnell UTM",
-    "dimReferrer": "Atgyfeiriwr"
+    "dimReferrer": "Atgyfeiriwr",
+    "dimGroupAttribution": "Priodoli Marchnata",
+    "dimGroupCommerce": "Masnach",
+    "exportSalesBreakdown": "Allforio Dadansoddiad Gwerthiant",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Dim canlyniadau'n cyfateb i'r hidlyddion hyn",
+    "noMatchingResultsMessage": "Rhowch gynnig ar addasu neu glirio eich hidlyddion i weld data'r adroddiad.",
+    "salesBreakdownDataset": "Dadansoddiad Gwerthiant"
   },
   "merchelloReturns": {
     "allTypes": "Pob Math",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Warws heb enw",
     "notRestockableDamaged": "Dim ail-stocio (Wedi'i ddifrodi/Diffygiol)",
     "notRestockableUnshipped": "Heb ei anfon",
-    "return": "Dychweliad"
+    "return": "Dychweliad",
+    "exchangeDestinationPayment": "Ad-daliad i'r dull talu gwreiddiol",
+    "exchangeDestinationStoreCredit": "Cyhoeddi fel Credyd Siop",
+    "exchangeDifferenceDestinationLabel": "Cyrchfan Ad-daliad Cyfnewid",
+    "failedToLoadReasons": "Methwyd llwytho rhesymau dychwelyd.",
+    "overrideActiveNote": "Gwrthwneud cyfaddas yn weithredol — yn disodli'r is-gyfanswm a gyfrifwyd a'r ffi ail-stocio"
   }
 }

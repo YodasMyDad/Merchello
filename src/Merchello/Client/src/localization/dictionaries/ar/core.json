@@ -366,7 +366,11 @@
     "clearFilter": "مسح عامل التصفية",
     "product": "المنتج",
     "copyFailed": "تعذر النسخ إلى الحافظة.",
-    "error": "خطأ"
+    "error": "خطأ",
+    "extensionActionFailed": "فشل %0%",
+    "bulkExtensionActionError": "أدى إجراء الامتداد الجماعي إلى حدوث خطأ.",
+    "extensionActionError": "أدى إجراء الامتداد إلى حدوث خطأ.",
+    "manual": "يدوي"
   },
   "merchelloStatus": {
     "paid": "مدفوع",

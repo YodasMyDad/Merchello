@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "אין יעדים מוחרגים.",
     "postcodeRulesTableHint": "חסום משלוח או הוסף תוספות עבור מיקודים מסוימים. הכללים מתאימים לפי קידומת (IM, HS), טווח outcode בבריטניה (IV21-IV28), טווח מספרי (20010-21000) או התאמה מדויקת. הכלל הספציפי ביותר גובר כאשר מספר תבניות מתאימות.",
     "noPostcodeRules": "לא הוגדרו כללי מיקוד.",
-    "block": "חסימה"
+    "block": "חסימה",
+    "couldNotSavePickupSettings": "לא ניתן לשמור את הגדרות הזמן ואסוף.",
+    "pickupHoursValidationError": "לכל יום פתוח לאיסוף חייבת להיות שעת סגירה מאוחרת משעת הפתיחה.",
+    "pickupSettingsSavedHeadline": "הזמן ואסוף נשמר",
+    "pickupSettingsSavedMessage": "הגדרות האיסוף המקומי שלך עודכנו.",
+    "saveLocalPickup": "שמור הזמן ואסוף"
   },
   "merchelloWarehouses": {
     "warehouse": "מחסן",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "אין הרשמות תואמות ברשימת ההמתנה",
     "waitlistFilteredEmptyMessage": "נסה לנקות או להתאים את מסנני הסטטוס, המוצר או החיפוש.",
     "waitlistNoEmailTemplateHeadline": "תבנית האימייל לחזרה למלאי אינה מופעלת",
-    "waitlistNoEmailTemplateMessage": "נרשמים ממתינים יישארו פעילים עד שתופעל תבנית אימייל עבור נושא חזרה למלאי (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "נרשמים ממתינים יישארו פעילים עד שתוגדר תבנית אימייל פעילה לחזרה למלאי תחת אימיילים.",
+    "liveCarriersHelpPrefix": "קבל תעריפים בזמן אמת מממשקי API של חברות השילוח (הגדר ספקי שירות תחת",
+    "providersShippingLink": "ספקי שירות > משלוחים",
+    "configureEmail": "הגדר אימייל",
+    "inventorySimpleSearchPlaceholder": "חיפוש לפי מוצר או SKU...",
+    "waitlistAllStoresGuard": "בחר חנות ספציפית בסרגל הצד כדי להריץ סריקת חידוש מלאי ידנית או להסיר הרשמות מרשימת ההמתנה.",
+    "waitlistAutomaticInfo": "אימיילים על חזרה למלאי נשלחים אוטומטית בכל פעם שמלאי שחודש מגיע לסף שהוגדר לחנות שלך. השתמש ב-\"עבד התראות חידוש מלאי\" כדי להריץ סריקה ידנית מיידית."
   },
   "merchelloSuppliers": {
     "supplier": "ספק",

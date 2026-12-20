@@ -366,7 +366,11 @@
     "clearFilter": "Xóa bộ lọc",
     "product": "Sản phẩm",
     "copyFailed": "Không thể sao chép vào khay nhớ tạm.",
-    "error": "Lỗi"
+    "error": "Lỗi",
+    "extensionActionFailed": "%0% không thành công",
+    "bulkExtensionActionError": "Thao tác mở rộng hàng loạt đã xảy ra lỗi.",
+    "extensionActionError": "Thao tác mở rộng đã xảy ra lỗi.",
+    "manual": "Thủ công"
   },
   "merchelloStatus": {
     "paid": "Đã thanh toán",

@@ -359,7 +359,12 @@
     "noDestinationsExcluded": "Ingen destinationer udelukket.",
     "postcodeRulesTableHint": "Bloker levering eller tilføj tillæg for bestemte postnumre. Regler matcher på præfiks (IM, HS), UK outcode-interval (IV21-IV28), numerisk interval (20010-21000) eller præcist match. Den mest specifikke regel vinder, hvis flere mønstre matcher.",
     "noPostcodeRules": "Ingen postnummerregler konfigureret.",
-    "block": "Bloker"
+    "block": "Bloker",
+    "couldNotSavePickupSettings": "Kunne ikke gemme indstillinger for Click & Collect.",
+    "pickupHoursValidationError": "Hver åben afhentningsdag skal have et lukketidspunkt, der ligger senere end åbningstidspunktet.",
+    "pickupSettingsSavedHeadline": "Click & Collect gemt",
+    "pickupSettingsSavedMessage": "Dine indstillinger for lokal afhentning er blevet opdateret.",
+    "saveLocalPickup": "Gem Click & Collect"
   },
   "merchelloWarehouses": {
     "warehouse": "Lager",
@@ -653,7 +658,13 @@
     "waitlistFilteredEmptyHeadline": "Ingen matchende ventelistetilmeldinger",
     "waitlistFilteredEmptyMessage": "Prøv at rydde eller justere dine status-, produkt- eller søgefiltre.",
     "waitlistNoEmailTemplateHeadline": "E-mailskabelon til tilbage på lager er ikke aktiveret",
-    "waitlistNoEmailTemplateMessage": "Ventende abonnenter forbliver aktive, indtil der findes en aktiveret e-mailskabelon til emnet Tilbage på lager (inventory.back_in_stock)."
+    "waitlistNoEmailTemplateMessage": "Ventende abonnenter forbliver aktive, indtil der er konfigureret en aktiveret e-mailskabelon for Tilbage på lager under E-mails.",
+    "liveCarriersHelpPrefix": "Hent live-priser fra fragtfirmaers API'er (konfigurer udbydere under",
+    "providersShippingLink": "Udbydere > Levering",
+    "configureEmail": "Konfigurer e-mail",
+    "inventorySimpleSearchPlaceholder": "Søg efter produkt eller SKU...",
+    "waitlistAllStoresGuard": "Vælg en bestemt butik i sidepanelet for at køre en manuel lagergennemgang eller fjerne ventelisteabonnementer.",
+    "waitlistAutomaticInfo": "E-mails om varer tilbage på lager sendes automatisk, når genopfyldt lager når butikkens tærskelværdi. Brug \"Behandl lagerbeskeder\" til at køre en øjeblikkelig manuel gennemgang."
   },
   "merchelloSuppliers": {
     "supplier": "Leverandør",

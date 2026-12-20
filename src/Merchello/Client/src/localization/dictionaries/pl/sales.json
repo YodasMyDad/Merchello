@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Kopiuj ID kliknięcia",
     "attributionReferringSite": "Witryna odsyłająca",
     "attributionLandingPage": "Strona docelowa",
-    "deleteConfirmUnavailable": "Okno potwierdzenia jest niedostępne. Odśwież i spróbuj ponownie."
+    "deleteConfirmUnavailable": "Okno potwierdzenia jest niedostępne. Odśwież i spróbuj ponownie.",
+    "customOrderProperties": "Niestandardowe właściwości zamówienia",
+    "protectedReadOnly": "Chronione (tylko do odczytu)",
+    "bulkFailuresMore": "+%0% więcej",
+    "chooseCustomStatusAction": "Wybierz akcję...",
+    "confirmPickedUp": "Potwierdź odbiór",
+    "resendEmailNoneSentHeadline": "Nie wysłano e-maila",
+    "resendEmailNoneSentMessage": "Żaden włączony szablon e-mail nie pasuje do tematu %0%.",
+    "viewAuditTrail": "Wyświetl dziennik audytu"
   },
   "merchelloDraftOrders": {
     "headline": "Wersje robocze zamówień i oferty",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Szacowana suma częściowa (bez podatku)",
     "taxCalculatedOnSaveHint": "Ostateczny podatek i sumy są obliczane podczas zapisywania.",
     "viewConvertedOrder": "Zobacz przekonwertowane zamówienie",
-    "draftOrder": "Szkic zamówienia"
+    "draftOrder": "Szkic zamówienia",
+    "closeForm": "Zamknij formularz",
+    "convertPaidConfirmHeadline": "Przekształcić szkic i oznaczyć jako opłacony?",
+    "convertPaidConfirmMessage": "Czy przekształcić szkic %0% w aktywną fakturę i natychmiast zarejestrować płatność ręczną na kwotę %1%?",
+    "convertUnpaidConfirmHeadline": "Przekształcić szkic w nieopłaconą fakturę?",
+    "convertUnpaidConfirmMessage": "Czy przekształcić szkic %0% w nieopłaconą aktywną fakturę na kwotę %1%? Spowoduje to zablokowanie szkicu zamówienia.",
+    "emptyFilteredHeadline": "Brak szkiców zamówień pasujących do filtrów",
+    "emptyFilteredMessage": "Spróbuj użyć innej frazy wyszukiwania lub filtra statusu.",
+    "emptyHeadline": "Brak szkiców zamówień",
+    "expiresInHours": "Wygasa za (godz.)",
+    "failedToLoad": "Nie udało się załadować szkiców zamówień."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Codziennie",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Definiuj wielokrotnego użytku częstotliwości subskrypcji, cykliczne rabaty i darmowe okresy próbne za %0%, a następnie przypisuj grupy do dowolnych produktów.",
     "trialDaysSummary": "%0%-dniowy okres próbny",
     "zeroUpfrontTrialSummary": "%0% dzisiaj (%1%-dniowy okres próbny)",
-    "zeroUpfrontTrialToggleFormatted": "Darmowy okres próbny za %0% z góry (zapisz metodę płatności dziś, pobierz regularną opłatę po okresie próbnym)"
+    "zeroUpfrontTrialToggleFormatted": "Darmowy okres próbny za %0% z góry (zapisz metodę płatności dziś, pobierz regularną opłatę po okresie próbnym)",
+    "advancedGatewayOverrides": "Zaawansowane: nadpisania planów bramki płatniczej",
+    "advancedGatewayOverridesHint": "Pozostaw puste, aby Merchello automatycznie tworzyło i zarządzało cyklicznymi cenami w bramce płatniczej. Wprowadź zewnętrzne identyfikatory tylko wtedy, gdy plany zostały wcześniej utworzone w panelu dostawcy płatności.",
+    "attachToProductsAction": "Przejdź do produktów",
+    "discountAmountLabel": "Kwota rabatu (%0%)",
+    "discountPercentLabel": "Rabat (%)",
+    "fixedRecurringPriceLabel": "Stała cena cykliczna (%0%)",
+    "intervalCountHint": "Jak często powtarza się cykl (np. Miesięcznie + 2 rozlicza co 2 miesiące).",
+    "onboardingDesc": "Utwórz tutaj zestaw wielokrotnego użytku obejmujący częstotliwości dostaw, rabaty cykliczne i opcjonalne bezpłatne okresy próbne, a następnie przypisz go do produktów w sekcji Produkty → [Produkt] → Szczegóły → Subskrybuj i oszczędzaj.",
+    "onboardingTitle": "Jak działają plany sprzedaży Subskrybuj i oszczędzaj",
+    "providerManual": "Ręczny",
+    "summaryBillsEveryDay": "Rozliczane codziennie",
+    "summaryBillsEveryDays": "Rozliczane co %0% dni",
+    "summaryBillsEveryMonth": "Rozliczane co miesiąc",
+    "summaryBillsEveryMonths": "Rozliczane co %0% miesięcy",
+    "summaryBillsEveryWeek": "Rozliczane co tydzień",
+    "summaryBillsEveryWeeks": "Rozliczane co %0% tygodni",
+    "summaryBillsEveryYear": "Rozliczane co rok",
+    "summaryBillsEveryYears": "Rozliczane co %0% lat",
+    "summaryFixedPrice": "Stała cena %0%",
+    "summarySaveAmount": "Oszczędź %0%",
+    "summarySavePercent": "Oszczędź %0%%",
+    "summaryTrialThen": "%0%-dniowy okres próbny, potem %1%",
+    "summaryZeroTrialThen": "%0%-dniowy bezpłatny okres próbny (%1%), potem %2%",
+    "zeroUpfrontTrialHint": "Zapisuje metodę płatności klienta podczas składania zamówienia na kwotę %0% dzisiaj i automatycznie pobiera opłatę cykliczną po zakończeniu okresu próbnego."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Oznaczono %0% fakturę jako opłaconą z ostrzeżeniami",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Data otrzymania",
     "datePaymentReceivedLabel": "Data otrzymania płatności",
     "batchInfoNote": "Każda faktura otrzymuje rekord płatności odpowiadający jej pozostałej kwocie do zapłaty.",
-    "processing": "Przetwarzanie..."
+    "processing": "Przetwarzanie...",
+    "filteredByCustomerName": "Klient: %0%",
+    "unconvertedMixedCurrenciesWarning": "Wybrano różne waluty — łączna suma jest niedostępna, ponieważ część faktur nie ma przeliczenia na walutę sklepu.",
+    "unconvertedTotalHiddenWarning": "Łączna suma w walucie %0% jest niedostępna, ponieważ część wybranych faktur nie zawiera kwot przeliczonych na walutę sklepu. Każda faktura zostanie jednak zaksięgowana w swojej własnej walucie."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Brak adresu e-mail klienta do ponownego wysłania",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Historia e-maili odzyskujących",
     "noDeliveries": "Brak zarejestrowanych wysyłek e-maili odzyskujących dla tej sesji kasy.",
     "colTopicSubject": "Temat / Tytuł",
-    "resendEmail": "Wyślij e-mail ponownie"
+    "resendEmail": "Wyślij e-mail ponownie",
+    "customerProfile": "Profil klienta",
+    "deliveriesLoadError": "Nie można załadować historii e-maili odzyskujących.",
+    "viewCustomerProfile": "Wyświetl profil klienta"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Dostęp ograniczony",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Źródło / Medium",
     "dimUtmCampaign": "Kampania",
     "dimUtmSource": "Źródło UTM",
-    "dimReferrer": "Odsyłający"
+    "dimReferrer": "Odsyłający",
+    "dimGroupAttribution": "Atrybucja marketingowa",
+    "dimGroupCommerce": "Handel",
+    "exportSalesBreakdown": "Eksportuj zestawienie sprzedaży",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Brak wyników pasujących do tych filtrów",
+    "noMatchingResultsMessage": "Spróbuj zmienić lub wyczyścić filtry, aby wyświetlić dane raportu.",
+    "salesBreakdownDataset": "Zestawienie sprzedaży"
   },
   "merchelloReturns": {
     "allTypes": "Wszystkie typy",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Magazyn bez nazwy",
     "notRestockableDamaged": "Nie podlega przywróceniu (Uszkodzony/Wadliwy)",
     "notRestockableUnshipped": "Niewysłane",
-    "return": "Zwrot"
+    "return": "Zwrot",
+    "exchangeDestinationPayment": "Zwrot na pierwotną metodę płatności",
+    "exchangeDestinationStoreCredit": "Przyznaj jako kredyt sklepowy",
+    "exchangeDifferenceDestinationLabel": "Miejsce zwrotu różnicy przy wymianie",
+    "failedToLoadReasons": "Nie udało się załadować powodów zwrotu.",
+    "overrideActiveNote": "Aktywne nadpisanie ręczne — zastępuje obliczoną sumę częściową i opłatę za uzupełnienie zapasów"
   }
 }

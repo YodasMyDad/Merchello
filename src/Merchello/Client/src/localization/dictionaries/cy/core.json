@@ -366,7 +366,11 @@
     "clearFilter": "Clirio hidlydd",
     "product": "Cynnyrch",
     "copyFailed": "Methu copïo i'r clipfwrdd.",
-    "error": "Gwall"
+    "error": "Gwall",
+    "extensionActionFailed": "Methodd %0%",
+    "bulkExtensionActionError": "Taflodd y weithred estyniad swmp wall.",
+    "extensionActionError": "Taflodd y weithred estyniad wall.",
+    "manual": "Â llaw"
   },
   "merchelloStatus": {
     "paid": "Wedi'i dalu",

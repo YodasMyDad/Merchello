@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Копіювати ID кліку",
     "attributionReferringSite": "Сайт-реферер",
     "attributionLandingPage": "Цільова сторінка",
-    "deleteConfirmUnavailable": "Вікно підтвердження недоступне. Оновіть сторінку та спробуйте знову."
+    "deleteConfirmUnavailable": "Вікно підтвердження недоступне. Оновіть сторінку та спробуйте знову.",
+    "customOrderProperties": "Користувацькі властивості замовлення",
+    "protectedReadOnly": "Захищено (лише читання)",
+    "bulkFailuresMore": "ще +%0%",
+    "chooseCustomStatusAction": "Оберіть дію...",
+    "confirmPickedUp": "Підтвердити самовивіз",
+    "resendEmailNoneSentHeadline": "Лист не надіслано",
+    "resendEmailNoneSentMessage": "Не знайдено жодного ввімкненого шаблону листа для теми %0%.",
+    "viewAuditTrail": "Переглянути журнал аудиту"
   },
   "merchelloDraftOrders": {
     "headline": "Чернетки замовлень і комерційні пропозиції",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Орієнтовний проміжний підсумок (без податку)",
     "taxCalculatedOnSaveHint": "Остаточний податок і підсумки розраховуються під час збереження.",
     "viewConvertedOrder": "Переглянути створене замовлення",
-    "draftOrder": "Чернетка замовлення"
+    "draftOrder": "Чернетка замовлення",
+    "closeForm": "Закрити форму",
+    "convertPaidConfirmHeadline": "Перетворити чернетку та позначити як оплачену?",
+    "convertPaidConfirmMessage": "Перетворити чернетку %0% на активний рахунок і одразу зафіксувати ручний платіж на суму %1%?",
+    "convertUnpaidConfirmHeadline": "Перетворити чернетку на неоплачений рахунок?",
+    "convertUnpaidConfirmMessage": "Перетворити чернетку %0% на неоплачений активний рахунок на суму %1%? Це заблокує чернетку замовлення.",
+    "emptyFilteredHeadline": "Немає чернеток замовлень за вашими фільтрами",
+    "emptyFilteredMessage": "Спробуйте інший пошуковий запит або фільтр статусу.",
+    "emptyHeadline": "Чернеток замовлень поки немає",
+    "expiresInHours": "Діє протягом (годин)",
+    "failedToLoad": "Не вдалося завантажити чернетки замовлень."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Щодня",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Налаштуйте багаторазову періодичність підписок, регулярні знижки та безкоштовні пробні періоди за %0%, а потім прив'яжіть групи до будь-якого товару.",
     "trialDaysSummary": "Пробний період %0% дн.",
     "zeroUpfrontTrialSummary": "%0% сьогодні (пробний період %1% дн.)",
-    "zeroUpfrontTrialToggleFormatted": "Безкоштовний пробний період за %0% сьогодні (зберегти спосіб оплати сьогодні, списати регулярну ціну після завершення)"
+    "zeroUpfrontTrialToggleFormatted": "Безкоштовний пробний період за %0% сьогодні (зберегти спосіб оплати сьогодні, списати регулярну ціну після завершення)",
+    "advancedGatewayOverrides": "Додатково: перевизначення планів платіжного шлюзу",
+    "advancedGatewayOverridesHint": "Залиште поля порожніми, щоб Merchello автоматично створював періодичні тарифи в платіжному шлюзі та керував ними. Вводьте зовнішні ідентифікатори лише тоді, якщо ви заздалегідь створили плани в панелі платіжного провайдера.",
+    "attachToProductsAction": "Перейти до товарів",
+    "discountAmountLabel": "Сума знижки (%0%)",
+    "discountPercentLabel": "Знижка (%)",
+    "fixedRecurringPriceLabel": "Фіксована періодична ціна (%0%)",
+    "intervalCountHint": "Як часто повторюється інтервал (наприклад, «Щомісяця» + 2 означає списання кожні 2 місяці).",
+    "onboardingDesc": "Створіть тут багаторазову групу частот доставки, періодичних знижок і додаткових безкоштовних пробних періодів, а потім прив'яжіть її до товарів через «Товари → [Товар] → Деталі → Підписатися та заощадити».",
+    "onboardingTitle": "Як працюють плани продажу «Підписатися та заощадити»",
+    "providerManual": "Вручну",
+    "summaryBillsEveryDay": "Списання щодня",
+    "summaryBillsEveryDays": "Списання кожні %0% дн.",
+    "summaryBillsEveryMonth": "Списання щомісяця",
+    "summaryBillsEveryMonths": "Списання кожні %0% міс.",
+    "summaryBillsEveryWeek": "Списання щотижня",
+    "summaryBillsEveryWeeks": "Списання кожні %0% тиж.",
+    "summaryBillsEveryYear": "Списання щороку",
+    "summaryBillsEveryYears": "Списання кожні %0% р.",
+    "summaryFixedPrice": "Фікс. %0%",
+    "summarySaveAmount": "Економія %0%",
+    "summarySavePercent": "Економія %0%%",
+    "summaryTrialThen": "Пробний період %0% дн., далі %1%",
+    "summaryZeroTrialThen": "Безкоштовний пробний період %0% дн. (%1%), далі %2%",
+    "zeroUpfrontTrialHint": "Зберігає спосіб оплати покупця під час оформлення замовлення за %0% сьогодні та автоматично списує періодичну вартість після завершення пробного періоду."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Позначено %0% рахунок як оплачений із попередженнями",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Дата отримання",
     "datePaymentReceivedLabel": "Дата отримання оплати",
     "batchInfoNote": "Для кожного рахунку створюється запис про оплату на суму його непогашеного залишку.",
-    "processing": "Обробка..."
+    "processing": "Обробка...",
+    "filteredByCustomerName": "Клієнт: %0%",
+    "unconvertedMixedCurrenciesWarning": "Обрано різні валюти — загальна сума недоступна, оскільки для деяких рахунків відсутній перерахунок у валюту магазину.",
+    "unconvertedTotalHiddenWarning": "Загальна сума у %0% недоступна, оскільки для деяких обраних рахунків відсутні суми, перераховані у валюту магазину. Кожен рахунок усе одно буде проведено у власній валюті."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Немає email клієнта для повторного надсилання",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Історія листів для відновлення",
     "noDeliveries": "Для цього оформлення замовлення не зафіксовано надісланих листів для відновлення.",
     "colTopicSubject": "Тема / Заголовок",
-    "resendEmail": "Надіслати лист повторно"
+    "resendEmail": "Надіслати лист повторно",
+    "customerProfile": "Профіль клієнта",
+    "deliveriesLoadError": "Не вдалося завантажити історію листів для відновлення кошика.",
+    "viewCustomerProfile": "Переглянути профіль клієнта"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Доступ обмежено",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Джерело / Канал",
     "dimUtmCampaign": "Кампанія",
     "dimUtmSource": "Джерело UTM",
-    "dimReferrer": "Реферер"
+    "dimReferrer": "Реферер",
+    "dimGroupAttribution": "Маркетингова атрибуція",
+    "dimGroupCommerce": "Комерція",
+    "exportSalesBreakdown": "Експортувати деталізацію продажів",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Немає результатів за цими фільтрами",
+    "noMatchingResultsMessage": "Спробуйте змінити або очистити фільтри, щоб переглянути дані звіту.",
+    "salesBreakdownDataset": "Деталізація продажів"
   },
   "merchelloReturns": {
     "allTypes": "Усі типи",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Склад без назви",
     "notRestockableDamaged": "Не підлягає поверненню на склад (Пошкоджений/Дефектний)",
     "notRestockableUnshipped": "Не відправлено",
-    "return": "Повернення"
+    "return": "Повернення",
+    "exchangeDestinationPayment": "Повернення на початковий спосіб оплати",
+    "exchangeDestinationStoreCredit": "Зарахувати як кредит магазину",
+    "exchangeDifferenceDestinationLabel": "Спосіб повернення різниці під час обміну",
+    "failedToLoadReasons": "Не вдалося завантажити причини повернення.",
+    "overrideActiveNote": "Активне ручне перевизначення — замінює розрахований проміжний підсумок і комісію за повернення на склад"
   }
 }

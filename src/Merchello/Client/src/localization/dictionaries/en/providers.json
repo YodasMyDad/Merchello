@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Providers are discovered automatically from installed packages.",
     "saved": "Saved",
     "unexpectedError": "Unexpected error",
-    "unexpectedErrorOccurred": "An unexpected error occurred."
+    "unexpectedErrorOccurred": "An unexpected error occurred.",
+    "hideNamed": "Hide %0%",
+    "restrictedAllStoresBody": "Your account does not have access to Global provider defaults. Select one of your assigned stores below to view or configure store-specific provider overrides.",
+    "showNamed": "Show %0%",
+    "storeOverrideSecretsHeadline": "Creating a store override",
+    "storeOverrideSecretsMessage": "Inherited global secrets are never copied into store overrides. Enter credentials for this store before saving."
   },
   "merchelloPayments": {
     "loadingProviders": "Loading payment providers...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Requires credentials",
     "noCredentialsRequired": "No credentials required",
     "connectionSuccess": "Provider connection successful",
-    "testInstructions": "Run a test to confirm this provider can connect and return address suggestions. This does not store any customer data."
+    "testInstructions": "Run a test to confirm this provider can connect and return address suggestions. This does not store any customer data.",
+    "configureBeforeActivatingHeadline": "Configuration required",
+    "configureBeforeActivatingMessage": "Configure credentials for %0% before activating it for checkout.",
+    "setupRequired": "Setup required"
   }
 }

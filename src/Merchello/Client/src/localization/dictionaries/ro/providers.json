@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Furnizorii sunt detectați automat din pachetele instalate.",
     "saved": "Salvat",
     "unexpectedError": "Eroare neașteptată",
-    "unexpectedErrorOccurred": "A apărut o eroare neașteptată."
+    "unexpectedErrorOccurred": "A apărut o eroare neașteptată.",
+    "hideNamed": "Ascunde %0%",
+    "restrictedAllStoresBody": "Contul dvs. nu are acces la setările globale implicite ale furnizorilor. Selectați unul dintre magazinele atribuite mai jos pentru a vizualiza sau configura suprascrierile specifice magazinului.",
+    "showNamed": "Afișează %0%",
+    "storeOverrideSecretsHeadline": "Crearea unei suprascrieri pentru magazin",
+    "storeOverrideSecretsMessage": "Secretele globale moștenite nu sunt niciodată copiate în suprascrierile magazinului. Introduceți acreditările pentru acest magazin înainte de salvare."
   },
   "merchelloPayments": {
     "loadingProviders": "Se încarcă furnizorii de plăți...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Necesită date de autentificare",
     "noCredentialsRequired": "Nu necesită date de autentificare",
     "connectionSuccess": "Conexiunea cu furnizorul a reușit",
-    "testInstructions": "Rulează un test pentru a confirma că acest furnizor se poate conecta și poate returna sugestii de adrese. Această acțiune nu stochează date ale clienților."
+    "testInstructions": "Rulează un test pentru a confirma că acest furnizor se poate conecta și poate returna sugestii de adrese. Această acțiune nu stochează date ale clienților.",
+    "configureBeforeActivatingHeadline": "Configurare necesară",
+    "configureBeforeActivatingMessage": "Configurați acreditările pentru %0% înainte de a-l activa pentru finalizarea comenzii.",
+    "setupRequired": "Configurare necesară"
   }
 }

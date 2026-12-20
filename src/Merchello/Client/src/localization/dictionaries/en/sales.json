@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Copy click ID",
     "attributionReferringSite": "Referring Site",
     "attributionLandingPage": "Landing Page",
-    "deleteConfirmUnavailable": "Confirmation modal is unavailable. Please refresh and try again."
+    "deleteConfirmUnavailable": "Confirmation modal is unavailable. Please refresh and try again.",
+    "customOrderProperties": "Custom Order Properties",
+    "protectedReadOnly": "Protected (Read-Only)",
+    "bulkFailuresMore": "+%0% more",
+    "chooseCustomStatusAction": "Choose an action...",
+    "confirmPickedUp": "Confirm Picked Up",
+    "resendEmailNoneSentHeadline": "No email sent",
+    "resendEmailNoneSentMessage": "No enabled email template matched topic %0%.",
+    "viewAuditTrail": "View Audit Trail"
   },
   "merchelloDraftOrders": {
     "headline": "Draft Orders & Quotes",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Estimated subtotal (excl. tax)",
     "taxCalculatedOnSaveHint": "Final tax and totals are calculated when saved.",
     "viewConvertedOrder": "View converted order",
-    "draftOrder": "Draft order"
+    "draftOrder": "Draft order",
+    "closeForm": "Close Form",
+    "convertPaidConfirmHeadline": "Convert Draft & Mark Paid?",
+    "convertPaidConfirmMessage": "Convert draft %0% into a live invoice and immediately record a manual payment of %1%?",
+    "convertUnpaidConfirmHeadline": "Convert Draft to Unpaid Invoice?",
+    "convertUnpaidConfirmMessage": "Convert draft %0% into an unpaid live invoice for %1%? This locks the draft order.",
+    "emptyFilteredHeadline": "No draft orders match your filters",
+    "emptyFilteredMessage": "Try a different search term or status filter.",
+    "emptyHeadline": "No draft orders yet",
+    "expiresInHours": "Expires in (hours)",
+    "failedToLoad": "Failed to load draft orders."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Daily",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Define reusable Subscribe & Save frequencies, recurring discounts, and %0% free trials, then attach groups to any product.",
     "trialDaysSummary": "%0%-day trial",
     "zeroUpfrontTrialSummary": "%0% today (%1%-day trial)",
-    "zeroUpfrontTrialToggleFormatted": "%0% upfront free trial (collect payment method on file today, charge recurring price after trial ends)"
+    "zeroUpfrontTrialToggleFormatted": "%0% upfront free trial (collect payment method on file today, charge recurring price after trial ends)",
+    "advancedGatewayOverrides": "Advanced: Payment Gateway Plan Overrides",
+    "advancedGatewayOverridesHint": "Leave these blank to let Merchello create and manage recurring gateway prices automatically. Only enter external IDs if you pre-created plans in your payment provider dashboard.",
+    "attachToProductsAction": "Go to Products",
+    "discountAmountLabel": "Discount Amount (%0%)",
+    "discountPercentLabel": "Discount (%)",
+    "fixedRecurringPriceLabel": "Fixed Recurring Price (%0%)",
+    "intervalCountHint": "How often the interval repeats (e.g., Monthly + 2 bills every 2 months).",
+    "onboardingDesc": "Create a reusable group of delivery frequencies, recurring discounts, and optional free trials here, then attach it to products via Products → [Product] → Details → Subscribe & Save.",
+    "onboardingTitle": "How Subscribe & Save Selling Plans work",
+    "providerManual": "Manual",
+    "summaryBillsEveryDay": "Bills daily",
+    "summaryBillsEveryDays": "Bills every %0% days",
+    "summaryBillsEveryMonth": "Bills every month",
+    "summaryBillsEveryMonths": "Bills every %0% months",
+    "summaryBillsEveryWeek": "Bills weekly",
+    "summaryBillsEveryWeeks": "Bills every %0% weeks",
+    "summaryBillsEveryYear": "Bills yearly",
+    "summaryBillsEveryYears": "Bills every %0% years",
+    "summaryFixedPrice": "Fixed %0%",
+    "summarySaveAmount": "Save %0%",
+    "summarySavePercent": "Save %0%%",
+    "summaryTrialThen": "%0%-day trial, then %1%",
+    "summaryZeroTrialThen": "%0%-day %1% free trial, then %2%",
+    "zeroUpfrontTrialHint": "Vaults the shopper's payment method at checkout for %0% today and automatically charges the recurring price after the trial ends."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Marked %0% invoice as paid with warnings",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Date received",
     "datePaymentReceivedLabel": "Date payment received",
     "batchInfoNote": "Each invoice receives a payment record matching its outstanding balance.",
-    "processing": "Processing..."
+    "processing": "Processing...",
+    "filteredByCustomerName": "Customer: %0%",
+    "unconvertedMixedCurrenciesWarning": "Mixed currencies selected — combined total unavailable because some invoices lack store-currency conversion.",
+    "unconvertedTotalHiddenWarning": "A combined %0% total is unavailable because some selected invoices do not have store-currency conversion amounts. Each invoice will still be recorded in its own currency."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "No customer email available for resend",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Recovery Email History",
     "noDeliveries": "No recovery email deliveries recorded for this checkout.",
     "colTopicSubject": "Topic / Subject",
-    "resendEmail": "Resend Email"
+    "resendEmail": "Resend Email",
+    "customerProfile": "Customer Profile",
+    "deliveriesLoadError": "Unable to load recovery email history.",
+    "viewCustomerProfile": "View Customer Profile"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Access restricted",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Source / Medium",
     "dimUtmCampaign": "Campaign",
     "dimUtmSource": "UTM Source",
-    "dimReferrer": "Referrer"
+    "dimReferrer": "Referrer",
+    "dimGroupAttribution": "Marketing Attribution",
+    "dimGroupCommerce": "Commerce",
+    "exportSalesBreakdown": "Export Sales Breakdown",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "No results match these filters",
+    "noMatchingResultsMessage": "Try adjusting or clearing your filters to view report data.",
+    "salesBreakdownDataset": "Sales Breakdown"
   },
   "merchelloReturns": {
     "allTypes": "All Types",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Unnamed warehouse",
     "notRestockableDamaged": "Not restockable (Damaged/Defective)",
     "notRestockableUnshipped": "Not shipped",
-    "return": "Return"
+    "return": "Return",
+    "exchangeDestinationPayment": "Refund to original payment method",
+    "exchangeDestinationStoreCredit": "Issue as Store Credit",
+    "exchangeDifferenceDestinationLabel": "Exchange Refund Destination",
+    "failedToLoadReasons": "Failed to load return reasons.",
+    "overrideActiveNote": "Custom override active — replaces calculated subtotal & restocking fee"
   }
 }

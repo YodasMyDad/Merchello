@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "Dostawcy są wykrywani automatycznie z zainstalowanych pakietów.",
     "saved": "Zapisano",
     "unexpectedError": "Nieoczekiwany błąd",
-    "unexpectedErrorOccurred": "Wystąpił nieoczekiwany błąd."
+    "unexpectedErrorOccurred": "Wystąpił nieoczekiwany błąd.",
+    "hideNamed": "Ukryj %0%",
+    "restrictedAllStoresBody": "Twoje konto nie ma dostępu do globalnych ustawień domyślnych dostawców usług. Wybierz poniżej jeden z przypisanych sklepów, aby wyświetlić lub skonfigurować nadpisania dostawców usług dla tego sklepu.",
+    "showNamed": "Pokaż %0%",
+    "storeOverrideSecretsHeadline": "Tworzenie nadpisania dla sklepu",
+    "storeOverrideSecretsMessage": "Dziedziczone globalne dane poufne nigdy nie są kopiowane do nadpisań sklepu. Wprowadź dane uwierzytelniające dla tego sklepu przed zapisaniem."
   },
   "merchelloPayments": {
     "loadingProviders": "Wczytywanie dostawców płatności...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "Wymaga poświadczeń",
     "noCredentialsRequired": "Nie wymaga poświadczeń",
     "connectionSuccess": "Połączenie z dostawcą powiodło się",
-    "testInstructions": "Uruchom test, aby potwierdzić, że ten dostawca może nawiązać połączenie i zwracać podpowiedzi adresów. Nie powoduje to zapisywania żadnych danych klientów."
+    "testInstructions": "Uruchom test, aby potwierdzić, że ten dostawca może nawiązać połączenie i zwracać podpowiedzi adresów. Nie powoduje to zapisywania żadnych danych klientów.",
+    "configureBeforeActivatingHeadline": "Wymagana konfiguracja",
+    "configureBeforeActivatingMessage": "Skonfiguruj dane uwierzytelniające dla %0% przed aktywacją usługi w procesie płatności.",
+    "setupRequired": "Wymagana konfiguracja"
   }
 }

@@ -945,7 +945,15 @@
     "attributionCopyClickId": "Sao chép ID lượt nhấp",
     "attributionReferringSite": "Trang giới thiệu",
     "attributionLandingPage": "Trang đích",
-    "deleteConfirmUnavailable": "Hộp thoại xác nhận không khả dụng. Vui lòng tải lại và thử lại."
+    "deleteConfirmUnavailable": "Hộp thoại xác nhận không khả dụng. Vui lòng tải lại và thử lại.",
+    "customOrderProperties": "Thuộc tính đơn hàng tùy chỉnh",
+    "protectedReadOnly": "Được bảo vệ (Chỉ đọc)",
+    "bulkFailuresMore": "+%0% nữa",
+    "chooseCustomStatusAction": "Chọn một thao tác...",
+    "confirmPickedUp": "Xác nhận đã nhận hàng",
+    "resendEmailNoneSentHeadline": "Chưa gửi email nào",
+    "resendEmailNoneSentMessage": "Không tìm thấy mẫu email đang bật nào khớp với chủ đề %0%.",
+    "viewAuditTrail": "Xem nhật ký kiểm tra"
   },
   "merchelloDraftOrders": {
     "headline": "Đơn hàng nháp & Báo giá",
@@ -1046,7 +1054,17 @@
     "estimatedSubtotal": "Tạm tính ước lượng (chưa thuế)",
     "taxCalculatedOnSaveHint": "Thuế và tổng cộng cuối cùng được tính khi lưu.",
     "viewConvertedOrder": "Xem đơn hàng đã chuyển đổi",
-    "draftOrder": "Đơn hàng nháp"
+    "draftOrder": "Đơn hàng nháp",
+    "closeForm": "Đóng biểu mẫu",
+    "convertPaidConfirmHeadline": "Chuyển đổi đơn nháp & đánh dấu đã thanh toán?",
+    "convertPaidConfirmMessage": "Chuyển đơn nháp %0% thành hóa đơn chính thức và ghi nhận ngay khoản thanh toán thủ công %1%?",
+    "convertUnpaidConfirmHeadline": "Chuyển đổi đơn nháp thành hóa đơn chưa thanh toán?",
+    "convertUnpaidConfirmMessage": "Chuyển đơn nháp %0% thành hóa đơn chính thức chưa thanh toán với số tiền %1%? Thao tác này sẽ khóa đơn hàng nháp.",
+    "emptyFilteredHeadline": "Không có đơn hàng nháp nào khớp với bộ lọc",
+    "emptyFilteredMessage": "Hãy thử từ khóa tìm kiếm hoặc bộ lọc trạng thái khác.",
+    "emptyHeadline": "Chưa có đơn hàng nháp nào",
+    "expiresInHours": "Hết hạn sau (giờ)",
+    "failedToLoad": "Không thể tải danh sách đơn hàng nháp."
   },
   "merchelloSubscriptions": {
     "cadenceDaily": "Hàng ngày",
@@ -1206,7 +1224,31 @@
     "sellingPlanGroupsDescFormatted": "Xác định tần suất đăng ký định kỳ tái sử dụng, mức giảm giá định kỳ và bản dùng thử miễn phí %0%, sau đó gắn nhóm vào bất kỳ sản phẩm nào.",
     "trialDaysSummary": "Dùng thử %0% ngày",
     "zeroUpfrontTrialSummary": "%0% hôm nay (dùng thử %1% ngày)",
-    "zeroUpfrontTrialToggleFormatted": "Dùng thử miễn phí trả trước %0% (lưu phương thức thanh toán hôm nay, tính phí định kỳ sau khi hết hạn dùng thử)"
+    "zeroUpfrontTrialToggleFormatted": "Dùng thử miễn phí trả trước %0% (lưu phương thức thanh toán hôm nay, tính phí định kỳ sau khi hết hạn dùng thử)",
+    "advancedGatewayOverrides": "Nâng cao: Ghi đè gói cổng thanh toán",
+    "advancedGatewayOverridesHint": "Để trống các trường này để Merchello tự động tạo và quản lý giá định kỳ trên cổng thanh toán. Chỉ nhập mã bên ngoài nếu bạn đã tạo sẵn gói trong bảng điều khiển của nhà cung cấp thanh toán.",
+    "attachToProductsAction": "Đi tới Sản phẩm",
+    "discountAmountLabel": "Số tiền giảm (%0%)",
+    "discountPercentLabel": "Giảm giá (%)",
+    "fixedRecurringPriceLabel": "Giá định kỳ cố định (%0%)",
+    "intervalCountHint": "Tần suất lặp lại của chu kỳ (ví dụ: Hàng tháng + 2 sẽ tính phí mỗi 2 tháng).",
+    "onboardingDesc": "Tạo nhóm tái sử dụng gồm các tần suất giao hàng, mức giảm giá định kỳ và dùng thử miễn phí tùy chọn tại đây, sau đó gắn vào sản phẩm qua Sản phẩm → [Sản phẩm] → Chi tiết → Đăng ký định kỳ & tiết kiệm.",
+    "onboardingTitle": "Cách hoạt động của Gói bán hàng Đăng ký định kỳ & tiết kiệm",
+    "providerManual": "Thủ công",
+    "summaryBillsEveryDay": "Tính phí hàng ngày",
+    "summaryBillsEveryDays": "Tính phí mỗi %0% ngày",
+    "summaryBillsEveryMonth": "Tính phí hàng tháng",
+    "summaryBillsEveryMonths": "Tính phí mỗi %0% tháng",
+    "summaryBillsEveryWeek": "Tính phí hàng tuần",
+    "summaryBillsEveryWeeks": "Tính phí mỗi %0% tuần",
+    "summaryBillsEveryYear": "Tính phí hàng năm",
+    "summaryBillsEveryYears": "Tính phí mỗi %0% năm",
+    "summaryFixedPrice": "Cố định %0%",
+    "summarySaveAmount": "Tiết kiệm %0%",
+    "summarySavePercent": "Tiết kiệm %0%%",
+    "summaryTrialThen": "Dùng thử %0% ngày, sau đó %1%",
+    "summaryZeroTrialThen": "Dùng thử miễn phí %0% ngày (%1%), sau đó %2%",
+    "zeroUpfrontTrialHint": "Lưu phương thức thanh toán của người mua khi thanh toán với mức %0% hôm nay và tự động thu phí định kỳ sau khi kết thúc thời gian dùng thử."
   },
   "merchelloOutstanding": {
     "markedWithWarningsSingular": "Đã đánh dấu %0% hóa đơn là đã thanh toán kèm cảnh báo",
@@ -1272,7 +1314,10 @@
     "dateReceivedLabel": "Ngày nhận",
     "datePaymentReceivedLabel": "Ngày nhận thanh toán",
     "batchInfoNote": "Mỗi hóa đơn sẽ nhận được một bản ghi thanh toán khớp với số dư còn nợ.",
-    "processing": "Đang xử lý..."
+    "processing": "Đang xử lý...",
+    "filteredByCustomerName": "Khách hàng: %0%",
+    "unconvertedMixedCurrenciesWarning": "Đã chọn nhiều loại tiền tệ khác nhau — không thể tính tổng hợp vì một số hóa đơn chưa có quy đổi sang tiền tệ cửa hàng.",
+    "unconvertedTotalHiddenWarning": "Không thể hiển thị tổng hợp theo %0% vì một số hóa đơn đã chọn không có giá trị quy đổi sang tiền tệ cửa hàng. Mỗi hóa đơn vẫn sẽ được ghi nhận theo đúng đơn vị tiền tệ của riêng nó."
   },
   "merchelloAbandoned": {
     "resendNoEmail": "Không có email khách hàng để gửi lại",
@@ -1386,7 +1431,10 @@
     "deliveryHistoryHeadline": "Lịch sử email khôi phục",
     "noDeliveries": "Chưa có email khôi phục nào được gửi cho phiên thanh toán này.",
     "colTopicSubject": "Chủ đề / Tiêu đề",
-    "resendEmail": "Gửi lại email"
+    "resendEmail": "Gửi lại email",
+    "customerProfile": "Hồ sơ khách hàng",
+    "deliveriesLoadError": "Không thể tải lịch sử email khôi phục giỏ hàng.",
+    "viewCustomerProfile": "Xem hồ sơ khách hàng"
   },
   "merchelloAnalytics": {
     "accessDeniedHeadline": "Quyền truy cập bị hạn chế",
@@ -1587,7 +1635,15 @@
     "dimSourceMedium": "Nguồn / Phương tiện",
     "dimUtmCampaign": "Chiến dịch",
     "dimUtmSource": "Nguồn UTM",
-    "dimReferrer": "Nguồn giới thiệu"
+    "dimReferrer": "Nguồn giới thiệu",
+    "dimGroupAttribution": "Phân bổ tiếp thị",
+    "dimGroupCommerce": "Thương mại",
+    "exportSalesBreakdown": "Xuất phân tích doanh số",
+    "formatCsv": "CSV",
+    "formatXlsx": "XLSX",
+    "noMatchingResults": "Không có kết quả nào khớp với bộ lọc này",
+    "noMatchingResultsMessage": "Hãy thử điều chỉnh hoặc xóa bộ lọc để xem dữ liệu báo cáo.",
+    "salesBreakdownDataset": "Phân tích doanh số"
   },
   "merchelloReturns": {
     "allTypes": "Tất cả loại",
@@ -1817,6 +1873,11 @@
     "unnamedWarehouse": "Kho chưa đặt tên",
     "notRestockableDamaged": "Không thể nhập kho lại (Hư hỏng/Lỗi)",
     "notRestockableUnshipped": "Chưa giao hàng",
-    "return": "Trả hàng"
+    "return": "Trả hàng",
+    "exchangeDestinationPayment": "Hoàn tiền về phương thức thanh toán ban đầu",
+    "exchangeDestinationStoreCredit": "Cấp dưới dạng Tín dụng cửa hàng",
+    "exchangeDifferenceDestinationLabel": "Nơi hoàn phần chênh lệch đổi hàng",
+    "failedToLoadReasons": "Không thể tải danh sách lý do trả hàng.",
+    "overrideActiveNote": "Đang bật ghi đè tùy chỉnh — thay thế tạm tính và phí nhập lại kho tự tính"
   }
 }

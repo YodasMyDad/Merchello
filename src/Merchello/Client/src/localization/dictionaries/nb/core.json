@@ -366,7 +366,11 @@
     "clearFilter": "Tøm filter",
     "product": "Produkt",
     "copyFailed": "Kunne ikke kopiere til utklippstavlen.",
-    "error": "Feil"
+    "error": "Feil",
+    "extensionActionFailed": "%0% mislyktes",
+    "bulkExtensionActionError": "Masseutvidelseshandlingen utløste en feil.",
+    "extensionActionError": "Utvidelseshandlingen utløste en feil.",
+    "manual": "Manuell"
   },
   "merchelloStatus": {
     "paid": "Betalt",

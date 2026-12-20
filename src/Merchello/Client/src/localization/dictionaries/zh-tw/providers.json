@@ -35,7 +35,12 @@
     "providersDiscoveredHint": "系統會自動從已安裝的套件中偵測供應商。",
     "saved": "已儲存",
     "unexpectedError": "發生未預期的錯誤",
-    "unexpectedErrorOccurred": "發生未預期的錯誤。"
+    "unexpectedErrorOccurred": "發生未預期的錯誤。",
+    "hideNamed": "隱藏 %0%",
+    "restrictedAllStoresBody": "您的帳戶沒有存取全域服務提供者預設值的權限。請在下方選擇指派給您的其中一間商店，以檢視或設定該商店專屬的服務提供者覆寫設定。",
+    "showNamed": "顯示 %0%",
+    "storeOverrideSecretsHeadline": "建立商店覆寫設定",
+    "storeOverrideSecretsMessage": "繼承的全域密鑰永遠不會複製到商店覆寫設定中。儲存前請輸入此商店的憑證。"
   },
   "merchelloPayments": {
     "loadingProviders": "正在載入金流供應商...",
@@ -421,6 +426,9 @@
     "requiresCredentials": "需要憑證",
     "noCredentialsRequired": "無需憑證",
     "connectionSuccess": "提供者連線成功",
-    "testInstructions": "執行測試以確認此提供者能順利連線並傳回地址建議。此操作不會儲存任何顧客資料。"
+    "testInstructions": "執行測試以確認此提供者能順利連線並傳回地址建議。此操作不會儲存任何顧客資料。",
+    "configureBeforeActivatingHeadline": "需要設定",
+    "configureBeforeActivatingMessage": "在結帳流程中啟用 %0% 之前，請先設定其憑證。",
+    "setupRequired": "需要設定"
   }
 }

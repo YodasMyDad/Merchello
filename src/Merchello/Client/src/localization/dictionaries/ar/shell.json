@@ -450,7 +450,10 @@
     "colWebhookUrl": "عنوان URL للـ Webhook الخاص بالمتجر",
     "storeOverride": "تجاوز المتجر",
     "inheritsGlobal": "يرث العام",
-    "copyWebhookUrl": "نسخ عنوان URL للـ webhook"
+    "copyWebhookUrl": "نسخ عنوان URL للـ webhook",
+    "discardInspectorUnsavedContent": "لديك تغييرات غير محفوظة لـ %0%. سيؤدي المتابعة إلى تجاهلها.",
+    "domainRowValidationError": "يجب أن يحدد كل ربط نطاق على الأقل اسم المضيف أو بادئة المسار أو جذر موقع Umbraco. أزل أي صفوف فارغة أو تحتوي على اللغة فقط قبل الحفظ.",
+    "unnamedWarehouse": "مستودع بدون اسم"
   },
   "merchelloHealthChecks": {
     "notChecked": "لم يتم الفحص",

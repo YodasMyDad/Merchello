@@ -366,7 +366,11 @@
     "clearFilter": "Clear filter",
     "product": "Product",
     "copyFailed": "Unable to copy to clipboard.",
-    "error": "Error"
+    "error": "Error",
+    "extensionActionFailed": "%0% failed",
+    "bulkExtensionActionError": "Bulk extension action threw an error.",
+    "extensionActionError": "Extension action threw an error.",
+    "manual": "Manual"
   },
   "merchelloStatus": {
     "paid": "Paid",
