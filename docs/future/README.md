@@ -4,7 +4,6 @@ Condensed architectural specs for unbuilt post-parity Merchello capabilities tar
 
 | Blueprint | Target | Current Codebase Status | Summary |
 | --- | --- | --- | --- |
-| [v19-release-playbook.md](v19-release-playbook.md) | **`4.7.0` (`v19/main`)** | **Completed** *(Umbraco 19 / `.NET 11` platform parity executed)* | Step-by-step release runbook for shipping Merchello `4.x` on Umbraco 19 / `.NET 11` (tri-branch `v17`/`v18`/`v19` maintenance, all 23 breaking-change items, browser QA matrix across fresh installs + `v1/v2/v3 → v4` upgrades, Admin UI/UX audit, and full docs/Marketplace updates) |
 | [v19-enterprise-roadmap.md](v19-enterprise-roadmap.md) | **`4.x+` (`v19/main`)** | On-demand backlog *(Reporting, Returns/RMA, Audit Trail, Catalog Ops, Backorders, Smart Collections, Order Ops, Checkout Notes, Product SEO/Redirects/Sitemap, Click & Collect, Discounts, Waitlist, Store Credit, M2M API Keys shipped on `v17/main`)* | Remaining optional enterprise differentiators: Extended Inventory/Cycle Counts, Purchase Orders, Carrier Labels/Tracking, Fraud Engine, Server-Side CAPI, Enterprise B2B, and DDP Landed Cost |
 | [rate-limiting-v2.md](rate-limiting-v2.md) | **`4.x+` (`v19/main`)** | Bounded `AtomicRateLimiter` (`50k`), 3 ASP.NET policies & 30+ call sites exist; centralized middleware/metrics/Redis unbuilt | Config-driven global HTTP rate-limiting middleware, RFC 6585 headers, telemetry, and Redis backend |
 
